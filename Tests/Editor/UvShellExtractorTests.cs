@@ -24,6 +24,40 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(new[] { 0, 2, 3, 4 }, shells[1].faceIndices);
         }
 
+        [Test]
+        public void Extract_RandomTriangles_KeepsTheIdsOfTheMapOfVertices()
+        {
+            var random = new System.Random(17);
+            for (int round = 0; round < 200; ++round) {
+                int vertices = random.Next(3, 60);
+                var triangles = new int[random.Next(1, 40) * 3];
+                for (int i = 0; i < triangles.Length; ++i) triangles[i] = random.Next(vertices);
+                var ids = UvShellExtractor.BuildPerFaceShellIds(new Vector2[vertices], triangles, out _, out _);
+                CollectionAssert.AreEqual(IdsByMap(triangles), ids, $"round {round}");
+            }
+        }
+
+        // The shell of every face with the faces of a vertex in a list of its own: the way the IDs were first given.
+        static uint[] IdsByMap(int[] triangles)
+        {
+            int faceCount = triangles.Length / 3;
+            var facesOf = new Dictionary<int, List<int>>();
+            for (int c = 0; c < triangles.Length; ++c) {
+                if (!facesOf.TryGetValue(triangles[c], out var list)) facesOf[triangles[c]] = list = new List<int>();
+                list.Add(c / 3);
+            }
+            var sets = new DisjointSet(faceCount, preserveRankRoots: true);
+            foreach (var list in facesOf.Values)
+                for (int i = 1; i < list.Count; ++i) sets.Union(list[0], list[i]);
+            var roots = new SortedSet<int>();
+            for (int f = 0; f < faceCount; ++f) roots.Add(sets.Find(f));
+            var idOfRoot = new Dictionary<int, uint>();
+            foreach (int root in roots) idOfRoot[root] = (uint)idOfRoot.Count;
+            var ids = new uint[faceCount];
+            for (int f = 0; f < faceCount; ++f) ids[f] = idOfRoot[sets.Find(f)];
+            return ids;
+        }
+
         // Build a flat quad (two triangles) at the given UV bbox.
         static (Vector2[] uv, int[] tris, int vertOffset) BuildQuad(float u0, float v0, float u1, float v1, int baseVertex)
         {

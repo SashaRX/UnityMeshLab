@@ -1579,7 +1579,8 @@ namespace SashaRX.MeshLab
                 if (r.nonManifoldEdges > 0) parts.Add($"{UiNumber.Count(r.nonManifoldEdges)} non-manifold");
                 if (r.uvFoldoverEdges > 0) parts.Add($"{UiNumber.Count(r.uvFoldoverEdges)} UV foldover");
 
-                var state = r.nonManifoldEdges > 0 || r.uvFoldoverEdges > 0 ? UiState.Warning : UiState.Ok;
+                // Edges split though their UVs agree are only counted: a hard edge, a lightmap seam or a colour edge needs the split.
+                var state = r.nonManifoldEdges > 0 ? UiState.Warning : UiState.Ok;
                 string info = parts.Count > 0 ? ": " + string.Join(", ", parts) : ", all inside the surface";
                 UiStatus.Line(state, $"{er.meshName}: {UiNumber.Count(r.totalEdges)} edges{info}");
             }

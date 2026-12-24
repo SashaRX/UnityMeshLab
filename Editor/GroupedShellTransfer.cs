@@ -19,7 +19,7 @@ using UnityEngine;
 
 namespace SashaRX.MeshLab
 {
-    public static class GroupedShellTransfer
+    public static partial class GroupedShellTransfer
     {
         const string kMethodPartitionXform = "partition-xform";
         const string kMethodFullXform = "full-xform";
@@ -28,6 +28,12 @@ namespace SashaRX.MeshLab
         // Typical production meshes stay well below this limit; pathological meshes
         // fall back to the original fixed retry count instead of stalling the Editor.
         const int kMaxShellsForOverlapScan = 512;
+
+        // Up to this many faces a scan of them all is cheaper than a tree.
+        const int kMinFacesForShellBvh = 16;
+
+        // How many vertices or faces of one shell pass between two looks at the user's cancel.
+        const int kStepsPerCancelLook = 256;
 
         // ─── Similarity Transform (4 params: a, b, tx, ty) ───
         public struct SimilarityTransform
@@ -365,6 +371,46 @@ namespace SashaRX.MeshLab
             return new Vector3((float)(x / length), (float)(y / length), (float)(z / length));
         }
 
+        // The mean of a shell's vertices, zero for a shell without any.
+        static Vector3 ShellCentroid(UvShell shell, Vector3[] positions)
+        {
+            Vector3 sum = Vector3.zero;
+            int count = 0;
+            foreach (int vi in shell.vertexIndices)
+                if (vi < positions.Length) { sum += positions[vi]; count++; }
+            return count > 0 ? sum / count : Vector3.zero;
+        }
+
+        // The area of a shell's UV triangles, folded ones counted as often as they lie.
+        static float ShellUvArea(UvShell shell, int[] triangles, Vector2[] uv)
+        {
+            double area = 0;
+            foreach (int f in shell.faceIndices)
+            {
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
+                if (i0 >= uv.Length || i1 >= uv.Length || i2 >= uv.Length) continue;
+                float cross = (uv[i1].x - uv[i0].x) * (uv[i2].y - uv[i0].y)
+                            - (uv[i2].x - uv[i0].x) * (uv[i1].y - uv[i0].y);
+                area += Mathf.Abs(cross) * 0.5f;
+            }
+            return (float)area;
+        }
+
+        // The mean of a shell's UV triangle centres, zero for a shell without any.
+        static Vector2 ShellUvCentroid(UvShell shell, int[] triangles, Vector2[] uv)
+        {
+            Vector2 sum = Vector2.zero;
+            int count = 0;
+            foreach (int f in shell.faceIndices)
+            {
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
+                if (i0 >= uv.Length || i1 >= uv.Length || i2 >= uv.Length) continue;
+                sum += (uv[i0] + uv[i1] + uv[i2]) / 3f;
+                count++;
+            }
+            return count > 0 ? sum / count : Vector2.zero;
+        }
+
         // ═══════════════════════════════════════════════════════════
         //  Cross-LOD hint matching
         // ═══════════════════════════════════════════════════════════
@@ -422,10 +468,9 @@ namespace SashaRX.MeshLab
             List<CrossLodMatchHint> hints, int srcShellCount,
             float meshDiagonal,
             System.Predicate<int> sourceTaken,
-            out float bestDistSq, out float bestAvg3D)
+            out float bestDistSq)
         {
             bestDistSq = float.MaxValue;
-            bestAvg3D = float.MaxValue;
 
             // 3D tolerance: LOD decimation can shift centroids but not by much
             // for "same feature" matches. Keep tight to avoid cross-side matches
@@ -487,9 +532,8 @@ namespace SashaRX.MeshLab
                 float score = dist3D + uv0Dist * 0.1f;
 
                 // A source taken by a target overlapping this one in UV0 would give
-                // both one UV2 region.
-                if (sourceTaken != null && sourceTaken(h.sourceShellIndex)) continue;
-                if (score < bestUnclaimedScore)
+                // both one UV2 region. Asked last: it compares the faces of the two.
+                if (score < bestUnclaimedScore && (sourceTaken == null || !sourceTaken(h.sourceShellIndex)))
                 {
                     bestUnclaimedScore = score;
                     bestUnclaimedHint = i;
@@ -499,11 +543,32 @@ namespace SashaRX.MeshLab
             int chosen = bestUnclaimedHint;
             if (chosen >= 0)
             {
-                bestAvg3D = (hints[chosen].centroid3D - targetCentroid).magnitude;
-                bestDistSq = bestAvg3D * bestAvg3D;
+                bestDistSq = (hints[chosen].centroid3D - targetCentroid).sqrMagnitude;
                 return hints[chosen].sourceShellIndex;
             }
             return -1;
+        }
+
+        /// <summary>
+        /// The <paramref name="count"/> source shells whose centroids are nearest, the nearest
+        /// first and of two equally far the lower index first. One pass over the shells: the few
+        /// that are asked for need no sort of all of them.
+        /// </summary>
+        internal static List<(int si, float distSq)> NearestSources(Vector3 centroid, Vector3[] sourceCentroids,
+            HashSet<int> excluded, int count)
+        {
+            var nearest = new List<(int si, float distSq)>();
+            for (int si = 0; si < sourceCentroids.Length; si++)
+            {
+                if (excluded != null && excluded.Contains(si)) continue;
+                float distSq = (centroid - sourceCentroids[si]).sqrMagnitude;
+                int at = nearest.Count;
+                while (at > 0 && distSq < nearest[at - 1].distSq) at--;
+                if (at >= count) continue;
+                if (nearest.Count == count) nearest.RemoveAt(count - 1);
+                nearest.Insert(at, (si, distSq));
+            }
+            return nearest;
         }
 
         static bool FindBestSourceShell(
@@ -512,7 +577,7 @@ namespace SashaRX.MeshLab
             List<UvShell> srcShells,
             Vector3[] srcCentroid3D,
             Vector3[] triPosA, Vector3[] triPosB, Vector3[] triPosC,
-            TriangleBvh[] shellBvh3D, int[][] shellBvh3DFaceMap,
+            TriangleBvh[] shellBvh3D,
             Vector3 tCentroid,
             int maxRetries,
             HashSet<int> excludeSources, System.Func<UvShell, int, int, bool> onlyAlternativeCoversUv0,
@@ -529,15 +594,7 @@ namespace SashaRX.MeshLab
 
             bool useNormal = srcAvgNormal != null && tgtNormal.sqrMagnitude > 0.5f;
 
-            // Rank source shells by 3D centroid distance
-            var ranked = new List<(int si, float distSq)>();
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                if (excludeSources != null && excludeSources.Contains(si)) continue;
-                float d = (tCentroid - srcCentroid3D[si]).sqrMagnitude;
-                ranked.Add((si, d));
-            }
-            ranked.Sort((a, b) => a.distSq.CompareTo(b.distSq));
+            var ranked = NearestSources(tCentroid, srcCentroid3D, excludeSources, maxRetries);
 
             // Subsample target vertices for large shells
             var vertList = new List<int>(tShell.vertexIndices);
@@ -549,8 +606,7 @@ namespace SashaRX.MeshLab
             float bestSurfaceSq = float.MaxValue, compatibleSurfaceSq = float.MaxValue;
             int compatibleSource = -1;
             float compatibleCentroidDistance = float.MaxValue, compatibleSurfaceDistance = float.MaxValue;
-            int tries = Mathf.Min(maxRetries, ranked.Count);
-            for (int attempt = 0; attempt < tries; attempt++)
+            for (int attempt = 0; attempt < ranked.Count; attempt++)
             {
                 int si = ranked[attempt].si;
                 var srcFaces = srcShells[si].faceIndices;
@@ -678,7 +734,7 @@ namespace SashaRX.MeshLab
             return count > 0 ? (float)(sum / count) : 0;
         }
 
-        static float SampleSurfaceDistance(UvShell shell, int[] triangles, Vector3[] positions,
+        internal static float SampleSurfaceDistance(UvShell shell, int[] triangles, Vector3[] positions,
             List<int> sourceFaces, TriangleBvh bvh, Vector3[] a, Vector3[] b, Vector3[] c)
         {
             int step = Mathf.Max(1, (shell.vertexIndices.Count + kMaxSampleVerts - 1) / kMaxSampleVerts);
@@ -699,6 +755,37 @@ namespace SashaRX.MeshLab
             return Mathf.Max(vertexDistance,
                 SampleInteriorSurfaceDistance(shell, triangles, positions, sourceFaces, bvh, a, b, c));
         }
+
+        internal static (Vector3 min, Vector3 max) VertexBounds(UvShell shell, Vector3[] positions)
+        {
+            Vector3 min = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+            Vector3 max = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+            foreach (int vi in shell.vertexIndices)
+            {
+                if (vi >= positions.Length) continue;
+                min = Vector3.Min(min, positions[vi]);
+                max = Vector3.Max(max, positions[vi]);
+            }
+            return (min, max);
+        }
+
+        /// <summary>
+        /// Whether everything in one box is farther than a squared distance from everything in the
+        /// other. The samples of <see cref="SampleSurfaceDistance"/> lie in their shell's box, so
+        /// its result is no nearer than the boxes are; the slack is what single precision may take
+        /// off a distance measured this far from the origin.
+        /// </summary>
+        internal static bool BoxesFartherThan(Vector3 minA, Vector3 maxA, Vector3 minB, Vector3 maxB, float distanceSq)
+        {
+            Vector3 gap = Vector3.Max(Vector3.zero, Vector3.Max(minA - maxB, minB - maxA));
+            float farthest = Mathf.Max(LargestComponent(minA, maxA), LargestComponent(minB, maxB));
+            float distance = gap.magnitude - 4e-6f * farthest;
+            return distance > 0 && distance * distance > distanceSq * 1.0001f;
+        }
+
+        internal static float LargestComponent(Vector3 a, Vector3 b)
+            => Mathf.Max(Mathf.Max(Mathf.Max(Mathf.Abs(a.x), Mathf.Abs(a.y)), Mathf.Max(Mathf.Abs(a.z), Mathf.Abs(b.x))),
+                Mathf.Max(Mathf.Abs(b.y), Mathf.Abs(b.z)));
 
         static float SampleInteriorUv0Distance(UvShell shell, int[] triangles, Vector2[] uv,
             List<int> sourceFaces, TriangleBvh2D bvh, Vector2[] a, Vector2[] b, Vector2[] c, bool worst = false)
@@ -748,48 +835,21 @@ namespace SashaRX.MeshLab
             Vector2[] triUv0A, Vector2[] triUv0B, Vector2[] triUv0C,
             TriangleBvh2D shellBvh, float uv0BadThreshold)
         {
-            int uv0BadCount = 0;
-            foreach (int vi in tShell.vertexIndices)
-            {
-                if (vi >= tUv0.Length) continue;
-                Vector2 tUv = tUv0[vi];
-
-                float bestDSq;
-                if (shellBvh != null)
-                {
-                    var hit = shellBvh.FindNearest(tUv);
-                    bestDSq = hit.faceIndex >= 0 ? hit.distSq : float.MaxValue;
-                }
-                else
-                {
-                    bestDSq = float.MaxValue;
-                    for (int fi = 0; fi < srcFaces.Count; fi++)
-                    {
-                        int f = srcFaces[fi];
-                        float dSq = PointToTri2D(tUv, triUv0A[f], triUv0B[f], triUv0C[f],
-                            out _, out _, out _);
-                        if (dSq < bestDSq) bestDSq = dSq;
-                        if (bestDSq < 1e-8f) break;
-                    }
-                }
-                if (bestDSq > uv0BadThreshold) uv0BadCount++;
-            }
-            int sv = tShell.vertexIndices.Count;
-            return sv > 0 && (float)uv0BadCount / sv > 0.3f;
+            var (covered, total) = CountUv0Covered(tShell, tUv0, srcFaces, triUv0A, triUv0B, triUv0C, shellBvh, uv0BadThreshold);
+            return total > 0 && (float)(total - covered) / total > 0.3f;
         }
 
-        // ═══════════════════════════════════════════════════════════
-        //  UV0 coverage fraction — same logic as DetectMergedShell
-        //  but returns a continuous [0,1] value instead of bool.
-        // ═══════════════════════════════════════════════════════════
-
-        static float ComputeUv0CoverageFraction(
+        /// <summary>
+        /// How many of the target shell's vertices lie in UV0 within a squared distance of the
+        /// source's faces, and how many it has.
+        /// </summary>
+        static (int covered, int total) CountUv0Covered(
             UvShell tShell, Vector2[] tUv0,
             List<int> srcFaces,
             Vector2[] triUv0A, Vector2[] triUv0B, Vector2[] triUv0C,
             TriangleBvh2D shellBvh, float uv0BadThreshold)
         {
-            int goodCount = 0;
+            int covered = 0;
             int total = 0;
             foreach (int vi in tShell.vertexIndices)
             {
@@ -815,9 +875,20 @@ namespace SashaRX.MeshLab
                         if (bestDSq < 1e-8f) break;
                     }
                 }
-                if (bestDSq <= uv0BadThreshold) goodCount++;
+                if (bestDSq <= uv0BadThreshold) covered++;
             }
-            return total > 0 ? (float)goodCount / total : 0f;
+            return (covered, total);
+        }
+
+        // The same count as a continuous [0,1] value.
+        static float ComputeUv0CoverageFraction(
+            UvShell tShell, Vector2[] tUv0,
+            List<int> srcFaces,
+            Vector2[] triUv0A, Vector2[] triUv0B, Vector2[] triUv0C,
+            TriangleBvh2D shellBvh, float uv0BadThreshold)
+        {
+            var (covered, total) = CountUv0Covered(tShell, tUv0, srcFaces, triUv0A, triUv0B, triUv0C, shellBvh, uv0BadThreshold);
+            return total > 0 ? (float)covered / total : 0f;
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -837,6 +908,7 @@ namespace SashaRX.MeshLab
             Vector3[] triPosA, Vector3[] triPosB, Vector3[] triPosC,
             TriangleBvh[] shellBvh3D,
             Vector3[] srcCentroid3D,
+            Vector3[] srcAABBMin, Vector3[] srcAABBMax,
             Vector3[] srcAvgNormal,
             float[] srcUv0Area,
             Vector3[] tgtAvgNormal,
@@ -863,6 +935,8 @@ namespace SashaRX.MeshLab
 
             for (int tsi = 0; tsi < tgtShells.Count; tsi++)
             {
+                // The caller looks at the cancel as well, right after this
+                if (UvProgress.CancelRequested) return;
                 if (!tgtIsMerged[tsi]) continue;
 
                 // Skip fragment-merged shells: they combine tiling copies with
@@ -896,9 +970,12 @@ namespace SashaRX.MeshLab
                 // remote chart. Use the same relative/noise allowance as hints.
                 float maxSurfaceDistSq = Mathf.Max(originalSurfaceDistSq * 4f,
                     meshDiagonal * meshDiagonal * 1e-10f);
+                var (tMin, tMax) = VertexBounds(tShell, tVerts);
 
                 for (int si = 0; si < srcShells.Count; si++)
                 {
+                    // Most sources are far off: their boxes say so without sampling the surface
+                    if (si != oldSrc && BoxesFartherThan(tMin, tMax, srcAABBMin[si], srcAABBMax[si], maxSurfaceDistSq)) continue;
                     float surfaceDistSq = si == oldSrc ? originalSurfaceDistSq
                         : SampleSurfaceDistance(tShell, tgtTris, tVerts, srcShells[si].faceIndices,
                             shellBvh3D[si], triPosA, triPosB, triPosC);
@@ -998,17 +1075,19 @@ namespace SashaRX.MeshLab
         // atlasNeighbours: UV2 corners, three per face, of the other meshes that share the
         // source atlas, which a shell placed outside its source chart must not overlap; null
         // when the source mesh has the atlas to itself.
+        // sources: the prepared sources of the run this transfer is part of; null to prepare
+        // the source for this one target.
         internal static TransferResult TransferWithDiagnostics(Mesh targetMesh, Mesh sourceMesh,
             List<OverlapSourceHint> previousLodHints, List<CrossLodMatchHint> previousLodMatchHints,
             int sourceAtlasWidth, int sourceAtlasHeight, TransferMatchTrace trace,
-            float boundaryToleranceTexels = UvTransferTolerance.BoundaryTexels, Vector2[] atlasNeighbours = null)
+            float boundaryToleranceTexels = UvTransferTolerance.BoundaryTexels, Vector2[] atlasNeighbours = null,
+            TransferSourceCache sources = null)
         {
-            ExtractMeshData(targetMesh, sourceMesh,
-                out var srcVerts, out var srcTris, out var srcUv0, out var srcUv2, out var srcNormals, out var sourceMeshName,
+            var source = sources?.Of(sourceMesh) ?? TransferSource.Read(sourceMesh);
+            ExtractTargetData(targetMesh,
                 out var tVerts, out var tNormals, out var tUv0, out var tgtTris, out var vertCount, out var targetMeshName);
             return TransferCore(
-                srcVerts, srcTris, srcUv0, srcUv2, srcNormals, sourceMeshName,
-                tVerts, tNormals, tUv0, tgtTris, vertCount, targetMeshName,
+                source, tVerts, tNormals, tUv0, tgtTris, vertCount, targetMeshName,
                 previousLodHints, previousLodMatchHints,
                 sourceAtlasWidth, sourceAtlasHeight, trace, boundaryToleranceTexels, atlasNeighbours);
         }
@@ -1035,14 +1114,14 @@ namespace SashaRX.MeshLab
         internal static Task<TransferResult> TransferAsyncWithDiagnostics(Mesh targetMesh, Mesh sourceMesh,
             List<OverlapSourceHint> previousLodHints, List<CrossLodMatchHint> previousLodMatchHints,
             int sourceAtlasWidth, int sourceAtlasHeight, TransferMatchTrace trace,
-            float boundaryToleranceTexels = UvTransferTolerance.BoundaryTexels, Vector2[] atlasNeighbours = null)
+            float boundaryToleranceTexels = UvTransferTolerance.BoundaryTexels, Vector2[] atlasNeighbours = null,
+            TransferSourceCache sources = null)
         {
-            ExtractMeshData(targetMesh, sourceMesh,
-                out var srcVerts, out var srcTris, out var srcUv0, out var srcUv2, out var srcNormals, out var sourceMeshName,
+            var source = sources?.Of(sourceMesh) ?? TransferSource.Read(sourceMesh);
+            ExtractTargetData(targetMesh,
                 out var tVerts, out var tNormals, out var tUv0, out var tgtTris, out var vertCount, out var targetMeshName);
             return Task.Run(() => TransferCore(
-                srcVerts, srcTris, srcUv0, srcUv2, srcNormals, sourceMeshName,
-                tVerts, tNormals, tUv0, tgtTris, vertCount, targetMeshName,
+                source, tVerts, tNormals, tUv0, tgtTris, vertCount, targetMeshName,
                 previousLodHints, previousLodMatchHints,
                 sourceAtlasWidth, sourceAtlasHeight, trace, boundaryToleranceTexels, atlasNeighbours));
         }
@@ -1050,23 +1129,11 @@ namespace SashaRX.MeshLab
         // Main-thread mesh read — splits Mesh API access (Mesh.vertices etc.
         // are not thread-safe) from the pure-compute body so the body can run
         // in <see cref="Task.Run"/>.
-        static void ExtractMeshData(Mesh targetMesh, Mesh sourceMesh,
-            out Vector3[] srcVerts, out int[] srcTris,
-            out Vector2[] srcUv0, out Vector2[] srcUv2,
-            out Vector3[] srcNormals, out string sourceMeshName,
+        static void ExtractTargetData(Mesh targetMesh,
             out Vector3[] tVerts, out Vector3[] tNormals,
             out Vector2[] tUv0, out int[] tgtTris,
             out int vertCount, out string targetMeshName)
         {
-            srcVerts = sourceMesh.vertices;
-            srcTris = sourceMesh.triangles;
-            var srcUv0List = new List<Vector2>(); sourceMesh.GetUVs(0, srcUv0List);
-            var srcUv2List = new List<Vector2>(); sourceMesh.GetUVs(1, srcUv2List);
-            srcUv0 = srcUv0List.ToArray();
-            srcUv2 = srcUv2List.ToArray();
-            srcNormals = sourceMesh.normals;
-            sourceMeshName = sourceMesh.name;
-
             tVerts = targetMesh.vertices;
             tNormals = targetMesh.normals;
             var tUv0List = new List<Vector2>(); targetMesh.GetUVs(0, tUv0List);
@@ -1119,12 +1186,8 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static readonly ParallelOptions ShellTreeOptions = new ParallelOptions { MaxDegreeOfParallelism = System.Math.Max(1, System.Environment.ProcessorCount - 1) };
-
-        static TransferResult TransferCore(
-            Vector3[] srcVerts, int[] srcTris,
-            Vector2[] srcUv0, Vector2[] srcUv2,
-            Vector3[] srcNormals, string sourceMeshName,
+        internal static TransferResult TransferCore(
+            TransferSource source,
             Vector3[] tVerts, Vector3[] tNormals,
             Vector2[] tUv0, int[] tgtTris,
             int vertCount, string targetMeshName,
@@ -1146,10 +1209,10 @@ namespace SashaRX.MeshLab
                     $"oobMargin={uv2OobMargin:F6}, boundsTol={uv2BoundsTolerance:F6}");
             }
 
-            if (srcUv0.Length != srcVerts.Length || srcUv2.Length != srcVerts.Length)
+            if (!source.HasBothUvs)
             { UvtLog.Error("[GroupedTransfer] Source has missing or incomplete UV0/UV2"); return result; }
 
-            UvProgress.ReportFromBackground($"'{targetMeshName}' ← '{sourceMeshName}'");
+            UvProgress.ReportFromBackground($"'{targetMeshName}' ← '{source.Name}'");
 
             if (tUv0.Length == 0)
             { UvtLog.Error("[GroupedTransfer] Target missing UV0"); return result; }
@@ -1160,37 +1223,42 @@ namespace SashaRX.MeshLab
             result.vertexToSourceShell = new int[vertCount];
             for (int i = 0; i < vertCount; i++) result.vertexToSourceShell[i] = -1;
 
-            // ── Pre-compute source triangle data (3D + UV0 + UV2) ──
-            int srcTriCount = srcTris.Length / 3;
-            var triPosA = new Vector3[srcTriCount];
-            var triPosB = new Vector3[srcTriCount];
-            var triPosC = new Vector3[srcTriCount];
-            var triUv0A = new Vector2[srcTriCount];
-            var triUv0B = new Vector2[srcTriCount];
-            var triUv0C = new Vector2[srcTriCount];
-            var triUv2A = new Vector2[srcTriCount];
-            var triUv2B = new Vector2[srcTriCount];
-            var triUv2C = new Vector2[srcTriCount];
-
-            for (int f = 0; f < srcTriCount; f++)
-            {
-                int i0 = srcTris[f * 3], i1 = srcTris[f * 3 + 1], i2 = srcTris[f * 3 + 2];
-                triPosA[f] = srcVerts[i0]; triPosB[f] = srcVerts[i1]; triPosC[f] = srcVerts[i2];
-                triUv0A[f] = srcUv0[i0];  triUv0B[f] = srcUv0[i1];  triUv0C[f] = srcUv0[i2];
-                triUv2A[f] = srcUv2[i0];  triUv2B[f] = srcUv2[i1];  triUv2C[f] = srcUv2[i2];
-            }
-
-            // Pre-compute source triangle normals
-            var triNormal = new Vector3[srcTriCount];
-            for (int f = 0; f < srcTriCount; f++)
-            {
-                triNormal[f] = Vector3.Cross(triPosB[f] - triPosA[f], triPosC[f] - triPosA[f]).normalized;
-            }
-
             // ── Phase 1: Extract shells ──
             UvProgress.ReportFromBackground($"'{targetMeshName}' · Phase 1 — extract shells");
-            if (UvProgress.CancelRequested) return CancelTransfer(result);
-            var srcShells = UvShellExtractor.Extract(srcUv0, srcTris);
+            if (UvProgress.CancelRequested || !source.Prepare(targetMeshName)) return CancelTransfer(result);
+            Vector3[] srcVerts = source.Verts, srcNormals = source.Normals;
+            Vector2[] srcUv0 = source.Uv0, srcUv2 = source.Uv2;
+            int[] srcTris = source.Tris;
+            int srcTriCount = source.TriCount;
+            Vector3[] triPosA = source.TriPosA, triPosB = source.TriPosB, triPosC = source.TriPosC;
+            Vector2[] triUv0A = source.TriUv0A, triUv0B = source.TriUv0B, triUv0C = source.TriUv0C;
+            Vector2[] triUv2A = source.TriUv2A, triUv2B = source.TriUv2B, triUv2C = source.TriUv2C;
+            Vector3[] triNormal = source.TriNormal;
+            var srcShells = source.Shells;
+            var faceToSrcShell = source.FaceToShell;
+            Vector3[] srcCentroid3D = source.Centroid3D, srcAABBMin = source.AabbMin, srcAABBMax = source.AabbMax;
+            Vector2[] srcUv2Min = source.Uv2Min, srcUv2Max = source.Uv2Max;
+            Vector3[] srcAvgNormal = source.AvgNormal, srcAreaNormal = source.AreaNormal;
+            var srcUv0Area = source.Uv0Area;
+            var srcPartitions = source.Partitions;
+            var srcIsRibbon = source.IsRibbon;
+            Vector3[] srcRibbonAxis = source.RibbonAxis, srcRibbonAxis2 = source.RibbonAxis2, srcRibbonCentroid = source.RibbonCentroid;
+            var partitionBvh = source.PartitionBvh;
+            var partitionXform = source.PartitionXform;
+            var srcTransforms = source.Transforms;
+            var shellUv0Bvh = source.ShellUv0Bvh;
+            var shellBvh3D = source.ShellBvh3D;
+            var shellBvh3DFaceMap = source.ShellBvh3DFaceMap;
+            var shellBvh3DFaceNormals = source.ShellBvh3DFaceNormals;
+            var srcShellOverlapMembers = source.OverlapMembers;
+            float meshDiagonal = source.MeshDiagonal, avgUv0Edge = source.AvgUv0Edge;
+            int kMaxRetries = source.MaxRetries;
+            if (trace != null)
+            {
+                trace.sourceTransformResiduals = new float[srcShells.Count];
+                for (int si = 0; si < srcShells.Count; si++) trace.sourceTransformResiduals[si] = srcTransforms[si].residual;
+                trace.sourceMirrored = (bool[])source.Mirrored.Clone();
+            }
             var tgtShells = UvShellExtractor.Extract(tUv0, tgtTris);
 
             // ── Phase 1a: Merge fragment shells ──
@@ -1203,17 +1271,11 @@ namespace SashaRX.MeshLab
             int[] tgtFragmentMergeSource;
             tgtShells = MergeFragmentShells(
                 tgtShells, tUv0, tgtTris, tVerts,
-                srcShells, srcUv0, srcTris, srcVerts,
+                srcShells, srcVerts, srcCentroid3D, srcUv0Area,
                 out fragMergeCount, out tgtIsFragmentMerged,
                 out tgtFragmentMergeSource);
             if (fragMergeCount > 0)
                 result.fragmentsMerged = fragMergeCount;
-
-            // Build face → source shell lookup
-            var faceToSrcShell = new int[srcTriCount];
-            for (int si = 0; si < srcShells.Count; si++)
-                foreach (int f in srcShells[si].faceIndices)
-                    faceToSrcShell[f] = si;
 
             // Build face → target shell lookup (for overlap diagnostics)
             int tgtTriCount = tgtTris.Length / 3;
@@ -1223,239 +1285,7 @@ namespace SashaRX.MeshLab
                 foreach (int f in tgtShells[tsi].faceIndices)
                     result.faceToTargetShell[f] = tsi;
 
-            // ── Spatial partitioning for overlapping UV0 shells ──
-            var srcPartitions = SpatialPartitioner.PartitionShells(
-                srcShells, srcUv0, srcTris, srcVerts);
-
-            // Pre-detect ribbon shells in source (for Approach C)
-            var srcIsRibbon = new bool[srcShells.Count];
-            var srcRibbonAxis = new Vector3[srcShells.Count];
-            var srcRibbonAxis2 = new Vector3[srcShells.Count];
-            var srcRibbonCentroid = new Vector3[srcShells.Count];
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                if (srcPartitions[si].hasOverlap)
-                {
-                    srcIsRibbon[si] = StripParameterization.IsRibbon(
-                        srcShells[si], srcVerts, srcTris,
-                        out srcRibbonAxis[si], out srcRibbonAxis2[si], out srcRibbonCentroid[si]);
-                }
-            }
-
-            // Pre-build per-partition BVHs for source shells with overlap
-            // partitionBvh[si][pi] = BVH containing only faces of partition pi
-            var partitionBvh = new TriangleBvh2D[srcShells.Count][];
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                var pr = srcPartitions[si];
-                if (pr.hasOverlap && pr.partitionCount > 1)
-                {
-                    partitionBvh[si] = new TriangleBvh2D[pr.partitionCount];
-                    for (int pi = 0; pi < pr.partitionCount; pi++)
-                    {
-                        var faces = SpatialPartitioner.GetPartitionFaces(srcShells[si], pr, pi);
-                        if (faces.Length > 0)
-                            partitionBvh[si][pi] = new TriangleBvh2D(triUv0A, triUv0B, triUv0C, faces);
-                    }
-                }
-            }
-
-            // Per-partition similarity transforms for overlapping shells
-            // Each partition has a unique UV0→UV2 mapping, so we can compute
-            // a clean transform that preserves aspect ratios (unlike per-vertex interp).
-            var partitionXform = new SimilarityTransform[srcShells.Count][];
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                var pr = srcPartitions[si];
-                if (pr.hasOverlap && pr.partitionCount > 1)
-                {
-                    partitionXform[si] = new SimilarityTransform[pr.partitionCount];
-                    for (int pi = 0; pi < pr.partitionCount; pi++)
-                    {
-                        var partFaces = SpatialPartitioner.GetPartitionFaces(srcShells[si], pr, pi);
-                        if (partFaces.Length == 0) continue;
-                        var partVertSet = new HashSet<int>();
-                        foreach (int f in partFaces)
-                        {
-                            partVertSet.Add(srcTris[f * 3]);
-                            partVertSet.Add(srcTris[f * 3 + 1]);
-                            partVertSet.Add(srcTris[f * 3 + 2]);
-                        }
-                        var partVertArr = new int[partVertSet.Count];
-                        partVertSet.CopyTo(partVertArr);
-
-                        var partFaceList = new List<int>(partFaces);
-                        float saUv0p = ComputeSignedArea(srcTris, srcUv0, partFaceList);
-                        float saUv2p = ComputeSignedArea(srcTris, srcUv2, partFaceList);
-                        bool mirroredP = saUv0p * saUv2p < 0f;
-
-                        partitionXform[si][pi] = ComputeSimilarityTransform(
-                            srcUv0, srcUv2, partVertArr, mirroredP);
-                    }
-                }
-            }
-
-            // ── Phase 1b: Precompute similarity transform per source shell ──
-            UvProgress.ReportFromBackground($"'{targetMeshName}' · Phase 1b — transforms ({srcShells.Count} src)");
-            if (UvProgress.CancelRequested) return CancelTransfer(result);
-            var srcTransforms = new SimilarityTransform[srcShells.Count];
-            if (trace != null) {
-                trace.sourceTransformResiduals = new float[srcShells.Count];
-                trace.sourceMirrored = new bool[srcShells.Count];
-            }
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                var sh = srcShells[si];
-                var idxArr = new int[sh.vertexIndices.Count];
-                sh.vertexIndices.CopyTo(idxArr, 0);
-
-                // Detect mirrored: compare signed areas of UV0 and UV2
-                float saUv0 = ComputeSignedArea(srcTris, srcUv0, sh.faceIndices);
-                float saUv2 = ComputeSignedArea(srcTris, srcUv2, sh.faceIndices);
-                bool mirrored = saUv0 * saUv2 < 0f;
-
-                srcTransforms[si] = ComputeSimilarityTransform(srcUv0, srcUv2, idxArr, mirrored);
-                if (trace != null) {
-                    trace.sourceTransformResiduals[si] = srcTransforms[si].residual;
-                    trace.sourceMirrored[si] = mirrored;
-                }
-            }
-
-            // Compute 3D centroid + AABB for each source shell
-            var srcCentroid3D = new Vector3[srcShells.Count];
-            var srcAABBMin = new Vector3[srcShells.Count];
-            var srcAABBMax = new Vector3[srcShells.Count];
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                Vector3 sum = Vector3.zero; int n = 0;
-                Vector3 bMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
-                Vector3 bMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
-                foreach (int vi in srcShells[si].vertexIndices)
-                {
-                    if (vi < srcVerts.Length)
-                    {
-                        sum += srcVerts[vi]; n++;
-                        bMin = Vector3.Min(bMin, srcVerts[vi]);
-                        bMax = Vector3.Max(bMax, srcVerts[vi]);
-                    }
-                }
-                srcCentroid3D[si] = n > 0 ? sum / n : Vector3.zero;
-                srcAABBMin[si] = bMin;
-                srcAABBMax[si] = bMax;
-            }
-
-            // Compute UV2 bounding box for each source shell (for xform OOB detection)
-            var srcUv2Min = new Vector2[srcShells.Count];
-            var srcUv2Max = new Vector2[srcShells.Count];
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                Vector2 bMin2 = new Vector2(float.MaxValue, float.MaxValue);
-                Vector2 bMax2 = new Vector2(float.MinValue, float.MinValue);
-                foreach (int vi in srcShells[si].vertexIndices)
-                {
-                    if (vi < srcUv2.Length)
-                    {
-                        bMin2 = Vector2.Min(bMin2, srcUv2[vi]);
-                        bMax2 = Vector2.Max(bMax2, srcUv2[vi]);
-                    }
-                }
-                srcUv2Min[si] = bMin2;
-                srcUv2Max[si] = bMax2;
-            }
-
-            // Precompute per-source-shell average face normal + total UV0 area
-            var srcAvgNormal = new Vector3[srcShells.Count];
-            var srcAreaNormal = new Vector3[srcShells.Count];
-            var srcUv0Area = new float[srcShells.Count];
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                Vector3 nSum = Vector3.zero;
-                double areaSum = 0;
-                foreach (int f in srcShells[si].faceIndices)
-                {
-                    nSum += triNormal[f];
-                    float cross = (triUv0B[f].x - triUv0A[f].x) * (triUv0C[f].y - triUv0A[f].y)
-                                - (triUv0C[f].x - triUv0A[f].x) * (triUv0B[f].y - triUv0A[f].y);
-                    areaSum += Mathf.Abs(cross) * 0.5f;
-                }
-                srcAvgNormal[si] = nSum.sqrMagnitude > 1e-8f ? nSum.normalized : Vector3.up;
-                srcAreaNormal[si] = ComputeShellAreaNormal(srcShells[si], srcTris, srcVerts);
-                srcUv0Area[si] = (float)areaSum;
-            }
-
-            // ── Mesh-scale metrics for adaptive thresholds ──
-            // The source's surface: a far vertex no face uses would widen every distance tolerance.
-            var (srcBoundsMin, srcBoundsMax) = MeshGeometry.FaceBounds(srcVerts, srcTris);
-            float meshDiagonal = (srcBoundsMax - srcBoundsMin).magnitude;
-
-            // Average UV0 triangle edge length
-            double totalEdgeLen = 0; int edgeCount = 0;
-            for (int f = 0; f < srcTriCount; f++)
-            {
-                totalEdgeLen += (triUv0B[f] - triUv0A[f]).magnitude;
-                totalEdgeLen += (triUv0C[f] - triUv0B[f]).magnitude;
-                totalEdgeLen += (triUv0A[f] - triUv0C[f]).magnitude;
-                edgeCount += 3;
-            }
-            float avgUv0Edge = edgeCount > 0 ? (float)(totalEdgeLen / edgeCount) : 0.01f;
-
-            // ── Build BVH structures for accelerated lookups ──
-            const int kMinFacesForShellBvh = 16;
             const float kNormalDotMin = 0.0f; // reject backfaces in UV0 lookups
-
-            // Global UV0 2D BVH (for merged all-source transfer)
-            var globalUv0Bvh = new TriangleBvh2D(triUv0A, triUv0B, triUv0C);
-
-            // Per-source-shell UV0 2D BVH
-            // Each shell's trees are its own (built from shared arrays read only), so the shells are built on the cores;
-            // a tree is the same whichever thread builds it.
-            var shellUv0Bvh = new TriangleBvh2D[srcShells.Count];
-            Parallel.For(0, srcShells.Count, ShellTreeOptions, si => {
-                if (srcShells[si].faceIndices.Count > kMinFacesForShellBvh)
-                    shellUv0Bvh[si] = new TriangleBvh2D(triUv0A, triUv0B, triUv0C,
-                                                          srcShells[si].faceIndices.ToArray());
-            });
-
-            // Per-source-shell 3D BVH (for FindBestSourceShell)
-            var shellBvh3D = new TriangleBvh[srcShells.Count];
-            var shellBvh3DFaceMap = new int[srcShells.Count][];
-            Parallel.For(0, srcShells.Count, ShellTreeOptions, si =>
-            {
-                var faces = srcShells[si].faceIndices;
-                if (faces.Count > kMinFacesForShellBvh || srcPartitions[si].hasOverlap)
-                {
-                    shellBvh3DFaceMap[si] = faces.ToArray();
-                    int fn = faces.Count;
-                    var sv = new Vector3[fn * 3];
-                    var st = new int[fn * 3];
-                    for (int i = 0; i < fn; i++)
-                    {
-                        int gf = faces[i];
-                        sv[i * 3]     = triPosA[gf];
-                        sv[i * 3 + 1] = triPosB[gf];
-                        sv[i * 3 + 2] = triPosC[gf];
-                        st[i * 3]     = i * 3;
-                        st[i * 3 + 1] = i * 3 + 1;
-                        st[i * 3 + 2] = i * 3 + 2;
-                    }
-                    shellBvh3D[si] = new TriangleBvh(sv, st);
-                }
-            });
-
-            // Per-shell local face normals for 3D BVH normal-filtered queries
-            // Used by overlap projection and clean-chart geometric fallbacks.
-            var shellBvh3DFaceNormals = new Vector3[srcShells.Count][];
-            for (int si = 0; si < srcShells.Count; si++)
-            {
-                if (shellBvh3D[si] != null)
-                {
-                    var faces = srcShells[si].faceIndices;
-                    var localNormals = new Vector3[faces.Count];
-                    for (int i = 0; i < faces.Count; i++)
-                        localNormals[i] = triNormal[faces[i]];
-                    shellBvh3DFaceNormals[si] = localNormals;
-                }
-            }
 
             bool OnlyAlternativeCoversUv0(UvShell target, int winner, int alternative)
                 => tUv0.Length == tVerts.Length && AlternativeAloneCoversUv0(target, tgtTris, tUv0,
@@ -1468,32 +1298,22 @@ namespace SashaRX.MeshLab
             // Adaptive thresholds
             float kUv0BadThreshold = Mathf.Max(avgUv0Edge * avgUv0Edge, 0.001f);
 
-            // Adaptive kMaxRetries based on overlap group size. The overlap detector is
-            // quadratic, so never run it for attacker-controlled, highly fragmented meshes.
-            bool scanOverlapGroups = srcShells.Count <= kMaxShellsForOverlapScan;
-            var overlapGroups = scanOverlapGroups
-                ? UvShellExtractor.FindOverlapGroups(srcShells)
-                : new List<List<int>>();
-            int maxOverlapGroupSize = 0;
-            foreach (var group in overlapGroups)
-                maxOverlapGroupSize = Mathf.Max(maxOverlapGroupSize, group.Count);
-            int kMaxRetries = scanOverlapGroups
-                ? Mathf.Clamp(maxOverlapGroupSize + 2, 5, srcShells.Count)
-                : Mathf.Min(5, srcShells.Count);
-
-            if (!scanOverlapGroups)
-                UvtLog.Warn($"[GroupedTransfer] Skipping quadratic UV overlap scan for {srcShells.Count} source shells (limit {kMaxShellsForOverlapScan}).");
-
-            // Build overlap group membership: srcShell → list of all group members
-            var srcShellOverlapMembers = new List<int>[srcShells.Count];
-            foreach (var group in overlapGroups)
-                foreach (int si in group)
-                    srcShellOverlapMembers[si] = group;
-
             UvtLog.Verbose($"[GroupedTransfer] Adaptive: meshDiag={meshDiagonal:F4}, " +
                 $"avgUv0Edge={avgUv0Edge:F6}, " +
                 $"uv0BadThresh={kUv0BadThreshold:F6}, maxRetries={kMaxRetries}, " +
-                $"overlapGroups={overlapGroups.Count}(maxSize={maxOverlapGroupSize})");
+                $"overlapGroups={source.OverlapGroups.Count}(maxSize={source.MaxOverlapGroupSize})");
+
+            // The loops over the shells can take long: they look at the user's cancel themselves,
+            // and now and then say which shell they are at, so a slow run is not taken for a hang.
+            var sinceReport = System.Diagnostics.Stopwatch.StartNew();
+            bool Stopped(string phase, int shell)
+            {
+                if (UvProgress.CancelRequested) return true;
+                if (sinceReport.ElapsedMilliseconds < 500) return false;
+                sinceReport.Restart();
+                UvProgress.ReportFromBackground($"'{targetMeshName}' · {phase} — shell {shell + 1} of {tgtShells.Count}");
+                return false;
+            }
 
             // ── Phase 2a: Match each target shell → best source shell ──
             UvProgress.ReportFromBackground($"'{targetMeshName}' · Phase 2a — match {tgtShells.Count} targets");
@@ -1516,25 +1336,20 @@ namespace SashaRX.MeshLab
             var tgtAvgNormal = new Vector3[tgtShells.Count];
             var tgtAreaNormal = new Vector3[tgtShells.Count];
             var tgtUv0Area = new float[tgtShells.Count];
+            var tgtUv0Centroid = new Vector2[tgtShells.Count];
             for (int tsi = 0; tsi < tgtShells.Count; tsi++)
             {
                 Vector3 nSum = Vector3.zero;
-                double areaSum = 0;
                 foreach (int f in tgtShells[tsi].faceIndices)
                 {
                     int i0 = tgtTris[f * 3], i1 = tgtTris[f * 3 + 1], i2 = tgtTris[f * 3 + 2];
                     if (i0 >= tVerts.Length || i1 >= tVerts.Length || i2 >= tVerts.Length) continue;
                     nSum += Vector3.Cross(tVerts[i1] - tVerts[i0], tVerts[i2] - tVerts[i0]).normalized;
-                    if (i0 < tUv0.Length && i1 < tUv0.Length && i2 < tUv0.Length)
-                    {
-                        float cross = (tUv0[i1].x - tUv0[i0].x) * (tUv0[i2].y - tUv0[i0].y)
-                                    - (tUv0[i2].x - tUv0[i0].x) * (tUv0[i1].y - tUv0[i0].y);
-                        areaSum += Mathf.Abs(cross) * 0.5f;
-                    }
                 }
                 tgtAvgNormal[tsi] = nSum.sqrMagnitude > 1e-8f ? nSum.normalized : Vector3.up;
                 tgtAreaNormal[tsi] = ComputeShellAreaNormal(tgtShells[tsi], tgtTris, tVerts);
-                tgtUv0Area[tsi] = (float)areaSum;
+                tgtUv0Area[tsi] = ShellUvArea(tgtShells[tsi], tgtTris, tUv0);
+                tgtUv0Centroid[tsi] = ShellUvCentroid(tgtShells[tsi], tgtTris, tUv0);
             }
 
             for (int i = 0; i < tgtShells.Count; i++)
@@ -1554,41 +1369,17 @@ namespace SashaRX.MeshLab
 
             for (int tsi = 0; tsi < tgtShells.Count; tsi++)
             {
+                if (Stopped("Phase 2a", tsi)) return CancelTransfer(result);
                 var tShell = tgtShells[tsi];
 
                 var shellTrace = trace?.ForShell(tsi);
 
                 // Compute target shell 3D centroid
-                Vector3 tCentroid = Vector3.zero; int tN = 0;
-                foreach (int vi in tShell.vertexIndices)
-                {
-                    if (vi < tVerts.Length) { tCentroid += tVerts[vi]; tN++; }
-                }
-                if (tN > 0) tCentroid /= tN;
+                Vector3 tCentroid = ShellCentroid(tShell, tVerts);
                 result.targetShellCentroids[tsi] = tCentroid;
 
-                // Compute target shell UV0 centroid and bbox (for cross-LOD hint matching)
-                Vector2 tUv0Centroid = Vector2.zero;
-                Vector2 tUv0Min = new Vector2(float.MaxValue, float.MaxValue);
-                Vector2 tUv0Max = new Vector2(float.MinValue, float.MinValue);
-                int tUvN = 0;
-                foreach (int f in tShell.faceIndices)
-                {
-                    if (f * 3 + 2 >= tgtTris.Length) continue;
-                    int i0 = tgtTris[f * 3], i1 = tgtTris[f * 3 + 1], i2 = tgtTris[f * 3 + 2];
-                    if (i0 < tUv0.Length && i1 < tUv0.Length && i2 < tUv0.Length)
-                    {
-                        tUv0Centroid += (tUv0[i0] + tUv0[i1] + tUv0[i2]) / 3f;
-                        tUv0Min = Vector2.Min(tUv0Min, tUv0[i0]);
-                        tUv0Min = Vector2.Min(tUv0Min, tUv0[i1]);
-                        tUv0Min = Vector2.Min(tUv0Min, tUv0[i2]);
-                        tUv0Max = Vector2.Max(tUv0Max, tUv0[i0]);
-                        tUv0Max = Vector2.Max(tUv0Max, tUv0[i1]);
-                        tUv0Max = Vector2.Max(tUv0Max, tUv0[i2]);
-                        tUvN++;
-                    }
-                }
-                if (tUvN > 0) tUv0Centroid /= tUvN;
+                // The shell's UV0 bbox (for cross-LOD hint matching)
+                Vector2 tUv0Min = tShell.boundsMin, tUv0Max = tShell.boundsMax;
 
                 // Fragment-merged shells: force to their merge source instead of
                 // searching by 3D centroid. The merge was identified by UV0 bbox
@@ -1614,11 +1405,11 @@ namespace SashaRX.MeshLab
                     // identifies the correct source (the nail). If the previous LOD
                     // matched a similar target to source X, use X here.
                     int hintedSrc = -1;
-                    float hintedDistSq = 0f, hintedAvg3D = 0f;
+                    float hintedDistSq = 0f;
                     if (previousLodMatchHints != null && previousLodMatchHints.Count > 0)
                     {
                         hintedSrc = FindCrossLodHintSource(
-                            tCentroid, tUv0Centroid, tUv0Min, tUv0Max,
+                            tCentroid, tgtUv0Centroid[tsi], tUv0Min, tUv0Max,
                             previousLodMatchHints,
                             srcShells.Count, meshDiagonal,
                             // A merged claimant is rescored and voted by 3D, and dedup does not
@@ -1626,7 +1417,7 @@ namespace SashaRX.MeshLab
                             src => hintClaimants.TryGetValue(src, out var others) && others.Exists(other =>
                                 !tgtIsMerged[other]
                                 && CompareShellUvOverlap(tShell, tgtShells[other], tUv0, tgtTris) != ShellUvOverlap.None),
-                            out hintedDistSq, out hintedAvg3D);
+                            out hintedDistSq);
                     }
 
                     // Hints identify simplified features, but a previous LOD's
@@ -1636,7 +1427,7 @@ namespace SashaRX.MeshLab
                     // only when both 3D and UV0 interiors support the alternative.
                     tgtExactAreaProtected[tsi] = FindBestSourceShell(tShell, tVerts, srcShells, srcCentroid3D,
                         triPosA, triPosB, triPosC,
-                        shellBvh3D, shellBvh3DFaceMap,
+                        shellBvh3D,
                         tCentroid, kMaxRetries, null, onlyAlternativeCoversUv0,
                         out chosenSrc, out chosenDistSq, out chosenAvg3D, out int uncoveredSource,
                         tgtAvgNormal[tsi], srcAvgNormal, shellTrace,
@@ -1669,9 +1460,13 @@ namespace SashaRX.MeshLab
                     }
                     if (hintedSrc >= 0)
                     {
+                        // How far the shell lies from its source's surface, as for a shell matched by its
+                        // surface: dedup weighs the two against each other
+                        if (hintedSrc != chosenSrc)
+                            chosenAvg3D = SampleSurfaceDistance(tShell, tgtTris, tVerts, srcShells[hintedSrc].faceIndices,
+                                shellBvh3D[hintedSrc], triPosA, triPosB, triPosC);
                         chosenSrc = hintedSrc;
                         chosenDistSq = hintedDistSq;
-                        chosenAvg3D = hintedAvg3D;
                         tgtExactAreaProtected[tsi] = false;
                         tgtHintMatched[tsi] = true;
                         if (!hintClaimants.TryGetValue(hintedSrc, out var hintTakers))
@@ -1679,7 +1474,7 @@ namespace SashaRX.MeshLab
                         hintTakers.Add(tsi);
                         UvtLog.Verbose($"[GroupedTransfer] t{tsi} hint-matched to src{chosenSrc} " +
                             $"(uv0=[{tUv0Min.x:F3},{tUv0Min.y:F3}]-[{tUv0Max.x:F3},{tUv0Max.y:F3}], " +
-                            $"dist3D={hintedAvg3D:F4})");
+                            $"dist3D={Mathf.Sqrt(hintedDistSq):F4})");
                     }
                 }
 
@@ -1744,6 +1539,7 @@ namespace SashaRX.MeshLab
                 tVerts, tUv0, tgtTris,
                 triUv0A, triUv0B, triUv0C,
                 shellUv0Bvh, triPosA, triPosB, triPosC, shellBvh3D, srcCentroid3D,
+                srcAABBMin, srcAABBMax,
                 srcAvgNormal, srcUv0Area,
                 tgtAvgNormal, tgtUv0Area,
                 meshDiagonal, kUv0BadThreshold,
@@ -1928,6 +1724,7 @@ namespace SashaRX.MeshLab
 
                         foreach (int tsi in needsRematch)
                         {
+                            if (Stopped("Phase 2b", tsi)) return CancelTransfer(result);
                             var tShell = tgtShells[tsi];
                             int oldSrc = result.targetShellToSourceShell[tsi];
                             float oldDistSq = result.targetShellMatchDistSqr[tsi];
@@ -1935,7 +1732,7 @@ namespace SashaRX.MeshLab
 
                             bool newAreaProtected = FindBestSourceShell(tShell, tVerts, srcShells, srcCentroid3D,
                                 triPosA, triPosB, triPosC,
-                                shellBvh3D, shellBvh3DFaceMap,
+                                shellBvh3D,
                                 result.targetShellCentroids[tsi],
                                 kMaxRetries * 3, claimed, onlyAlternativeCoversUv0,
                                 out int newSrc, out float newDistSq, out float newAvg3D, out _,
@@ -2170,7 +1967,6 @@ namespace SashaRX.MeshLab
             var fragmentRestrictedBvh = new Dictionary<int, TriangleBvh2D>();
             var duplicateSources = new HashSet<int>();
             var sharedSources = new HashSet<int>();
-            var exactSourceVertices = new Dictionary<(Vector3 position, Vector2 uv0), Vector2>[srcShells.Count];
             {
                 var srcToTargets = new Dictionary<int, List<int>>();
                 for (int tsi = 0; tsi < tgtShells.Count; tsi++)
@@ -2273,9 +2069,9 @@ namespace SashaRX.MeshLab
             }
 
             // Log overlap group assignment summary
-            if (overlapGroups.Count > 0)
+            if (source.OverlapGroups.Count > 0)
             {
-                foreach (var group in overlapGroups)
+                foreach (var group in source.OverlapGroups)
                 {
                     // Count how many unique sources in this group are claimed by targets
                     var groupSrcUsed = new HashSet<int>();
@@ -2318,12 +2114,7 @@ namespace SashaRX.MeshLab
             int transferred = 0;
             int shellsMatched = 0;
             int shellsTransform = 0, shellsInterpolation = 0, shellsMerged = 0;
-            var sourceAtlas = UvAtlasDiagnostics.Measure(new RemeshNative.Geometry {
-                uv = srcUv2, indices = srcTris, charts = new int[srcUv2.Length]
-            }, System.Threading.CancellationToken.None, comparisonBudget: 200000);
-            bool sourceAtlasRecoveryAllowed = sourceAtlas.complete && sourceAtlas.pairs == 0
-                && sourceAtlas.invalidFaces == 0 && sourceAtlas.degenerateFaces == 0
-                && sourceAtlas.outOfBoundsVertices == 0;
+            bool sourceAtlasRecoveryAllowed = source.AtlasRecoveryAllowed;
             if (trace != null) trace.sourceAtlasRecoveryAllowed = sourceAtlasRecoveryAllowed;
 
             // Track UV2 AABBs of placed force3D shells to prevent mutual overlap
@@ -2334,15 +2125,6 @@ namespace SashaRX.MeshLab
             // UV2 bounds of shells placed where no source's UV2 lies (small-shell rescues,
             // unclamped similarities), which every later all-source candidate avoids
             var outsideSourceRegions = new List<(Vector2 min, Vector2 max)>();
-            // The worst stretch of each source chart's own UV2, measured when first needed
-            var sourceWorstStretch = new double[srcShells.Count];
-            for (int si = 0; si < sourceWorstStretch.Length; si++) sourceWorstStretch[si] = -1;
-            double SourceWorstStretch(int source)
-            {
-                if (sourceWorstStretch[source] < 0)
-                    sourceWorstStretch[source] = WorstStretch(srcShells[source].faceIndices, srcTris, srcVerts, vertex => srcUv2[vertex]);
-                return sourceWorstStretch[source];
-            }
             // Shells that took the unclamped similarity, with the layout each had without it
             var unclampedFallbacks = new Dictionary<int, (Dictionary<int, Vector2> uv2, int issues,
                 bool transform, bool aligned, bool geometric)>();
@@ -2355,6 +2137,7 @@ namespace SashaRX.MeshLab
 
             for (int tsi = 0; tsi < tgtShells.Count; tsi++)
             {
+                if (Stopped("Phase 3", tsi)) return CancelTransfer(result);
                 var tShell = tgtShells[tsi];
                 int chosenSrc = result.targetShellToSourceShell[tsi];
 
@@ -2432,51 +2215,33 @@ namespace SashaRX.MeshLab
                     // source. The source with the most votes is the physically correct one.
                     // This is deterministic across LODs because source faces are fixed.
                     // Also record per-face source for composite UV2 building.
+                    // One source alone needs no vote.
                     var srcVoteCount = new int[srcShells.Count];
                     int totalVotes = 0;
                     var perFaceVoteSrc = new Dictionary<int, int>(); // faceIndex → sourceIndex
 
-                    foreach (int tfi in tShell.faceIndices)
+                    if (groupMembers.Count > 1)
                     {
-                        int ti0 = tgtTris[tfi * 3], ti1 = tgtTris[tfi * 3 + 1], ti2 = tgtTris[tfi * 3 + 2];
-                        if (ti0 >= tVerts.Length || ti1 >= tVerts.Length || ti2 >= tVerts.Length) continue;
-
-                        Vector3 tFC = (tVerts[ti0] + tVerts[ti1] + tVerts[ti2]) / 3f;
-                        Vector3 tFN = Vector3.Cross(tVerts[ti1] - tVerts[ti0], tVerts[ti2] - tVerts[ti0]);
-                        if (tFN.sqrMagnitude < 1e-12f) continue;
-                        tFN.Normalize();
-
-                        float bestDistSq = float.MaxValue;
-                        int bestSrc = -1;
-
-                        foreach (int si in groupMembers)
+                        var facingCentres = source.FacingCentres(groupMembers);
+                        int facesSeen = 0;
+                        foreach (int tfi in tShell.faceIndices)
                         {
-                            foreach (int sfi in srcShells[si].faceIndices)
-                            {
-                                int s0 = srcTris[sfi * 3], s1 = srcTris[sfi * 3 + 1], s2 = srcTris[sfi * 3 + 2];
-                                if (s0 >= srcVerts.Length || s1 >= srcVerts.Length || s2 >= srcVerts.Length) continue;
+                            if (++facesSeen % kStepsPerCancelLook == 0 && Stopped("Phase 3", tsi)) return CancelTransfer(result);
+                            int ti0 = tgtTris[tfi * 3], ti1 = tgtTris[tfi * 3 + 1], ti2 = tgtTris[tfi * 3 + 2];
+                            if (ti0 >= tVerts.Length || ti1 >= tVerts.Length || ti2 >= tVerts.Length) continue;
 
-                                Vector3 sFC = (srcVerts[s0] + srcVerts[s1] + srcVerts[s2]) / 3f;
-                                float dSq = (tFC - sFC).sqrMagnitude;
-                                if (dSq >= bestDistSq) continue;
+                            Vector3 tFC = (tVerts[ti0] + tVerts[ti1] + tVerts[ti2]) / 3f;
+                            Vector3 tFN = Vector3.Cross(tVerts[ti1] - tVerts[ti0], tVerts[ti2] - tVerts[ti0]);
+                            if (tFN.sqrMagnitude < 1e-12f) continue;
+                            tFN.Normalize();
 
-                                Vector3 sFN = Vector3.Cross(srcVerts[s1] - srcVerts[s0], srcVerts[s2] - srcVerts[s0]);
-                                if (sFN.sqrMagnitude < 1e-12f) continue;
-                                sFN.Normalize();
-
-                                // Skip backfacing: only match faces pointing in a similar direction
-                                if (Vector3.Dot(tFN, sFN) < 0.3f) continue;
-
-                                bestDistSq = dSq;
-                                bestSrc = si;
-                            }
-                        }
-
-                        if (bestSrc >= 0)
-                        {
-                            srcVoteCount[bestSrc]++;
+                            // Only faces pointing in a similar direction count
+                            int nearestFace = facingCentres.Find(tFC, tFN, 0.3f).face;
+                            if (nearestFace < 0) continue;
+                            int nearestSrc = faceToSrcShell[nearestFace];
+                            srcVoteCount[nearestSrc]++;
                             totalVotes++;
-                            perFaceVoteSrc[tfi] = bestSrc;
+                            perFaceVoteSrc[tfi] = nearestSrc;
                         }
                     }
 
@@ -2531,13 +2296,14 @@ namespace SashaRX.MeshLab
 
                     foreach (int si in groupMembers)
                     {
+                        var (tree, treeFaces, treeNormals) = source.ProjectionTree(si, similarityResidualTolerance);
                         var allCandidates = GenerateOverlapCandidates(
                             tShell, si,
                             tVerts, tNormals, tUv0,
                             srcShells, srcVerts, srcUv0, srcUv2, srcTris,
                             triUv0A, triUv0B, triUv0C,
                             triUv2A, triUv2B, triUv2C, triNormal,
-                            shellBvh3D[si], shellBvh3DFaceMap[si], shellBvh3DFaceNormals[si],
+                            tree, treeFaces, treeNormals,
                             partitionBvh[si],
                             srcPartitions[si],
                             partitionXform[si],
@@ -3033,6 +2799,7 @@ namespace SashaRX.MeshLab
                     bool foldShare = tgtFoldShare[tsi];
                     bool isDupSrc = chosenSrc >= 0 && duplicateSources.Contains(chosenSrc);
                     if (isDupSrc) force3D = false; // force constrained-first for dup sources
+                    NearestFacingFace facingInFragment = null;
 
                     for (int pass = 0; pass < 2; pass++)
                     {
@@ -3098,38 +2865,20 @@ namespace SashaRX.MeshLab
                             defaultUv0Bvh = shellUv0Bvh[chosenSrc];
                         }
                         else if (!constrained)
-                            defaultUv0Bvh = globalUv0Bvh;
-
-                        // Default face list for 3D search (no partition)
-                        List<int> defaultSearchFaces = srcFacesChosen;
-                        int defaultSearchCount = constrained && defaultSearchFaces != null
-                            ? defaultSearchFaces.Count : srcTriCount;
-
-                        // Pre-compute partition face lists for per-vertex 3D search
-                        List<int>[] partFaceLists = null;
-                        if (hasPartitions && constrained)
-                        {
-                            partFaceLists = new List<int>[srcPR.partitionCount];
-                            for (int pi = 0; pi < srcPR.partitionCount; pi++)
-                            {
-                                var faces = SpatialPartitioner.GetPartitionFaces(
-                                    srcShells[chosenSrc], srcPR, pi);
-                                partFaceLists[pi] = new List<int>(faces);
-                            }
-                        }
+                            defaultUv0Bvh = source.GlobalUv0Bvh;
 
                         // A constrained pass keeps a retained source vertex's UV2, whichever layer of a
                         // folded source the partition match would pick; an all-source pass looks elsewhere on purpose.
                         Dictionary<(Vector3 position, Vector2 uv0), Vector2> exactVertices = null;
                         if (constrained && chosenSrc >= 0)
                         {
-                            if (exactSourceVertices[chosenSrc] == null)
-                                exactSourceVertices[chosenSrc] = ExactVertexUvs(srcShells[chosenSrc], srcVerts, srcUv0, srcUv2);
-                            exactVertices = exactSourceVertices[chosenSrc];
+                            exactVertices = source.ExactVertices(chosenSrc);
                         }
 
+                        int verticesSeen = 0;
                         foreach (int vi in tShell.vertexIndices)
                         {
+                            if (++verticesSeen % kStepsPerCancelLook == 0 && Stopped("Phase 3", tsi)) return CancelTransfer(result);
                             if (vi >= tUv0.Length || vi >= tVerts.Length) continue;
                             Vector2 tUv = tUv0[vi];
                             Vector3 tPos = tVerts[vi];
@@ -3170,13 +2919,10 @@ namespace SashaRX.MeshLab
                             {
                                 bestDSqUv0 = float.MaxValue;
                                 bestFUv0 = -1; bestU_uv0 = 0; bestV_uv0 = 0; bestW_uv0 = 0;
-                                var searchFaces = (partFaceLists != null && vertexPid >= 0)
-                                    ? partFaceLists[vertexPid] : defaultSearchFaces;
-                                int searchCount = constrained && searchFaces != null
-                                    ? searchFaces.Count : srcTriCount;
+                                int searchCount = constrained ? srcFacesChosen.Count : srcTriCount;
                                 for (int fi = 0; fi < searchCount; fi++)
                                 {
-                                    int f = constrained ? searchFaces[fi] : fi;
+                                    int f = constrained ? srcFacesChosen[fi] : fi;
                                     float dSq = PointToTri2D(tUv, triUv0A[f], triUv0B[f], triUv0C[f],
                                         out float u, out float v, out float w);
                                     if (dSq < bestDSqUv0)
@@ -3186,30 +2932,27 @@ namespace SashaRX.MeshLab
                             }
 
                             // ── 3D projection — also partition-constrained, except for a fold share,
-                            // which takes the nearest same-facing face of any layer ──
+                            // which takes the nearest same-facing face of any layer. Asked only where
+                            // it can decide: a vertex lying on the source in UV0 keeps that answer ──
                             bool primary3D = force3D || (foldShare && constrained);
-                            var search3DFaces = (partFaceLists != null && vertexPid >= 0 && !(foldShare && constrained))
-                                ? partFaceLists[vertexPid] : defaultSearchFaces;
-                            int search3DCount = constrained && search3DFaces != null
-                                ? search3DFaces.Count : srcTriCount;
-
-                            float bestDSq3D = float.MaxValue;
-                            int bestF3D = -1; float bestU_3d = 0, bestV_3d = 0, bestW_3d = 0;
-                            for (int fi = 0; fi < search3DCount; fi++)
+                            var hit3D = NearestFacingFace.Hit.None;
+                            if (primary3D || bestFUv0 < 0 || bestDSqUv0 > kUv0DistantThresh)
                             {
-                                int f = constrained ? search3DFaces[fi] : fi;
-                                if (Vector3.Dot(triNormal[f], tNrm) < kBackfaceDot) continue;
-                                float dSq = PointToTri3D(tPos, triPosA[f], triPosB[f], triPosC[f],
-                                    out float u, out float v, out float w);
-                                if (dSq < bestDSq3D) { bestDSq3D = dSq; bestF3D = f; bestU_3d = u; bestV_3d = v; bestW_3d = w; }
+                                NearestFacingFace facing;
+                                if (!constrained) facing = source.FacingAny;
+                                else if (vertexPid >= 0 && !foldShare) facing = source.FacingInPartition(chosenSrc, vertexPid);
+                                else if (srcFacesChosen == rFaces) facing = facingInFragment ??= source.Facing(rFaces.ToArray());
+                                else facing = source.FacingInShell(chosenSrc);
+                                hit3D = facing.Find(tPos, tNrm, kBackfaceDot);
                             }
+                            int bestF3D = hit3D.face;
 
                             // ── Consistency decision ──
                             Vector2 uv2FromUv0 = (bestFUv0 >= 0)
                                 ? triUv2A[bestFUv0] * bestU_uv0 + triUv2B[bestFUv0] * bestV_uv0 + triUv2C[bestFUv0] * bestW_uv0
                                 : Vector2.zero;
                             Vector2 uv2From3D = (bestF3D >= 0)
-                                ? triUv2A[bestF3D] * bestU_3d + triUv2B[bestF3D] * bestV_3d + triUv2C[bestF3D] * bestW_3d
+                                ? triUv2A[bestF3D] * hit3D.barycentric.x + triUv2B[bestF3D] * hit3D.barycentric.y + triUv2C[bestF3D] * hit3D.barycentric.z
                                 : Vector2.zero;
 
                             int usedFace = -1;
@@ -3765,8 +3508,7 @@ namespace SashaRX.MeshLab
                     // non-overlapping UV0 fragments) to prevent cross-fragment UV2 bleed
                     var srcBvh = fragmentRestrictedBvh.TryGetValue(tsi, out var rBvh)
                         ? rBvh : shellUv0Bvh[chosenSrc]; // may be null for small shells
-                    if (exactSourceVertices[chosenSrc] == null)
-                        exactSourceVertices[chosenSrc] = ExactVertexUvs(srcShells[chosenSrc], srcVerts, srcUv0, srcUv2);
+                    var exactUvs = source.ExactVertices(chosenSrc);
                     // A source folding over its own UV0 has a layer per side of the fold
                     var foldLayers = fragmentRestrictedFaces.ContainsKey(tsi) ? null : partitionBvh[chosenSrc];
                     foreach (int vi in tShell.vertexIndices)
@@ -3775,7 +3517,7 @@ namespace SashaRX.MeshLab
                         Vector2 tUv = tUv0[vi];
                         // A retained source vertex needs no projection. UV0 alone may
                         // identify several corners of a fold or a degenerate triangle.
-                        if (exactSourceVertices[chosenSrc].TryGetValue((tVerts[vi], tUv), out var exactUv)) {
+                        if (exactUvs.TryGetValue((tVerts[vi], tUv), out var exactUv)) {
                             uv2_interp[vi] = exactUv;
                             uv2_unfiltered[vi] = exactUv;
                             continue;
@@ -3901,7 +3643,7 @@ namespace SashaRX.MeshLab
                         && !MeetsRegions(UvBounds(uv2_transformUnclamped), outsideSourceRegions, allSourceRegions, force3DUsedRegions)
                         && WorstStretch(tShell.faceIndices, tgtTris, tVerts,
                             vertex => uv2_transformUnclamped.TryGetValue(vertex, out var point) ? point : default)
-                            <= System.Math.Max(4, SourceWorstStretch(chosenSrc))
+                            <= System.Math.Max(4, source.WorstStretchOf(chosenSrc))
                         && !CandidateHasOverlap(tShell, tgtTris, uv2_transformUnclamped)
                         && !MeetsAtlasNeighbours(tShell, tgtTris, uv2_transformUnclamped, atlasNeighbours))
                     {
@@ -4278,7 +4020,7 @@ namespace SashaRX.MeshLab
                 }
 
             // ── Shell topology consistency: detect & fix displaced vertices ──
-            EnforceShellTopologyOnUv2(result.uv2, tVerts, tgtTris, tgtShells);
+            EnforceShellTopologyOnUv2(result.uv2, tVerts, tgtTris);
             // Snapshot the per-call topology counters into the result so downstream
             // consumers (BenchmarkRecorder) get accurate per-target values; the
             // static LastTopology* fields get overwritten on the next Transfer call.
@@ -4467,36 +4209,13 @@ namespace SashaRX.MeshLab
                 var status = result.targetShellStatus[tsi];
                 if (status == ShellStatus.Rejected || status == ShellStatus.Unmatched) continue;
 
-                // Compute UV0 centroid and bbox for the hint
                 var tShell = tgtShells[tsi];
-                Vector2 uv0C = Vector2.zero;
-                Vector2 uv0Min = new Vector2(float.MaxValue, float.MaxValue);
-                Vector2 uv0Max = new Vector2(float.MinValue, float.MinValue);
-                int uvN = 0;
-                foreach (int f in tShell.faceIndices)
-                {
-                    if (f * 3 + 2 >= tgtTris.Length) continue;
-                    int i0 = tgtTris[f * 3], i1 = tgtTris[f * 3 + 1], i2 = tgtTris[f * 3 + 2];
-                    if (i0 < tUv0.Length && i1 < tUv0.Length && i2 < tUv0.Length)
-                    {
-                        uv0C += (tUv0[i0] + tUv0[i1] + tUv0[i2]) / 3f;
-                        uv0Min = Vector2.Min(uv0Min, tUv0[i0]);
-                        uv0Min = Vector2.Min(uv0Min, tUv0[i1]);
-                        uv0Min = Vector2.Min(uv0Min, tUv0[i2]);
-                        uv0Max = Vector2.Max(uv0Max, tUv0[i0]);
-                        uv0Max = Vector2.Max(uv0Max, tUv0[i1]);
-                        uv0Max = Vector2.Max(uv0Max, tUv0[i2]);
-                        uvN++;
-                    }
-                }
-                if (uvN > 0) uv0C /= uvN;
-
                 matchHints.Add(new CrossLodMatchHint
                 {
                     centroid3D = result.targetShellCentroids[tsi],
-                    uv0Centroid = uv0C,
-                    uv0BoundsMin = uv0Min,
-                    uv0BoundsMax = uv0Max,
+                    uv0Centroid = tgtUv0Centroid[tsi],
+                    uv0BoundsMin = tShell.boundsMin,
+                    uv0BoundsMax = tShell.boundsMax,
                     sourceShellIndex = src,
                     faceCount = tShell.faceIndices.Count,
                     quality = status
@@ -4562,7 +4281,7 @@ namespace SashaRX.MeshLab
                 }
 
                 UvtLog.Info(UvtLog.Category.TransferDiag,
-                    $"'{targetMeshName}' ← '{sourceMeshName}': " +
+                    $"'{targetMeshName}' ← '{source.Name}': " +
                     $"shells src={srcShells.Count} tgt={tgtShells.Count} | " +
                     $"matched={result.shellsMatched} unmatched={unmatched} " +
                     $"rejected={result.shellsRejected} atPoint={result.shellsCollapsedToPoint} | " +
@@ -4593,7 +4312,7 @@ namespace SashaRX.MeshLab
 
         // ═══════════════════════════════════════════════════════════
         //  Shell topology consistency: detect & fix displaced vertices
-        //  Works on raw UV2 array + UvShell list (independent of TargetTransferState)
+        //  Works on the raw UV2 array and the triangles (independent of TargetTransferState)
         // ═══════════════════════════════════════════════════════════
 
         // ── Benchmark counters (reset by the caller, read after EnforceShellTopologyOnUv2) ──
@@ -4608,7 +4327,7 @@ namespace SashaRX.MeshLab
         public static bool LastTopologyCapHit;
 
         static void EnforceShellTopologyOnUv2(
-            Vector2[] uv2, Vector3[] verts, int[] triangles, List<UvShell> shells)
+            Vector2[] uv2, Vector3[] verts, int[] triangles)
         {
             LastTopologyIterations = 0;
             LastTopologyFixed = 0;
@@ -4716,21 +4435,7 @@ namespace SashaRX.MeshLab
                     float displacement = (actualUv - predicted).magnitude;
 
                     // Local scale: average neighbor-to-neighbor UV edge length (excluding vi)
-                    float neighborEdgeSum = 0f;
-                    int neighborEdgeCount = 0;
-                    foreach (int ni in neighbors)
-                    {
-                        if (!vertNeighbors.TryGetValue(ni, out var niN)) continue;
-                        foreach (int nni in niN)
-                        {
-                            if (nni == vi) continue;
-                            neighborEdgeSum += (uv2[ni] - uv2[nni]).magnitude;
-                            neighborEdgeCount++;
-                        }
-                    }
-                    if (neighborEdgeCount == 0) continue;
-                    float avgNeighborEdge = Mathf.Max(neighborEdgeSum / neighborEdgeCount, edgeFloor);
-                    if (avgNeighborEdge < 1e-8f) continue;
+                    if (!TryNeighborEdgeAverage(vi, neighbors, vertNeighbors, uv2, edgeFloor, out float avgNeighborEdge)) continue;
 
                     // Skip sub-pixel absolute displacements regardless of ratio
                     if (displacement < minAbsoluteDisplacement) continue;
@@ -4762,21 +4467,7 @@ namespace SashaRX.MeshLab
 
                     float displacement = (uv2[vi] - predicted).magnitude;
 
-                    float neighborEdgeSum = 0f;
-                    int neighborEdgeCount = 0;
-                    foreach (int ni in neighbors)
-                    {
-                        if (!vertNeighbors.TryGetValue(ni, out var niN)) continue;
-                        foreach (int nni in niN)
-                        {
-                            if (nni == vi) continue;
-                            neighborEdgeSum += (uv2[ni] - uv2[nni]).magnitude;
-                            neighborEdgeCount++;
-                        }
-                    }
-                    if (neighborEdgeCount == 0) continue;
-                    float avgNeighborEdge = Mathf.Max(neighborEdgeSum / neighborEdgeCount, edgeFloor);
-                    if (avgNeighborEdge < 1e-8f) continue;
+                    if (!TryNeighborEdgeAverage(vi, neighbors, vertNeighbors, uv2, edgeFloor, out float avgNeighborEdge)) continue;
 
                     // Skip sub-pixel absolute displacements regardless of ratio
                     if (displacement < minAbsoluteDisplacement) continue;
@@ -4864,6 +4555,29 @@ namespace SashaRX.MeshLab
             {
                 UvtLog.Info(UvtLog.Category.Topology, $"Shell topology enforcement fixed {totalFixed} displaced vertices");
             }
+        }
+
+        // The scale a displacement is judged by: the mean UV2 edge between a vertex's neighbours and
+        // theirs, never under the floor. False where there is no such edge to measure.
+        static bool TryNeighborEdgeAverage(int vi, HashSet<int> neighbors, Dictionary<int, HashSet<int>> vertNeighbors,
+            Vector2[] uv2, float edgeFloor, out float average)
+        {
+            average = 0f;
+            float edgeSum = 0f;
+            int edgeCount = 0;
+            foreach (int ni in neighbors)
+            {
+                if (!vertNeighbors.TryGetValue(ni, out var niN)) continue;
+                foreach (int nni in niN)
+                {
+                    if (nni == vi) continue;
+                    edgeSum += (uv2[ni] - uv2[nni]).magnitude;
+                    edgeCount++;
+                }
+            }
+            if (edgeCount == 0) return false;
+            average = Mathf.Max(edgeSum / edgeCount, edgeFloor);
+            return average >= 1e-8f;
         }
 
         internal static bool TopologyMovePreservesTriangle(Vector3 p0, Vector3 p1, Vector3 p2,
@@ -5043,23 +4757,53 @@ namespace SashaRX.MeshLab
 
         internal enum ShellUvOverlap { None, Confirmed, Incomplete }
 
+        /// <summary>
+        /// Whether two shells share an area of a UV set. Incomplete when the scan ran out of its
+        /// budget before it found one; negative takes the budget for the size of the shells.
+        /// </summary>
         internal static ShellUvOverlap CompareShellUvOverlap(UvShell a, UvShell b, Vector2[] uv, int[] triangles,
-            int comparisonBudget = 200000)
+            long comparisonBudget = -1)
         {
             if (a.boundsMin.x >= b.boundsMax.x || a.boundsMax.x <= b.boundsMin.x
                 || a.boundsMin.y >= b.boundsMax.y || a.boundsMax.y <= b.boundsMin.y)
                 return ShellUvOverlap.None;
-            var geometry = new RemeshNative.Geometry { uv = uv, indices = triangles };
-            var intersection = new UvAtlasDiagnostics.IntersectionTest();
-            int comparisons = 0;
-            foreach (int faceA in a.faceIndices)
-                foreach (int faceB in b.faceIndices)
-                {
-                    if (++comparisons > comparisonBudget) return ShellUvOverlap.Incomplete;
-                    if (intersection.Overlaps(geometry, faceA, faceB)) return ShellUvOverlap.Confirmed;
-                }
-            return ShellUvOverlap.None;
+            // Only the faces that reach into the area both bounds cover can meet: chart 0 is the
+            // first shell's, chart 1 the second's.
+            Vector2 min = Vector2.Max(a.boundsMin, b.boundsMin), max = Vector2.Min(a.boundsMax, b.boundsMax);
+            var corners = new List<Vector2>();
+            AddFacesReachingInto(a, min, max, uv, triangles, corners);
+            int cornersOfA = corners.Count;
+            AddFacesReachingInto(b, min, max, uv, triangles, corners);
+            if (cornersOfA == 0 || corners.Count == cornersOfA) return ShellUvOverlap.None;
+            var charts = new int[corners.Count];
+            var indices = new int[corners.Count];
+            for (int i = 0; i < corners.Count; i++) { indices[i] = i; charts[i] = i < cornersOfA ? 0 : 1; }
+            var overlaps = UvAtlasDiagnostics.Measure(
+                new RemeshNative.Geometry { uv = corners.ToArray(), indices = indices, charts = charts },
+                System.Threading.CancellationToken.None,
+                comparisonBudget: comparisonBudget < 0 ? OverlapScanBudget(corners.Count / 3) : comparisonBudget, crossChartOnly: true);
+            if (overlaps.crossChartPairs > 0) return ShellUvOverlap.Confirmed;
+            return overlaps.complete ? ShellUvOverlap.None : ShellUvOverlap.Incomplete;
         }
+
+        static void AddFacesReachingInto(UvShell shell, Vector2 min, Vector2 max, Vector2[] uv, int[] triangles, List<Vector2> corners)
+        {
+            foreach (int face in shell.faceIndices)
+            {
+                Vector2 a = uv[triangles[face * 3]], b = uv[triangles[face * 3 + 1]], c = uv[triangles[face * 3 + 2]];
+                if (Mathf.Max(a.x, Mathf.Max(b.x, c.x)) <= min.x || Mathf.Min(a.x, Mathf.Min(b.x, c.x)) >= max.x
+                    || Mathf.Max(a.y, Mathf.Max(b.y, c.y)) <= min.y || Mathf.Min(a.y, Mathf.Min(b.y, c.y)) >= max.y) continue;
+                corners.Add(a); corners.Add(b); corners.Add(c);
+            }
+        }
+
+        /// <summary>
+        /// How many pairs of faces a scan of a UV layout for overlaps may compare. A clean layout
+        /// takes about ten a face, whatever its size, so this lets any of them finish; what it
+        /// ends is a layout whose faces nearly all lie over each other, as in a fan of thousands
+        /// round one vertex, whose pairs grow with the square.
+        /// </summary>
+        internal static long OverlapScanBudget(int faces) => System.Math.Max(2000000L, 64L * faces);
 
         static (Vector2 min, Vector2 max) UvBounds(Dictionary<int, Vector2> uv)
         {
@@ -5172,7 +4916,7 @@ namespace SashaRX.MeshLab
             for (int v = own.uv.Length; v < charts.Length; v++) charts[v] = 1;
             var quality = UvAtlasDiagnostics.Measure(
                 new RemeshNative.Geometry { uv = uv.ToArray(), indices = indices.ToArray(), charts = charts },
-                System.Threading.CancellationToken.None, comparisonBudget: 200000, crossChartOnly: true);
+                System.Threading.CancellationToken.None, comparisonBudget: OverlapScanBudget(indices.Count / 3), crossChartOnly: true);
             return quality.complete ? quality.crossChartPairs : int.MaxValue;
         }
 
@@ -5180,7 +4924,7 @@ namespace SashaRX.MeshLab
         {
             var quality = UvAtlasDiagnostics.Measure(UvAtlasDiagnostics.ShellGeometry(shell.faceIndices, triangles,
                 vertex => candidate.TryGetValue(vertex, out var point) ? point : default),
-                System.Threading.CancellationToken.None, comparisonBudget: 200000);
+                System.Threading.CancellationToken.None, comparisonBudget: OverlapScanBudget(shell.faceIndices.Count));
             return !quality.complete || quality.pairs > 0;
         }
 
@@ -5341,7 +5085,7 @@ namespace SashaRX.MeshLab
         struct OverlapCandidate
         {
             public Dictionary<int, Vector2> uv2;
-            public int issues;
+            public int issues; // -1 until the caller counts them
             public int coverage;
             public string method;
             /// <summary>UV area per UV0 area when one similarity maps every vertex of the shell; 0 otherwise.</summary>
@@ -5384,7 +5128,6 @@ namespace SashaRX.MeshLab
             float kRayMaxDist, float uv2BoundsTolerance)
         {
             var candidates = new List<OverlapCandidate>();
-            int[] tgtTris = null; // not needed — issues counted by caller
 
             bool hasPart = srcPR != null && srcPR.hasOverlap && srcPR.partitionCount > 1
                 && perPartBvh != null;
@@ -5825,7 +5568,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         static List<UvShell> MergeFragmentShells(
             List<UvShell> tgtShells, Vector2[] tUv0, int[] tgtTris, Vector3[] tVerts,
-            List<UvShell> srcShells, Vector2[] srcUv0, int[] srcTris, Vector3[] srcVerts,
+            List<UvShell> srcShells, Vector3[] srcVerts, Vector3[] srcCentroid3D, float[] srcUv0Area,
             out int mergeCount, out bool[] isFragmentMerged,
             out int[] fragmentMergeSource)
         {
@@ -5836,48 +5579,13 @@ namespace SashaRX.MeshLab
             int srcCount = srcShells.Count;
             if (tgtCount < 2 || srcCount == 0) return tgtShells;
 
-            // Precompute source 3D centroids + UV0 areas
-            var srcCentroid3D = new Vector3[srcCount];
-            var srcUv0Area = new float[srcCount];
-            for (int si = 0; si < srcCount; si++)
-            {
-                Vector3 c = Vector3.zero; int n = 0;
-                foreach (int vi in srcShells[si].vertexIndices)
-                    if (vi < srcVerts.Length) { c += srcVerts[vi]; n++; }
-                if (n > 0) srcCentroid3D[si] = c / n;
-
-                double area = 0;
-                foreach (int f in srcShells[si].faceIndices)
-                {
-                    int i0 = srcTris[f * 3], i1 = srcTris[f * 3 + 1], i2 = srcTris[f * 3 + 2];
-                    if (i0 >= srcUv0.Length || i1 >= srcUv0.Length || i2 >= srcUv0.Length) continue;
-                    float cross = (srcUv0[i1].x - srcUv0[i0].x) * (srcUv0[i2].y - srcUv0[i0].y)
-                                - (srcUv0[i2].x - srcUv0[i0].x) * (srcUv0[i1].y - srcUv0[i0].y);
-                    area += Mathf.Abs(cross) * 0.5f;
-                }
-                srcUv0Area[si] = (float)area;
-            }
-
             // Precompute target 3D centroids + UV0 areas
             var tgtCentroid3D = new Vector3[tgtCount];
             var tgtUv0Area = new float[tgtCount];
             for (int ti = 0; ti < tgtCount; ti++)
             {
-                Vector3 c = Vector3.zero; int n = 0;
-                foreach (int vi in tgtShells[ti].vertexIndices)
-                    if (vi < tVerts.Length) { c += tVerts[vi]; n++; }
-                if (n > 0) tgtCentroid3D[ti] = c / n;
-
-                double area = 0;
-                foreach (int f in tgtShells[ti].faceIndices)
-                {
-                    int i0 = tgtTris[f * 3], i1 = tgtTris[f * 3 + 1], i2 = tgtTris[f * 3 + 2];
-                    if (i0 >= tUv0.Length || i1 >= tUv0.Length || i2 >= tUv0.Length) continue;
-                    float cross = (tUv0[i1].x - tUv0[i0].x) * (tUv0[i2].y - tUv0[i0].y)
-                                - (tUv0[i2].x - tUv0[i0].x) * (tUv0[i1].y - tUv0[i0].y);
-                    area += Mathf.Abs(cross) * 0.5f;
-                }
-                tgtUv0Area[ti] = (float)area;
+                tgtCentroid3D[ti] = ShellCentroid(tgtShells[ti], tVerts);
+                tgtUv0Area[ti] = ShellUvArea(tgtShells[ti], tgtTris, tUv0);
             }
 
             // For each target shell, find the best-matching source shell whose UV0

@@ -40,6 +40,10 @@ namespace SashaRX.MeshLab
             public int overlapSameSrcPairs;
             public int overlapSameSrcTriCount;
 
+            // So many faces lie on one another that not every pair was looked at: the four counts
+            // above are the least there is, and no overlap found is no proof that there is none.
+            public bool overlapScanUnfinished;
+
             // Texel density (areaWorld/areaUV2)
             public int texelDensityBadCount;    // triangles with suspicious world/UV2 ratio
             public float texelDensityMedian;    // median areaWorld/areaUV2 across all triangles
@@ -154,7 +158,6 @@ namespace SashaRX.MeshLab
             // ── Phase 2: Compute per-shell median stretch ──
             // Use target shell info from transferResult if available
             int[] vertShell = transferResult?.vertexToSourceShell;
-            int shellCount = 0;
             int[] triShell = null; // target shell per triangle
 
             if (vertShell != null)
@@ -215,7 +218,6 @@ namespace SashaRX.MeshLab
                 }
 
                 // Compute medians
-                shellCount = shellStretchLists.Count;
                 var shellMedians = new Dictionary<int, float>();
                 foreach (var kv in shellStretchLists)
                 {
@@ -316,8 +318,8 @@ namespace SashaRX.MeshLab
 
         // ═══════════════════════════════════════════════════════════
         //  UV2 Shell Overlap Detection
-        //  Extracts UV2 shells, finds AABB-overlapping pairs,
-        //  then does SAT triangle-triangle test for actual overlaps.
+        //  Extracts UV2 shells and takes the faces of different shells
+        //  that share area from the atlas scan, UvAtlasDiagnostics.
         // ═══════════════════════════════════════════════════════════
 
         static readonly string[] kMethodNames = { "interp", "xform", "merged", "?" };
@@ -387,8 +389,16 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            // AABB overlap candidate pairs
-            int pairsChecked = 0;
+            var shellOf = new int[uv2.Length];
+            for (int si = 0; si < shells.Count; si++)
+                foreach (int v in shells[si].vertexIndices) shellOf[v] = si;
+
+            // Shells that only touch share no area: a chart cut by a hard edge, whose vertices are
+            // doubled there, is two of them with one edge in the same place.
+            var scan = UvAtlasDiagnostics.Measure(new RemeshNative.Geometry { uv = uv2, indices = tris, charts = shellOf }, token,
+                comparisonBudget: GroupedShellTransfer.OverlapScanBudget(tris.Length / 3), collectConflicts: true, crossChartOnly: true);
+            report.overlapScanUnfinished = !scan.complete;
+
             int overlapPairsDiffSrc = 0;
             int overlapPairsSameSrc = 0;
             var overlapTrisDiffSrc = new HashSet<int>();
@@ -398,101 +408,45 @@ namespace SashaRX.MeshLab
             int ovlpInterp = 0, ovlpXform = 0, ovlpMerged = 0;
             var overlapDetails = new List<string>();
 
-            for (int i = 0; i < shells.Count; i++)
+            // How many pairs of faces each pair of shells overlaps by, a pair as (lower, higher) packed.
+            var facePairs = new Dictionary<long, int>(PackedKeyComparer.Instance);
+            foreach (var (a, b) in scan.conflicts)
             {
-                for (int j = i + 1; j < shells.Count; j++)
+                int shellA = shellOf[tris[a * 3]], shellB = shellOf[tris[b * 3]];
+                var overlapping = SameSource(shellA, shellB) ? overlapTrisSameSrc : overlapTrisDiffSrc;
+                overlapping.Add(a);
+                overlapping.Add(b);
+                long pair = (long)Mathf.Min(shellA, shellB) << 32 | (uint)Mathf.Max(shellA, shellB);
+                facePairs.TryGetValue(pair, out int count);
+                facePairs[pair] = count + 1;
+            }
+
+            var shellPairs = new List<long>(facePairs.Keys);
+            shellPairs.Sort();
+            foreach (long pair in shellPairs)
+            {
+                int i = (int)(pair >> 32), j = (int)(pair & 0xffffffff);
+                bool sameSrc = SameSource(i, j);
+                if (sameSrc) overlapPairsSameSrc++;
+                else         overlapPairsDiffSrc++;
+
+                // ── Diagnostic: classify this overlap pair ──
+                if (uv2ShellMethod == null) continue;
+                int mI = uv2ShellMethod[i], mJ = uv2ShellMethod[j];
+
+                // Count method involvement (diff-src only)
+                if (!sameSrc)
                 {
-                    if (!AabbOverlap(shells[i], shells[j])) continue;
-                    pairsChecked++;
+                    if (mI == 1 || mJ == 1) ovlpXform++;
+                    else if (mI == 2 || mJ == 2) ovlpMerged++;
+                    else ovlpInterp++;
+                }
 
-                    // Pre-check same-source status
-                    bool sameSrc = false;
-                    if (uv2ShellToSourceShell != null)
-                    {
-                        int srcI = uv2ShellToSourceShell[i], srcJ = uv2ShellToSourceShell[j];
-                        sameSrc = srcI >= 0 && srcI == srcJ;
-                    }
-
-                    // SAT triangle-triangle test between shells
-                    bool pairHasOverlap = false;
-                    int pairOverlapCount = 0;
-                    var facesI = shells[i].faceIndices;
-                    var facesJ = shells[j].faceIndices;
-
-                    // Limit brute-force: skip if product too large
-                    if ((long)facesI.Count * facesJ.Count > 500000) continue;
-
-                    for (int fi = 0; fi < facesI.Count; fi++)
-                    {
-                        int fI = facesI[fi];
-                        int ai0 = tris[fI*3], ai1 = tris[fI*3+1], ai2 = tris[fI*3+2];
-                        if (ai0 >= uv2.Length || ai1 >= uv2.Length || ai2 >= uv2.Length) continue;
-                        Vector2 a0 = uv2[ai0], a1 = uv2[ai1], a2 = uv2[ai2];
-
-                        // Skip degenerate
-                        if (Mathf.Abs(SignedArea2D(a0,a1,a2)) < 1e-10f) continue;
-
-                        for (int fj = 0; fj < facesJ.Count; fj++)
-                        {
-                            int fJ = facesJ[fj];
-                            int bj0 = tris[fJ*3], bj1 = tris[fJ*3+1], bj2 = tris[fJ*3+2];
-                            if (bj0 >= uv2.Length || bj1 >= uv2.Length || bj2 >= uv2.Length) continue;
-                            Vector2 b0 = uv2[bj0], b1 = uv2[bj1], b2 = uv2[bj2];
-
-                            if (Mathf.Abs(SignedArea2D(b0,b1,b2)) < 1e-10f) continue;
-
-                            if (TrianglesOverlap2D(a0,a1,a2, b0,b1,b2))
-                            {
-                                if (sameSrc)
-                                {
-                                    overlapTrisSameSrc.Add(fI);
-                                    overlapTrisSameSrc.Add(fJ);
-                                }
-                                else
-                                {
-                                    overlapTrisDiffSrc.Add(fI);
-                                    overlapTrisDiffSrc.Add(fJ);
-                                }
-                                pairHasOverlap = true;
-                                pairOverlapCount++;
-                            }
-                        }
-                    }
-
-                    if (pairHasOverlap)
-                    {
-                        if (sameSrc) overlapPairsSameSrc++;
-                        else         overlapPairsDiffSrc++;
-
-                        // ── Diagnostic: classify this overlap pair ──
-                        if (uv2ShellMethod != null)
-                        {
-                            int mI = uv2ShellMethod[i], mJ = uv2ShellMethod[j];
-                            int srcI = uv2ShellToSourceShell[i], srcJ = uv2ShellToSourceShell[j];
-                            int tsI = uv2ShellToTargetShell[i], tsJ = uv2ShellToTargetShell[j];
-
-                            // Count method involvement (diff-src only)
-                            if (!sameSrc)
-                            {
-                                if (mI == 1 || mJ == 1) ovlpXform++;
-                                else if (mI == 2 || mJ == 2) ovlpMerged++;
-                                else ovlpInterp++;
-                            }
-
-                            string mNameI = kMethodNames[Mathf.Clamp(mI, 0, 3)];
-                            string mNameJ = kMethodNames[Mathf.Clamp(mJ, 0, 3)];
-
-                            // Log first 10 pairs in detail
-                            if (overlapDetails.Count < 10)
-                            {
-                                overlapDetails.Add(
-                                    $"  uv2sh[{i}]({mNameI},src{srcI},tgt{tsI},{facesI.Count}f) " +
-                                    $"vs uv2sh[{j}]({mNameJ},src{srcJ},tgt{tsJ},{facesJ.Count}f): " +
-                                    $"{pairOverlapCount} tri-pairs, " +
-                                    (sameSrc ? "SAME-SRC(ok)" : "diff-src"));
-                            }
-                        }
-                    }
+                // Log first 10 pairs in detail
+                if (overlapDetails.Count < 10)
+                {
+                    overlapDetails.Add($"  {Described(i)} vs {Described(j)}: {facePairs[pair]} tri-pairs, " +
+                        (sameSrc ? "SAME-SRC(ok)" : "diff-src"));
                 }
             }
 
@@ -514,6 +468,12 @@ namespace SashaRX.MeshLab
             }
 
             if (!log) return;
+
+            if (report.overlapScanUnfinished)
+            {
+                UvtLog.Warn("[Validator] UV2 overlap: so many faces lie on one another that not every pair was looked at; " +
+                    "what follows is the least there is.");
+            }
 
             if (overlapPairsDiffSrc > 0)
             {
@@ -551,46 +511,12 @@ namespace SashaRX.MeshLab
                     if (overlapPairsDiffSrc > 0) UvtLog.Info(more); else UvtLog.Verbose(more);
                 }
             }
-        }
 
-        // ─── AABB overlap test ───
-        static bool AabbOverlap(UvShell a, UvShell b)
-        {
-            return a.boundsMin.x < b.boundsMax.x && a.boundsMax.x > b.boundsMin.x &&
-                   a.boundsMin.y < b.boundsMax.y && a.boundsMax.y > b.boundsMin.y;
-        }
+            bool SameSource(int i, int j) => uv2ShellToSourceShell != null
+                && uv2ShellToSourceShell[i] >= 0 && uv2ShellToSourceShell[i] == uv2ShellToSourceShell[j];
 
-        // ─── SAT 2D triangle-triangle overlap ───
-        static bool TrianglesOverlap2D(Vector2 a0, Vector2 a1, Vector2 a2,
-                                        Vector2 b0, Vector2 b1, Vector2 b2)
-        {
-            // 6 separating axes: 3 edge normals from each triangle
-            if (SeparatedOnAxis(Perp(a1-a0), a0,a1,a2, b0,b1,b2)) return false;
-            if (SeparatedOnAxis(Perp(a2-a1), a0,a1,a2, b0,b1,b2)) return false;
-            if (SeparatedOnAxis(Perp(a0-a2), a0,a1,a2, b0,b1,b2)) return false;
-            if (SeparatedOnAxis(Perp(b1-b0), a0,a1,a2, b0,b1,b2)) return false;
-            if (SeparatedOnAxis(Perp(b2-b1), a0,a1,a2, b0,b1,b2)) return false;
-            if (SeparatedOnAxis(Perp(b0-b2), a0,a1,a2, b0,b1,b2)) return false;
-            return true;
-        }
-
-        static Vector2 Perp(Vector2 v) => new Vector2(-v.y, v.x);
-
-        static bool SeparatedOnAxis(Vector2 axis, Vector2 a0, Vector2 a1, Vector2 a2,
-                                                   Vector2 b0, Vector2 b1, Vector2 b2)
-        {
-            float sqLen = Vector2.Dot(axis, axis);
-            if (sqLen < 1e-12f) return false; // degenerate axis
-
-            float pa0 = Vector2.Dot(axis, a0), pa1 = Vector2.Dot(axis, a1), pa2 = Vector2.Dot(axis, a2);
-            float pb0 = Vector2.Dot(axis, b0), pb1 = Vector2.Dot(axis, b1), pb2 = Vector2.Dot(axis, b2);
-
-            float aMin = Mathf.Min(pa0, Mathf.Min(pa1, pa2));
-            float aMax = Mathf.Max(pa0, Mathf.Max(pa1, pa2));
-            float bMin = Mathf.Min(pb0, Mathf.Min(pb1, pb2));
-            float bMax = Mathf.Max(pb0, Mathf.Max(pb1, pb2));
-
-            return aMax <= bMin || bMax <= aMin;
+            string Described(int si) => $"uv2sh[{si}]({kMethodNames[Mathf.Clamp(uv2ShellMethod[si], 0, 3)]}," +
+                $"src{uv2ShellToSourceShell[si]},tgt{uv2ShellToTargetShell[si]},{shells[si].faceIndices.Count}f)";
         }
 
         static float SignedArea2D(Vector2 a, Vector2 b, Vector2 c)

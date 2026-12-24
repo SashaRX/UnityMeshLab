@@ -94,6 +94,7 @@ namespace SashaRX.MeshLab
             if (placed < vertices) wrong.Add(Share(vertices - placed, vertices) + " of the vertices not placed");
             foreach (var (issue, count) in found)
                 if (Hurts(issue, sharesLod0Lightmap)) wrong.Add(Faces(count) + " " + Verb(issue));
+            if (OverlapsUnknown(entries, sharesLod0Lightmap)) wrong.Add("not every overlap looked for (too many faces lie on one another)");
             if (wrong.Count == 0) return (UiState.Ok, "Good for baking: every island is placed, none is collapsed, outside or overlapping.");
             return (UiState.Warning, "Look before you bake: " + string.Join(", ", wrong) + ".");
         }
@@ -109,12 +110,17 @@ namespace SashaRX.MeshLab
             if (vertices == 0 && faces == 0) return "not checked";
             int wrong = found.Where(problem => Hurts(problem.issue, sharesLod0Lightmap)).Sum(problem => problem.count);
             if (wrong > 0) return Faces(wrong) + " to look at";
+            if (OverlapsUnknown(entries, sharesLod0Lightmap)) return "not fully checked";
             return placed < vertices ? Share(placed, vertices) + " placed" : "good";
         }
 
         // Mirrored faces do no harm; under LOD0's lightmap a face lies over others on purpose, to read their light.
         static bool Hurts(TransferValidator.TriIssue issue, bool sharesLod0Lightmap) =>
             issue != TransferValidator.TriIssue.Inverted && !(sharesLod0Lightmap && issue == TransferValidator.TriIssue.Overlap);
+
+        // A check that gave up on a heap of faces found the overlaps it names and cannot say that there are no others.
+        static bool OverlapsUnknown(IEnumerable<MeshEntry> entries, bool sharesLod0Lightmap) =>
+            !sharesLod0Lightmap && entries.Any(entry => entry?.validationReport?.overlapScanUnfinished == true);
 
         static (int total, int placed) Vertices(IEnumerable<MeshEntry> entries)
         {

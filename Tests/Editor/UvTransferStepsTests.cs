@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
@@ -70,6 +71,47 @@ namespace SashaRX.MeshLab.Tests
             Assert.Catch<OperationCanceledException>(() =>
                 Task.Run(() => UvTransferWorkflow.RunSteps(Meshes(2, log), true, resumed: Resumed)).GetAwaiter().GetResult());
             CollectionAssert.AreEqual(new[] { "read 0", "work 0", "over" }, log);
+        }
+
+        /// <summary>Work of more than a moment for one mesh takes a token: a Cancel is heard before the mesh is through.</summary>
+        [Test]
+        public void ACancelStopsWorkWithATokenHalfWay()
+        {
+            UvProgress.Begin("Steps", cancelable: true);
+            try
+            {
+                var log = new List<string>();
+                IEnumerable<object> CancelledInTheWork()
+                {
+                    try
+                    {
+                        yield return (Action<CancellationToken>)(token =>
+                        {
+                            UvProgress.RequestCancelFromAnyThread();
+                            if (token.WaitHandle.WaitOne(10000)) log.Add("heard");
+                            token.ThrowIfCancellationRequested();
+                        });
+                        log.Add("written");
+                    }
+                    finally { log.Add("over"); }
+                }
+                Assert.IsFalse(Run(CancelledInTheWork(), true));
+                CollectionAssert.AreEqual(new[] { "heard", "over" }, log);
+            }
+            finally { while (UvProgress.IsActive) UvProgress.Cancel(); }
+        }
+
+        [Test]
+        public void WorkWithATokenIsDoneBeforeTheNextStep([Values(false, true)] bool useAsync)
+        {
+            var log = new List<string>();
+            IEnumerable<object> Steps()
+            {
+                yield return (Action<CancellationToken>)(_ => log.Add("work"));
+                log.Add("write");
+            }
+            Assert.IsTrue(Run(Steps(), useAsync));
+            CollectionAssert.AreEqual(new[] { "work", "write" }, log);
         }
 
         [Test]

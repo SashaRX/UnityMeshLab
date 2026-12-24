@@ -428,6 +428,18 @@ namespace SashaRX.MeshLab
             return false;
         }
 
+        /// <summary>Puts the vertices in the order the entry's UV2 was made on. A mesh the optimizer leaves as it is takes
+        /// that UV2 by the positions saved with it; an entry without them would give each number to another vertex, so the
+        /// answer is false and the mesh stays as imported.</summary>
+        internal static bool OptimizeAsSaved(Mesh mesh, MeshUv2Entry entry)
+        {
+            var result = MeshOptimizer.Optimize(mesh);
+            if (result.ok || (entry.vertPositions != null && entry.vertPositions.Length == entry.uv2.Length)) return true;
+            UvtLog.Warn($"[UV2 Postprocess] '{mesh.name}': the saved UV2 is for the mesh with its vertices optimized, which was " +
+                        $"not done ({result.error}), and no position data — Skipped. Make its UV2 again.");
+            return false;
+        }
+
         /// <summary>Apply weld (if flagged) + UV2 to a single mesh. Returns true on success.</summary>
         static bool ApplyEntryToMesh(Uv2DataAsset data, Mesh mesh, out ApplyStats stats)
         {
@@ -529,10 +541,7 @@ namespace SashaRX.MeshLab
                             "using non-deterministic legacy path.");
             }
 
-            if (entry.welded)
-            {
-                MeshOptimizer.Optimize(mesh);
-            }
+            if (entry.welded && !OptimizeAsSaved(mesh, entry)) return false;
 
             if (entry.edgeWelded)
             {

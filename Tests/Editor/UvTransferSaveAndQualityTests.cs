@@ -493,6 +493,19 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AnUnfinishedOverlapCheckIsNotCalledGood()
+        {
+            var entries = new[] { Checked(new TransferValidator.ValidationReport { totalTriangles = 50, overlapScanUnfinished = true }) };
+            entries[0].transferredMesh = NewMesh("Transferred");
+            var verdict = UvTransferQuality.Verdict(entries, false);
+            Assert.AreEqual(UiState.Warning, verdict?.state);
+            StringAssert.Contains("not every overlap looked for", verdict?.words);
+            Assert.AreEqual("not fully checked", UvTransferQuality.Short(entries, false));
+            Assert.AreEqual(UiState.Ok, UvTransferQuality.Verdict(entries, true)?.state, "faces on one another are no fault there");
+            Assert.AreEqual("good", UvTransferQuality.Short(entries, true));
+        }
+
+        [Test]
         public void AClosedLodSaysWhatItHolds()
         {
             var with = Checked(null, 100, 98);

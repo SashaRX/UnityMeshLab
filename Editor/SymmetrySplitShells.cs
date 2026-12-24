@@ -4,6 +4,7 @@
 // Place in Assets/Editor/
 
 using System.Collections.Generic;
+using System.Threading;
 using System.Linq;
 using UnityEngine;
 
@@ -15,6 +16,10 @@ namespace SashaRX.MeshLab
         const float POS_FAR = 0.5f;    // 3D centroid distance threshold (legacy)
         const float GRID_CELL = 0.01f; // spatial hash cell for UV0 centroids (legacy)
         const int MIN_FACES = 20;      // avoid splitting tiny shells from noisy matches
+
+        // The pairs of faces looked at for one shell. A shell spread over UV0 has fewer; one that sits
+        // in one spot, a colour of a palette, has the square of its faces, and is judged by a sample.
+        const long MAX_FACE_PAIRS = 4000000;
 
         public enum ThresholdMode
         {
@@ -74,6 +79,7 @@ namespace SashaRX.MeshLab
             public int sourceFaceCount;  // source shell face count (for fallback matching)
             public int sourceDescriptorHash; // UvShell.descriptor.stableHash (if available)
             public float sourceUvArea;   // signed UV shell area from descriptor
+            [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
             public float sourceBoundaryLength; // UV boundary length from descriptor
             public Vector3 sourceWorldCentroid; // world-space centroid from source shell
             public Vector3 sourceWorldNormal; // averaged source shell normal
@@ -89,7 +95,6 @@ namespace SashaRX.MeshLab
             public Vector2 uvCentroid;
             public Vector2 uvSize;
             public float uvArea;
-            public float boundaryLength;
             public Vector3 worldCentroid;
             public Vector3 worldNormal;
             public int faceCount;
@@ -118,13 +123,18 @@ namespace SashaRX.MeshLab
         // (Sonar csharpsquid:S3427) — that overload already supplies 0.10f.
         public static int Split(Mesh mesh, List<UvShell> shells, float separationThreshold)
         {
-            var splits = DetectBinarySplits(mesh, shells);
-            if (splits.Count == 0) return 0;
+            var cut = SymmetrySplitMesh.Read(mesh);
+            if (cut == null) return 0;
 
-            int totalSplit = 0;
-            foreach (var sp in splits)
-                totalSplit += ApplyBinarySplit(mesh, shells, sp.shellIndex, sp.axis, sp.splitThreshold, separationThreshold);
+            int totalSplit = Split(cut, shells, separationThreshold, CancellationToken.None);
+            cut.Write(mesh);
+            return totalSplit;
+        }
 
+        /// <summary>The same over what was read of a mesh, for a worker.</summary>
+        internal static int Split(SymmetrySplitMesh mesh, List<UvShell> shells, float separationThreshold, CancellationToken token)
+        {
+            int totalSplit = SplitInHalves(mesh, shells, null, separationThreshold, token);
             LastTotalSplitCount += totalSplit;
             return totalSplit;
         }
@@ -145,164 +155,57 @@ namespace SashaRX.MeshLab
         public static int Split(Mesh mesh, List<UvShell> shells, out List<SplitParams> outParams, float separationThreshold)
         {
             outParams = new List<SplitParams>();
-            var verts = mesh.vertices;
-            var uv0 = mesh.uv;
-            var tris = mesh.triangles;
+            var cut = SymmetrySplitMesh.Read(mesh);
+            if (cut == null) return 0;
+            int totalSplit = Split(cut, shells, outParams, separationThreshold, CancellationToken.None);
+            cut.Write(mesh);
+            return totalSplit;
+        }
 
-            if (uv0 == null || uv0.Length == 0 || tris.Length == 0)
-                return 0;
-
-            int faceCount = tris.Length / 3;
-            var uv0C = new Vector2[faceCount];
-            var posC = new Vector3[faceCount];
-            for (int f = 0; f < faceCount; f++)
-            {
-                int v0 = tris[f * 3], v1 = tris[f * 3 + 1], v2 = tris[f * 3 + 2];
-                uv0C[f] = (uv0[v0] + uv0[v1] + uv0[v2]) / 3f;
-                posC[f] = (verts[v0] + verts[v1] + verts[v2]) / 3f;
-            }
-
+        /// <summary>
+        /// The split over what was read of a mesh: it touches no Unity object, so it may run on a
+        /// worker, and what it cut is in the mesh once <paramref name="mesh"/> is written back.
+        /// </summary>
+        internal static int Split(SymmetrySplitMesh mesh, List<UvShell> shells, List<SplitParams> outParams,
+            float separationThreshold, CancellationToken token)
+        {
             // Detect N-fold rotational symmetry per shell
             int totalSplit = 0;
             int nFoldParamsCount = 0;
             int binaryParamsCount = 0;
             int shellCountBefore = shells.Count;
             var sourceDescriptors = new ShellStateSnapshot[shellCountBefore];
-            var nFoldProcessedShells = new HashSet<int>();
-            var sourceNormals = mesh.normals;
             for (int i = 0; i < shellCountBefore; i++)
-                sourceDescriptors[i] = BuildShellSnapshot(shells[i], verts, sourceNormals);
+                sourceDescriptors[i] = BuildShellSnapshot(shells[i], mesh.Vertices, mesh.Normals);
 
-            // Stage 1: Detect + Apply N-fold splits.
+            // Stage 1: Detect + Apply N-fold splits; stage 2 takes the shells it leaves whole.
+            var binaryCandidateShells = new HashSet<int>();
             UvtLog.Verbose($"[SymSplit] Stage 1/2: Detect+Apply N-fold (shells={shellCountBefore})");
             for (int si = 0; si < shellCountBefore; si++)
             {
-                var shell = shells[si];
-                if (shell.faceIndices.Count < 4) continue;
-
-                int N = DetectFoldCount(shell, uv0C, posC, tris, verts,
-                    out int rotAxis, out Vector3 center, out float voteRatio);
-
-                // N-fold gate: only cut if the rotational evidence is strong AND
-                // the shell's UV genuinely self-overlaps. DetectFoldCount looks at
-                // 3D rotational symmetry, so a cleanly unwrapped cylinder (clean
-                // rectangle, no UV overlap) trips it even though xatlas can pack
-                // the chart as-is — and cutting it into N sawtooth sectors
-                // strictly degrades the unwrap.
-                //
-                //  - voteRatio: fraction of sampled faces that agreed on this N.
-                //    A real N-fold-stacked chart sees most of its faces voting;
-                //    a weak signal (5/50 = 10% in the bug case) is almost always
-                //    noise from a sparse coincidence.
-                //  - UvCoverageRatio = sum(|tri UV area|) / bbox UV area:
-                //    ~1 for a clean wrap, ~N for N stacked instances. 1.5
-                //    cleanly separates the cases regardless of mesh scale or
-                //    triangle count.
-                //
-                // Coverage and votes are a fast source gate; prescribed target
-                // cuts additionally require a positive-area UV intersection.
-                if (N >= 3)
+                token.ThrowIfCancellationRequested();
+                if (!SplitNFold(mesh, shells, si, sourceDescriptors[si], out var param))
                 {
-                    float coverageRatio = UvCoverageRatio(shell, uv0, tris);
-                    bool coverageStacked = coverageRatio >= 1.5f;
-                    bool votesStrong = voteRatio >= 0.30f;
-                    UvtLog.Verbose($"[SymSplit] Shell {si}: N-fold candidate N={N} " +
-                        $"voteRatio={voteRatio:P0} coverage={coverageRatio:F2} " +
-                        $"(stacked={coverageStacked}, strongVotes={votesStrong})");
-                    if (!(coverageStacked && votesStrong))
-                    {
-                        UvtLog.Verbose($"[SymSplit] Shell {si}: gating out N-fold cut " +
-                            $"— need both coverage>=1.5 AND voteRatio>=0.30");
-                        N = 1;
-                    }
+                    binaryCandidateShells.Add(si);
+                    continue;
                 }
-
-                if (N >= 3)
-                {
-                    // N-fold rotational split
-                    int splitCount = ApplyNFoldSplit(mesh, shells, si, N, rotAxis, center, posC);
-                    if (splitCount > 0)
-                    {
-                        outParams.Add(new SplitParams
-                        {
-                            foldCount = N,
-                            axis = rotAxis,
-                            center = center,
-                            splitThreshold = 0f,
-                            sourceShellId = sourceDescriptors[si].shellId,
-                            sourceShellSignature = sourceDescriptors[si].signature,
-                            sourceUvCentroid = sourceDescriptors[si].uvCentroid,
-                            sourceUvSize = sourceDescriptors[si].uvSize,
-                            sourceFaceCount = sourceDescriptors[si].faceCount,
-                            sourceDescriptorHash = sourceDescriptors[si].descriptorHash,
-                            sourceUvArea = sourceDescriptors[si].uvArea,
-                            sourceBoundaryLength = sourceDescriptors[si].boundaryLength,
-                            sourceWorldCentroid = sourceDescriptors[si].worldCentroid,
-                            sourceWorldNormal = sourceDescriptors[si].worldNormal,
-                            sourceGroupId = sourceDescriptors[si].groupId,
-                            sourceMirrored = sourceDescriptors[si].mirrored
-                        });
-                        nFoldParamsCount++;
-                        totalSplit += splitCount;
-                        nFoldProcessedShells.Add(si);
-                        UvtLog.Info($"[SymSplit] Shell {si}: N-fold rotational N={N} axis={AxisName(rotAxis)} center=({center.x:F2},{center.y:F2},{center.z:F2})");
-                        // Reread mesh data after modification
-                        verts = mesh.vertices;
-                        uv0 = mesh.uv;
-                        tris = mesh.triangles;
-                        faceCount = tris.Length / 3;
-                        uv0C = new Vector2[faceCount];
-                        posC = new Vector3[faceCount];
-                        for (int f = 0; f < faceCount; f++)
-                        {
-                            int v0 = tris[f * 3], v1 = tris[f * 3 + 1], v2 = tris[f * 3 + 2];
-                            uv0C[f] = (uv0[v0] + uv0[v1] + uv0[v2]) / 3f;
-                            posC[f] = (verts[v0] + verts[v1] + verts[v2]) / 3f;
-                        }
-                        continue;
-                    }
-                }
-
-                // Fall back to binary detection (below)
+                outParams.Add(param);
+                nFoldParamsCount++;
+                totalSplit++;
             }
 
             // Stage 2: Detect + Apply binary splits on shells not processed by N-fold stage.
-            var binaryCandidateShells = new HashSet<int>();
-            for (int si = 0; si < shellCountBefore; si++)
-                if (!nFoldProcessedShells.Contains(si))
-                    binaryCandidateShells.Add(si);
-
             if (binaryCandidateShells.Count > 0)
             {
                 UvtLog.Verbose($"[SymSplit] Stage 2/2: Detect+Apply binary on remaining shells (remaining={binaryCandidateShells.Count})");
-                var binarySplits = DetectBinarySplits(mesh, shells, binaryCandidateShells);
-                foreach (var sp in binarySplits)
+                foreach (var sp in DetectBinarySplits(mesh, shells, binaryCandidateShells, token))
                 {
                     int splitCount = ApplyBinarySplit(mesh, shells, sp.shellIndex, sp.axis, sp.splitThreshold, separationThreshold);
                     if (splitCount <= 0) continue;
                     totalSplit += splitCount;
-
-                    if (sp.shellIndex < 0 || sp.shellIndex >= sourceDescriptors.Length) continue;
-                    var src = sourceDescriptors[sp.shellIndex];
-                    outParams.Add(new SplitParams
-                    {
-                        foldCount = 2,
-                        axis = sp.axis,
-                        splitThreshold = sp.splitThreshold,
-                        center = Vector3.zero,
-                        sourceShellId = src.shellId,
-                        sourceShellSignature = src.signature,
-                        sourceUvCentroid = src.uvCentroid,
-                        sourceUvSize = src.uvSize,
-                        sourceFaceCount = src.faceCount,
-                        sourceDescriptorHash = src.descriptorHash,
-                        sourceUvArea = src.uvArea,
-                        sourceBoundaryLength = src.boundaryLength,
-                        sourceWorldCentroid = src.worldCentroid,
-                        sourceWorldNormal = src.worldNormal,
-                        sourceGroupId = src.groupId,
-                        sourceMirrored = src.mirrored
-                    });
+                    var param = ParamsOf(sourceDescriptors[sp.shellIndex], 2, sp.axis);
+                    param.splitThreshold = sp.splitThreshold;
+                    outParams.Add(param);
                     binaryParamsCount++;
                 }
             }
@@ -311,6 +214,72 @@ namespace SashaRX.MeshLab
             LastTotalSplitCount += totalSplit;
             return totalSplit;
         }
+
+        // Cuts a shell into its rotational copies when it has any; false when it stays whole.
+        static bool SplitNFold(SymmetrySplitMesh mesh, List<UvShell> shells, int si, ShellStateSnapshot source, out SplitParams param)
+        {
+            param = default;
+            var shell = shells[si];
+            if (shell.faceIndices.Count < 4) return false;
+
+            int N = DetectFoldCount(shell, mesh, out int rotAxis, out Vector3 center, out float voteRatio);
+
+            // N-fold gate: only cut if the rotational evidence is strong AND
+            // the shell's UV genuinely self-overlaps. DetectFoldCount looks at
+            // 3D rotational symmetry, so a cleanly unwrapped cylinder (clean
+            // rectangle, no UV overlap) trips it even though xatlas can pack
+            // the chart as-is — and cutting it into N sawtooth sectors
+            // strictly degrades the unwrap.
+            //
+            //  - voteRatio: fraction of sampled faces that agreed on this N.
+            //    A real N-fold-stacked chart sees most of its faces voting;
+            //    a weak signal (5/50 = 10% in the bug case) is almost always
+            //    noise from a sparse coincidence.
+            //  - UvCoverageRatio = sum(|tri UV area|) / bbox UV area:
+            //    ~1 for a clean wrap, ~N for N stacked instances. 1.5
+            //    cleanly separates the cases regardless of mesh scale or
+            //    triangle count.
+            //
+            // Coverage and votes are a fast source gate; prescribed target
+            // cuts additionally require a positive-area UV intersection.
+            if (N < 3) return false;
+            float coverageRatio = UvCoverageRatio(shell, mesh.Uv0, mesh.Triangles);
+            bool coverageStacked = coverageRatio >= 1.5f;
+            bool votesStrong = voteRatio >= 0.30f;
+            UvtLog.Verbose($"[SymSplit] Shell {si}: N-fold candidate N={N} " +
+                $"voteRatio={voteRatio:P0} coverage={coverageRatio:F2} " +
+                $"(stacked={coverageStacked}, strongVotes={votesStrong})");
+            if (!(coverageStacked && votesStrong))
+            {
+                UvtLog.Verbose($"[SymSplit] Shell {si}: gating out N-fold cut " +
+                    $"— need both coverage>=1.5 AND voteRatio>=0.30");
+                return false;
+            }
+
+            if (ApplyNFoldSplit(mesh, shells, si, N, rotAxis, center) <= 0) return false;
+            param = ParamsOf(source, N, rotAxis);
+            param.center = center;
+            UvtLog.Info($"[SymSplit] Shell {si}: N-fold rotational N={N} axis={AxisName(rotAxis)} center=({center.x:F2},{center.y:F2},{center.z:F2})");
+            return true;
+        }
+
+        // The split of a shell as it is given to the other LODs: which shell it was, by its look before the cut.
+        static SplitParams ParamsOf(ShellStateSnapshot source, int foldCount, int axis) => new SplitParams
+        {
+            foldCount = foldCount,
+            axis = axis,
+            sourceShellId = source.shellId,
+            sourceShellSignature = source.signature,
+            sourceUvCentroid = source.uvCentroid,
+            sourceUvSize = source.uvSize,
+            sourceFaceCount = source.faceCount,
+            sourceDescriptorHash = source.descriptorHash,
+            sourceUvArea = source.uvArea,
+            sourceWorldCentroid = source.worldCentroid,
+            sourceWorldNormal = source.worldNormal,
+            sourceGroupId = source.groupId,
+            sourceMirrored = source.mirrored
+        };
 
         // ═══════════════════════════════════════════════════════════════
         //  SplitWithParams: apply prescribed split (for target LODs)
@@ -324,60 +293,115 @@ namespace SashaRX.MeshLab
         {
             if (prescribed == null || prescribed.Count == 0)
                 return 0;
+            var cut = SymmetrySplitMesh.Read(mesh);
+            if (cut == null) return 0;
+            int totalSplit = ApplyPrescribed(cut, shells, prescribed, new HashSet<int>());
+            cut.Write(mesh);
+            LastTotalSplitCount += totalSplit;
+            return totalSplit;
+        }
 
-            var verts = mesh.vertices;
-            var normals = mesh.normals;
-            var uv0 = mesh.uv;
-            var tris = mesh.triangles;
-            if (uv0 == null || uv0.Length == 0 || tris.Length == 0)
-                return 0;
+        /// <summary>
+        /// The same, and every shell no parameter cut is then looked at on its own for halves on one
+        /// place, as <see cref="Split(Mesh, List{UvShell}, float)"/> does. A LOD's shell whose UV0
+        /// drifted from the source's fits no parameter, whatever the shells beside it fit.
+        /// </summary>
+        internal static int SplitWithParams(Mesh mesh, List<UvShell> shells, List<SplitParams> prescribed, float separationThreshold)
+        {
+            var cut = SymmetrySplitMesh.Read(mesh);
+            if (cut == null) return 0;
+            int totalSplit = SplitWithParams(cut, shells, prescribed, separationThreshold, CancellationToken.None);
+            cut.Write(mesh);
+            return totalSplit;
+        }
 
-            int faceCount = tris.Length / 3;
-            var uv0C = new Vector2[faceCount];
-            var posC = new Vector3[faceCount];
-            for (int f = 0; f < faceCount; f++)
-            {
-                int v0 = tris[f * 3], v1 = tris[f * 3 + 1], v2 = tris[f * 3 + 2];
-                uv0C[f] = (uv0[v0] + uv0[v1] + uv0[v2]) / 3f;
-                posC[f] = (verts[v0] + verts[v1] + verts[v2]) / 3f;
-            }
+        /// <summary>The same over what was read of a mesh, for a worker.</summary>
+        internal static int SplitWithParams(SymmetrySplitMesh mesh, List<UvShell> shells, List<SplitParams> prescribed,
+            float separationThreshold, CancellationToken token)
+        {
+            var left = new HashSet<int>();
+            for (int si = 0; si < shells.Count; si++) left.Add(si);
+            var cut = new HashSet<int>();
+            int coordinated = ApplyPrescribed(mesh, shells, prescribed, cut);
+            left.ExceptWith(cut);
+            int independent = SplitInHalves(mesh, shells, left, separationThreshold, token);
+            if (independent > 0)
+                UvtLog.Info(UvtLog.Category.SymSplit, $"SplitWithParams: {independent} shell(s) that no parameter cut were cut as they were found");
+            LastTotalSplitCount += coordinated + independent;
+            return coordinated + independent;
+        }
 
+        // Adds the shells it cut to cutShells.
+        static int ApplyPrescribed(SymmetrySplitMesh mesh, List<UvShell> shells, List<SplitParams> prescribed, HashSet<int> cutShells)
+        {
             int totalSplit = 0;
             int shellCountBefore = shells.Count;
+            // A shell that took a parameter is not looked at again, and a cut changes nothing of the
+            // others: what a shell looks like and whether its UV0 lies over itself is asked once.
             var usedShells = new HashSet<int>();
-            var processedShells = new HashSet<int>();
-            // A shell's UV0 overlap depends only on the mesh streams, which change only
-            // when a split is applied: every parameter otherwise rescans the same shells.
-            var uv0Overlap = new Dictionary<int, bool>();
-            bool ShellHasUv0Overlap(int shellIndex)
-            {
-                if (!uv0Overlap.TryGetValue(shellIndex, out bool overlap))
-                {
-                    overlap = HasUv0Overlap(shells[shellIndex], uv0, tris);
-                    uv0Overlap.Add(shellIndex, overlap);
-                }
-                return overlap;
-            }
+            var snapshots = new ShellStateSnapshot?[shellCountBefore];
+            var uv0Overlap = new bool?[shellCountBefore];
 
             foreach (var p in prescribed)
             {
                 if (p.foldCount < 2) continue;
 
-                int bestShell = -1;
-                float bestDistance = float.MaxValue;
+                // 1) Exact signature match first. 2) Fallback: nearest descriptor distance.
+                int bestShell = NearestShell(p, exact: true, out float bestDistance);
+                bool usedFallback = bestShell < 0;
+                if (usedFallback) bestShell = NearestShell(p, exact: false, out bestDistance);
+                if (bestShell < 0)
+                {
+                    UvtLog.Verbose(UvtLog.Category.SymSplit, $"SplitWithParams: no matching target shell for sourceShellId={p.sourceShellId}, N={p.foldCount}");
+                    continue;
+                }
+                if (usedFallback)
+                {
+                    LastFallbackCount++;
+                    string fallbackTag = p.foldCount == 2 ? "PrescribedBinary " : "";
+                    UvtLog.Warn(UvtLog.Category.SymSplit, $"{fallbackTag}SplitWithParams: fallback descriptor match for sourceShellId={p.sourceShellId}, " +
+                        $"groupId={p.sourceGroupId}, signature={p.sourceShellSignature}, targetShell={bestShell}, distance={bestDistance:F4}");
+                }
+                usedShells.Add(bestShell);
 
-                // 1) Exact signature match first.
+                if (p.foldCount >= 3)
+                {
+                    int splitCount = ApplyNFoldSplit(mesh, shells, bestShell, p.foldCount, p.axis, p.center);
+                    if (splitCount > 0)
+                    {
+                        totalSplit += splitCount;
+                        cutShells.Add(bestShell);
+                        UvtLog.Info($"[SymSplit] SplitWithParams: shell {bestShell} → {p.foldCount} sectors (prescribed{(usedFallback ? ", fallback" : string.Empty)})");
+                    }
+                }
+                else
+                {
+                    int splitCount = ApplyBinarySplit(mesh, shells, bestShell, p.axis, p.splitThreshold);
+                    if (splitCount > 0)
+                    {
+                        totalSplit += splitCount;
+                        cutShells.Add(bestShell);
+                        UvtLog.Info($"[SymSplit][PrescribedBinary] SplitWithParams: shell {bestShell} axis={AxisName(p.axis)} threshold={p.splitThreshold:F4} (prescribed{(usedFallback ? ", fallback" : string.Empty)})");
+                    }
+                    else
+                    {
+                        UvtLog.Verbose(UvtLog.Category.SymSplit, $"PrescribedBinary SplitWithParams: shell {bestShell} was not split (axis={AxisName(p.axis)}, threshold={p.splitThreshold:F4})");
+                    }
+                }
+            }
+            return totalSplit;
+
+            int NearestShell(SplitParams p, bool exact, out float bestDistance)
+            {
+                int bestShell = -1;
+                bestDistance = float.MaxValue;
                 for (int si = 0; si < shellCountBefore; si++)
                 {
                     if (usedShells.Contains(si)) continue;
-                    var shell = shells[si];
-                    if (p.foldCount >= 3 && !ShellHasUv0Overlap(si)) continue;
+                    if (p.foldCount >= 3 && !(uv0Overlap[si] ??= HasUv0Overlap(shells[si], mesh.Uv0, mesh.Triangles))) continue;
 
-                    var descriptor = BuildShellSnapshot(shell, verts, normals);
-                    bool descriptorMatch = p.sourceDescriptorHash != 0 && descriptor.descriptorHash != 0
-                        ? descriptor.descriptorHash == p.sourceDescriptorHash
-                        : descriptor.signature == p.sourceShellSignature;
-                    if (!descriptorMatch) continue;
+                    var descriptor = snapshots[si] ??= BuildShellSnapshot(shells[si], mesh.Vertices, mesh.Normals);
+                    if (exact && !IsSameShell(p, descriptor)) continue;
                     if (p.sourceGroupId != 0 && descriptor.groupId != p.sourceGroupId) continue;
                     float distance = DescriptorDistance(p, descriptor);
                     if (distance < bestDistance)
@@ -386,163 +410,37 @@ namespace SashaRX.MeshLab
                         bestShell = si;
                     }
                 }
-
-                bool usedFallback = false;
-                if (bestShell < 0)
-                {
-                    // 2) Fallback: nearest descriptor distance.
-                    for (int si = 0; si < shellCountBefore; si++)
-                    {
-                        if (usedShells.Contains(si)) continue;
-                        var shell = shells[si];
-                        if (p.foldCount >= 3 && !ShellHasUv0Overlap(si)) continue;
-
-                        var descriptor = BuildShellSnapshot(shell, verts, normals);
-                        if (p.sourceGroupId != 0 && descriptor.groupId != p.sourceGroupId) continue;
-                        float distance = DescriptorDistance(p, descriptor);
-                        if (distance < bestDistance)
-                        {
-                            bestDistance = distance;
-                            bestShell = si;
-                        }
-                    }
-
-                    if (bestShell >= 0)
-                    {
-                        usedFallback = true;
-                        LastFallbackCount++;
-                        string fallbackTag = p.foldCount == 2 ? "PrescribedBinary " : "";
-                        UvtLog.Warn(UvtLog.Category.SymSplit, $"{fallbackTag}SplitWithParams: fallback descriptor match for sourceShellId={p.sourceShellId}, " +
-                            $"groupId={p.sourceGroupId}, signature={p.sourceShellSignature}, targetShell={bestShell}, distance={bestDistance:F4}");
-                    }
-                    else
-                    {
-                        UvtLog.Verbose(UvtLog.Category.SymSplit, $"SplitWithParams: no matching target shell for sourceShellId={p.sourceShellId}, N={p.foldCount}");
-                        continue;
-                    }
-                }
-                usedShells.Add(bestShell);
-
-                if (p.foldCount >= 3)
-                {
-                    int splitCount = ApplyNFoldSplit(mesh, shells, bestShell, p.foldCount, p.axis, p.center, posC);
-                    if (splitCount > 0)
-                    {
-                        totalSplit += splitCount;
-                        UvtLog.Info($"[SymSplit] SplitWithParams: shell {bestShell} → {p.foldCount} sectors (prescribed{(usedFallback ? ", fallback" : string.Empty)})");
-                        // Reread after mesh modification
-                        verts = mesh.vertices;
-                        normals = mesh.normals;
-                        uv0Overlap.Clear();
-                        uv0 = mesh.uv;
-                        tris = mesh.triangles;
-                        faceCount = tris.Length / 3;
-                        uv0C = new Vector2[faceCount];
-                        posC = new Vector3[faceCount];
-                        for (int f2 = 0; f2 < faceCount; f2++)
-                        {
-                            int v0 = tris[f2 * 3], v1 = tris[f2 * 3 + 1], v2 = tris[f2 * 3 + 2];
-                            uv0C[f2] = (uv0[v0] + uv0[v1] + uv0[v2]) / 3f;
-                            posC[f2] = (verts[v0] + verts[v1] + verts[v2]) / 3f;
-                        }
-                    }
-                }
-                else if (processedShells.Contains(bestShell))
-                {
-                    UvtLog.Warn($"[SymSplit][PrescribedBinary] SplitWithParams: shell {bestShell} already processed in this call, skipping duplicate");
-                }
-                else
-                {
-                    int splitCount = ApplyBinarySplit(mesh, shells, bestShell, p.axis, p.splitThreshold);
-                    if (splitCount > 0)
-                    {
-                        processedShells.Add(bestShell);
-                        totalSplit += splitCount;
-                        UvtLog.Info($"[SymSplit][PrescribedBinary] SplitWithParams: shell {bestShell} axis={AxisName(p.axis)} threshold={p.splitThreshold:F4} (prescribed{(usedFallback ? ", fallback" : string.Empty)})");
-                        // Reread after mesh modification
-                        verts = mesh.vertices;
-                        normals = mesh.normals;
-                        uv0Overlap.Clear();
-                        uv0 = mesh.uv;
-                        tris = mesh.triangles;
-                        faceCount = tris.Length / 3;
-                        uv0C = new Vector2[faceCount];
-                        posC = new Vector3[faceCount];
-                        for (int f2 = 0; f2 < faceCount; f2++)
-                        {
-                            int v0 = tris[f2 * 3], v1 = tris[f2 * 3 + 1], v2 = tris[f2 * 3 + 2];
-                            uv0C[f2] = (uv0[v0] + uv0[v1] + uv0[v2]) / 3f;
-                            posC[f2] = (verts[v0] + verts[v1] + verts[v2]) / 3f;
-                        }
-                    }
-                    else
-                    {
-                        UvtLog.Verbose(UvtLog.Category.SymSplit, $"PrescribedBinary SplitWithParams: shell {bestShell} was not split (axis={AxisName(p.axis)}, threshold={p.splitThreshold:F4})");
-                    }
-                }
+                return bestShell;
             }
-
-            LastTotalSplitCount += totalSplit;
-            return totalSplit;
         }
 
-        // The least each half of a quad folded over itself in UV0 takes there, against half a quad at the shell's texel
-        // density. Quads across the plane of a mirrored shell are lines in UV0: rounding turns their halves either way.
-        const double FoldedShare = .1;
+        static bool IsSameShell(SplitParams source, ShellStateSnapshot target)
+            => source.sourceDescriptorHash != 0 && target.descriptorHash != 0
+                ? target.descriptorHash == source.sourceDescriptorHash
+                : target.signature == source.sourceShellSignature;
 
-        // Per face of a shell the other half of its quad where a split takes the two to one side, so that it does not run
-        // along the diagonal; -1 for a triangle, and for a quad folded over itself in UV0: parting its halves is what a
-        // split is for.
-        static int[] HalvesOnOneSide(Mesh mesh, int[] tris, List<int> faces)
-        {
-            var halves = SubmeshTopology.OtherHalves(mesh);
-            var uv = mesh.uv; var verts = mesh.vertices;
-            if (halves == null || uv.Length != verts.Length) return halves;
-            double Uv(int f) => ForwardUvReference.Area(uv[tris[f * 3]], uv[tris[f * 3 + 1]], uv[tris[f * 3 + 2]]);
-            double Area(int f) => Vector3.Cross(verts[tris[f * 3 + 1]] - verts[tris[f * 3]], verts[tris[f * 3 + 2]] - verts[tris[f * 3]]).magnitude;
-            var own = faces.Where(f => f >= 0 && f < halves.Length).ToList();
-            double area = own.Sum(Area);
-            double least = area > 0 ? FoldedShare * .5 * own.Sum(f => System.Math.Abs(Uv(f))) / area : 0;
-            foreach (int f in own)
-            {
-                int half = halves[f];
-                if (half <= f) continue;
-                double first = Uv(f), second = Uv(half);
-                if (first * second < 0 && System.Math.Min(System.Math.Abs(first), System.Math.Abs(second)) > least * (Area(f) + Area(half)))
-                    halves[f] = halves[half] = -1;
-            }
-            return halves;
-        }
-
-        static int ApplyBinarySplit(Mesh mesh, List<UvShell> shells, int shellIndex, int axis, float threshold)
+        static int ApplyBinarySplit(SymmetrySplitMesh mesh, List<UvShell> shells, int shellIndex, int axis, float threshold)
         {
             return ApplyBinarySplit(mesh, shells, shellIndex, axis, threshold, -1f);
         }
 
-        static int ApplyBinarySplit(Mesh mesh, List<UvShell> shells, int shellIndex, int axis, float threshold, float separationThreshold)
+        static int ApplyBinarySplit(SymmetrySplitMesh mesh, List<UvShell> shells, int shellIndex, int axis, float threshold, float separationThreshold)
         {
-            if (mesh == null || shells == null || shellIndex < 0 || shellIndex >= shells.Count) return 0;
+            if (shells == null || shellIndex < 0 || shellIndex >= shells.Count) return 0;
             if (axis < 0 || axis > 2) return 0;
 
-            // Lines and points cannot be split through triangles.
-            var topology = SubmeshTopology.Capture(mesh);
-            if (topology == null) return 0;
-            var tris = topology.Triangles;
-            var verts = mesh.vertices;
-            if (tris.Length == 0 || verts == null || verts.Length == 0) return 0;
-
+            var tris = mesh.Triangles;
+            var verts = mesh.Vertices;
             var shell = shells[shellIndex];
             if (shell.faceIndices == null || shell.faceIndices.Count < 2) return 0;
 
             var groupA = new List<int>();
             var groupB = new List<int>();
-            var halves = HalvesOnOneSide(mesh, tris, shell.faceIndices);
-            float Centre(int f) => (verts[tris[f * 3]][axis] + verts[tris[f * 3 + 1]][axis] + verts[tris[f * 3 + 2]][axis]) / 3f;
+            var folded = FoldedQuads(mesh, shell.faceIndices);
             foreach (int f in shell.faceIndices)
             {
                 if (f < 0 || f * 3 + 2 >= tris.Length) continue;
-                // Both halves of a quad go by the quad's centre: no split runs along its diagonal.
-                float val = halves == null || halves[f] < 0 ? Centre(f) : (Centre(f) + Centre(halves[f])) * .5f;
+                float val = SideCentre(mesh, f, folded)[axis];
                 if (val >= threshold) groupA.Add(f);
                 else groupB.Add(f);
             }
@@ -560,21 +458,8 @@ namespace SashaRX.MeshLab
                 Vector3 shellMin = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
                 Vector3 shellMax = new Vector3(float.MinValue, float.MinValue, float.MinValue);
 
-                foreach (int f in groupA)
-                {
-                    int v0 = tris[f * 3];
-                    int v1 = tris[f * 3 + 1];
-                    int v2 = tris[f * 3 + 2];
-                    centerA += (verts[v0] + verts[v1] + verts[v2]) / 3f;
-                }
-
-                foreach (int f in groupB)
-                {
-                    int v0 = tris[f * 3];
-                    int v1 = tris[f * 3 + 1];
-                    int v2 = tris[f * 3 + 2];
-                    centerB += (verts[v0] + verts[v1] + verts[v2]) / 3f;
-                }
+                foreach (int f in groupA) centerA += mesh.FaceCentres[f];
+                foreach (int f in groupB) centerB += mesh.FaceCentres[f];
 
                 foreach (int f in shell.faceIndices)
                 {
@@ -599,171 +484,88 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            var vertsA = new HashSet<int>();
-            var vertsB = new HashSet<int>();
-            foreach (int f in groupA)
-                for (int j = 0; j < 3; j++)
-                    vertsA.Add(tris[f * 3 + j]);
-            foreach (int f in groupB)
-                for (int j = 0; j < 3; j++)
-                    vertsB.Add(tris[f * 3 + j]);
-
-            var boundary = new HashSet<int>(vertsA);
-            boundary.IntersectWith(vertsB);
+            var boundary = mesh.VerticesOf(groupA);
+            boundary.IntersectWith(mesh.VerticesOf(groupB));
             if (boundary.Count == 0)
             {
                 UvtLog.Verbose($"[SymSplit] Shell {shellIndex}: no boundary vertices (already separate)");
                 return 0;
             }
 
-            int origVertCount = verts.Length;
-            var remap = new Dictionary<int, int>(boundary.Count);
-            int offset = 0;
-            foreach (int bv in boundary)
-                remap[bv] = origVertCount + offset++;
+            int origVertCount = mesh.VertexCount;
+            var copies = new Dictionary<int, int>(boundary.Count);
+            foreach (int vertex in boundary)
+                copies[vertex] = mesh.AddCopy(vertex);
+            mesh.UseCopies(groupB, copies);
 
-            int newVertCount = origVertCount + boundary.Count;
-            var normals = mesh.normals;
-            var tangents = mesh.tangents;
-            var colors = mesh.colors;
-            var boneWeights = mesh.boneWeights;
-            bool hasNormals = normals != null && normals.Length == origVertCount;
-            bool hasTangents = tangents != null && tangents.Length == origVertCount;
-            bool hasColors = colors != null && colors.Length == origVertCount;
-            bool hasBW = boneWeights != null && boneWeights.Length == origVertCount;
-
-            var uvLists = new List<Vector4>[8];
-            var hasUv = new bool[8];
-            for (int ch = 0; ch < 8; ch++)
-            {
-                uvLists[ch] = new List<Vector4>();
-                mesh.GetUVs(ch, uvLists[ch]);
-                hasUv[ch] = uvLists[ch].Count == origVertCount;
-            }
-
-            var newVerts = new Vector3[newVertCount];
-            System.Array.Copy(verts, newVerts, origVertCount);
-            Vector3[] newNormals = hasNormals ? new Vector3[newVertCount] : null;
-            if (hasNormals) System.Array.Copy(normals, newNormals, origVertCount);
-            Vector4[] newTangents = hasTangents ? new Vector4[newVertCount] : null;
-            if (hasTangents) System.Array.Copy(tangents, newTangents, origVertCount);
-            Color[] newColors = hasColors ? new Color[newVertCount] : null;
-            if (hasColors) System.Array.Copy(colors, newColors, origVertCount);
-            BoneWeight[] newBW = hasBW ? new BoneWeight[newVertCount] : null;
-            if (hasBW) System.Array.Copy(boneWeights, newBW, origVertCount);
-
-            var newUvs = new List<Vector4>[8];
-            for (int ch = 0; ch < 8; ch++)
-            {
-                if (!hasUv[ch]) { newUvs[ch] = null; continue; }
-                newUvs[ch] = new List<Vector4>(newVertCount);
-                newUvs[ch].AddRange(uvLists[ch]);
-                while (newUvs[ch].Count < newVertCount) newUvs[ch].Add(Vector4.zero);
-            }
-
-            foreach (var kv in remap)
-            {
-                int src = kv.Key;
-                int dst = kv.Value;
-                newVerts[dst] = verts[src];
-                if (hasNormals) newNormals[dst] = normals[src];
-                if (hasTangents) newTangents[dst] = tangents[src];
-                if (hasColors) newColors[dst] = colors[src];
-                if (hasBW) newBW[dst] = boneWeights[src];
-                for (int ch = 0; ch < 8; ch++)
-                    if (hasUv[ch]) newUvs[ch][dst] = uvLists[ch][src];
-            }
-
-            int[] newTris = (int[])tris.Clone();
-            foreach (int f in groupB)
-                for (int j = 0; j < 3; j++)
-                {
-                    int vi = newTris[f * 3 + j];
-                    if (remap.TryGetValue(vi, out int ni))
-                        newTris[f * 3 + j] = ni;
-                }
-
-            var bindPoses = mesh.bindposes;
-
-            mesh.Clear();
-            mesh.vertices = newVerts;
-            if (hasNormals) mesh.normals = newNormals;
-            if (hasTangents) mesh.tangents = newTangents;
-            if (hasColors) mesh.colors = newColors;
-            if (hasBW) mesh.boneWeights = newBW;
-            if (bindPoses != null && bindPoses.Length > 0) mesh.bindposes = bindPoses;
-            for (int ch = 0; ch < 8; ch++)
-                if (hasUv[ch]) mesh.SetUVs(ch, newUvs[ch]);
-
-            topology.Apply(mesh, newTris);
-            mesh.RecalculateBounds();
-
-            var finalUv0 = mesh.uv;
-            var origShell = shells[shellIndex];
-            origShell.symSplitAxis = axis;
-            origShell.symSplitSide = 1;
-            origShell.faceIndices = groupA;
-            origShell.vertexIndices.Clear();
-            Vector2 mnA = new Vector2(float.MaxValue, float.MaxValue);
-            Vector2 mxA = new Vector2(float.MinValue, float.MinValue);
-            foreach (int f in groupA)
-                for (int j = 0; j < 3; j++)
-                {
-                    int vi = newTris[f * 3 + j];
-                    origShell.vertexIndices.Add(vi);
-                    if (vi < finalUv0.Length)
-                    {
-                        mnA = Vector2.Min(mnA, finalUv0[vi]);
-                        mxA = Vector2.Max(mxA, finalUv0[vi]);
-                    }
-                }
-            origShell.boundsMin = mnA;
-            origShell.boundsMax = mxA;
-            origShell.bboxArea = Mathf.Max(0f, (mxA.x - mnA.x) * (mxA.y - mnA.y));
-
-            var newShell = new UvShell { shellId = shells.Count, symSplitAxis = axis, symSplitSide = -1 };
-            newShell.faceIndices = groupB;
-            Vector2 mnB = new Vector2(float.MaxValue, float.MaxValue);
-            Vector2 mxB = new Vector2(float.MinValue, float.MinValue);
-            foreach (int f in groupB)
-                for (int j = 0; j < 3; j++)
-                {
-                    int vi = newTris[f * 3 + j];
-                    newShell.vertexIndices.Add(vi);
-                    if (vi < finalUv0.Length)
-                    {
-                        mnB = Vector2.Min(mnB, finalUv0[vi]);
-                        mxB = Vector2.Max(mxB, finalUv0[vi]);
-                    }
-                }
-            newShell.boundsMin = mnB;
-            newShell.boundsMax = mxB;
-            newShell.bboxArea = Mathf.Max(0f, (mxB.x - mnB.x) * (mxB.y - mnB.y));
+            mesh.SetFaces(shell, groupA);
+            var newShell = new UvShell { shellId = shells.Count };
+            mesh.SetFaces(newShell, groupB);
             shells.Add(newShell);
 
-            UvtLog.Info($"[SymSplit] Shell {shellIndex}: binary split axis={AxisName(axis)} threshold={threshold:F4}, A={groupA.Count}, B={groupB.Count}, boundary={boundary.Count}, verts {origVertCount}→{newVertCount}");
+            UvtLog.Info($"[SymSplit] Shell {shellIndex}: binary split axis={AxisName(axis)} threshold={threshold:F4}, A={groupA.Count}, B={groupB.Count}, boundary={boundary.Count}, verts {origVertCount}→{mesh.VertexCount}");
             return 1;
         }
 
-        static List<SplitInfo> DetectBinarySplits(Mesh mesh, List<UvShell> shells, HashSet<int> candidateShells = null)
+        // The least each half of a quad folded over itself in UV0 takes there, against half a quad at the shell's texel
+        // density. Quads across the plane of a mirrored shell are lines in UV0: rounding turns their halves either way.
+        const double FoldedShare = .1;
+
+        // The faces of a shell whose quad is folded over itself in UV0: parting its halves is what a split is for. Null for
+        // a mesh without quads.
+        static HashSet<int> FoldedQuads(SymmetrySplitMesh mesh, List<int> faces)
+        {
+            var halves = mesh.OtherHalves;
+            if (halves == null) return null;
+            var tris = mesh.Triangles;
+            var uv = mesh.Uv0;
+            var verts = mesh.Vertices;
+            double Uv(int f) => ForwardUvReference.Area(uv[tris[f * 3]], uv[tris[f * 3 + 1]], uv[tris[f * 3 + 2]]);
+            double Area(int f) => Vector3.Cross(verts[tris[f * 3 + 1]] - verts[tris[f * 3]], verts[tris[f * 3 + 2]] - verts[tris[f * 3]]).magnitude;
+            var own = faces.Where(f => f >= 0 && f < halves.Length).ToList();
+            double area = own.Sum(Area);
+            double least = area > 0 ? FoldedShare * .5 * own.Sum(f => System.Math.Abs(Uv(f))) / area : 0;
+            var folded = new HashSet<int>();
+            foreach (int f in own)
+            {
+                int half = halves[f];
+                if (half <= f) continue;
+                double first = Uv(f), second = Uv(half);
+                if (first * second >= 0 || System.Math.Min(System.Math.Abs(first), System.Math.Abs(second)) <= least * (Area(f) + Area(half))) continue;
+                folded.Add(f);
+                folded.Add(half);
+            }
+            return folded;
+        }
+
+        // The point a split takes a face by. Both halves of a quad that is not folded go by the quad's centre, so that no
+        // split runs along its diagonal.
+        static Vector3 SideCentre(SymmetrySplitMesh mesh, int face, HashSet<int> folded)
+        {
+            int half = folded == null || folded.Contains(face) ? -1 : mesh.OtherHalves[face];
+            return half < 0 ? mesh.FaceCentres[face] : (mesh.FaceCentres[face] + mesh.FaceCentres[half]) * .5f;
+        }
+
+        // Finds the shells whose halves lie on one place, among candidateShells or in all when it is
+        // null, and cuts each in two.
+        static int SplitInHalves(SymmetrySplitMesh mesh, List<UvShell> shells, HashSet<int> candidateShells,
+            float separationThreshold, CancellationToken token)
+        {
+            int totalSplit = 0;
+            foreach (var sp in DetectBinarySplits(mesh, shells, candidateShells, token))
+                totalSplit += ApplyBinarySplit(mesh, shells, sp.shellIndex, sp.axis, sp.splitThreshold, separationThreshold);
+            return totalSplit;
+        }
+
+        // The shells to look at: candidateShells, or every one when it is null.
+        static List<SplitInfo> DetectBinarySplits(SymmetrySplitMesh mesh, List<UvShell> shells, HashSet<int> candidateShells, CancellationToken token)
         {
             var splits = new List<SplitInfo>();
-            var verts = mesh.vertices;
-            var uv0 = mesh.uv;
-            var tris = mesh.triangles;
-            if (uv0 == null || uv0.Length == 0 || tris.Length == 0) return splits;
-            var uvGeometry = new RemeshNative.Geometry { uv = uv0, indices = tris };
+            var uv0C = mesh.FaceUvCentres;
+            var posC = mesh.FaceCentres;
+            var uvGeometry = new RemeshNative.Geometry { uv = mesh.Uv0, indices = mesh.Triangles };
             var overlapTest = new UvAtlasDiagnostics.IntersectionTest();
-
-            int faceCount = tris.Length / 3;
-            var uv0C = new Vector2[faceCount];
-            var posC = new Vector3[faceCount];
-            for (int f = 0; f < faceCount; f++)
-            {
-                int v0 = tris[f * 3], v1 = tris[f * 3 + 1], v2 = tris[f * 3 + 2];
-                uv0C[f] = (uv0[v0] + uv0[v1] + uv0[v2]) / 3f;
-                posC[f] = (verts[v0] + verts[v1] + verts[v2]) / 3f;
-            }
+            long looked = 0;
 
             for (int si = 0; si < shells.Count; si++)
             {
@@ -773,12 +575,16 @@ namespace SashaRX.MeshLab
                 var shell = shells[si];
                 var faces = shell.faceIndices;
                 if (faces.Count < MIN_FACES) continue;
-                var thresholds = GetThresholds(mesh, shell, si, "DetectBinarySplits");
+                var thresholds = GetThresholds(mesh.Mode, mesh.Diagonal, shell, si, "DetectBinarySplits");
 
-                var grid = new Dictionary<long, List<int>>();
+                var grid = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
+                var placed = new List<int>(faces.Count);
                 foreach (int f in faces)
                 {
-                    long key = UvGridKey(uv0C[f], thresholds);
+                    // A face with no area in UV0 lies on nothing, whatever stands at its place.
+                    if (UvAtlasDiagnostics.IntersectionTest.Degenerate(uvGeometry, f)) continue;
+                    placed.Add(f);
+                    var key = UvCell(uv0C[f], thresholds);
                     if (!grid.TryGetValue(key, out var bucket))
                     {
                         bucket = new List<int>();
@@ -786,26 +592,28 @@ namespace SashaRX.MeshLab
                     }
                     bucket.Add(f);
                 }
+                // One face in so many is asked for the faces on it; every one while the pairs are few.
+                int step = SampleStep(placed, uv0C, grid, thresholds);
 
                 int[] axisVotes = new int[3];
                 float[] axisMidpointSum = new float[3];
                 bool found = false;
 
-                foreach (int f in faces)
+                for (int n = 0; n < placed.Count; n += step)
                 {
-                    var c = uv0C[f];
-                    int cx = Mathf.FloorToInt(c.x / thresholds.gridCell);
-                    int cy = Mathf.FloorToInt(c.y / thresholds.gridCell);
+                    int f = placed[n];
+                    var cell = UvCell(uv0C[f], thresholds);
 
                     for (int dx = -1; dx <= 1; dx++)
                     for (int dy = -1; dy <= 1; dy++)
                     {
-                        long nk = GridKey(cx + dx, cy + dy);
-                        if (!grid.TryGetValue(nk, out var bucket)) continue;
+                        if (!grid.TryGetValue(cell + new Vector2Int(dx, dy), out var bucket)) continue;
 
                         foreach (int g in bucket)
                         {
-                            if (g <= f) continue;
+                            if ((++looked & 4095) == 0) token.ThrowIfCancellationRequested();
+                            // With every face asked, a pair is met from both; in a sample it may be met from one alone.
+                            if (step == 1 ? g <= f : g == f) continue;
                             if (Vector2.Distance(uv0C[f], uv0C[g]) >= thresholds.uvNear) continue;
                             if (Vector3.Distance(posC[f], posC[g]) <= thresholds.posFar) continue;
                             // Nearby centroids are also common in dense, clean charts.
@@ -851,10 +659,26 @@ namespace SashaRX.MeshLab
 
                 splits.Add(new SplitInfo { shellIndex = si, axis = bestAxis, splitThreshold = threshold });
                 UvtLog.Verbose($"[SymSplit] Shell {si}: symmetry on {AxisName(bestAxis)} " +
-                    $"(threshold={threshold:F3}, {axisVotes[0]}x/{axisVotes[1]}y/{axisVotes[2]}z votes, {faces.Count} faces)");
+                    $"(threshold={threshold:F3}, {axisVotes[0]}x/{axisVotes[1]}y/{axisVotes[2]}z votes, {faces.Count} faces" +
+                    (step > 1 ? $", one in {step} asked)" : ")"));
             }
 
             return splits;
+        }
+
+        static int SampleStep(List<int> faces, Vector2[] uv0C, Dictionary<Vector2Int, List<int>> grid, ThresholdSet thresholds)
+        {
+            if ((long)faces.Count * faces.Count <= MAX_FACE_PAIRS) return 1;
+            long pairs = 0;
+            foreach (int f in faces)
+            {
+                var cell = UvCell(uv0C[f], thresholds);
+                for (int dx = -1; dx <= 1; dx++)
+                    for (int dy = -1; dy <= 1; dy++)
+                        if (grid.TryGetValue(cell + new Vector2Int(dx, dy), out var bucket)) pairs += bucket.Count;
+            }
+            // Each pair was counted from both of its faces.
+            return pairs / 2 <= MAX_FACE_PAIRS ? 1 : (int)(pairs / MAX_FACE_PAIRS);
         }
 
         // ═══════════════════════════════════════════════════════════════
@@ -871,20 +695,20 @@ namespace SashaRX.MeshLab
         /// distinguish strong rotational evidence from a single accidental
         /// hit on a sparsely-stacked mesh.
         /// </summary>
-        static int DetectFoldCount(UvShell shell, Vector2[] uv0C, Vector3[] posC,
-            int[] tris, Vector3[] verts, out int rotAxis, out Vector3 center,
+        static int DetectFoldCount(UvShell shell, SymmetrySplitMesh mesh, out int rotAxis, out Vector3 center,
             out float voteRatio)
         {
-            int n = DetectFoldCountCore(shell, uv0C, posC, tris, verts,
+            int n = DetectFoldCountCore(shell, mesh,
                 out rotAxis, out center, out int bestVotes, out int sampleCount);
             voteRatio = sampleCount > 0 ? (float)bestVotes / sampleCount : 0f;
             return n;
         }
 
-        static int DetectFoldCountCore(UvShell shell, Vector2[] uv0C, Vector3[] posC,
-            int[] tris, Vector3[] verts, out int rotAxis, out Vector3 center,
+        static int DetectFoldCountCore(UvShell shell, SymmetrySplitMesh mesh, out int rotAxis, out Vector3 center,
             out int bestVotes, out int sampleCount)
         {
+            var uv0C = mesh.FaceUvCentres;
+            var posC = mesh.FaceCentres;
             rotAxis = 1; // default Y
             center = Vector3.zero;
             bestVotes = 0;
@@ -892,13 +716,19 @@ namespace SashaRX.MeshLab
 
             var faces = shell.faceIndices;
             if (faces.Count < 6) return 1;
-            var thresholds = GetThresholds(null, shell, shell.shellId, "DetectFoldCount");
+            // Without the model's size: with Island size the least distance apart will do, as a copy has to
+            // lie on the face besides. Held to 3 % of a large model its small turned parts would stay folded.
+            var thresholds = GetThresholds(mesh.Mode, 0f, shell, shell.shellId, "DetectFoldCount");
+
+            var uvGeometry = new RemeshNative.Geometry { uv = mesh.Uv0, indices = mesh.Triangles };
+            var overlapTest = new UvAtlasDiagnostics.IntersectionTest();
 
             // Build UV0 centroid spatial hash for this shell
-            var grid = new Dictionary<long, List<int>>();
+            var grid = new Dictionary<Vector2Int, List<int>>(GridKeyComparer.Cell2);
             foreach (int f in faces)
             {
-                long key = UvGridKey(uv0C[f], thresholds);
+                if (UvAtlasDiagnostics.IntersectionTest.Degenerate(uvGeometry, f)) continue;
+                var key = UvCell(uv0C[f], thresholds);
                 if (!grid.TryGetValue(key, out var bucket))
                 {
                     bucket = new List<int>();
@@ -908,34 +738,34 @@ namespace SashaRX.MeshLab
             }
 
             // For a sample of faces, count how many "copies" each has
-            // (faces with same UV0 centroid but different 3D position)
+            // (faces on the same place in UV0 but at a different 3D position)
             var copyCounts = new Dictionary<int, int>(); // N → vote count
             int[] axisMinVotes = new int[3]; // votes for rotation axis (axis of MINIMUM separation)
-            Vector3 centerSum = Vector3.zero;
-            int centerN = 0;
 
             const int maxSample = 50;
+            var over = new List<int>(); // the faces of the shell's other places that lie on the sampled one
 
             foreach (int f in faces)
             {
                 if (sampleCount >= maxSample) break;
+                if (UvAtlasDiagnostics.IntersectionTest.Degenerate(uvGeometry, f)) continue;
 
-                var c = uv0C[f];
-                int cx = Mathf.FloorToInt(c.x / thresholds.gridCell);
-                int cy = Mathf.FloorToInt(c.y / thresholds.gridCell);
+                var cell = UvCell(uv0C[f], thresholds);
 
-                int copies = 0;
+                over.Clear();
                 for (int dx = -1; dx <= 1; dx++)
                 for (int dy = -1; dy <= 1; dy++)
                 {
-                    long nk = GridKey(cx + dx, cy + dy);
-                    if (!grid.TryGetValue(nk, out var bucket)) continue;
+                    if (!grid.TryGetValue(cell + new Vector2Int(dx, dy), out var bucket)) continue;
                     foreach (int g in bucket)
                     {
                         if (g == f) continue;
                         if (Vector2.Distance(uv0C[f], uv0C[g]) >= thresholds.uvNear) continue;
                         if (Vector3.Distance(posC[f], posC[g]) <= thresholds.posFar) continue;
-                        copies++;
+                        // In a dense shell the neighbours of a copy stand as close in UV0 as the copy
+                        // itself, and so do the face's own neighbours on a large model.
+                        if (!overlapTest.Overlaps(uvGeometry, f, g)) continue;
+                        over.Add(g);
 
                         // Vote on rotation axis: axis of MINIMUM separation
                         Vector3 sep = posC[f] - posC[g];
@@ -946,13 +776,11 @@ namespace SashaRX.MeshLab
                     }
                 }
 
-                if (copies > 0)
+                if (over.Count > 0)
                 {
-                    int N = copies + 1;
+                    int N = CopiesAmong(over, uvGeometry, overlapTest) + 1;
                     if (!copyCounts.ContainsKey(N)) copyCounts[N] = 0;
                     copyCounts[N]++;
-                    centerSum += posC[f];
-                    centerN++;
                 }
                 sampleCount++;
             }
@@ -989,6 +817,28 @@ namespace SashaRX.MeshLab
             return bestN;
         }
 
+        // The copies of the shell that the faces lying on one face belong to: a copy whose quads are cut by
+        // the other diagonal lies on it with two triangles, which go on into each other over their edge.
+        static int CopiesAmong(List<int> over, RemeshNative.Geometry uvGeometry,
+            UvAtlasDiagnostics.IntersectionTest overlapTest)
+        {
+            int copies = over.Count;
+            if (copies < 2) return copies;
+            var pieces = new DisjointSet(over.Count);
+            var edges = new Dictionary<long, int>(over.Count * 3, PackedKeyComparer.Instance);
+            for (int corner = 0; corner < over.Count * 3; corner++)
+            {
+                int i = corner / 3, e = corner % 3;
+                int a = uvGeometry.indices[over[i] * 3 + e], b = uvGeometry.indices[over[i] * 3 + (e + 1) % 3];
+                long key = (long)Mathf.Min(a, b) << 32 | (uint)Mathf.Max(a, b);
+                // Over a fold line the two faces at an edge lie on each other: two copies.
+                if (edges.TryGetValue(key, out int other) && !overlapTest.Overlaps(uvGeometry, over[i], over[other])
+                    && pieces.Union(i, other)) copies--;
+                edges[key] = i;
+            }
+            return copies;
+        }
+
         // ═══════════════════════════════════════════════════════════════
         //  N-fold angular sector split
         // ═══════════════════════════════════════════════════════════════
@@ -997,29 +847,21 @@ namespace SashaRX.MeshLab
         /// Split a shell into N angular sectors around the given rotation axis.
         /// Modifies mesh in-place, updates shell list. Returns 1 on success, 0 on failure.
         /// </summary>
-        static int ApplyNFoldSplit(Mesh mesh, List<UvShell> shells, int shellIndex,
-            int N, int rotAxis, Vector3 center, Vector3[] posC)
+        static int ApplyNFoldSplit(SymmetrySplitMesh mesh, List<UvShell> shells, int shellIndex,
+            int N, int rotAxis, Vector3 center)
         {
-            var shell = shells[shellIndex];
-            var faces = shell.faceIndices;
-            // Lines and points cannot be split through triangles.
-            var topology = SubmeshTopology.Capture(mesh);
-            if (topology == null) return 0;
-            var tris = topology.Triangles;
-            var verts = mesh.vertices;
+            var faces = shells[shellIndex].faceIndices;
 
             // Assign faces to angular sectors
             var sectors = new List<int>[N];
             for (int k = 0; k < N; k++) sectors[k] = new List<int>();
 
             float sectorAngle = 2f * Mathf.PI / N;
-            var halves = HalvesOnOneSide(mesh, tris, faces);
+            var folded = FoldedQuads(mesh, faces);
 
             foreach (int f in faces)
             {
-                // Both halves of a quad go by the quad's centre: no split runs along its diagonal.
-                var faceCentre = halves == null || halves[f] < 0 ? posC[f] : (posC[f] + posC[halves[f]]) * .5f;
-                float angle = ComputeAngle(faceCentre, center, rotAxis);
+                float angle = ComputeAngle(SideCentre(mesh, f, folded), center, rotAxis);
                 int sector = Mathf.FloorToInt((angle + Mathf.PI) / sectorAngle) % N;
                 if (sector < 0) sector += N;
                 sectors[sector].Add(f);
@@ -1036,27 +878,16 @@ namespace SashaRX.MeshLab
                 return 0;
             }
 
-            // Find vertices per sector and compute boundary remaps
-            var sectorVerts = new HashSet<int>[N];
-            for (int k = 0; k < N; k++)
-            {
-                sectorVerts[k] = new HashSet<int>();
-                foreach (int f in sectors[k])
-                    for (int j = 0; j < 3; j++)
-                        sectorVerts[k].Add(tris[f * 3 + j]);
-            }
-
             // For each vertex, find which sectors use it. If used by multiple
             // sectors, keep original index for the lowest-numbered sector and
             // create new indices for higher-numbered sectors.
-            int origVertCount = verts.Length;
-            int newVertOffset = 0;
+            int origVertCount = mesh.VertexCount;
             var sectorRemaps = new Dictionary<int, int>[N];
             for (int k = 0; k < N; k++) sectorRemaps[k] = new Dictionary<int, int>();
 
             var vertexSectorSet = new Dictionary<int, List<int>>();
             for (int k = 0; k < N; k++)
-                foreach (int vi in sectorVerts[k])
+                foreach (int vi in mesh.VerticesOf(sectors[k]))
                 {
                     if (!vertexSectorSet.TryGetValue(vi, out var list))
                     {
@@ -1074,157 +905,29 @@ namespace SashaRX.MeshLab
                 sects.Sort();
                 // Sector sects[0] keeps original, others get new indices
                 for (int i = 1; i < sects.Count; i++)
-                {
-                    sectorRemaps[sects[i]][vi] = origVertCount + newVertOffset;
-                    newVertOffset++;
-                }
+                    sectorRemaps[sects[i]][vi] = mesh.AddCopy(vi);
             }
 
-            if (newVertOffset == 0)
+            if (mesh.VertexCount == origVertCount)
             {
                 UvtLog.Verbose($"[SymSplit] NFold: no boundary vertices to duplicate");
                 return 0;
             }
 
-            // Apply mesh modification
-            int totalNewVerts = newVertOffset;
-            int newVertCount = origVertCount + totalNewVerts;
-
-            var normals = mesh.normals;
-            var tangents = mesh.tangents;
-            var colors = mesh.colors;
-            var boneWeights = mesh.boneWeights;
-
-            bool hasNormals = normals != null && normals.Length == origVertCount;
-            bool hasTangents = tangents != null && tangents.Length == origVertCount;
-            bool hasColors = colors != null && colors.Length == origVertCount;
-            bool hasBW = boneWeights != null && boneWeights.Length == origVertCount;
-
-            var uvLists = new List<Vector4>[8];
-            var hasUv = new bool[8];
-            for (int ch = 0; ch < 8; ch++)
-            {
-                uvLists[ch] = new List<Vector4>();
-                mesh.GetUVs(ch, uvLists[ch]);
-                hasUv[ch] = uvLists[ch].Count == origVertCount;
-            }
-
-            // Expand arrays
-            var newVerts = new Vector3[newVertCount];
-            System.Array.Copy(verts, newVerts, origVertCount);
-            Vector3[] newNormals = hasNormals ? new Vector3[newVertCount] : null;
-            if (hasNormals) System.Array.Copy(normals, newNormals, origVertCount);
-            Vector4[] newTangents = hasTangents ? new Vector4[newVertCount] : null;
-            if (hasTangents) System.Array.Copy(tangents, newTangents, origVertCount);
-            Color[] newColors = hasColors ? new Color[newVertCount] : null;
-            if (hasColors) System.Array.Copy(colors, newColors, origVertCount);
-            BoneWeight[] newBW = hasBW ? new BoneWeight[newVertCount] : null;
-            if (hasBW) System.Array.Copy(boneWeights, newBW, origVertCount);
-
-            var newUvs = new List<Vector4>[8];
-            for (int ch = 0; ch < 8; ch++)
-            {
-                if (!hasUv[ch]) { newUvs[ch] = null; continue; }
-                newUvs[ch] = new List<Vector4>(newVertCount);
-                newUvs[ch].AddRange(uvLists[ch]);
-                while (newUvs[ch].Count < newVertCount)
-                    newUvs[ch].Add(Vector4.zero);
-            }
-
-            // Copy boundary vertex attributes to new slots
             for (int k = 0; k < N; k++)
+                mesh.UseCopies(sectors[k], sectorRemaps[k]);
+
+            // Sector 0 replaces the original shell, sectors 1..N-1 are new
+            mesh.SetFaces(shells[shellIndex], sectors[0]);
+            for (int k = 1; k < N; k++)
             {
-                foreach (var kv in sectorRemaps[k])
-                {
-                    int src = kv.Key, dst = kv.Value;
-                    newVerts[dst] = verts[src];
-                    if (hasNormals) newNormals[dst] = normals[src];
-                    if (hasTangents) newTangents[dst] = tangents[src];
-                    if (hasColors) newColors[dst] = colors[src];
-                    if (hasBW) newBW[dst] = boneWeights[src];
-                    for (int ch = 0; ch < 8; ch++)
-                        if (hasUv[ch]) newUvs[ch][dst] = uvLists[ch][src];
-                }
-            }
-
-            // Remap triangle indices per sector
-            int[] newTris = (int[])tris.Clone();
-            for (int k = 0; k < N; k++)
-            {
-                if (sectorRemaps[k].Count == 0) continue;
-                foreach (int f in sectors[k])
-                    for (int j = 0; j < 3; j++)
-                    {
-                        int vi = newTris[f * 3 + j];
-                        if (sectorRemaps[k].TryGetValue(vi, out int ni))
-                            newTris[f * 3 + j] = ni;
-                    }
-            }
-
-            // Capture bind poses before Clear
-            var bindPoses = mesh.bindposes;
-
-            // Apply to mesh
-            mesh.Clear();
-            mesh.vertices = newVerts;
-            if (hasNormals) mesh.normals = newNormals;
-            if (hasTangents) mesh.tangents = newTangents;
-            if (hasColors) mesh.colors = newColors;
-            if (hasBW) mesh.boneWeights = newBW;
-            if (bindPoses != null && bindPoses.Length > 0)
-                mesh.bindposes = bindPoses;
-            for (int ch = 0; ch < 8; ch++)
-            {
-                if (!hasUv[ch]) continue;
-                mesh.SetUVs(ch, newUvs[ch]);
-            }
-
-            // Restore submeshes
-            topology.Apply(mesh, newTris);
-            mesh.RecalculateBounds();
-
-            // Update shell list — sector 0 replaces original, sectors 1..N-1 are new
-            var finalUv0 = mesh.uv;
-
-            for (int k = 0; k < N; k++)
-            {
-                UvShell target;
-                if (k == 0)
-                {
-                    target = shells[shellIndex];
-                    target.faceIndices = sectors[0];
-                    target.vertexIndices.Clear();
-                }
-                else
-                {
-                    target = new UvShell { shellId = shells.Count };
-                    target.faceIndices = sectors[k];
-                    shells.Add(target);
-                }
-
-                target.symSplitAxis = rotAxis;
-                target.symSplitSide = k; // sector index
-
-                Vector2 mn = new Vector2(float.MaxValue, float.MaxValue);
-                Vector2 mx = new Vector2(float.MinValue, float.MinValue);
-                foreach (int f in sectors[k])
-                    for (int j = 0; j < 3; j++)
-                    {
-                        int vi = newTris[f * 3 + j];
-                        target.vertexIndices.Add(vi);
-                        if (vi < finalUv0.Length)
-                        {
-                            mn = Vector2.Min(mn, finalUv0[vi]);
-                            mx = Vector2.Max(mx, finalUv0[vi]);
-                        }
-                    }
-                target.boundsMin = mn;
-                target.boundsMax = mx;
-                target.bboxArea = Mathf.Max(0f, (mx.x - mn.x) * (mx.y - mn.y));
+                var sector = new UvShell { shellId = shells.Count };
+                mesh.SetFaces(sector, sectors[k]);
+                shells.Add(sector);
             }
 
             UvtLog.Info($"[SymSplit] NFold: shell {shellIndex} → {N} sectors, " +
-                $"{totalNewVerts} boundary verts duplicated ({origVertCount} → {newVertCount})");
+                $"{mesh.VertexCount - origVertCount} boundary verts duplicated ({origVertCount} → {mesh.VertexCount})");
 
             return 1;
         }
@@ -1269,7 +972,7 @@ namespace SashaRX.MeshLab
         internal static bool HasUv0Overlap(UvShell shell, Vector2[] uv0, int[] triangles)
         {
             var report = UvAtlasDiagnostics.Measure(UvAtlasDiagnostics.ShellGeometry(shell.faceIndices, triangles,
-                vertex => uv0[vertex]), System.Threading.CancellationToken.None, comparisonBudget: 200000);
+                vertex => uv0[vertex]), CancellationToken.None, comparisonBudget: 200000);
             // Only a witnessed intersection authorizes a split; exhausting the
             // budget without a witness is not evidence of stacking.
             return report.pairs > 0;
@@ -1293,9 +996,9 @@ namespace SashaRX.MeshLab
             return Mathf.Atan2(v, u);
         }
 
-        static ThresholdSet GetThresholds(Mesh mesh, UvShell shell, int shellIndex, string stageTag)
+        static ThresholdSet GetThresholds(ThresholdMode mode, float meshDiag, UvShell shell, int shellIndex, string stageTag)
         {
-            if (CurrentThresholdMode != ThresholdMode.Adaptive)
+            if (mode != ThresholdMode.Adaptive)
                 return new ThresholdSet { uvNear = UV_NEAR, posFar = POS_FAR, gridCell = GRID_CELL };
 
             if (!s_adaptiveModeLogged)
@@ -1306,10 +1009,6 @@ namespace SashaRX.MeshLab
 
             Vector2 uvSize = shell.boundsMax - shell.boundsMin;
             float uvDiag = uvSize.magnitude;
-
-            float meshDiag = 0f;
-            if (mesh != null)
-                meshDiag = mesh.bounds.size.magnitude;
 
             float uvNearAdaptive = Mathf.Clamp(uvDiag * 0.05f, UV_NEAR * 0.25f, UV_NEAR * 5f);
             float posFarAdaptive = Mathf.Clamp(meshDiag * 0.03f, POS_FAR * 0.25f, POS_FAR * 4f);
@@ -1334,25 +1033,13 @@ namespace SashaRX.MeshLab
             };
         }
 
-        static long UvGridKey(Vector2 uv, ThresholdSet thresholds)
-        {
-            int cx = Mathf.FloorToInt(uv.x / thresholds.gridCell);
-            int cy = Mathf.FloorToInt(uv.y / thresholds.gridCell);
-            return GridKey(cx, cy);
-        }
-
-        static long GridKey(int cx, int cy)
-        {
-            return (long)cx * 73856093L ^ (long)cy * 19349663L;
-        }
+        static Vector2Int UvCell(Vector2 uv, ThresholdSet thresholds) => Vector2Int.FloorToInt(uv / thresholds.gridCell);
 
         static string AxisName(int axis)
         {
             return axis == 0 ? "X" : axis == 1 ? "Y" : "Z";
         }
 
-        // vertices/normals are the mesh's current streams, read once by the caller:
-        // each Mesh getter copies the whole array, and a snapshot runs per shell.
         static ShellStateSnapshot BuildShellSnapshot(UvShell shell, Vector3[] vertices, Vector3[] normals)
         {
             Vector2 uvSize = shell.boundsMax - shell.boundsMin;
@@ -1375,7 +1062,6 @@ namespace SashaRX.MeshLab
 
             int descriptorHash = shell.hasDescriptor ? shell.descriptor.stableHash : 0;
             float uvArea = shell.hasDescriptor ? shell.descriptor.uv0Area : 0f;
-            float boundaryLength = shell.hasDescriptor ? shell.descriptor.boundaryLength : 0f;
             bool mirrored = shell.hasDescriptor ? shell.descriptor.uv0Area < 0f : false;
             int groupId = ComputeGroupId(descriptorHash, shell.boundsMin, shell.boundsMax);
 
@@ -1388,7 +1074,6 @@ namespace SashaRX.MeshLab
                 faceCount = shell.faceIndices != null ? shell.faceIndices.Count : 0,
                 descriptorHash = descriptorHash,
                 uvArea = uvArea,
-                boundaryLength = boundaryLength,
                 worldCentroid = worldCentroid,
                 worldNormal = worldNormal,
                 groupId = groupId,

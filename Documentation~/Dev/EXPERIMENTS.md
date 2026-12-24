@@ -1,5 +1,394 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Transfer: a small source whose chart was evened out is still a candidate — 2026-12-24
+
+A target laid out as a merged shell is tried on every source on its texture region and takes the
+best candidate. A source of 16 faces or fewer has no 3D tree, so the similarity of its UV0 → UV2
+was its only candidate. Where ARAP has evened out a stretched chart that chart is no similarity of
+its UV0 any more: the fitted one reaches over the neighbouring charts and is refused, the source
+is left without a candidate, and the shell takes the lightmap of another part on the same
+texture, however far off, with the status Accepted. Models over half a metre had this before; the
+collapse test of 2026-12-23 brought it to the smaller ones.
+
+Such a source, its residual over `similarityResidualTolerance`, gets a tree when it is first asked
+for and is projected onto as a large one is.
+
+692 made-up models laid out outside Unity, 1,192 runs at 512 with one vertex per corner: 1,163 give
+the same UV2 as before, 29 differ.
+
+| | before | now |
+|---|---|---|
+| faces laid out on another chart than their own | 13,273 | 13,256, fewer in 5 runs, more in none |
+| stretched faces | 20,242 | 20,163, fewer in 14 runs, more in none |
+| overlapping area, in atlases | 32.5 | 12.7, less in 8 runs, more in 3 |
+| vertices without UV2 | 280 | 298, more in 4 runs of two wheels whose parts share one texture |
+
+Two real models: nothing changes with one vertex per corner (144 runs). With the vertices joined 33 of
+72 runs differ: 26 shells more get a UV2 and 1.3 % more pairs of faces overlap.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Symmetry split: a copy cut by the other diagonal is one copy, not two — 2026-12-24
+
+`DetectFoldCount` counts the faces that lie on a face in UV0 and stand apart in 3D, one for each
+turned copy of the shell. A mirrored half whose quads are cut by the other diagonal, as a
+triangulation of the whole mesh leaves it, lies on the face with two triangles: every face of an
+ordinary fold said "turned 3 times", and the shell was cut into 3 sectors round its middle unless
+one of them came out empty. Before "a turned copy has to lie on the face" the neighbours it counted
+spread the votes, and some of these shells fell under the 30 % the cut asks for and were halved.
+Faces that go on into each other over an edge without lying on each other are one copy now.
+
+A strip of 3,200 faces lying flat, 20 m long, folded in the middle, UV0 0.2 wide, fixed distances:
+
+| the far half's quads | before "a turned copy has to lie on the face" | after it | now |
+|---|---|---|---|
+| mirrored | 15 sectors | 2 halves | 2 halves |
+| cut like the near half's | 15 sectors | 3 sectors | 2 halves |
+
+692 made-up models with their vertices joined, laid out outside Unity, with one to three LODs:
+
+| | fixed distances, before | now | Island size, before | now |
+|---|---|---|---|---|
+| models cut otherwise | | 35 | | 102 |
+| islands of the source | 11,537 | 11,494 | 12,054 | 11,851 |
+| overlapping pairs in the source's UV2 | 173,464 | 172,325 | 79,002 | 50,509 |
+| LOD faces with no area in UV2 | 38,168 | 24,895 | 42,552 | 27,469 |
+| LOD faces laid out on another chart than their own | 114,871 | 110,451 | 127,404 | 120,498 |
+
+To count by the area covered instead was tried first. With Island size the search finds one of the
+two triangles of some copies, which is half a copy by area: rings of 10 and 12 copies became 7 and 9.
+Not taken.
+
+A mirrored shell with one vertex per corner is not cut at all, as before: its halves are apart.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Strip transfer: an upright strip is laid into its own plane — 2026-12-24
+
+`IsRibbon` finds a shell's two long axes by iterating the covariance matrix, the second on what
+is left of it without the first. That iteration started at right angles to the first axis and
+to up. For a strip in an upright plane, a belt on a wall, that is the strip's own normal: in
+the XY and the YZ plane of the mesh what is left of the matrix gives zero for it, the iteration
+stopped there, and the "plane" of the strip was seen edge on. Every face in it was without area
+and the candidate was skipped, with a warning in the Console. In a plane turned about Y the
+rounding let it go on. The start is the longest column of what is left of the matrix now, a mix
+of the directions the shell still spreads along.
+
+The spread along that normal is also what the shell's width was taken for, so any flat shell in
+those planes was a ribbon, however wide:
+
+| flat sheet, length : width | along : across | before | now |
+|---|---|---|---|
+| 10 : 1 | X : Y, Y : X, Z : Y | ribbon, second axis along the normal | ribbon, axes in the sheet |
+| 10 : 1 | X : Z, Y : Z, Z : X | ribbon, axes in the sheet | the same |
+| 1.4 : 1 | X : Y, Y : X, Z : Y | ribbon | no ribbon |
+| 1.4 : 1 | X : Z, Y : Z, Z : X | no ribbon | the same |
+
+What changes: source shells that lie on themselves in UV0 and stand upright along an axis of
+their mesh have one candidate more where they are long, and none tried in vain where they are
+not.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Strip transfer: small faces give their UV2, not that of a corner — 2026-12-24
+
+For a long, narrow source shell that lies on itself in UV0 one of the candidates ("strip-param")
+lays both shells into the plane of their two long axes and takes each vertex's UV2 from the
+source face there, one on the vertex's side of the strip first. Two limits of area in it were
+in square metres:
+
+- the nearest point on a face was looked for by a copy of `PointToTri2D` that gave corner A for
+  every face under half a square millimetre, the limit `TriangleBvh2D` was once rid of;
+- a face under some 5 mm² had no normal (`Vector3.normalized` stops at a length of 1e-5), so on
+  a thin belt the side was not looked at and the back could win.
+
+The search is `TriangleBvh2D.FindNearestNormalFiltered` now, the normals come from
+`MeshGeometry.UnitDirection`. A strip of 40 x 3 cells whose UV2 counts the cells, 200 vertices
+at random places on it, alone and with a second side a tenth of a cell behind it:
+
+| cell | error before, in cells (mean / worst) | different UV2 before | from the wrong side before | now |
+|---|---|---|---|---|
+| 10 mm | 0 / 0 | 200 of 200 | 0 | 0, 200 of 200, 0 |
+| 1.1 mm | 0 / 0 | 200 of 200 | 40 | 0, 200 of 200, 0 |
+| 0.9 mm | 0.47 / 1.12 | 94 of 200 | 0 | 0, 200 of 200, 0 |
+| 0.5 mm | 0.47 / 1.12 | 94 of 200 | 4 | 0, 200 of 200, 0 |
+| 0.2 mm | 0.47 / 1.12 | 94 of 200 | 6 | 0, 200 of 200, 0 |
+
+1,000 vertices against 5,000 faces took 2.2-2.5 s outside Unity and take 3-50 ms, some 250 ms
+where no face looks the vertices' way. On 200 vertices over 300 loose faces of every direction
+the distance found is that of a search through all of them.
+
+What changes: shells of that kind with small faces, where this candidate now can win over the
+others and was wrong when it won. Where several faces cover a place, rounding chose between
+them before and the order of the search does now.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Symmetry split: the faces round UV0's origin are counted once — 2026-12-24
+
+The two searches for shells that lie on themselves look for a face's copies in the nine UV0
+cells round its own, and found a cell by a hash of its two numbers, the XOR of each times an
+odd factor. For the cell at UV0's origin that hash is the same for opposite corners, (-1, -1)
+and (1, 1), (-1, 1) and (1, -1): a copy in one of them was counted twice, for the number of
+turned copies and in the vote on the axis and the place of the fold. No other cell has two
+neighbours with one hash. The grid is keyed by the cell now (`GridKeyComparer.Cell2`).
+
+600 random models of up to 7 islands each, folded strips, rings of 2 to 6 copies and plain
+sheets, laid round UV0's origin so that most have faces in that cell:
+
+| | shells after | over themselves after | vertices | models cut otherwise |
+|---|---|---|---|---|
+| fixed distances, before and now | 5,044 | 890 | 229,677 | 0 |
+| Island size, before and now | 5,236 | 322 | 229,955 | 0 |
+
+What changes: nothing that was found. In theory a small shell most of whose faces lie in the
+first hundredth of UV0 can be cut at another place.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Symmetry split on every LOD: a shell no parameter fits is looked at on its own — 2026-12-24
+
+With "Separate on every LOD" a LOD's shells are cut by the source's parameters, found by the
+shell's bounds in UV0 rounded to a hundredth. A shell whose UV0 drifted past that fits none.
+The search for folded shells ran only when no shell of the mesh had fitted, so one that did
+left the others folded. It runs now on every shell the parameters did not cut. The match by
+rounded bounds (`groupId`) is as it was: a wider one needs a limit nobody has measured.
+
+| LOD | before | now |
+|---|---|---|
+| two folded strips, one shifted by 0.02 in UV0 | 1 cut, 3 shells | 2 cut, 4 shells |
+
+What changes: LODs with "Separate on every LOD", which shows only with Show Debug UI and is
+off by default.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Symmetry split: a turned copy has to lie on the face, not beside it — 2026-12-24
+
+Before a folded shell is cut in halves, `DetectFoldCount` asks whether it is a part turned N
+times on one place of UV0: for 50 faces it counts those within 0.01 in UV0 that stand apart
+in 3D, and N is the count most of them have. Round a face's copy stand the copies of its
+neighbours, and where the faces are smaller than 0.01 in UV0 those were counted too: an
+ordinary mirrored shell of a dense model was "turned" 7 or 40 times and cut into so many
+sectors round its middle. A copy has to share area with the face now, as it has to in the
+search for halves.
+
+A strip folded in the middle, in the default distances:
+
+| shell | before | now |
+|---|---|---|
+| 1,600 faces, 2 m, UV0 0.1 wide | 2 halves | 2 halves |
+| 3,200 faces, 20 m, UV0 0.2 wide | 14 sectors | 2 halves |
+| 6,400 faces, 2 m, UV0 0.3 wide | 7 sectors | 2 halves |
+| 40,000 faces, 2 m, UV0 0.3 wide | 40 sectors | 2 halves |
+
+600 random models of up to 30 islands, two fifths of them folded strips and a fifth rings of
+3 to 7 copies, 5,581 of 9,300 shells over themselves in UV0:
+
+| | shells after | over themselves after | vertices added |
+|---|---|---|---|
+| fixed distances, before | 22,462 | 7,067 | 79,397 |
+| fixed distances, now | 20,339 | 7,093 | 68,042 |
+| Island size, before | 20,382 | 7,199 | 68,714 |
+| Island size, now | 19,949 | 7,191 | 65,037 |
+| Island size, now, with the distance below | 18,641 | 7,410 | 58,998 |
+
+The last row is what was tried first for "Island size": that search asks for 0.125 m whatever
+the model, the search for halves for 3 % of its diagonal, and the difference had been noted
+as a fault. With the model's size in both, small turned parts of a large model stay folded,
+and the neighbours it was to keep out are out by the area. Not taken.
+
+What changes: the next run on models with mirrored shells whose faces are smaller than 0.01
+in UV0, in both kinds of distance: fewer islands and fewer seams. A saved UV2 stays as it is.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Symmetry split: a shell on one colour of a palette is judged by a sample — 2026-12-24
+
+`DetectBinarySplits` asks for each face which faces within 0.01 of it in UV0 lie on it. A
+shell whose whole UV0 sits in one swatch has every pair of its faces there: 30,000 faces
+are 450 million exact intersections, on the main thread, with no way to stop it, and once
+per distance in "Best of three". Two changes:
+
+- A face with no area in UV0 is left out. It lies on nothing, but the intersection of a face
+  with a point came out as the whole face, so a clean shell with one collapsed face on it was
+  called folded and that face was cut off.
+- Up to 4 million pairs a shell every face is asked, as before; past that every k-th, each
+  against all the others, so that the votes for the axis and the mean of the fold are those
+  of a sample.
+
+A strip folded in the middle, cut in halves at the fold in every case (outside Unity, .NET 8,
+a busy machine):
+
+| shell | before | now |
+|---|---|---|
+| 10,000 faces, 2 m, in 0.0025 of UV0 | 2.3 s | 0.4 s |
+| 20,000 faces, 40 m, in 0.002 | 14 s | 0.4 s |
+| 30,000 faces, 2 m, in 0.0025 | 18–25 s | 0.4 s |
+| 200,000 faces, 2 m, in 0.0025 | not run | 1.0 s |
+
+600 random models of up to 30 islands (5,254 cuts), none past the 4 million: every vertex,
+triangle and shell the same.
+
+What changes: a shell past 4 million pairs where only a hundredth of the faces are folded
+over may stay whole, and one with collapsed faces on a clean part is no longer cut there.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Validation: the overlap check takes its pairs from the atlas scan — 2026-12-24
+
+`TransferValidator.DetectUv2Overlaps` held every face of a UV2 shell against every face of
+every shell whose box met its own, in floats, and left a pair of shells with over 500,000
+pairs of faces out without a word: two charts of 710 faces lying on each other were "Good
+for baking". It now takes the faces of different shells that share area from
+`UvAtlasDiagnostics.Measure`, as the transfer's own checks do. Shells that only touch share
+none; before, a rounding error could make the two sides of a hard edge overlap.
+
+Outside Unity (.NET 8, a busy machine, so the times are rough), pairs of shells / faces
+marked:
+
+| layout | before | now |
+|---|---|---|
+| two charts of 800 faces on one place | 0 / 0 | 1 / 1,600 |
+| two charts of 1,152 faces on one place | 0 / 0 | 1 / 2,304 |
+| a chart of 16 × 16 quads cut by hard edges, turned by 17° | overlaps itself | 0 / 0 |
+| 365 turned charts of 200 faces, none on another | 0 / 0, 22 s | 0 / 0, 0.5 s |
+| 50,000 cards of 2 faces, none on another | 0 / 0, 17 s | 0 / 0, 0.6 s |
+| 600 random layouts of up to 40 charts under the old limit | | 590 the same; in 10 a sliver at an edge is one or two faces fewer |
+
+The scan may compare `GroupedShellTransfer.OverlapScanBudget` pairs. A heap of faces past
+that is reported as `overlapScanUnfinished`: the counts are the least there is, and the
+verdict on Check & Save says so instead of "Good".
+
+What changes: reports only, no UV. The benchmark's `overlapShellPairs` (a penalty in the
+score) and the rows of the synthetic reference rise on models with large charts on one
+another and fall where hard edges cut a chart; scores from before and after this date do
+not compare on such models. The furniture corpus has not been run on this. Run it before a
+release.
+
+## Repack: ARAP's collapse test measures the chart against its own surface — 2026-12-23
+
+ARAP's layout of a stretched chart is refused as collapsed when it covers under 0.3 of what
+it should. It was held against the bounds of the UV0, but the layout is in the model's
+metres: a plate under half a metre with an ordinary UV0 was always "collapsed", so the
+stretched charts of small models were never repaired. The summed area of the layout's
+triangles is now held against the summed area of the same triangles on the surface.
+
+The longest edge against the shortest, each by its length on the surface:
+
+| chart | UV0 | before | now |
+|---|---|---|---|
+| plate 0.05, 0.1, 0.3 m wide, UV0 of 1 × 0.5 | 2.00 | refused, 2.00 | 1.00 |
+| the same plate 0.5, 1, 3, 30 m wide | 2.00 | 1.00 | 1.00 |
+| sphere patch of 0.1 m radius, UV0 of 1 × 0.5 | 3.70 | refused, 3.70 | 1.32 |
+
+What changes: the next repack of a small model with stretched charts. A saved UV2 stays as
+it is. `UvShellTopologyRepair.NormalizeSeed` scales its input to get past the old test; it
+no longer has to, and is left as it is.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Repack: the circle a collapsed chart starts from is turned the chart's way — 2026-12-23
+
+A chart with a collapsed UV0 starts ARAP from its boundary laid on a circle. The walk round
+the boundary takes its direction from the order of the triangles, so the circle holds the
+chart or its mirror image. ARAP only turns triangles; from the mirror image it has to
+unfold the chart through itself. The seed is now turned over when its signed area is
+negative, and a mirrored chart whose other faces are all collapsed is turned over at the
+start as a wholly mirrored one is, instead of going to the circle.
+
+The longest edge against the shortest, each by its length on the surface (1 is the surface
+itself), with the triangles starting at their first and at their second corner:
+
+| chart | rounds | before | now |
+|---|---|---|---|
+| plate 10 × 10, collapsed | 10 | 1.00, refused | 1.00, 1.00 |
+| plate 10 × 10, collapsed | 50 (a repack's) | 1.00, refused | 1.00, 1.00 |
+| sphere patch 16 × 16, collapsed | 10 | 1.36, refused | 1.36, 1.36 |
+| sphere patch 16 × 16, collapsed | 50 | 1.32, 1.32 | 1.32, 1.32 |
+| bent sheet 40 × 40, mirrored, a corner collapsed | 50 | 1.00, 3.53 | 1.00, 1.00 |
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Transfer: the repair of a shell runs for a source of any size — 2026-12-23
+
+A shell that comes out stretched, folded or over itself is laid out again only over a
+source whose own UV2 is clean (`TransferMatchTrace.sourceAtlasRecoveryAllowed`). The scan
+that shows it had 200,000 comparisons; a clean layout takes about ten a face, so past some
+20,000 triangles it ended unfinished, which counts as not clean. The repair was off for
+every shell of the model, and only the trace said so.
+
+A chart bent along its middle, its LOD with normals along the wall (six vertices), and a
+clean panel of N by N quads beside it in the source that has nothing to do with it:
+
+| source triangles | off before | status | off now | status |
+|---|---|---|---|---|
+| 204, 7,204, 16,204 | none | Accepted | none | Accepted |
+| 24,204, 45,004, 125,004 | 2 of 6 vertices, by 0.25 UV | Poor | none | Accepted |
+
+The scan now has two million comparisons or 64 a face, whichever is more. The scans of
+one target shell (`TransferCandidateQuality`, which a repack asks too) and of a shell
+against its neighbours in the atlas had the same limit and take the same rule. A source
+that still cannot be checked is named in the log.
+
+Hypothesis H2 of 2026-10-21 (below) speaks of this gate: a repair that runs where it did
+not can trade one metric for another. The furniture corpus has not been run on this. Run
+it before a release, and look first at the models whose LOD0 is over 20,000 triangles.
+
+## Transfer: pieces of one chart keep its source whatever their face count — 2026-12-23
+
+Whether two target shells overlap in UV0 decides if they may share a source. It was
+asked of every pair of their faces, up to 200,000 pairs; past that the answer was
+"incomplete", which every caller takes as an overlap. Two pieces of a chart that do not
+meet but whose bounds do (an L and the square it goes round) pass that count at some
+450 faces each. Dedup then sent one of them to another source, on the same UV0 but
+another place of the model, with the status Accepted.
+
+Two panels 3 m apart on one texture region, the first cut into an L and a square by the
+LOD, a grid of N by N quads each:
+
+| N | sources before | vertices on the other panel's lightmap | sources now | vertices |
+|---|---|---|---|---|
+| 20 | 0, 0, 1 | 0 of 903 | 0, 0, 1 | 0 |
+| 24 | 0, 1, 1 | 169 of 1,275, by 0.5 UV | 0, 0, 1 | 0 |
+| 30 | 0, 1, 1 | 256 of 1,953 | 0, 0, 1 | 0 |
+
+The faces that reach into both bounds now go through the grid scan of
+`UvAtlasDiagnostics.Measure`, which compares some ten pairs a face, with a budget of two
+million pairs or 64 a face. "Incomplete" stays for a layout whose faces nearly all lie
+over each other, and still counts as an overlap (Shelf_C, 2026-10-09).
+
+One answer changes below the old limit too: a face collapsed to a single point in UV0 no
+longer counts as an overlap. It did when it belonged to the second of the two shells and
+not when it belonged to the first.
+
+The furniture corpus has not been run on this. Run it before a release.
+
+## Transfer: a hinted shell's distance is measured as every other one's — 2026-12-23
+
+A target shell that took its source from the previous LOD's hint kept the distance
+between two centroids in metres, where every other shell keeps a mean squared distance
+to the source's surface. Dedup weighs the two against each other: it keeps a shell on a
+source another one claimed when the alternative is over 100 times farther (and over
+0.05 m²). For a hint 2 cm away that limit was 2.0, a source up to 1.4 m off, where the
+squared value gives 0.05, about 22 cm.
+
+The hinted shell now keeps the measure of the surface search: the search's own when the
+hint names the source it found, else the hinted source sampled the same way.
+
+What changes: only a target with hints (a second LOD on) whose hinted source is claimed
+by fragments merged before it, or shared by several claimants. The test holds a panel cut
+in two and a patch on the same panel, hinted to it, the only other source half a metre
+off: the patch was sent there, and stays now.
+
+On 1,300 random models of 2 to 80 parts with two LODs each (made in code, run outside
+Unity), whose true lightmap UV is known, the second LOD came out differently in 76: nearer
+to the truth in 45, farther in 31. Storing the square of the centroids' distance instead of
+the sampled one, the smaller change, came to the same (8 nearer and 6 farther against 10 and
+7 on the first 300 models).
+
+The furniture corpus has not been run on this. Run it before a release.
+
 ## Overlap split: a face's direction in UV0 is judged at the scale of its island — 2026-12-24
 
 `SpatialPartitioner` cuts a UV0 island that overlaps itself by the normals of its faces, then
