@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Undo Edit takes back the last edit of the tree, and every deleted node is listed with Restore until the tree is written.
 - reStruct: Ctrl / Cmd and Shift + click pick several rows of the tree; dragging, Delete and Merge Meshes take them together.
 - reStruct: moving a pivot keeps a copy of every file it changes, opened by Show Backup like every other write of the tab.
+- reStruct: **Parts keep their pivots** moves the model's own pivot alone, so a door already on its hinge stays on it. Off by default: the parts' pivots go along, as before.
 - reStruct: before a pivot is moved, scenes that are not open and place the model are named, since their copies would shift; you open them or go on anyway.
 - Collision: Undo and Redo for every change of a method, a kind of object or a setting.
 - Collision: the methods chosen for a model's parts and the tab's settings are there again after the window or Unity is closed, in a project without sidecars too.
@@ -267,6 +268,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: in a project with Serialize Inline Mappings On One Line off (Project Settings, Editor) a write of the tree left what scenes and prefabs set on a renamed or moved node, or added to it, pointing at its old ID, where nothing is any more. It is followed now, as in other projects.
 - reStruct: the meshes of the rows picked in the tree are lit in the 3D view, also through the meshes over them (a collision mesh inside the body), unless they are the whole model. Before, only the pivot's cross said which part was picked.
 - reStruct: closing the window while a tree is written no longer closes the backup of that write before the last scenes and prefabs are in it.
+- The window: the UV canvas shows the UV layout of a model imported with Keep Quads. It drew the model from the front instead, in every channel, and the UV layer and the picking in the 3D view left its quads out. Where there is no layout to show, the line over the canvas says why: no UVs in the channel, or a mesh with lines or points, named in the tooltip.
 - The window: the list "Atlas per mesh" of UV2 Transfer no longer stands beside a tab that shows meshes of its own, where it picked nothing and a mesh marked in it looked like the part picked in the tab.
 - UV2 Transfer: after a run that failed or was cancelled the strip at the bottom showed a tick.
 - 3D canvas, Holes: the arrow back from All holes led to the last hole but one.

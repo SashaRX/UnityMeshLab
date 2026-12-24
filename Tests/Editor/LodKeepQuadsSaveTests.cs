@@ -127,6 +127,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 var points = mesh.vertices;
                 for (int s = 0; s < mesh.subMeshCount; s++)
                 {
+                    // A level in the scene holds a material's faces in the first of its submeshes; the file has no empty one.
+                    if (mesh.GetIndexCount(s) == 0) continue;
                     float height = mesh.GetTriangles(s).Average(v => points[v].y);
                     Assert.AreEqual(height < 0 ? "Metal" : "Wood", materials[s].name, $"{renderer.name}, submesh {s} ({mesh.GetTopology(s)})");
                 }
