@@ -1181,6 +1181,7 @@ namespace SashaRX.UnityMeshLab
         {
             CanvasShows(false);
             if (!Shown) return;
+            DrawPickedIn3D(view);
             DrawElementsIn3D(view);
             var identity = Matrix4x4.identity;
             var frame = Frame;
