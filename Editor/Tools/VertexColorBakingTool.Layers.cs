@@ -652,7 +652,7 @@ namespace SashaRX.UnityMeshLab
         static int DrawSubmeshes(int bits)
         {
             string text = bits == -1 ? "" : string.Join(", ", Enumerable.Range(0, 32).Where(s => (bits & (1 << s)) != 0));
-            string edited = UiFields.Text("Submeshes", "The submeshes the layer reaches, as 0, 2; empty reaches every submesh.", text);
+            string edited = UiFields.Text("Submeshes", "The submeshes the layer reaches, as 0, 2; empty reaches every submesh. In a model imported with Keep Quads the quads and the triangles of one material are two submeshes.", text);
             if (edited == text) return bits;
             int result = 0;
             bool any = false;

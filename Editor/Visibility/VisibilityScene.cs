@@ -1097,7 +1097,7 @@ namespace SashaRX.UnityMeshLab
             SkinnedMeshPose.Bake(skinned, baked);
             var submeshes = new int[baked.subMeshCount][];
             for (int s = 0; s < submeshes.Length; s++)
-                submeshes[s] = baked.GetTopology(s) == MeshTopology.Triangles ? baked.GetTriangles(s) : Array.Empty<int>();
+                submeshes[s] = MeshFaces.Triangles(baked, s);
             return (baked.vertices, submeshes);
         }
 

@@ -1150,7 +1150,7 @@ namespace SashaRX.UnityMeshLab
         // With no mesh shown (every mesh unticked) the canvas stays the UV canvas: its toolbars keep their rows, so the
         // window does not jump as meshes are ticked and unticked.
         bool UseGeometry2D => planarProjection > 0 || viewportItems.Count > 0 && (!canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ||
-            viewportItems.Any(item => item.mesh && !inspection.OnlyTriangles(item.mesh)));
+            viewportItems.Any(item => item.mesh && !inspection.OnlyFaces(item.mesh)));
 
         static readonly string[] PlanarViews = { "UV layout", "XY", "XZ", "YZ" };
 
@@ -2127,7 +2127,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var e in canvas.Entries(ctx)) {
                 if (e == null || !e.include || e.renderer == null) continue;
                 var mesh = canvas.DisplayMesh(ctx, e);
-                if (!mesh || !UvTopology.HasUv(mesh, ctx.PreviewUvChannel) || !MeshInspection.HasOnlyTriangles(mesh)) continue;
+                if (!mesh || !UvTopology.HasUv(mesh, ctx.PreviewUvChannel) || !SubmeshTopology.OnlyFaces(mesh)) continue;
                 var colors = canvas.FaceColorKeys(ctx, mesh, e);
                 if (colors == null) pendingShellPreview = true;
                 else shellEntries.Add((e.renderer, mesh, colors));

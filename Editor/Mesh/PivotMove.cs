@@ -327,10 +327,7 @@ namespace SashaRX.UnityMeshLab
 
         static int TriangleCount(Mesh mesh)
         {
-            long count = 0;
-            for (int s = 0; s < mesh.subMeshCount; s++)
-                if (mesh.GetTopology(s) == MeshTopology.Triangles) count += mesh.GetIndexCount(s) / 3;
-            return (int)Math.Min(int.MaxValue, count);
+            return (int)Math.Min(int.MaxValue, MeshFaces.TriangleCount(mesh));
         }
 
         // The selected instance must take the move as the model does: its meshes the model's, placed as

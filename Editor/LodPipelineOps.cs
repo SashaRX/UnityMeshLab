@@ -918,14 +918,8 @@ namespace SashaRX.UnityMeshLab
 
             static long TriangleIndexCount(Mesh mesh)
             {
-                long count = 0;
-                for (int s = 0; s < mesh.subMeshCount; s++)
-                {
-                    // Quads are faces too: the source read splits them into triangles.
-                    var topology = mesh.GetTopology(s);
-                    if (topology == MeshTopology.Triangles || topology == MeshTopology.Quads) count += mesh.GetIndexCount(s);
-                }
-                return count;
+                // Quads are faces too: the source read splits them into triangles.
+                return MeshFaces.TriangleCount(mesh) * 3;
             }
 
             static bool SameHeights(float[] a, float[] b)

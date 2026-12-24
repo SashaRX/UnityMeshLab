@@ -8,7 +8,12 @@ namespace SashaRX.UnityMeshLab
     /// <summary>Geometry boundaries after position welding. UV and normal seams do not create holes.</summary>
     internal sealed class ViewportTopology
     {
-        internal sealed class Edge { internal int a, b, uses; }
+        internal sealed class Edge
+        {
+            internal int a, b, uses;
+            /// <summary>Only the line Unity splits a quad along: no edge of the model.</summary>
+            internal bool diagonal;
+        }
         internal sealed class Rim
         {
             internal int[] edges;
@@ -19,15 +24,28 @@ namespace SashaRX.UnityMeshLab
         }
         internal Vector3[] positions;
         internal int[] triangles, vertexRepresentatives, edgeToRim;
+        /// <summary>Per triangle, whether it is the first half of a quad and the next one the second; null when there are no quads.</summary>
+        internal bool[] firstHalves;
         internal Edge[] edges;
         internal Rim[] rims;
         internal TriangleBvh bvh;
         internal int degenerateFaces, nonmanifoldEdges;
 
-        internal static ViewportTopology Build(Vector3[] positions, int[] triangles, CancellationToken token)
+        /// <summary>The first triangle of the face a triangle is of: its own, or the first half of its quad.</summary>
+        internal int FaceOf(int triangle) => triangle > 0 && firstHalves != null && firstHalves[triangle - 1] ? triangle - 1 : triangle;
+
+        /// <summary>The corners of the face that starts at a triangle (<see cref="FaceOf"/>), in order: three, or a quad's four.</summary>
+        internal Vector3[] FaceCorners(int triangle)
+        {
+            int t = triangle * 3;
+            Vector3 a = positions[triangles[t]], b = positions[triangles[t + 1]], c = positions[triangles[t + 2]];
+            return firstHalves != null && firstHalves[triangle] ? new[] { a, b, c, positions[triangles[t + 5]] } : new[] { a, b, c };
+        }
+
+        internal static ViewportTopology Build(Vector3[] positions, int[] triangles, CancellationToken token, bool[] firstHalves = null)
         {
             if (triangles.Length % 3 != 0) throw new ArgumentException("Viewport triangle indices must be complete faces.");
-            var result = new ViewportTopology { positions = positions, triangles = triangles };
+            var result = new ViewportTopology { positions = positions, triangles = triangles, firstHalves = firstHalves };
             var weld = MeshGeometry.WeldPositions(positions, out int count);
             var representatives = new int[count];
             for (int i = 0; i < weld.Length; ++i) representatives[weld[i]] = i;
@@ -43,17 +61,19 @@ namespace SashaRX.UnityMeshLab
                     Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).sqrMagnitude == 0) {
                     ++result.degenerateFaces; continue;
                 }
-                Add(a, b); Add(b, c); Add(c, a);
+                // The diagonal is from corner 0 to corner 2: the last side of the first half, the first of the second.
+                Add(a, b, firstHalves != null && f > 0 && firstHalves[f / 3 - 1]); Add(b, c); Add(c, a, firstHalves != null && firstHalves[f / 3]);
             }
-            void Add(int a, int b)
+            void Add(int a, int b, bool diagonal = false)
             {
                 int wa = weld[a], wb = weld[b];
                 var key = wa < wb ? (wa, wb) : (wb, wa);
                 if (!lookup.TryGetValue(key, out int index)) {
                     index = edges.Count; lookup.Add(key, index);
-                    edges.Add(new Edge { a = representatives[key.Item1], b = representatives[key.Item2] });
+                    edges.Add(new Edge { a = representatives[key.Item1], b = representatives[key.Item2], diagonal = true });
                 }
                 ++edges[index].uses;
+                edges[index].diagonal &= diagonal;
             }
             var incident = new Dictionary<int, List<int>>();
             for (int i = 0; i < edges.Count; ++i) {

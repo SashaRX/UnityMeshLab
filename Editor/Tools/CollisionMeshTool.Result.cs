@@ -707,7 +707,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (filter.sharedMesh == null) continue;
                 meshes++;
-                triangles += TriangleCount(filter.sharedMesh);
+                triangles += MeshFaces.TriangleCount(filter.sharedMesh);
                 bool used = users.TryGetValue(filter.sharedMesh, out string by);
                 if (user == null) user = by;
                 if (used || Collides(filter.gameObject)) continue;
@@ -720,7 +720,7 @@ namespace SashaRX.UnityMeshLab
                 var mesh = collider as MeshCollider;
                 if (mesh != null && mesh.sharedMesh == null) continue;
                 // A node whose mesh was taken off keeps its collider: its triangles are the collider's.
-                if (mesh != null && meshes == 0) triangles += TriangleCount(mesh.sharedMesh);
+                if (mesh != null && meshes == 0) triangles += MeshFaces.TriangleCount(mesh.sharedMesh);
                 string kind = mesh != null ? mesh.convex ? "convex Mesh Collider" : "Mesh Collider" : ObjectNames.NicifyVariableName(collider.GetType().Name);
                 if (!kinds.Contains(kind)) kinds.Add(kind);
             }
@@ -737,14 +737,6 @@ namespace SashaRX.UnityMeshLab
         // Whether an object has a collider that stops things: not a trigger, nor a Mesh Collider with no mesh.
         static bool Collides(GameObject go) => go.GetComponents<Collider>().Any(Collides);
         static bool Collides(Collider collider) => !collider.isTrigger && (!(collider is MeshCollider mesh) || mesh.sharedMesh != null);
-
-        // Counted from the submesh index counts: no copy of the triangle array.
-        static long TriangleCount(Mesh mesh)
-        {
-            long indices = 0;
-            for (int s = 0; s < mesh.subMeshCount; s++) indices += mesh.GetIndexCount(s);
-            return indices / 3;
-        }
 
         void RemoveFromScene()
         {

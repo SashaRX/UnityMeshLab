@@ -287,14 +287,15 @@ namespace SashaRX.UnityMeshLab
                     if (!IsManagedCollisionObjectName(mf.gameObject.name, data)) continue;
                     var mesh = mf.sharedMesh;
                     var pos = mesh.vertices;
-                    var subTris = new int[mesh.subMeshCount][];
-                    for (int s = 0; s < mesh.subMeshCount; s++)
-                        subTris[s] = mesh.GetTriangles(s);
+                    // Each submesh at its own topology: a model imported with Keep Quads has quads.
+                    var faces = new (int[] indices, MeshTopology topology)[mesh.subMeshCount];
+                    for (int s = 0; s < faces.Length; s++)
+                        faces[s] = (mesh.GetIndices(s), mesh.GetTopology(s));
                     mesh.Clear();
                     mesh.vertices = pos;
-                    mesh.subMeshCount = subTris.Length;
-                    for (int s = 0; s < subTris.Length; s++)
-                        mesh.SetTriangles(subTris[s], s);
+                    mesh.subMeshCount = faces.Length;
+                    for (int s = 0; s < faces.Length; s++)
+                        mesh.SetIndices(faces[s].indices, faces[s].topology, s);
                     mesh.RecalculateBounds();
                 }
             }
@@ -1046,6 +1047,7 @@ namespace SashaRX.UnityMeshLab
             // isReadable and fail when it's false. Instead, we strip triangles first
             // (so indices don't reference beyond the new vertex count), then overwrite
             // all vertex data in-place.
+            var topology = SubmeshTopology.Capture(mesh);
             mesh.subMeshCount = 1;
             mesh.triangles = new int[0];
 
@@ -1075,16 +1077,21 @@ namespace SashaRX.UnityMeshLab
                 mesh.bindposes = rawBindP;
 
             // ── Set submesh triangles ──
-            int subCount = entry.submeshTriangleCounts.Length;
-            mesh.subMeshCount = subCount;
-            int offset = 0;
-            for (int s = 0; s < subCount; s++)
+            // The recorded faces are the import's in its order: its quads take them as quads.
+            if (topology != null && topology.HasLayout(entry.submeshTriangleCounts)) topology.Apply(mesh, entry.optimizedTriangles);
+            else
             {
-                int len = entry.submeshTriangleCounts[s];
-                var subTris = new int[len];
-                System.Array.Copy(entry.optimizedTriangles, offset, subTris, 0, len);
-                mesh.SetTriangles(subTris, s);
-                offset += len;
+                int subCount = entry.submeshTriangleCounts.Length;
+                mesh.subMeshCount = subCount;
+                int offset = 0;
+                for (int s = 0; s < subCount; s++)
+                {
+                    int len = entry.submeshTriangleCounts[s];
+                    var subTris = new int[len];
+                    System.Array.Copy(entry.optimizedTriangles, offset, subTris, 0, len);
+                    mesh.SetTriangles(subTris, s);
+                    offset += len;
+                }
             }
 
             mesh.RecalculateBounds();
@@ -1151,7 +1158,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             UvtLog.Verbose($"[UV2 Postprocess] '{mesh.name}': replay {rawCount}→{optCount} verts " +
-                          $"({entry.optimizedTriangles.Length / 3} tris, {subCount} submeshes)");
+                          $"({entry.optimizedTriangles.Length / 3} tris, {entry.submeshTriangleCounts.Length} submeshes)");
             return true;
         }
 

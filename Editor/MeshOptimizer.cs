@@ -50,6 +50,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Run meshoptimizer full pipeline on a Unity Mesh (in-place).
         /// Each submesh is optimized independently. All vertex channels are preserved.
+        /// A submesh of quads stays quads: its vertices are joined and its quads ordered
+        /// as the optimizer joined and ordered their triangles. A mesh with lines or points
+        /// is left as it is, with the reason in the result.
         /// Supports up to 8 UV channels with dynamic dimensions (Vector2/3/4).
         /// Does NOT use meshopt simplify — LOD generation is handled elsewhere.
         /// </summary>
@@ -91,10 +94,16 @@ namespace SashaRX.UnityMeshLab
                 return result;
             }
 
+            if (!SubmeshTopology.OnlyFaces(mesh))
+            {
+                result.error = "Mesh has a submesh of lines or points";
+                return result;
+            }
+
             long totalIndexCount = 0;
             for (int s = 0; s < subCount; s++)
             {
-                totalIndexCount += mesh.GetIndexCount(s);
+                totalIndexCount += MeshFaces.TriangleCount(mesh, s) * 3;
                 if (totalIndexCount > MAX_OPTIMIZE_INDICES)
                 {
                     result.error = $"Mesh exceeds optimization budget ({totalIndexCount} indices)";
@@ -143,7 +152,7 @@ namespace SashaRX.UnityMeshLab
                     allOutUv[ch] = new List<Vector4>();
             }
 
-            var submeshTriangles = new List<int[]>();
+            var submeshFaces = new List<(int[] indices, MeshTopology topology)>();
             int totalOutVerts = 0;
             int totalLocalVerts = 0;
 
@@ -152,7 +161,7 @@ namespace SashaRX.UnityMeshLab
                 int[] subTris = mesh.GetTriangles(s);
                 if (subTris.Length == 0)
                 {
-                    submeshTriangles.Add(new int[0]);
+                    submeshFaces.Add((new int[0], mesh.GetTopology(s)));
                     continue;
                 }
 
@@ -216,12 +225,21 @@ namespace SashaRX.UnityMeshLab
                     outVertexBytes, (int)outVertCount, layout,
                     allOutPositions, allOutNormals, allOutTangents, allOutColors, allOutUv);
 
-                // Remap output indices to global space (offset by totalOutVerts)
-                int[] finalTris = new int[localIndexCount];
-                for (int i = 0; i < (int)localIndexCount; i++)
-                    finalTris[i] = (int)outIndices[i] + totalOutVerts;
+                var topology = mesh.GetTopology(s);
+                int[] faces = topology == MeshTopology.Quads
+                    ? OptimizedQuads(System.Array.ConvertAll(mesh.GetIndices(s), v => globalToLocal[v]),
+                        vertexBytes, outVertexBytes, (int)outVertCount, layout, outIndices)
+                    : System.Array.ConvertAll(outIndices, v => (int)v);
+                if (faces == null)
+                {
+                    result.error = $"meshoptOptimize returned vertices that are not the mesh's on submesh {s}";
+                    return result;
+                }
 
-                submeshTriangles.Add(finalTris);
+                // Remap output indices to global space (offset by totalOutVerts)
+                for (int i = 0; i < faces.Length; i++) faces[i] += totalOutVerts;
+
+                submeshFaces.Add((faces, topology));
                 totalOutVerts += (int)outVertCount;
 
                 UvtLog.Verbose($"[meshopt] Submesh {s}: {localVertCount} → {outVertCount} verts, " +
@@ -276,7 +294,7 @@ namespace SashaRX.UnityMeshLab
 
             mesh.subMeshCount = subCount;
             for (int s = 0; s < subCount; s++)
-                mesh.SetTriangles(submeshTriangles[s], s);
+                mesh.SetIndices(submeshFaces[s].indices, submeshFaces[s].topology, s);
 
             mesh.RecalculateBounds();
             mesh.UploadMeshData(false);
@@ -288,6 +306,64 @@ namespace SashaRX.UnityMeshLab
                       $"({subCount} submeshes)");
 
             return result;
+        }
+
+        // The quads of a submesh over the optimized vertices, in the order the optimizer gave their triangles.
+        // It takes triangles alone, but only joins equal vertices, moves them and reorders whole triangles: a
+        // corner is found again by the bytes the join compared, a quad's place by its first triangle's.
+        // Null when a corner is not among the optimized vertices.
+        static int[] OptimizedQuads(int[] quads, byte[] packed, byte[] optimized, int count, ChannelLayout layout, uint[] triangles)
+        {
+            var places = new Dictionary<int, int>(count, new VertexRows(packed, optimized, layout.totalStride, layout.dedupStride));
+            for (int v = 0; v < count; v++) places[~v] = v;
+            var corners = new int[quads.Length];
+            for (int i = 0; i < quads.Length; i++)
+                if (!places.TryGetValue(quads[i], out corners[i])) return null;
+
+            var first = new Dictionary<(int, int, int), int>(triangles.Length / 3);
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+                first.TryAdd(Corners((int)triangles[t], (int)triangles[t + 1], (int)triangles[t + 2]), t);
+            int At(int a, int b, int c) => first.TryGetValue(Corners(corners[a], corners[b], corners[c]), out int t) ? t : int.MaxValue;
+            var order = new int[quads.Length / 4];
+            var place = new long[order.Length];
+            for (int q = 0; q < order.Length; q++)
+            {
+                order[q] = q;
+                // The quad's own number after its place: quads of one place keep their order.
+                place[q] = (long)System.Math.Min(At(4 * q, 4 * q + 1, 4 * q + 2), At(4 * q, 4 * q + 2, 4 * q + 3)) << 32 | (uint)q;
+            }
+            System.Array.Sort(place, order);
+            var ordered = new int[quads.Length];
+            for (int q = 0; q < order.Length; q++) System.Array.Copy(corners, 4 * order[q], ordered, 4 * q, 4);
+            return ordered;
+        }
+
+        // A triangle by its corners, whichever it starts from.
+        static (int, int, int) Corners(int a, int b, int c) => a <= b && a <= c ? (a, b, c) : b <= c ? (b, c, a) : (c, a, b);
+
+        // Vertices of two packed buffers compared by the bytes the join compares: v is a vertex of the first,
+        // ~v one of the second.
+        sealed class VertexRows : IEqualityComparer<int>
+        {
+            readonly byte[] first, second;
+            readonly int stride, compared;
+
+            internal VertexRows(byte[] first, byte[] second, int stride, int compared)
+            {
+                this.first = first; this.second = second; this.stride = stride; this.compared = compared;
+            }
+
+            System.ReadOnlySpan<byte> Row(int v) => v >= 0
+                ? new System.ReadOnlySpan<byte>(first, v * stride, compared) : new System.ReadOnlySpan<byte>(second, ~v * stride, compared);
+
+            public bool Equals(int a, int b) => System.MemoryExtensions.SequenceEqual(Row(a), Row(b));
+
+            public int GetHashCode(int v)
+            {
+                uint hash = 2166136261;
+                foreach (byte value in Row(v)) hash = unchecked((hash ^ value) * 16777619);
+                return unchecked((int)hash);
+            }
         }
 
         // ── Layout computation ──

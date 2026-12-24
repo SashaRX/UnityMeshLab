@@ -46,19 +46,38 @@ namespace SashaRX.UnityMeshLab
         // The slots as the model has them: a preview that is on (Checker, Shells) puts its own materials there meanwhile.
         static Material[] OwnMaterials(Renderer renderer) => PreviewMaterials.Original(renderer, forAssetWrite: true);
 
+        // The part under one material each slot is of (SubmeshTopology.MaterialParts); a slot past the mesh's submeshes
+        // is a part of its own.
+        static int[] PartsOfSlots(Material[] materials, Mesh mesh)
+        {
+            var partOf = new int[mesh != null ? Mathf.Max(materials.Length, mesh.subMeshCount) : materials.Length];
+            var parts = mesh != null ? SubmeshTopology.MaterialParts(mesh, materials) : new List<List<int>>();
+            for (int p = 0; p < parts.Count; p++) foreach (int slot in parts[p]) partOf[slot] = p;
+            for (int slot = mesh != null ? mesh.subMeshCount : 0, next = parts.Count; slot < partOf.Length; slot++) partOf[slot] = next++;
+            return partOf;
+        }
+
+        static Material[] PartMaterials(Material[] materials, Mesh mesh)
+        {
+            var partOf = PartsOfSlots(materials, mesh);
+            return Enumerable.Range(0, materials.Length).GroupBy(slot => partOf[slot]).OrderBy(part => part.Key)
+                .Select(part => materials[part.First()]).ToArray();
+        }
+
         static string PutLod0s(Material suggested) => suggested != null ? $"puts LOD0's \"{suggested.name}\" there" : null;
 
         /// <summary>Appends the material issues of <paramref name="entries"/> and their FBX imports.</summary>
         internal static void Scan(IReadOnlyList<MeshEntry> entries, List<Issue> issues)
         {
-            // Build LOD0 material map: groupKey → Material[]
+            // LOD0's materials by mesh group, one per part under one material: with Keep Quads one material can stand
+            // in two slots of one LOD (its quads, its triangles) and in one of another, so slot numbers do not compare.
             var lod0Mats = new Dictionary<string, Material[]>();
             foreach (var e in entries)
             {
                 if (e.lodIndex != 0 || e.renderer == null) continue;
                 string key = e.meshGroupKey ?? e.renderer.name;
                 if (!lod0Mats.ContainsKey(key))
-                    lod0Mats[key] = OwnMaterials(e.renderer);
+                    lod0Mats[key] = PartMaterials(OwnMaterials(e.renderer), e.meshFilter != null ? e.meshFilter.sharedMesh : null);
             }
 
             foreach (var e in entries)
@@ -67,6 +86,7 @@ namespace SashaRX.UnityMeshLab
                 var mats = OwnMaterials(e.renderer);
                 var mesh = e.meshFilter.sharedMesh;
                 if (mesh == null) continue;
+                var partOf = PartsOfSlots(mats, mesh);
 
                 // Check null material slots (empty slots within valid submesh range)
                 for (int i = 0; i < mats.Length && i < mesh.subMeshCount; i++)
@@ -75,8 +95,8 @@ namespace SashaRX.UnityMeshLab
                     {
                         string key = e.meshGroupKey ?? e.renderer.name;
                         Material suggested = null;
-                        if (lod0Mats.TryGetValue(key, out var l0Null) && i < l0Null.Length)
-                            suggested = Usable(l0Null[i]);
+                        if (lod0Mats.TryGetValue(key, out var l0Null) && partOf[i] < l0Null.Length)
+                            suggested = Usable(l0Null[partOf[i]]);
 
                         issues.Add(new Issue
                         {
@@ -99,8 +119,8 @@ namespace SashaRX.UnityMeshLab
                     {
                         string key = e.meshGroupKey ?? e.renderer.name;
                         Material suggested = null;
-                        if (lod0Mats.TryGetValue(key, out var l0) && i < l0.Length)
-                            suggested = Usable(l0[i]);
+                        if (lod0Mats.TryGetValue(key, out var l0) && partOf[i] < l0.Length)
+                            suggested = Usable(l0[partOf[i]]);
 
                         issues.Add(new Issue
                         {
@@ -121,11 +141,11 @@ namespace SashaRX.UnityMeshLab
                     string key = e.meshGroupKey ?? e.renderer.name;
                     if (lod0Mats.TryGetValue(key, out var l0))
                     {
-                        int count = Mathf.Min(mats.Length, l0.Length);
-                        for (int i = 0; i < count; i++)
+                        for (int i = 0; i < mats.Length; i++)
                         {
+                            var own = partOf[i] < l0.Length ? l0[partOf[i]] : null;
                             // A slot empty here or in LOD0 is a finding of its own.
-                            if (mats[i] == l0[i] || mats[i] == null || Usable(l0[i]) == null) continue;
+                            if (mats[i] == own || mats[i] == null || Usable(own) == null) continue;
                             // Skip if already flagged as a preview material
                             if (Usable(mats[i]) == null) continue;
                             issues.Add(new Issue
@@ -134,9 +154,9 @@ namespace SashaRX.UnityMeshLab
                                 renderer = e.renderer,
                                 submeshIndex = i,
                                 current = mats[i],
-                                suggested = l0[i],
-                                description = $"{e.renderer.name} (LOD{e.lodIndex}): slot {i} has \"{mats[i].name}\", LOD0 has \"{l0[i].name}\"",
-                                repair = PutLod0s(l0[i]),
+                                suggested = own,
+                                description = $"{e.renderer.name} (LOD{e.lodIndex}): slot {i} has \"{mats[i].name}\", LOD0 has \"{own.name}\"",
+                                repair = PutLod0s(own),
                             });
                         }
                     }
@@ -157,18 +177,20 @@ namespace SashaRX.UnityMeshLab
                     });
                 }
 
-                // Check duplicate material slots (same material in multiple submeshes)
+                // Check duplicate material slots (same material in multiple submeshes; its quads and its triangles are
+                // two submeshes of a Keep Quads import, which no join makes one)
                 if (mats.Length > 1 && mesh.subMeshCount > 1)
                 {
                     // An FBX model's slots are its node's: a save cannot drop one, and refuses the whole file, with every
                     // other change waiting for it, when the model in the scene has fewer.
                     bool keepsSlots = FromFbx(e);
-                    var seen = new Dictionary<int, int>(); // materialInstanceID → first slot index
+                    var seen = new Dictionary<(int material, MeshTopology topology), int>(); // → first slot index
                     for (int i = 0; i < mats.Length && i < mesh.subMeshCount; i++)
                     {
                         if (mats[i] == null) continue;
                         int matId = mats[i].GetInstanceID();
-                        if (seen.TryGetValue(matId, out int firstSlot))
+                        var part = (matId, mesh.GetTopology(i));
+                        if (seen.TryGetValue(part, out int firstSlot))
                         {
                             issues.Add(new Issue
                             {
@@ -185,7 +207,7 @@ namespace SashaRX.UnityMeshLab
                         }
                         else
                         {
-                            seen[matId] = i;
+                            seen[part] = i;
                         }
                     }
                 }
@@ -371,20 +393,19 @@ namespace SashaRX.UnityMeshLab
             var mats = renderer.sharedMaterials;
             int parts = mesh.subMeshCount;
 
-            // The slot each part goes to: its own, or the first with its material.
+            // The slot each part goes to: its own, or the first with its material and its kind of face.
             var into = new int[parts];
             for (int s = 0; s < parts; s++)
             {
                 into[s] = s;
-                if (!slots.Contains(s) || s >= mats.Length || mats[s] == null || mesh.GetTopology(s) != MeshTopology.Triangles) continue;
+                if (!slots.Contains(s) || s >= mats.Length || mats[s] == null || !MeshFaces.Is(mesh.GetTopology(s))) continue;
                 if (s == parts - 1 && mats.Length > parts)
                 {
                     // A slot too many draws the last part again: with another part last it would draw that one.
                     UvtLog.Warn($"[Cleanup] {renderer.name}: slot {s} is not joined while the renderer has more slots than the mesh has parts.");
                     continue;
                 }
-                int first = Array.IndexOf(mats, mats[s]);
-                if (first < s && mesh.GetTopology(first) == MeshTopology.Triangles) into[s] = first;
+                into[s] = Enumerable.Range(0, s + 1).First(first => mats[first] == mats[s] && mesh.GetTopology(first) == mesh.GetTopology(s));
             }
             var kept = Enumerable.Range(0, parts).Where(s => into[s] == s).ToList();
             if (kept.Count == parts) return;

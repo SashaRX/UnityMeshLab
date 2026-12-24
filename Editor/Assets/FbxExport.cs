@@ -1445,7 +1445,7 @@ namespace SashaRX.UnityMeshLab
                 stripped.SetVertices(srcCol.vertices);
                 stripped.subMeshCount = srcCol.subMeshCount;
                 for (int s = 0; s < srcCol.subMeshCount; s++)
-                    stripped.SetTriangles(srcCol.GetTriangles(s), s);
+                    stripped.SetIndices(srcCol.GetIndices(s), srcCol.GetTopology(s), s);
                 stripped.RecalculateNormals();
                 if (TangentValidator.HasTangents(srcCol))
                 {

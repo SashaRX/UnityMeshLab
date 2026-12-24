@@ -32,10 +32,10 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ExtractSubmesh_CompactsVerticesAndKeepsEveryAttribute()
+        public void ExtractSubmeshes_CompactsVerticesAndKeepsEveryAttribute()
         {
             var source = Quad(0, 2); created.Add(source);
-            var part = MeshSplitMerge.ExtractSubmesh(source, source.GetTriangles(1)); created.Add(part);
+            var part = MeshSplitMerge.ExtractSubmeshes(source, new[] { 1 }); created.Add(part);
             Assert.AreEqual(3, part.vertexCount);
             Assert.AreEqual(3, part.normals.Length); Assert.AreEqual(3, part.tangents.Length); Assert.AreEqual(3, part.colors.Length);
             Assert.AreEqual(3, part.uv.Length); Assert.AreEqual(3, part.uv2.Length);

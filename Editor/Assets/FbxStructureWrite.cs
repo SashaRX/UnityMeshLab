@@ -411,6 +411,10 @@ namespace SashaRX.UnityMeshLab
                 else model = counterparts[0].sharedMaterials;
             }
             materials = WithoutStrayPreviews(materials, model, entry.renderer.name);
+            // Merged quads and triangles of one material are two submeshes here and one slot of the kept node.
+            if (mergeKept != null)
+                while (materials.Length > model.Length && Array.IndexOf(materials, materials[materials.Length - 1]) < materials.Length - 1)
+                    Array.Resize(ref materials, materials.Length - 1);
             if (materials.SequenceEqual(model)) return null;
             return new FbxStructurePlan.MaterialEdit
                 // A prefab instance's child may be renamed, at any level of nested prefabs: its

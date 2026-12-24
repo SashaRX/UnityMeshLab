@@ -239,6 +239,32 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
+        /// The quads that repeat an earlier one: the same four positions in the same order round,
+        /// whichever corner each starts from and so whichever diagonal Unity splits it along.
+        /// </summary>
+        internal static bool[] DuplicateQuadMask(Vector3[] positions, int[] quads)
+        {
+            var mask = new bool[quads.Length / 4];
+            var slots = MeshGeometry.WeldPositions(positions, out _);
+            var seen = new HashSet<(int, int, int, int)>();
+            for (int q = 0; q < mask.Length; ++q)
+            {
+                int start = q * 4, least = 0;
+                bool face = true;
+                for (int k = 0; k < 4 && face; ++k) face = InRange(quads[start + k], positions);
+                if (!face) continue;
+                int Corner(int k) => slots[quads[start + (k & 3)]];
+                for (int k = 0; k < 4; ++k)
+                {
+                    face &= Corner(k) != Corner(k + 1) && Corner(k) != Corner(k + 2);   // no quad: the degenerate check's
+                    if (Corner(k) < Corner(least)) least = k;
+                }
+                if (face) mask[q] = !seen.Add((Corner(least), Corner(least + 1), Corner(least + 2), Corner(least + 3)));
+            }
+            return mask;
+        }
+
+        /// <summary>
         /// The edges (by position, each once) at most <paramref name="maxLength"/> metres long,
         /// how many of them have zero length, and the vertices on them.
         /// </summary>
@@ -422,19 +448,6 @@ namespace SashaRX.UnityMeshLab
                 if (topology == MeshTopology.Triangles || topology == MeshTopology.Quads) all.AddRange(mesh.GetTriangles(sub));
             }
             return all.ToArray();
-        }
-
-        /// <summary>How many triangles <see cref="Triangles"/> gives, counted without reading them: also of a mesh whose data cannot be read.</summary>
-        internal static long TriangleCount(Mesh mesh)
-        {
-            long count = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-            {
-                var topology = mesh.GetTopology(sub);
-                if (topology == MeshTopology.Triangles) count += mesh.GetIndexCount(sub) / 3;
-                else if (topology == MeshTopology.Quads) count += mesh.GetIndexCount(sub) / 2;   // two triangles per quad
-            }
-            return count;
         }
 
         // One more face on the edge of slots a, b; its first face's own vertices are kept to draw it by.

@@ -357,17 +357,24 @@ namespace SashaRX.UnityMeshLab
             faces[key] = n + 1;
         }
 
-        /// <summary>Transform an owned collision mesh, preserving outward winding under reflection.</summary>
+        /// <summary>Transform an owned collision mesh, preserving outward winding under reflection and each submesh's topology.</summary>
         internal static void TransformCollisionMesh(Mesh mesh, Matrix4x4 matrix)
         {
             var vertices = mesh.vertices;
             for (int i = 0; i < vertices.Length; ++i) vertices[i] = matrix.MultiplyPoint3x4(vertices[i]);
-            var triangles = mesh.triangles;
-            if (matrix.determinant < 0)
-                for (int i = 0; i < triangles.Length; i += 3)
-                    (triangles[i + 1], triangles[i + 2]) = (triangles[i + 2], triangles[i + 1]);
             mesh.vertices = vertices;
-            mesh.triangles = triangles;
+            if (matrix.determinant < 0)
+                for (int s = 0; s < mesh.subMeshCount; ++s)
+                {
+                    var topology = mesh.GetTopology(s);
+                    if (!MeshFaces.Is(topology)) continue;
+                    // The corners after the first in reverse: a b c → a c b, a b c d → a d c b.
+                    int corners = topology == MeshTopology.Quads ? 4 : 3;
+                    var indices = mesh.GetIndices(s);
+                    for (int i = 0; i + corners <= indices.Length; i += corners)
+                        Array.Reverse(indices, i + 1, corners - 1);
+                    mesh.SetIndices(indices, topology, s);
+                }
             mesh.RecalculateBounds();
         }
 

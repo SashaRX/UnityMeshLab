@@ -3035,18 +3035,7 @@ namespace SashaRX.UnityMeshLab
             // Inspect index metadata before reading mesh arrays: those properties make
             // full managed copies and shell extraction is linear in the face count.
             // Skip a mesh rather than partially testing it, which could report a false hit.
-            ulong meshIndexCount = 0;
-            for (int subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
-            {
-                ulong indexCount = mesh.GetIndexCount(subMesh);
-                if (indexCount > (ulong)remainingTriangleBudget * 3UL - meshIndexCount)
-                {
-                    meshIndexCount = ulong.MaxValue;
-                    break;
-                }
-                meshIndexCount += indexCount;
-            }
-            return meshIndexCount != ulong.MaxValue;
+            return MeshFaces.TriangleCount(mesh) <= remainingTriangleBudget;
         }
 
         bool RaycastPreviewMesh(MeshEntry entry, Mesh mesh, Matrix4x4 l2w, Ray ray,

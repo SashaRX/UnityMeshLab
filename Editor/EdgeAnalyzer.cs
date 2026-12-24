@@ -77,15 +77,18 @@ namespace SashaRX.UnityMeshLab
             int[] posGroup = BuildPositionGroups(verts, vertCount);
 
             // ── 2. Build edge → face adjacency ──
-            // EdgeKey = sorted pair of position group IDs
+            // EdgeKey = sorted pair of position group IDs. The diagonal Unity splits a quad
+            // along (corner 0 to corner 2, in both halves) is no edge of the model.
             edges = new Dictionary<long, EdgeInfo>(PackedKeyComparer.Instance);
+            var firstHalves = SubmeshTopology.Capture(mesh)?.FirstHalves();
 
             for (int f = 0; f < triCount; f++)
             {
                 int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                AddEdgeFace(edges, posGroup, i0, i1, f);
+                bool first = firstHalves != null && firstHalves[f], second = firstHalves != null && f > 0 && firstHalves[f - 1];
+                if (!second) AddEdgeFace(edges, posGroup, i0, i1, f);
                 AddEdgeFace(edges, posGroup, i1, i2, f);
-                AddEdgeFace(edges, posGroup, i2, i0, f);
+                if (!first) AddEdgeFace(edges, posGroup, i2, i0, f);
             }
 
             // ── 3. Compute face normals for hard edge detection ──

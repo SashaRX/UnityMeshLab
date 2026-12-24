@@ -519,7 +519,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var entry in ctx.MeshEntries)
             {
                 var mesh = entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
-                if (mesh != null && entry.include && entry.lodIndex >= 0 && entry.lodIndex < triangles.Length) triangles[entry.lodIndex] += TriangleCount(mesh);
+                if (mesh != null && entry.include && entry.lodIndex >= 0 && entry.lodIndex < triangles.Length) triangles[entry.lodIndex] += MeshFaces.TriangleCount(mesh);
             }
             levelNames = new string[triangles.Length];
             for (int i = 0; i < levelNames.Length; i++) levelNames[i] = FormattableString.Invariant($"LOD{i}: {triangles[i]:N0} tris");
