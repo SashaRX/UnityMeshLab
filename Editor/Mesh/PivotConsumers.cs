@@ -123,12 +123,14 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The consumers of a move of one part's pivot, none read yet: <paramref name="part"/> (a node of
-        /// <paramref name="model"/> below its root) goes to <paramref name="pivot"/> (its own space), the
-        /// <paramref name="carriedNodes"/> among its children move with it, its other children stay.
+        /// <paramref name="model"/>) goes to <paramref name="pivot"/> (its own space), the
+        /// <paramref name="carriedNodes"/> among its children move with it, its other children stay. The model's root
+        /// is a part too: the model's own pivot moved, those of its nodes kept; <paramref name="reference"/> is then the
+        /// mesh node the pivot was placed by.
         /// </summary>
-        internal static PivotConsumers BeginPart(GameObject model, string fbxPath, Transform part, Vector3 pivot, IEnumerable<Transform> carriedNodes)
+        internal static PivotConsumers BeginPart(GameObject model, string fbxPath, Transform part, Vector3 pivot, IEnumerable<Transform> carriedNodes, Transform reference = null)
         {
-            var consumers = Begin(model, fbxPath, pivot, null);
+            var consumers = Begin(model, fbxPath, pivot, reference);
             consumers.part = part;
             consumers.carried.UnionWith(carriedNodes);
             foreach (var node in consumers.carried.Append(part))
@@ -221,7 +223,7 @@ namespace SashaRX.UnityMeshLab
 
         bool Checked(Transform instanceRoot, string prefab) => part == null ? Check(instanceRoot, prefab, meshes) : CheckPart(instanceRoot, prefab);
 
-        List<Edit> InstanceEdits(Transform t, Transform contents, string prefab) => part == null ? Edits(t, contents, prefab) : PartEdits(t);
+        List<Edit> InstanceEdits(Transform t, Transform contents, string prefab) => part == null ? Edits(t, contents, prefab) : PartEdits(t, contents);
 
         // ── A part's pivot ──
 
@@ -328,25 +330,34 @@ namespace SashaRX.UnityMeshLab
         // (through its own rotation and scale here), each child of the model it does not carry takes the
         // pivot back, and what was added on the part or a carried child (a child object, a box, sphere or
         // capsule collider, a LODGroup) takes it back in that node's space. Values, pinned at every level.
-        List<Edit> PartEdits(Transform instanceRoot)
+        // The model's root as the part: a prefab's own root (contents), a variant of the model, is placed by whoever uses it.
+        List<Edit> PartEdits(Transform instanceRoot, Transform contents)
         {
             var modelRoot = model.transform;
             var edits = new List<Edit>();
             var node = InstanceNode(instanceRoot, part);
-            edits.Add(new Edit { target = node, value = PivotMove.MovedPosition(node.localPosition, node.localRotation, node.localScale, pivot), root = true });
-            KeepAddedOnPart(node, modelRoot, edits);
+            var pivot = part == modelRoot ? OwnShift(instanceRoot) : this.pivot;
+            if (node != contents)
+                edits.Add(new Edit { target = node, value = PivotMove.MovedPosition(node.localPosition, node.localRotation, node.localScale, pivot), root = true });
+            KeepAddedOnPart(node, pivot, modelRoot, edits);
             for (int i = 0; i < node.childCount; i++)
             {
                 var child = node.GetChild(i);
                 if (!FromModel(child, modelRoot)) continue;
-                if (OnPart(child)) KeepAddedOnPart(child, modelRoot, edits);
+                if (OnPart(child)) KeepAddedOnPart(child, pivot, modelRoot, edits);
                 else edits.Add(new Edit { target = child, value = child.localPosition - pivot, root = true });
             }
             return edits;
         }
 
+        // How far the root of an instance goes when the model's pivot moves alone: to the point of the geometry it was placed
+        // at (RootShift). By the model's own move where points follow it (a mesh on the root, a carried collision node, a
+        // MeshCollider on the root): those moved so in the file, the same for every instance.
+        Vector3 OwnShift(Transform instanceRoot)
+            => partMeshes.Count > 0 || instanceRoot.TryGetComponent<MeshCollider>(out _) ? pivot : RootShift(instanceRoot, pivot, model.transform, reference);
+
         // What stands on a node that moves with the part without coming from the model takes the pivot back.
-        void KeepAddedOnPart(Transform node, Transform modelRoot, List<Edit> edits)
+        static void KeepAddedOnPart(Transform node, Vector3 pivot, Transform modelRoot, List<Edit> edits)
         {
             foreach (var component in node.GetComponents<Component>())
             {

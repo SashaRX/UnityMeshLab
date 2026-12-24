@@ -38,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Undo Edit takes back the last edit of the tree, and every deleted node is listed with Restore until the tree is written.
 - reStruct: Ctrl / Cmd and Shift + click pick several rows of the tree; dragging, Delete and Merge Meshes take them together.
 - reStruct: moving a pivot keeps a copy of every file it changes, opened by Show Backup like every other write of the tab.
+- reStruct: **Parts keep their pivots** moves the model's own pivot alone, so a door already on its hinge stays on it. Off by default: the parts' pivots go along, as before.
 - reStruct: before a pivot is moved, scenes that are not open and place the model are named, since their copies would shift; you open them or go on anyway.
 - Collision: Undo and Redo for every change of a method, a kind of object or a setting.
 - Collision: the methods chosen for a model's parts and the tab's settings are there again after the window or Unity is closed, in a project without sidecars too.

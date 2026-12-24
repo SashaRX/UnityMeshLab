@@ -691,6 +691,49 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int axis = 0; axis < 3; axis++) Assert.AreEqual(translation[axis], kept[axis], "the node keeps its transform");
         }
 
+        // The model's own pivot with its parts' kept: the imported root stays in the file, each node right under it takes the
+        // move back in the root's space, and no mesh of theirs changes.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void Structure_AMoveOfTheRootTakesItsChildrenBackAndLeavesTheirMeshes(bool preserveHierarchy)
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            var (positions, triangles) = SimulatedImport(document.Meshes[0]);
+            var tagged = new Dictionary<string, FbxChannelWrite.Tagged> {
+                ["Rock_LOD0"] = new FbxChannelWrite.Tagged {
+                    ordinal = 0, cornerPositions = positions, submeshCorners = new[] { triangles }, submeshFaceSizes = new[] { 3 }
+                }
+            };
+            FbxNode Node(string name) => FbxStructureEdit.FindNodes(document.Scene, name).Single();
+            // Kept, the hierarchy's top is a node under the model's root, and all below it goes along.
+            var kept = (preserveHierarchy ? new[] { "Group" } : new[] { "Rock_LOD0", "Rock_LOD0_COL" }).ToList();
+            var still = (preserveHierarchy ? new[] { "Rock_LOD0", "Rock_LOD0_COL", "Rock_LOD0_COL_Hull0" } : new[] { "Group", "Rock_LOD0_COL_Hull0" }).ToList();
+            var before = kept.Concat(still).ToDictionary(n => n, n => Node(n).LclTranslation.Get());
+            var points = document.Meshes.Select(FbxStructureEdit.ControlPoints).ToList();
+            var pivot = new UnityEngine.Vector3(.5f, -.25f, 1f);
+            using var plan = new FbxStructurePlan();
+            var move = new FbxStructurePlan.NodeMove {
+                ofRoot = true, path = ".", pivot = pivot, rootFromNode = UnityEngine.Matrix4x4.identity,
+                referenceMesh = "Rock_LOD0", rootFromReference = UnityEngine.Matrix4x4.identity
+            };
+            move.kept.AddRange(kept.Select(n => (n + "[0]", UnityEngine.Vector3.zero)));
+            plan.nodeMoves.Add(move);
+            Assert.AreEqual(1, FbxStructureWrite.Apply(document, tagged, plan, new FbxStructureWrite.Options { preserveHierarchy = preserveHierarchy }, new List<string>()));
+
+            double[] Moved(string name)
+            {
+                var now = Node(name).LclTranslation.Get();
+                return Enumerable.Range(0, 3).Select(axis => now[axis] - before[name][axis]).ToArray();
+            }
+            double Length(double[] v) => System.Math.Sqrt(v.Sum(x => x * x));
+            foreach (string name in still) Assert.AreEqual(0, Length(Moved(name)), 1e-9, name + " keeps its place against its parent");
+            var first = Moved(kept[0]);
+            Assert.AreEqual(pivot.magnitude * 100, Length(first), 1e-2, "as far as the pivot went, in the file's centimetres");
+            foreach (string name in kept)
+                for (int axis = 0; axis < 3; axis++) Assert.AreEqual(first[axis], Moved(name)[axis], 1e-9, name + " goes with the others");
+            for (int m = 0; m < points.Count; m++) CollectionAssert.AreEqual(points[m], FbxStructureEdit.ControlPoints(document.Meshes[m]), "no point moves");
+        }
+
         [Test]
         public void Structure_PointShiftRefusesAMeshEditedTwice()
         {
