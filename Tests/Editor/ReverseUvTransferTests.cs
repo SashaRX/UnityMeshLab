@@ -1437,6 +1437,52 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(128u, entry.repackedAtlasWidth);
         }
 
+        [Test] public void AKeptCheckOfAReverseRecordIsMadeAgainAfterAnEditInPlace()
+        {
+            var mesh = Quad();
+            mesh.uv2 = new[] { Vector2.zero, Vector2.right * .5f, Vector2.one * .5f, Vector2.up * .5f };
+            var saved = new MeshUv2Entry {
+                targetUvChannel = 1, vertPositions = mesh.vertices, vertUv0 = mesh.uv, uv2 = mesh.uv2,
+                optimizedTriangles = mesh.triangles, submeshTriangleCounts = new[] { mesh.triangles.Length },
+                reverseTransferJson = JsonUtility.ToJson(new ReverseUvAudit.ProvenanceEntry {
+                    atlasSize = 128, key = mesh.name, faceCount = 2, faceFlags = new int[2], faceChart = new[] { 0, 0 }
+                })
+            };
+            string Restored()
+            {
+                var entry = new MeshEntry { fbxMesh = mesh, originalMesh = mesh };
+                SidecarStore.RestoreReverseProvenance(entry, saved);
+                Assert.AreEqual(entry.reverseTransferJson == null ? 0u : 128u, entry.repackedAtlasWidth);
+                return entry.reverseTransferJson;
+            }
+            Assert.AreEqual(saved.reverseTransferJson, Restored());
+            Assert.AreEqual(saved.reverseTransferJson, Restored(), "nothing has changed");
+
+            var layout = mesh.uv2;
+            mesh.uv2 = layout.Select(uv => uv + Vector2.one * .1f).ToArray();
+            Assert.IsNull(Restored(), "another layout in the same mesh");
+            mesh.uv2 = layout;
+            Assert.AreEqual(saved.reverseTransferJson, Restored());
+
+            var faces = mesh.triangles;
+            mesh.triangles = faces.Skip(3).Concat(faces.Take(3)).ToArray();
+            Assert.IsNull(Restored(), "another order of faces in the same mesh");
+            mesh.triangles = faces;
+            Assert.AreEqual(saved.reverseTransferJson, Restored());
+
+            saved.uv2[0] = Vector2.one;
+            Assert.IsNull(Restored(), "another layout in the same record");
+        }
+
+        [Test] public void AReverseRecordIsParsedOnceForAString()
+        {
+            string json = JsonUtility.ToJson(new ReverseUvAudit.ProvenanceEntry { atlasSize = 128, key = "Quad", faceCount = 0 });
+            Assert.IsNotNull(ReverseUvAudit.ParseProvenance(json));
+            Assert.AreSame(ReverseUvAudit.ParseProvenance(json), ReverseUvAudit.ParseProvenance(json));
+            Assert.IsNull(ReverseUvAudit.ParseProvenance("not JSON"));
+            Assert.IsNull(ReverseUvAudit.ParseProvenance(null));
+        }
+
         [TestCase(false,false,false)] [TestCase(true,false,false)] [TestCase(false,true,false)] [TestCase(false,false,true)]
         public void ReverseSidecarChecksTheReplayPositionBucket(bool distinctBucket, bool distinctUv0, bool sameUv2)
         {

@@ -2537,7 +2537,6 @@ namespace SashaRX.UnityMeshLab
             return clamped;
         }
 
-        void ApplyUv2ToFbx() => ctx.Assets.ApplyUv2Public();
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportFbxPublic(bool overwriteSource) => ctx.Assets.ExportFbxPublic(overwriteSource);
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]

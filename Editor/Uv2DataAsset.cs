@@ -110,7 +110,8 @@ namespace SashaRX.UnityMeshLab
         public Vector3[] vertPositions;
         /// <summary>Vertex UV0 at the time UV2 was computed (for disambiguation at shared positions).</summary>
         public Vector2[] vertUv0;
-        /// <summary>Vertex normals at the time UV2 was computed (for disambiguation at shared positions when UV0 is identical).</summary>
+        /// <summary>Never written and never read: vertices are told apart by position and UV0.</summary>
+        [NonSerialized, Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public Vector3[] vertNormals;
 
         // ── Deterministic replay data (variant B) ──
@@ -143,6 +144,8 @@ namespace SashaRX.UnityMeshLab
         public Vector2[] auxiliaryUv;
         /// <summary>Target UV channel for <see cref="auxiliaryUv"/>; -1 when absent.</summary>
         public int auxiliaryTargetUvChannel = -1;
+        /// <summary>Whether there is an <see cref="auxiliaryUv"/>: Unity reads one left out back as an empty array, not as null.</summary>
+        internal bool HasAuxiliaryUv => auxiliaryUv != null && auxiliaryUv.Length > 0;
         /// <summary>Whether MeshOptimizer dedup was applied.</summary>
         public bool stepMeshopt;
         /// <summary>Whether UvEdgeWeld was applied.</summary>
@@ -181,13 +184,15 @@ namespace SashaRX.UnityMeshLab
         public Color32[] optimizedColors;
 
         // ── Shell descriptors (v0.14.0+) ──
-        /// <summary>Stable shell descriptors for the target mesh UV0 shells.</summary>
+        /// <summary>Never written and never read: the mappings below stand on their own.</summary>
+        [NonSerialized, Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public ShellDescriptor[] shellDescriptors;
         /// <summary>Per-vertex mapping: vertex index → source shell descriptor index. -1 = unmapped.</summary>
         public int[] vertexToSourceShellDescriptor;
         /// <summary>Per-target-shell mapping: target shell index → source shell descriptor index. -1 = unmapped.</summary>
         public int[] targetShellToSourceShellDescriptor;
-        /// <summary>Stable shell descriptors for the source mesh UV0 shells (at time of transfer).</summary>
+        /// <summary>Never written and never read, as <see cref="shellDescriptors"/>.</summary>
+        [NonSerialized, Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public ShellDescriptor[] sourceShellDescriptors;
     }
 
@@ -303,11 +308,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < entries.Count; i++)
             {
                 var e = entries[i];
-                if (e.schemaVersion < 3)
-                {
-                    if (e.auxiliaryUv == null)
-                        e.auxiliaryTargetUvChannel = -1;
-                }
+                if (e.schemaVersion < 3 && !e.HasAuxiliaryUv) e.auxiliaryTargetUvChannel = -1;
             }
         }
         public static string ToolVersionStr
@@ -463,7 +464,6 @@ namespace SashaRX.UnityMeshLab
             dst.edgeWelded = src.edgeWelded;
             dst.vertPositions = src.vertPositions;
             dst.vertUv0 = src.vertUv0;
-            dst.vertNormals = src.vertNormals;
             dst.vertexRemap = src.vertexRemap;
             dst.optimizedVertexCount = src.optimizedVertexCount;
             dst.optimizedTriangles = src.optimizedTriangles;
@@ -489,10 +489,8 @@ namespace SashaRX.UnityMeshLab
             dst.optimizedNormals = src.optimizedNormals;
             dst.optimizedTangents = src.optimizedTangents;
             dst.optimizedColors = src.optimizedColors;
-            dst.shellDescriptors = src.shellDescriptors;
             dst.vertexToSourceShellDescriptor = src.vertexToSourceShellDescriptor;
             dst.targetShellToSourceShellDescriptor = src.targetShellToSourceShellDescriptor;
-            dst.sourceShellDescriptors = src.sourceShellDescriptors;
         }
 
         /// <summary>Remove entry by mesh name. Returns true if found.</summary>

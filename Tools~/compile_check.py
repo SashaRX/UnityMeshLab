@@ -85,6 +85,8 @@ SHIMS = [
      "EditorSettings.refreshImportMode (Parallel Import) is 2021.2+; the shim below stands in."),
     ("**/*.cs", r"AssetDatabase\.RefreshImportMode\b", "RefreshImportModeShim",
      "AssetDatabase.RefreshImportMode is 2021.2+; the shim enum below stands in."),
+    ("**/*.cs", r"AssetDatabase\.SaveAssetIfDirty\(", "SaveOneAssetShim.SaveAssetIfDirty(",
+     "AssetDatabase.SaveAssetIfDirty is absent from the 2021.1 references; SaveAssets is the 2021.1 equivalent, for every asset."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
      "NamedBuildTarget is 2021.2+; the 2021.1 GetNormalMapEncoding overload takes BuildTargetGroup."),
 ]
@@ -131,6 +133,10 @@ namespace UnityEditor
         public static RefreshImportModeShim refreshImportMode { get; set; }
     }
     public enum RefreshImportModeShim { InProcess, OutOfProcessPerQueue }
+    public static class SaveOneAssetShim
+    {
+        public static void SaveAssetIfDirty(UnityEngine.Object obj) => AssetDatabase.SaveAssets();
+    }
     public static class PrefabReplaceShim
     {
         public static void ReplacePrefabAssetOfPrefabInstance(UnityEngine.GameObject prefabInstanceRoot, UnityEngine.GameObject prefabAssetRoot,

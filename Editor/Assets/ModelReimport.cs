@@ -60,7 +60,7 @@ namespace SashaRX.UnityMeshLab
 
         // The models imported in one pass; one model's failed import is its own, the others are still imported, and the
         // first failure is thrown after the pass.
-        static void ImportTogether(string title, List<string> paths)
+        internal static void ImportTogether(string title, List<string> paths)
         {
             Exception first = null;
             var clock = System.Diagnostics.Stopwatch.StartNew();

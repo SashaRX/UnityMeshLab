@@ -4,12 +4,12 @@
 // It is UV2 Transfer's own full pipeline (Make Lightmap UVs) and its own save into the FBX, not a second packer: an instance of the model in a
 // preview scene of its own (no scene of the user's is touched), a workflow over it that no window shows, with the
 // settings saved with the model when it has them (else the tab's defaults), then the pipeline (analyze, weld,
-// symmetry, repack of the source LOD, transfer to the other levels, the auto-tune's tries) and ApplyUv2ToFbx, which
-// stores the new UV2 for the model's import and reimports it.
+// symmetry, repack of the source LOD, transfer to the other levels, the auto-tune's tries) and MeshAssetOperations.ApplyUv2Steps,
+// which stores the new UV2 for the model's import and reimports it.
 //
 // In the steps of a job (sliced) the pipeline runs as the tab's Run Full Pipeline runs it: its packs and transfers
 // on workers, the editor drawing between them, the steps of it that Unity's meshes need on the main thread as they
-// are in the tab. Apply, an import, is one step. In one call (batch mode) the same runs where it is called.
+// are in the tab, Apply's two imports a step each. In one call (batch mode) the same runs where it is called.
 
 using System;
 using System.Collections.Generic;
@@ -99,8 +99,10 @@ namespace SashaRX.UnityMeshLab
                     yield break;
                 }
                 if (sliced) yield return .9f;
-                // One step: the new UV2 stored for the import and the model reimported, which Unity does not split.
-                context.Assets.ApplyUv2Public();
+                // The new UV2 stored for the import and the model reimported, each import one step: Unity does not split it.
+                using (var apply = context.Assets.ApplyUv2Steps())
+                    while (apply.MoveNext())
+                        if (sliced) yield return .9f + .1f * apply.Current;
                 result.applied = ModelUv2.Has(modelPath) || !ModelUv2.Kept;
                 if (!result.applied) result.refusal = "the new UV2 could not be stored (see the Console)";
                 over(result);

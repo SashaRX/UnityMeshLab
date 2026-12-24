@@ -299,6 +299,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.NotRun, RunResult(workflow).state, "said until the next run");
         }
 
+        // The save is a job: by the time it writes, the user may have gone to another tab, and it is that one the hub tells.
+        [Test]
+        public void ASaveThatEndsBehindAnotherTabIsSaidToBeSaved()
+        {
+            var context = new UvToolContext { HasRepack = true };
+            var entry = new MeshEntry { originalMesh = NewMesh("Crate_LOD0"), repackedMesh = NewMesh("Packed"), include = false };
+            context.MeshEntries.Add(entry);
+            var workflow = Workflow(context);
+            typeof(UvTransferWorkflow).GetField("heldWhenDrawn", Private).SetValue(workflow, true);
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path;
+            // The model read again after the write, as this tab hears of it from behind.
+            context.Assets.BeforeWrite = () =>
+            {
+                context.HasRepack = false;
+                entry.repackedMesh = null;
+                typeof(UvTransferWorkflow).GetMethod("NoteDropped", Private).Invoke(workflow, null);
+            };
+            typeof(UvTransferWorkflow).GetMethod("ApplyNow", Private).Invoke(workflow, new object[] { "Save UV2" });
+            StringAssert.StartsWith("UV2 ", RunResult(workflow).words);
+        }
+
         [Test]
         public void ARunThatDropsTheUv2MadeBeforeSaysSo()
         {

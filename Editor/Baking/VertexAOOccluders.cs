@@ -22,8 +22,6 @@ namespace SashaRX.UnityMeshLab
         Bounds all;
         float widest;
 
-        internal int Count => bounds.Count;
-
         internal void Add(Bounds targetBounds, Vector3 anchor, float radius)
         {
             if (bounds.Count == 0) all = targetBounds;

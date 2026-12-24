@@ -1,5 +1,28 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Import: an extra vertex takes the UV2 of its own side of a seam — 2026-12-23
+
+On each import `Uv2AssetPostprocessor.RemapByPosition` gives a vertex the saved UV2 at its position, told apart by UV0
+where several share it. A mesh with more vertices at a place than the sidecar (an Optimize Mesh or a changed FBX after
+the Apply, a seam split the import does not replay) has some left over, and these take a saved one another way.
+
+- **What was wrong.** A left-over vertex first took the nearest saved vertex that no other had, "within 1 mm". The
+  squared distance was compared with 1e-4, which is 1 cm: on a bolt or a moulding a free vertex of another chart is that
+  near, and the triangle was stretched across the lightmap. With none free it took the first saved vertex at its place,
+  whichever side of the seam that was on.
+- **Now.** The limit is 1 mm (`MaxRoundingDistanceSquared`), enough for a position rounded to another 0.1 mm bucket. Past
+  it the vertex shares the saved UV2 at its own place, or at the place nearest to it, of the vertex there with the nearest
+  UV0. Where the FBX was moved by 1 mm to 1 cm after the Apply its vertices take their own side of a seam too, and the
+  Console counts them as reused; before they took the free saved ones in the order they stood.
+  The two sides of a seam rounded to another bucket keep their sides too, by UV0.
+- **The comparisons an import may make.** They are limited (1,000,000 a mesh), and past the limit the mesh gets no UV2 at
+  all. Vertices moved by 1 mm to 1 cm no longer use up the free saved ones, so a scan of every saved vertex for each would
+  have reached the limit at some 100 moved vertices of a mesh of 10,000. The nearest is found through a `TriangleBvh` over
+  the saved vertices, each a triangle of one point: a few dozen comparisons a vertex.
+- **Not touched.** A vertex that finds a free saved one at its own position, as before.
+
+Checked on made-up cases in `Uv2AssetPostprocessorTests`, outside Unity. The furniture corpus has not been run.
+
 ## Manual references: a face turned over inside its chart is no reference — 2026-12-16
 
 Measurement only; two review remarks on PR 906, no production code.

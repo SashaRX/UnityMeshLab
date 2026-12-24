@@ -34,9 +34,6 @@ namespace SashaRX.UnityMeshLab
 
             InSave(Plan plan) { this.plan = plan; }
 
-            /// <summary>The model's path.</summary>
-            internal string ModelPath => plan.modelPath;
-
             /// <summary>Each renamed node, old name to new.</summary>
             internal IEnumerable<(string oldName, string newName)> Names => plan.changed.Select(n => (n.oldName, n.newName));
 

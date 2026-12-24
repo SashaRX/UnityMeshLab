@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -92,5 +94,24 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase(0, 0, 2, "2 meshes could not be checked: turn on Read/Write in the model's import settings.")]
         public void TheCheckOfMeshesNeverCallsAMeshItCouldNotReadGood(int looked, int withIssues, int unreadable, string words)
             => Assert.AreEqual(words, MeshLabArtifactValidator.CheckedWords(looked, withIssues, unreadable));
+
+        // The menu asks this each time it opens: an asset it cannot tell from its type alone is not loaded to find out.
+        [Test]
+        public void TheCheckOfMeshesIsOfferedForWhatShowsAMeshAndNotForOtherAssets()
+        {
+            var root = new GameObject("Root");
+            var texture = new Texture2D(1, 1);
+            try
+            {
+                Assert.IsFalse(MeshLabArtifactValidator.HasMeshes(null));
+                Assert.IsFalse(MeshLabArtifactValidator.HasMeshes(new Object[] { null, texture, root }));
+                var part = new GameObject("Part");
+                part.transform.SetParent(root.transform);
+                part.AddComponent<MeshFilter>();
+                part.SetActive(false);
+                Assert.IsTrue(MeshLabArtifactValidator.HasMeshes(new Object[] { texture, root }), "A mesh below a selected object, though it is off.");
+            }
+            finally { Object.DestroyImmediate(root); Object.DestroyImmediate(texture); }
+        }
     }
 }

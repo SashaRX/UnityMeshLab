@@ -270,15 +270,25 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The loaded MeshFilters showing <paramref name="mesh"/> other than <paramref name="except"/>;
-        /// hidden don't-save objects (previews) are left out.
+        /// The loaded MeshFilters showing each of <paramref name="meshes"/>, found in one walk over them all; a mesh none
+        /// shows is left out, and so are hidden don't-save objects (previews).
         /// </summary>
-        internal static List<MeshFilter> FiltersShowing(Mesh mesh, Component except = null)
+        internal static Dictionary<Mesh, List<MeshFilter>> FiltersShowing(ICollection<Mesh> meshes)
         {
-            var filters = new List<MeshFilter>();
+            var showing = new Dictionary<Mesh, List<MeshFilter>>();
+            if (meshes.Count == 0) return showing;
             foreach (var filter in Resources.FindObjectsOfTypeAll<MeshFilter>())
-                if (filter != except && filter.sharedMesh == mesh && (filter.hideFlags & HideFlags.DontSave) == 0) filters.Add(filter);
-            return filters;
+            {
+                var mesh = filter.sharedMesh;
+                if (mesh == null || !meshes.Contains(mesh) || (filter.hideFlags & HideFlags.DontSave) != 0) continue;
+                if (!showing.TryGetValue(mesh, out var filters))
+                {
+                    filters = new List<MeshFilter>();
+                    showing.Add(mesh, filters);
+                }
+                filters.Add(filter);
+            }
+            return showing;
         }
 
         /// <summary>Whether a loaded MeshFilter or SkinnedMeshRenderer other than <paramref name="except"/> shows <paramref name="mesh"/>.</summary>

@@ -650,6 +650,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 MeshAssetOperations.SyncSceneEditChannels(entry,result,FbxExportIntent.UV1,"Test");
                 CollectionAssert.AreEqual(result.uv2,edited.uv2,"the edit takes the written UV1");
                 CollectionAssert.AreEqual(result.uv,edited.uv,"channels the save did not write are left");
+                Assert.AreEqual(2,edited.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord1),"a UV set of two floats stays one");
+                result.SetUVs(2,edited.uv.Select(uv=>new Vector3(uv.x,uv.y,1)).ToArray());
+                MeshAssetOperations.SyncSceneEditChannels(entry,result,FbxExportIntent.UV2,"Test");
+                Assert.AreEqual(3,edited.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord2));
+                result.SetUVs(2,new List<Vector2>());
+                MeshAssetOperations.SyncSceneEditChannels(entry,result,FbxExportIntent.UV2,"Test");
+                Assert.IsFalse(edited.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2),"a channel the result lost goes from the edit too");
                 var other=new Mesh { name="other", vertices=new[] {Vector3.zero,Vector3.right,Vector3.up}, triangles=new[] {0,1,2},
                     uv2=new[] {Vector2.zero,Vector2.right,Vector2.up} }; owned.Add(other);
                 LogAssert.Expect(LogType.Warning,new System.Text.RegularExpressions.Regex("keeps its vertex channels"));

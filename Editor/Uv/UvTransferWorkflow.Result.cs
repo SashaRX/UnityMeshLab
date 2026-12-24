@@ -418,17 +418,28 @@ namespace SashaRX.UnityMeshLab
                 runProblem = UnstoredWords(unstored, writesAny, TicksInMeshList);
                 return;
             }
-            applying = true;
+            // Held from the click: by the write itself another tab may be the one shown, and hear of it in place of this one.
+            applying = heldAtWrite = true;
             var paths = SidecarStore.FbxPaths(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)));
-            try
-            {
-                if (SavesToSidecar) ApplyUv2ToFbx();
-                else UvTransferTriedImports.Try(paths, ApplyUv2ToFbx);
-            }
-            finally { applying = false; }
-            if (!HoldsResult) return;
-            UvTransferTriedImports.Forget(paths);
-            runProblem = title + " wrote nothing. The Console says why.";
+            Func<IReadOnlyCollection<string>, IDisposable> trying = null;
+            if (!SavesToSidecar) trying = files => UvTransferTriedImports.Begin(paths, files);
+            ctx.Assets.ApplyUv2(title, trying, (outcome, error) => Applied(title, paths, outcome, error));
+        }
+
+        // The save or the try is over, whichever way.
+        void Applied(string title, List<string> paths, UiJobOutcome outcome, Exception error)
+        {
+            // Of a write the hub tells the tab shown, by now another one.
+            if (heldAtWrite && !HoldsResult) AfterAssetWrite();
+            applying = heldAtWrite = false;
+            RequestRepaint?.Invoke();
+            // Cancelled before the model was touched: the new UV2 is there to be saved as before.
+            if (!HoldsResult || outcome == UiJobOutcome.Cancelled) return;
+            // What an earlier try put on a model is on it still.
+            UvTransferTriedImports.Forget(paths.Where(path => UvTransferTriedImports.Entries(path).Count == 0));
+            runProblem = outcome == UiJobOutcome.Failed
+                ? title + " failed: " + error?.Message
+                : title + " wrote nothing. The Console says why.";
         }
 
         /// <summary>

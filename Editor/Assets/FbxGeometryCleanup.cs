@@ -54,7 +54,6 @@ namespace SashaRX.UnityMeshLab
         public bool leavesNothing;
 
         public bool Changes => polygons != null || keptPoints != null;
-        public int Faults => doubledCorners + flatPolygons + repeatedPolygons + unusedPoints;
 
         /// <summary>The plan in words, each fault it removes with its count ("" when it removes none).</summary>
         public string Words()
