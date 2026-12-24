@@ -136,21 +136,20 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [TestCase(false)] [TestCase(true)]
-        public void UniformFinalFitUsesAtlasExtentAndPreservesPadding(bool rotate)
+        public void FinalFamiliesKeepTheirSizeAndPadding(bool rotate)
         {
             var charts=new[] {new[] {Vector2.zero,new Vector2(2,0),new Vector2(0,1)},
                 new[] {Vector2.zero,new Vector2(3,0),new Vector2(0,4)}};
-            var options=new ReverseUvTransfer.Options {padding=2,fillFinalAtlas=true,rotateCharts=rotate};
-            var packed=ReverseUvSeedPacking.PackRigid(charts,options,default,out int side,out float scale);
+            var options=new ReverseUvTransfer.Options {padding=2,rotateCharts=rotate};
+            var packed=ReverseUvFamilyPacking.Pack(charts,options,default,out int side);
             var lower=packed.SelectMany(p=>p).Aggregate(Vector2.Min);
-            var span=packed.SelectMany(p=>p).Aggregate(Vector2.Max)-lower;
-            Assert.AreEqual(side-options.padding*2,Math.Max(span.x,span.y),.001);
+            var upper=packed.SelectMany(p=>p).Aggregate(Vector2.Max);
+            Assert.LessOrEqual(Math.Max(upper.x,upper.y),side-options.padding);
             Assert.AreEqual(options.padding,Math.Min(lower.x,lower.y),.001);
             for(int c=0;c<charts.Length;++c)
                 for(int i=0;i<3;++i)
                     for(int j=i+1;j<3;++j)
-                        Assert.AreEqual((charts[c][i]-charts[c][j]).magnitude*scale,
-                            (packed[c][i]-packed[c][j]).magnitude,.001);
+                        Assert.AreEqual((charts[c][i]-charts[c][j]).magnitude,(packed[c][i]-packed[c][j]).magnitude,.001);
             var a=packed[0].Aggregate(Vector2.Min);var b=packed[0].Aggregate(Vector2.Max);
             var d=packed[1].Aggregate(Vector2.Min);var e=packed[1].Aggregate(Vector2.Max);
             Assert.IsTrue(d.x-b.x>=options.padding || a.x-e.x>=options.padding

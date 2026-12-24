@@ -1,7 +1,11 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -425,6 +429,59 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(sourceTangents[a], copyTangents[b], $"corner {i}: tangent");
             }
             Assert.AreEqual(n + 2 + 2, copy.vertexCount, "the lip's edge and the half quad's diagonal on vertices of their own");
+        }
+
+        [UnityTest]
+        public IEnumerator PiecesFoundOnAWorkerAreCutAsInTheCall([Values(false, true)] bool doorFrame)
+        {
+            var mesh = doorFrame ? DoorFrame(out _, true) : HoleAndPlate();
+            var expected = UvCollapsedShellCuts.CopyForRepack(mesh);
+            Assert.IsNotNull(expected); owned.Add(expected);
+            var task = UvCollapsedShellCuts.CopyForRepackAsync(mesh, true);
+            while (!task.IsCompleted) yield return null;
+            var actual = task.GetAwaiter().GetResult();
+            Assert.IsNotNull(actual); owned.Add(actual);
+            CollectionAssert.AreEqual(TransferMeshSnapshot.Capture(expected), TransferMeshSnapshot.Capture(actual));
+        }
+
+        // A plate of quads that share no vertex, each a shell to look at.
+        Mesh LooseQuads(int side)
+        {
+            var positions = Enumerable.Range(0, side * side).SelectMany(q => new[] { Vector3.zero, Vector3.right, new Vector3(1, 0, 1), Vector3.forward }
+                .Select(corner => corner + new Vector3(q % side * 2, 0, q / side * 2))).ToArray();
+            var mesh = new Mesh { name = "Plate_LOD0", indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 }; owned.Add(mesh);
+            mesh.vertices = positions;
+            mesh.uv = positions.Select(p => new Vector2(p.x, p.z) / (side * 2f)).ToArray();
+            mesh.triangles = Enumerable.Range(0, side * side).SelectMany(q => new[] { 0, 2, 1, 0, 3, 2 }.Select(k => q * 4 + k)).ToArray();
+            return mesh;
+        }
+
+        [UnityTest]
+        public IEnumerator ACancelWhileTheCutsAreLookedForEndsTheRepackWithoutAResult()
+        {
+            const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+            var mesh = LooseQuads(160);
+            var go = new GameObject(mesh.name); owned.Add(go);
+            var context = new UvToolContext { RepackResolutionMode = ResolutionMode.Manual, AtlasResolution = 128 };
+            var entry = new MeshEntry { fbxMesh = mesh, originalMesh = mesh, meshGroupKey = mesh.name,
+                meshFilter = go.AddComponent<MeshFilter>(), renderer = go.AddComponent<MeshRenderer>() };
+            context.MeshEntries.Add(entry);
+            var workflow = new UvTransferWorkflow();
+            typeof(UvTransferWorkflow).GetField("ctx", Private).SetValue(workflow, context);
+            int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Length;
+            UvProgress.Begin("Repack cancelled while its cuts are looked for", true);
+            try
+            {
+                var task = (Task)typeof(UvTransferWorkflow).GetMethod("ExecRepackCoreImpl", Private)
+                    .Invoke(workflow, new object[] { new List<MeshEntry> { entry }, true });
+                Assert.IsFalse(task.IsCompleted, "the editor goes on while the cuts are looked for");
+                UvProgress.RequestCancel();
+                while (!task.IsCompleted) yield return null;
+                task.GetAwaiter().GetResult();
+            }
+            finally { UvProgress.Cancel(); }
+            Assert.IsFalse(entry.repackedMesh); Assert.IsFalse(context.HasRepack);
+            Assert.AreEqual(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Length, "the work copy is released");
         }
 
         [TestCase(false)]

@@ -1,5 +1,149 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Reverse UV, Fill the square: a denser try that fails its audit is only not taken — 2026-12-24
+
+With Fill the square on, the atlas packed at the density asked for is packed again at 1.5
+to 8 times that density, and a tighter one is kept. The audit of such a try throws when it
+stays incomplete, and nothing in the loop caught it: the run ended with no lightmap UVs
+for any LOD, although an audited atlas was in hand. The try is now refused with a line in
+the log, as the alternative pack of Details may overlap is, and the next density goes on.
+
+Three charts of 16–39 × 8–18 px, each under a detail of its own shape, with a budget of
+1 to 48 comparisons for each audit: with 17 to 32 comparisons Fill lost the atlas that the
+same run without Fill gives; now it never does. 246 packs of random families within the
+budget, half of them with Fill on, are the same to the last bit. Run outside Unity only;
+the furniture corpus has not been run.
+
+## Reverse UV, Details may overlap: the rectangle pack gives back what it checked — 2026-12-24
+
+The same loss as in the entry below, in the pack by rectangles, which this mode weighs
+against the native one: it looked for each family's place with the check that mends a
+face too thin for Float32, then worked the coordinates out again without the mending. The
+audit after it found the collapsed face and dropped the whole candidate, so the native
+layout stayed although the other was tighter. The check runs once more on the coordinates
+that are given back.
+
+The bench of the entry below in this mode, 36 packs: 19 atlases come out smaller, by 11 %
+on average and 20 % at most (bounds in px²), and 17 are the same to the last bit.
+
+The strip of the default mode is packed by the same code and keeps its coordinates as
+they were: it is placed once more, and mended there. Run outside Unity only; the
+furniture corpus has not been run.
+
+## Reverse UV: the strip of the thinnest families is packed as it was checked — 2026-12-24
+
+A face a few millionths of a pixel thick loses its thickness at most places of an atlas,
+where Float32 has no step that small. The check of a family's place gives it one again by
+moving a corner less than 0.01 texels (`ReverseUvShellPrecision.Stabilize`), in the
+coordinates it is handed. Families that find no place this way are packed as one strip
+near the origin and placed with the others once more; there the check was handed a copy
+of each family, so what it mended was lost. The atlas went on with the collapsed face,
+its last audit refused it, and the run ended with no lightmap UVs for any LOD. The strip
+now takes what the check mended.
+
+20 to 79 families of 4–44 × 4–24 px, one in four with one to four needles of its whole
+width, twelve seeds a row, final pack of the default mode through the native packer:
+
+| Needle | refused before | refused after |
+|---|---|---|
+| 2e-6 px | 4 of 12 | 0 |
+| 4e-6 px | 4 of 12 | 0 |
+| 8e-6 px | 0 of 12 | 0 |
+
+The 28 layouts that packed before are the same to the last bit. Run outside Unity only;
+the furniture corpus has not been run.
+
+## Reverse UV: a repaired shell keeps the hand its healthy faces have — 2026-12-24
+
+With "Details may overlap" a shell with faces over the stretch limit is unfolded anew
+and laid back where its healthy faces were: a turn, a scale and, when needed, a turning
+over, fitted to those faces by least squares. The fit without turning over was tried
+first and taken as soon as every healthy corner stood within the boundary tolerance
+(0.25 texels). Where the healthy faces are a sliver, both fits pass, and the first one
+may lay the rest of the shell mirrored, on the wrong side of the sliver. The one that
+stands closer is taken now, by the fit every other shell uses
+(`ReverseUvTransfer.FitShell`).
+
+Only shells whose healthy corners fit both ways within the tolerance can change. Test:
+a healthy face 10 × 0.1 texels under a repaired one 4 texels tall, in both hands. Run
+outside Unity only; the furniture corpus has not been run.
+
+## Cut narrow junctions: rounding is no corner — 2026-12-24
+
+A cut starts at a border vertex where the chart turns inwards. The test allowed a
+relative 1e-6, while Float32 alone bends a straight border of short edges by several
+times that when the chart is turned against the UV axes, so about every other border
+vertex counted as a corner. The test (`UvJunctionCuts.Border.Reflex`, one for the
+cuts along edges and for Reverse UV's cuts through triangles) now takes off what the
+rounding of the vertex's own UV can do: 4.8e-7 of its distance from the UV origin,
+times the two edges. 4.8e-7 is four times Float32's step: the UVs are rounded by the
+import, by the metric scale and by a sewing.
+
+The cuts through triangles had the same trouble twice more. A cut line that ends at the
+corner across from it passed that corner by with the rounding and ran on along the
+border; it now ends there. And two corners across from each other give the same line
+twice: the second was dropped only when both agreed to an angle of 1e-5, which short
+edges miss. The ends of the two lines decide now.
+
+A T of 600 triangles (bar 60 × 3, stem 2 × 60, UVs in [0,1]), before → after. Charts /
+cut edges along edges, and charts / cut lines through triangles:
+
+| Turned by | along edges | through triangles |
+|---|---|---|
+| 0° | 2 / 2 → 2 / 2 | 2 / 1 → 2 / 1 |
+| 17° | 19 / 38 → 2 / 2 | 2 / 19 → 2 / 1 |
+| 30° | 29 / 58 → 2 / 2 | 2 / 32 → 2 / 1 |
+| 45° | 32 / 65 → 2 / 2 | 2 / 42 → 2 / 1 |
+| 211° | 52 / 116 → 2 / 2 | 3 / 57 → 2 / 1 |
+
+Past 64 lines the cuts through triangles were given up whole, so a larger chart lost
+them when turned. U, T, F, E, H, O, X and C at three subdivisions now have the charts
+and cuts along edges of the unturned shape at the angles of the test.
+
+300 random shapes of bars on a grid, each also turned by a random angle: unturned, not
+one changes. Turned, those with another number of charts than unturned go from 90 to 34
+(along edges) and from 56 to 42 (through triangles), the cut lines from 1,551 to 784
+(unturned 866). What is left are ties: two cuts of one length at a corner, where the
+rounding decides.
+
+Not cured: far from the UV origin `BorderRun`'s own 1e-5 straightness test ends a
+border's run early and a turned chart may get no cut. The option is experimental and
+off by default. Run outside Unity only; the furniture corpus has not been run.
+
+## Transfer: the bad faces of a LOD with quads are rescued too — 2026-12-24
+
+The rescue that follows the forward transfer (overlapped, collapsed or over 4:1 faces
+projected onto the source) cleans both meshes first, and the cleaning refused every
+submesh that is not triangles: with quads in LOD0 or in the LOD (Keep Quads, which the
+tool's own rebuild of an FBX turns on) the trial ended at once with the warning
+"Reverse UV supports triangle submeshes only" and the faces stayed bad. A quad is
+now read as its two triangles, in the order of `Mesh.triangles`, which the rest of
+the rescue and Reverse UV work on; only lines and points are refused. The rescued
+LOD has triangles, as a rescued LOD always had.
+
+Models imported as triangles do not change. A LOD with quads now takes the rescue on
+the same terms as its triangles do. The option-free path changes, so the first thing
+to look at in Unity is a re-saved furniture FBX with quads: not done here. Run
+outside Unity only; the furniture corpus has not been run.
+
+## Repack: a piece that did not fit is tried again once its neighbour changed density — 2026-12-24
+
+**Sew cut pieces** and **Unfold mirrored halves** lay one shell against another
+(made up to twice larger or smaller) and never tried a refused pair again. The pair
+was remembered by the smallest vertex of each group, which a join keeps: of three
+strips side by side at UV densities .1, .3 and .2 the first refuses the second (three
+times as dense), the second is laid against the third and has its density from then
+on, and the first, which now fits, was still refused. In another vertex order the
+same wall was sewn whole.
+
+Of two joined groups the one that stays now keeps what was refused to it, since its
+edges stay where they are, and what was refused to the other one is forgotten. The
+log's pairs left apart are those of the groups that are left at the end. All six
+vertex orders of the strips give one island (before, the orders with the second
+strip ahead of the third did not); the walls and the counts of the other tests are
+as they were. Only a surface with pieces of several densities changes. Run outside
+Unity only; the furniture corpus has not been run.
+
 ## Transfer: a small source whose chart was evened out is still a candidate — 2026-12-24
 
 A target laid out as a merged shell is tried on every source on its texture region and takes the
@@ -2686,7 +2830,6 @@ failure and finer comparative distortion remain unresolved. Other-model atlas
 placement changes; unchanged-source subpixel exceptions require complete family
 precision proofs. Passing these tests does not establish a complete contour
 solution for every contributing shell across the LOD chain.
-
 
 ## Shared UV points and adjacent whole-island correspondence — 2026-10-16
 

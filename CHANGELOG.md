@@ -658,6 +658,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - After a save of generated LODs, writing LOD0's name into the FBX no longer holds the editor: the project is searched and the file edited in the background. Cancel before the file is replaced leaves the name to the next save, which writes it also when the model holds no other edit.
 - After a save of a mesh split by material, large open scenes no longer hold the editor while they are searched for what refers to the parts.
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
+- Reverse UV with Fill the square keeps the atlas it has already packed when a denser try fails its check; the run ended without lightmap UVs for any LOD.
+- Reverse UV: faces a few millionths of a pixel thick no longer end the run without lightmap UVs for any LOD.
+- Reverse UV with Details may overlap: a tighter atlas is no longer dropped because of a face too thin for the lightmap's coordinates, and a repaired piece is no longer laid mirrored when its healthy faces are only a sliver.
+- Reverse UV: the editor goes on while a run with Details may overlap is prepared, while the meshes are made and while the finished layout is checked, and Cancel is heard there.
+- Reverse UV: dense meshes with many thin faces, and charts in many loose pieces, take a fraction of the time; the results are the same.
+- UV2 Transfer: Prepare with Transfer, Details may overlap, Fill the square and Search distance are kept like the other settings; a script reload, a reopened window or another model put them back to their defaults.
+- UV2 Transfer: Make Lightmap UVs no longer holds the editor while it looks for the cuts of a dense mesh (collapsed shells, and Cut narrow junctions), and Cancel stops it there.
+- UV2 Transfer: Sew cut pieces and Unfold mirrored halves no longer hold the editor on a surface of hundreds of small pieces, and Cancel stops them.
+- UV2 Transfer: Sew cut pieces and Unfold mirrored halves join a surface whole whatever the order of its vertices; pieces of several UV densities could stay apart.
+- UV2 Transfer and Reverse UV: Cut narrow junctions cuts a chart turned against the UV axes like the same chart unturned; a T of 600 triangles came out in 19 to 52 charts instead of 2.
+- UV2 Transfer: repairing the bad faces of a dense LOD no longer holds the editor, and Cancel leaves the LOD as it was.
+- UV2 Transfer: a mesh repaired for a model that was read again meanwhile no longer stays in memory; the run ends there.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 

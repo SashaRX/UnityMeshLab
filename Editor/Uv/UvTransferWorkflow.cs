@@ -1774,6 +1774,8 @@ namespace SashaRX.MeshLab
             return Task.FromResult(XatlasRepack.RepackMulti(meshes, options));
         }
 
+        // The collapsed shells of a mesh this small are looked for within a step; on a worker each mesh would cost a frame more.
+        const int CutsInStepVertices = 1024;
         const string PreparingIslands = "Preparing the islands";
 
         // What a pack gives back when a Cancel came before it began: a result a mesh, none of them a failure.
@@ -1882,7 +1884,8 @@ namespace SashaRX.MeshLab
                         // A collapsed UV0 shell that faces more than one way (the walls of a hole), and a
                         // collapsed strip extruded from a chart (a door frame's lip), are cut into pieces
                         // that each face one way before anything reads its charts.
-                        var collapsed = UvCollapsedShellCuts.CopyForRepack(meshCopies[i]);
+                        var collapsed = await UvCollapsedShellCuts.CopyForRepackAsync(meshCopies[i],
+                            useAsync && meshCopies[i].vertexCount > CutsInStepVertices);
                         if (collapsed)
                         {
                             UnityEngine.Object.DestroyImmediate(meshCopies[i]);
@@ -1895,7 +1898,7 @@ namespace SashaRX.MeshLab
                         if (joins != 0)
                         {
                             // Narrow junctions are cut in the joined layout: sewn pieces show them only once they are one island.
-                            unfolded = UvMirrorUnfold.CopyForRepack(meshCopies[i], scale, joins, ctx.CutNarrowUvJunctions);
+                            unfolded = await UvMirrorUnfold.CopyForRepack(meshCopies[i], scale, joins, ctx.CutNarrowUvJunctions, useAsync);
                             if (unfolded != null)
                             {
                                 // The mesh the copy stands in for waits for its lightmap; with mirror lines welded, that is the copy made so.
@@ -1907,7 +1910,7 @@ namespace SashaRX.MeshLab
                         }
                         if (unfolded == null && ctx.CutNarrowUvJunctions)
                         {
-                            var cut = UvJunctionCuts.CopyForRepack(meshCopies[i], scale);
+                            var cut = await UvJunctionCuts.CopyForRepackAsync(meshCopies[i], scale, useAsync);
                             if (cut)
                             {
                                 UnityEngine.Object.DestroyImmediate(meshCopies[i]);
@@ -1926,6 +1929,11 @@ namespace SashaRX.MeshLab
                     // Asked again after the last mesh: a Cancel that came while it was prepared starts no pack.
                     results = UvProgress.CancelRequested ? CancelledRepack(meshCopies.Count) : await RepackMeshes(meshCopies.ToArray(), opts, useAsync);
                     ThrowIfDropped(validEntries);
+                }
+                catch (OperationCanceledException) when (UvProgress.CancelRequested && validEntries.TrueForAll(ctx.MeshEntries.Contains))
+                {
+                    // A Cancel while a mesh's cuts or joins are looked for ends as one during the pack does: no mesh has a result.
+                    results = CancelledRepack(meshCopies.Count);
                 }
                 finally {
                     for (int i = 0; i < originalUv0.Count; ++i)
@@ -2549,10 +2557,14 @@ namespace SashaRX.MeshLab
                         if (TrialImproves(quality,beforeQuality,keepFaces))
                         {
                             var supersededResult = tr;
+                            // Awaited before the target changes: a Cancel here leaves it as it was.
+                            var described=await ReverseUvTransfer.DescribeForwardProjectionAsync(prepared,srcMesh,projectedSources,useAsync);
+                            // The model may have been read anew meanwhile: a mesh given to an entry it no longer has is never released.
+                            ThrowIfDropped(new[] { tgt, srcEntry });
                             if(tgt.originalMesh!=tgt.fbxMesh) DestroyWorkingMesh(ref tgt.originalMesh);
                             tgt.originalMesh=prepared;prepared=null;
                             tgt.forwardUvReference=selectedReference;finalQuality=quality;
-                            tgtMesh=tgt.originalMesh;tr=ReverseUvTransfer.DescribeForwardProjection(tgtMesh,srcMesh,projectedSources);
+                            tgtMesh=tgt.originalMesh;tr=described;
                             hintState.overlapHints.Clear();hintState.matchHints.Clear();
                             pair=ctx.DiagnosticCapture?.ReplacePair(pair,srcEntry,tgt,srcMesh,tgtMesh,supersededResult,TransferBoundaryToleranceTexels,projectedSources);
                             UvtLog.Info($"[Transfer] '{tgt.renderer.name}': surface projection{(keepFaces?" (faces kept)":"")}: overlaps {beforeQuality.overlapPairs} → {quality.overlapPairs}, collapsed faces {beforeQuality.degenerateFaces} → {quality.degenerateFaces}, average stretch {beforeQuality.areaWeightedAnisotropy:G5} → {quality.areaWeightedAnisotropy:G5}{(rescue!=null?"; "+rescue.Faces():string.Empty)}.");
@@ -2602,6 +2614,13 @@ namespace SashaRX.MeshLab
                 }
                 if (placed.mesh)
                 {
+                    GroupedShellTransfer.TransferResult described;
+                    try
+                    {
+                        described=await ReverseUvTransfer.DescribeForwardProjectionAsync(placed.mesh,srcMesh,placed.sources,useAsync);
+                        ThrowIfDropped(new[] { tgt, srcEntry });
+                    }
+                    catch { UnityEngine.Object.DestroyImmediate(placed.mesh); throw; }
                     // Counted as the fallback finds them: a shell thinner than its extent has UV2 area.
                     int collapsed=placement.collapsedBefore;
                     var supersededResult=tr;
@@ -2609,7 +2628,7 @@ namespace SashaRX.MeshLab
                     tgt.originalMesh=placed.mesh;tgtMesh=placed.mesh;
                     // The reference records the rescue's corners, which the split no longer matches.
                     tgt.forwardUvReference=null;
-                    tr=ReverseUvTransfer.DescribeForwardProjection(tgtMesh,srcMesh,placed.sources);
+                    tr=described;
                     // Only collapsed shells and faces across charts moved: the next LOD keeps this one's matches, and the
                     // published result keeps the matching's counters. Rejected shells now have UV2;
                     // those still unplaced count with the shells collapsed to a point.

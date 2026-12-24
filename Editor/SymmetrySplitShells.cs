@@ -520,7 +520,7 @@ namespace SashaRX.MeshLab
             var tris = mesh.Triangles;
             var uv = mesh.Uv0;
             var verts = mesh.Vertices;
-            double Uv(int f) => ForwardUvReference.Area(uv[tris[f * 3]], uv[tris[f * 3 + 1]], uv[tris[f * 3 + 2]]);
+            double Uv(int f) => MeshGeometry.DoubledUvArea(uv[tris[f * 3]], uv[tris[f * 3 + 1]], uv[tris[f * 3 + 2]]);
             double Area(int f) => Vector3.Cross(verts[tris[f * 3 + 1]] - verts[tris[f * 3]], verts[tris[f * 3 + 2]] - verts[tris[f * 3]]).magnitude;
             var own = faces.Where(f => f >= 0 && f < halves.Length).ToList();
             double area = own.Sum(Area);

@@ -28,7 +28,7 @@ namespace SashaRX.MeshLab
             {
                 int old=originalFaces[f]*3,t=f*3;
                 var a=legacyUv[originalIndices[old]];var b=legacyUv[originalIndices[old+1]];var c=legacyUv[originalIndices[old+2]];
-                rescued[f]=projectedOriginals.Contains(originalFaces[f]) && Area(a,b,c)==0;
+                rescued[f]=projectedOriginals.Contains(originalFaces[f]) && MeshGeometry.DoubledUvArea(a,b,c)==0;
                 for(int k=0;k<3;++k)
                 {
                     int corner=t+k;var bary=barycentrics[corner];
@@ -72,9 +72,6 @@ namespace SashaRX.MeshLab
             return new ForwardUvReference(corners.Select(c=>positions[c]).ToArray(),corners.Select(c=>legacy[c]).ToArray(),
                 corners.Select(c=>current[c]).ToArray(),corners.Select(c=>donors[c]).ToArray(),faces.Select(f=>rescued[f]).ToArray());
         }
-
-        internal static double Area(Vector2 a,Vector2 b,Vector2 c)
-            =>((double)b.x-a.x)*((double)c.y-a.y)-((double)b.y-a.y)*((double)c.x-a.x);
 
         // Edges join only when BOTH original coordinates and donor identities
         // agree. No generated current UV seam is mistaken for an authored seam.

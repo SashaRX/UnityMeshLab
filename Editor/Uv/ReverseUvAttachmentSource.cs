@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.MeshLab.FiniteValues;
 
 namespace SashaRX.MeshLab
 {
@@ -44,14 +45,11 @@ namespace SashaRX.MeshLab
                 token.ThrowIfCancellationRequested();
                 if(indices[c]<0 || indices[c]>=vertices.Length) return null;
                 points[c]=vertices[indices[c]];
-                if(!Finite(points[c],cornerUv[c])) return null;
+                if(!Finite(points[c]) || !Finite(cornerUv[c])) return null;
             }
             return new ReverseUvAttachmentSource(points,(Vector2[])cornerUv.Clone(),
                 cornerDonors==null?null:(int[])cornerDonors.Clone(),token);
         }
-
-        static bool Finite(Vector3 p,Vector2 t)=>float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z)
-            && float.IsFinite(t.x) && float.IsFinite(t.y);
 
         internal Scope ForPatch(int[] corners,Vector2[] localReference,CancellationToken token)
         {

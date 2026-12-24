@@ -143,8 +143,8 @@ namespace SashaRX.MeshLab.Tests
         public void PiecesOfQuadsAreJoinedForThePackAsTheSamePiecesOfTriangles(bool cutJunctions)
         {
             var quads = WallMesh(); var triangles = AsTriangles(quads);
-            var joined = UvMirrorUnfold.CopyForRepack(quads, Vector2.one, EveryJoin, cutJunctions);
-            var expected = UvMirrorUnfold.CopyForRepack(triangles, Vector2.one, EveryJoin, cutJunctions);
+            var joined = UvMirrorUnfold.CopyForRepack(quads, Vector2.one, EveryJoin, cutJunctions, false).GetAwaiter().GetResult();
+            var expected = UvMirrorUnfold.CopyForRepack(triangles, Vector2.one, EveryJoin, cutJunctions, false).GetAwaiter().GetResult();
             Assert.IsNotNull(joined, "quads are joined too"); Assert.IsNotNull(expected);
             owned.Add(joined.mesh); owned.Add(joined.kept); owned.Add(expected.mesh); owned.Add(expected.kept);
             Assert.AreEqual(MeshTopology.Quads, joined.mesh.GetTopology(0));
@@ -169,7 +169,7 @@ namespace SashaRX.MeshLab.Tests
                 new List<Vector3> { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up, new Vector3(2, 0, 0), new Vector3(2, 1, 0) },
                 new List<Vector2> { Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector2.zero, Vector2.up },
                 new List<int> { 0, 1, 2, 3, 1, 4, 5, 2 });
-            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one);
+            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, UvMirrorUnfold.Joins.Mirrored, false, false).GetAwaiter().GetResult();
             Assert.IsNotNull(unfolded);
             owned.Add(unfolded.mesh); owned.Add(unfolded.kept);
             Assert.AreEqual(MeshTopology.Quads, unfolded.mesh.GetTopology(0));
@@ -185,7 +185,7 @@ namespace SashaRX.MeshLab.Tests
                 new List<Vector3> { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up },
                 new List<Vector2> { Vector2.zero, Vector2.right, Vector2.one, Vector2.right },
                 new List<int> { 0, 1, 2, 3 });
-            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one);
+            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, UvMirrorUnfold.Joins.Mirrored, false, false).GetAwaiter().GetResult();
             Assert.IsNotNull(unfolded);
             owned.Add(unfolded.mesh); owned.Add(unfolded.kept);
             Assert.IsFalse(unfolded.standsIn);
@@ -348,7 +348,7 @@ namespace SashaRX.MeshLab.Tests
             var frame = WithLines(FrameMesh()); var wall = WithLines(WallMesh());
             Assert.IsNull(UvCollapsedShellCuts.CopyForRepack(frame));
             Assert.IsNull(UvJunctionCuts.CopyForRepack(frame, Vector2.one));
-            Assert.IsNull(UvMirrorUnfold.CopyForRepack(wall, Vector2.one, EveryJoin, true));
+            Assert.IsNull(UvMirrorUnfold.CopyForRepack(wall, Vector2.one, EveryJoin, true, false).GetAwaiter().GetResult());
             var error = Assert.Throws<InvalidOperationException>(() => ReverseUvInputs.Prepare(new[] { Level(1, frame) }));
             StringAssert.Contains("Curtain_LOD0", error.Message);
             StringAssert.Contains("submesh 1 is Lines", error.Message);

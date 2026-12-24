@@ -9,12 +9,33 @@ namespace SashaRX.MeshLab
 {
     internal static partial class ReverseUvTransfer
     {
-        internal static GroupedShellTransfer.TransferResult DescribeForwardProjection(Mesh target,Mesh source,int[] sources)
+        // What the description of a projection reads of a mesh, taken on the editor thread.
+        readonly struct DescribedMesh
         {
-            var shells=UvShellExtractor.Extract(target.uv,target.triangles);
-            var donorShells=UvShellExtractor.Extract(source.uv,source.triangles);
-            var donorPositions=source.vertices;
-            var positions=target.vertices;var indices=target.triangles;var uv=target.uv2;
+            internal readonly Vector3[] positions;
+            internal readonly Vector2[] uv0;
+            internal readonly int[] indices;
+            internal DescribedMesh(Mesh mesh) {positions=mesh.vertices;uv0=mesh.uv;indices=mesh.triangles;}
+        }
+
+        internal static GroupedShellTransfer.TransferResult DescribeForwardProjection(Mesh target,Mesh source,int[] sources)
+            =>DescribeForwardProjection(new DescribedMesh(target),target.uv2,new DescribedMesh(source),sources,CancellationToken.None);
+
+        /// <summary>The same description, its shells and overlaps measured on a worker with <paramref name="useAsync"/>.</summary>
+        internal static Task<GroupedShellTransfer.TransferResult> DescribeForwardProjectionAsync(Mesh target,Mesh source,int[] sources,
+            bool useAsync,CancellationToken token=default)
+        {
+            var described=new DescribedMesh(target);var donor=new DescribedMesh(source);var uv=target.uv2;
+            return RunForwardCpuWork(t=>DescribeForwardProjection(described,uv,donor,sources,t),useAsync,token);
+        }
+
+        static GroupedShellTransfer.TransferResult DescribeForwardProjection(DescribedMesh target,Vector2[] uv,DescribedMesh source,
+            int[] sources,CancellationToken token)
+        {
+            var shells=UvShellExtractor.Extract(target.uv0,target.indices);
+            var donorShells=UvShellExtractor.Extract(source.uv0,source.indices);
+            var donorPositions=source.positions;
+            var positions=target.positions;var indices=target.indices;
             var coverage=MeshGeometry.FaceVertexCoverage(indices,positions.Length,sources);
             var result=new GroupedShellTransfer.TransferResult {
                 uv2=uv,vertexToSourceShell=sources,verticesTotal=coverage.total,verticesTransferred=coverage.transferred,
@@ -25,6 +46,7 @@ namespace SashaRX.MeshLab
             };
             foreach(var shell in shells)
             {
+                token.ThrowIfCancellationRequested();
                 int id=shell.shellId;
                 var labels=shell.vertexIndices.Select(v=>sources[v]).Where(v=>v>=0).GroupBy(v=>v)
                     .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key).ToArray();
@@ -187,10 +209,12 @@ namespace SashaRX.MeshLab
             internal List<int> validFaces;
             internal Surface projected;
             internal long queries;
+            // The original source's shell of each of its faces.
+            internal int[] sourceFaceShells;
             // Captured on the editor thread: Unity mesh accessors are main-thread only.
             Surface pristineTarget;
             DonorSeamIndex seamIndex;
-            int[] targetIndices, sourceFaceShells;
+            int[] targetIndices;
             Vector3[] targetPositions;
             bool legacyAudited;
             HashSet<(int,int)> legacyContacts;
@@ -198,13 +222,11 @@ namespace SashaRX.MeshLab
             internal int[] TargetIndices(Mesh target) => targetIndices ??= target.triangles;
             internal Vector3[] TargetPositions(Mesh target) => targetPositions ??= target.vertices;
 
-            internal int[] SourceFaceShells(Mesh source)
+            static int[] FaceShells(Vector2[] uv,int[] triangles)
             {
-                if (sourceFaceShells!=null) return sourceFaceShells;
-                var shells=UvShellExtractor.Extract(source.uv,source.triangles);
-                var faceShells=new int[source.triangles.Length/3];
-                foreach(var shell in shells) foreach(int f in shell.faceIndices) faceShells[f]=shell.shellId;
-                return sourceFaceShells=faceShells;
+                var faceShells=new int[triangles.Length/3];
+                foreach(var shell in UvShellExtractor.Extract(uv,triangles)) foreach(int f in shell.faceIndices) faceShells[f]=shell.shellId;
+                return faceShells;
             }
 
             /// <summary>Contacts the legacy layout already has, as ordered face pairs;
@@ -229,29 +251,46 @@ namespace SashaRX.MeshLab
                 return seamIndex;
             }
 
-            internal void Prepare(Mesh source,Mesh target,int resolution,Matrix4x4 renderedFrame,CancellationToken token)
+            // Meshes are read and copied here, on the editor thread; what works through
+            // the donor's faces runs on a worker when asynchronous.
+            internal async Task Prepare(Mesh source,Mesh target,int resolution,Matrix4x4 renderedFrame,bool useAsync,CancellationToken token)
             {
-                inputs=ReverseUvInputs.Prepare(new[] {new Level {lod=1,inputs=new[] {new Input {mesh=source,key=source.name}}},
-                    new Level {lod=0,inputs=new[] {new Input {mesh=target,key=target.name}}}},token);
+                inputs=await ReverseUvInputs.PrepareAsync(new[] {new Level {lod=1,inputs=new[] {new Input {mesh=source,key=source.name}}},
+                    new Level {lod=0,inputs=new[] {new Input {mesh=target,key=target.name}}}},useAsync,token);
                 var cleanSource=inputs.levels[0].inputs[0].mesh;
                 var vertices=cleanSource.vertices;var indices=cleanSource.triangles;var uv=cleanSource.uv2;
                 if (uv.Length!=vertices.Length) {unusable=prepared=true;return;}
-                var valid=new List<int>(); validFaces=new List<int>();
-                for(int t=0;t<indices.Length;t+=3)
-                    if (ForwardAnisotropy(vertices[indices[t]],vertices[indices[t+1]],vertices[indices[t+2]],
-                        uv[indices[t]],uv[indices[t+1]],uv[indices[t+2]],renderedFrame)<=4)
-                    {valid.AddRange(new[] {indices[t],indices[t+1],indices[t+2]});validFaces.Add(inputs.levels[0].inputs[0].sourceFaces[t/3]);}
+                var cleanFaces=inputs.levels[0].inputs[0].sourceFaces;
+                var valid=new List<int>(); var faces=new List<int>();
+                await RunForwardCpuWork(cancellation=>
+                {
+                    for(int t=0;t<indices.Length;t+=3)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        if (ForwardAnisotropy(vertices[indices[t]],vertices[indices[t+1]],vertices[indices[t+2]],
+                            uv[indices[t]],uv[indices[t+1]],uv[indices[t+2]],renderedFrame)<=4)
+                        {valid.Add(indices[t]);valid.Add(indices[t+1]);valid.Add(indices[t+2]);faces.Add(cleanFaces[t/3]);}
+                    }
+                },useAsync,token);
+                validFaces=faces;
                 if (valid.Count==0) {unusable=prepared=true;return;}
                 donorMesh=UnityEngine.Object.Instantiate(cleanSource);
                 donorMesh.subMeshCount=1;donorMesh.triangles=valid.ToArray();
                 donor=Capture(new Level {lod=1,inputs=new[] {new Input {mesh=donorMesh,key=source.name}}},Vector3.zero);
-                int next=0;
-                foreach(var s in donor)
-                {
-                    for(int i=0;i<s.indices.Length;++i) s.pixels[i]=uv[s.indices[i]]*resolution;
-                    AssignCharts(s,Enumerable.Range(0,s.faces.Length).ToArray(),ref next);
-                }
                 pristineTarget=Capture(inputs.levels[1],Vector3.zero)[0];
+                var sourceUv=source.uv;var sourceTriangles=source.triangles;
+                await RunForwardCpuWork(cancellation=>
+                {
+                    int next=0;
+                    foreach(var s in donor)
+                    {
+                        cancellation.ThrowIfCancellationRequested();
+                        for(int i=0;i<s.indices.Length;++i) s.pixels[i]=uv[s.indices[i]]*resolution;
+                        AssignCharts(s,Enumerable.Range(0,s.faces.Length).ToArray(),ref next);
+                    }
+                    cancellation.ThrowIfCancellationRequested();
+                    sourceFaceShells=FaceShells(sourceUv,sourceTriangles);
+                },useAsync,token);
                 // Only a completed preparation is reused by later passes.
                 prepared=true;
             }
@@ -308,20 +347,6 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static async Task RunProjection(Action<CancellationToken> work,bool useAsync,CancellationToken token)
-        {
-            if (!useAsync) {work(token);return;}
-            using var cancellation=CancellationTokenSource.CreateLinkedTokenSource(token);
-            var projection=Task.Run(()=>work(cancellation.Token),cancellation.Token);
-            while(!projection.IsCompleted)
-            {
-                if(UvProgress.CancelRequested) cancellation.Cancel();
-                // Keep polling until the cancelled worker exits before disposing its donor data.
-                await Task.WhenAny(projection,Task.Delay(25,CancellationToken.None));
-            }
-            await projection;
-        }
-
         static async Task<(Mesh mesh,int[] sources)> PrepareForwardSeamsCore(Mesh source,Mesh target,
             Vector2[] legacyUv,int[] legacySources,int resolution,bool useAsync,CancellationToken token,
             HashSet<int> protectedFaces,int attempt,TransferMatchTrace trace,bool incrementalCuts,bool existingAtlasOnly,float boundaryToleranceTexels,
@@ -329,7 +354,7 @@ namespace SashaRX.MeshLab
         {
             using var owned=shared==null?new ForwardSeamShared():null;
             var pass=shared ?? owned;
-            if (!pass.prepared) pass.Prepare(source,target,resolution,renderedFrame,token);
+            if (!pass.prepared) await pass.Prepare(source,target,resolution,renderedFrame,useAsync,token);
             if (pass.unusable) return (null,null);
             // One count per pass that reaches projection, including protected-face retries.
             performance?.Accumulate("Forward seam passes",0,1);
@@ -343,16 +368,16 @@ namespace SashaRX.MeshLab
             Surface[] targets;
             using(performance?.Accumulated("Forward seam projection"))
             {
-                if (pass.projected==null) await RunProjection(t=>pass.ProjectInitialShared(options,t),useAsync,token);
+                if (pass.projected==null) await RunForwardCpuWork(t=>pass.ProjectInitialShared(options,t),useAsync,token);
                 targets=new[] {pass.CopyProjected()};
-                await RunProjection(t=>ProjectAfterInitial(pass.donor,targets,pass.charts,options,pass.queries,t,pass.SeamIndex(options,t)),useAsync,token);
+                await RunForwardCpuWork(t=>ProjectAfterInitial(pass.donor,targets,pass.charts,options,pass.queries,t,pass.SeamIndex(options,t)),useAsync,token);
             }
             var surface=targets[0];
             if (!surface.faces.Any(f=>f.inherited)) return (null,null);
             var originalIndices=pass.TargetIndices(target);
             var originalPositions=pass.TargetPositions(target);
             var cornerUv=new Vector2[surface.pixels.Length];
-            var sourceFaceShells=pass.SourceFaceShells(source);
+            var sourceFaceShells=pass.sourceFaceShells;
             var cornerSources=new int[cornerUv.Length];
             var legacyCorners=new Vector2[cornerUv.Length];var legacyCornerSources=new int[cornerUv.Length];
             var healthyFaces=new bool[surface.faces.Length];var originalMetrics=new double[surface.faces.Length];
@@ -493,6 +518,9 @@ namespace SashaRX.MeshLab
             return (mesh,vertexSources.ToArray());
         }
 
+        internal static Task RunForwardCpuWork(Action<CancellationToken> work,bool useAsync,CancellationToken token)
+            =>RunForwardCpuWork<object>(t=>{work(t);return null;},useAsync,token);
+
         internal static async Task<T> RunForwardCpuWork<T>(Func<CancellationToken,T> work,bool useAsync,CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -602,8 +630,7 @@ namespace SashaRX.MeshLab
         }
 
         static double ForwardSignedUvArea(Vector2[] uv,int t)
-            => ((double)uv[t+1].x-uv[t].x)*((double)uv[t+2].y-uv[t].y)
-                -((double)uv[t+1].y-uv[t].y)*((double)uv[t+2].x-uv[t].x);
+            => MeshGeometry.DoubledUvArea(uv[t],uv[t+1],uv[t+2]);
 
         // Transform edges rather than absolute positions: translation must not
         // introduce Float32 cancellation into the rendered stretch comparison.

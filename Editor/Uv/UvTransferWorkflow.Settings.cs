@@ -31,7 +31,7 @@ namespace SashaRX.MeshLab
         // The settings are the shown tab's to keep: a workflow no window shows (Prepare, Diagnostics) starts from the defaults.
         internal virtual bool KeepsOwnSettings => false;
 
-        UvTransferPipelineSettings CurrentSettings()
+        internal UvTransferPipelineSettings CurrentSettings()
         {
             var settings = UvTransferPipelineSettings.Of(ctx);
             settings.analyze = stageRunAnalyzeUv0;
@@ -42,10 +42,14 @@ namespace SashaRX.MeshLab
             settings.preOptimize = stageWeldRunMeshopt;
             settings.symmetryThreshold = (int)SymmetrySplitMode;
             settings.splitTargets = splitTargetsInSymmetryStep;
+            settings.reversePrepare = reversePrepareSeed;
+            settings.reverseOverlap = reversePreserveOverlap;
+            settings.reverseFill = reverseFillAtlas;
+            settings.reverseReach = reverseReach;
             return settings;
         }
 
-        void UseSettings(UvTransferPipelineSettings settings)
+        internal void UseSettings(UvTransferPipelineSettings settings)
         {
             if (settings == null) return;
             settings.ApplyTo(ctx);
@@ -57,6 +61,10 @@ namespace SashaRX.MeshLab
             stageWeldRunMeshopt = settings.preOptimize;
             UseThreshold(settings.symmetryThreshold);
             splitTargetsInSymmetryStep = settings.splitTargets;
+            reversePrepareSeed = settings.reversePrepare;
+            reversePreserveOverlap = settings.reverseOverlap;
+            reverseFillAtlas = settings.reverseFill;
+            reverseReach = settings.reverseReach;
         }
 
         void UseThreshold(int mode)

@@ -24,7 +24,7 @@ namespace SashaRX.MeshLab
                 int t=f*3;
                 var frame=Frame(corners,t,frames);
                 worldArea+=frame.length*frame.y;
-                uvArea+=Math.Abs(Cross(uv[t+1]-uv[t],uv[t+2]-uv[t]));
+                uvArea+=Math.Abs(MeshGeometry.Cross(uv[t+1]-uv[t],uv[t+2]-uv[t]));
                 for(int k=0;k<3;++k) { min=Vector2.Min(min,uv[t+k]); max=Vector2.Max(max,uv[t+k]); }
             }
             float scale=uvArea>0?(float)(density*Math.Sqrt(worldArea/uvArea)):0;
@@ -166,7 +166,5 @@ namespace SashaRX.MeshLab
             double length=Math.Sqrt(dx*dx+dy*dy);
             return (length,(dx*ex+dy*ey)/length,frame.length*frame.y/length);
         }
-
-        static double Cross(Vector2 a,Vector2 b)=>(double)a.x*b.y-(double)a.y*b.x;
     }
 }

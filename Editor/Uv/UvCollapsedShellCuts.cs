@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -39,7 +41,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         /// <param name="halves">Per face the other half of its quad (<see cref="SubmeshTopology.OtherHalves"/>):
         /// a quad goes into one piece, unless it is folded along its diagonal so far that no piece holds both halves.</param>
-        internal static Plan Find(Vector2[] uv, int[] triangles, Vector3[] positions, int[] halves = null)
+        internal static Plan Find(Vector2[] uv, int[] triangles, Vector3[] positions, int[] halves = null, CancellationToken token = default)
         {
             int faceCount = triangles.Length / 3;
             var plan = new Plan { regions = new int[faceCount] };
@@ -50,6 +52,7 @@ namespace SashaRX.MeshLab
             int next = 0;
             foreach (var shell in shells)
             {
+                token.ThrowIfCancellationRequested();
                 int first = next;
                 if (shell.faceIndices.Count > 1 && XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat))
                     next = Grow(shell.faceIndices, triangles, positions, sides, plan.regions, next);
@@ -273,12 +276,35 @@ namespace SashaRX.MeshLab
         /// lines or points, which no copy carries.
         /// </summary>
         internal static Mesh CopyForRepack(Mesh source)
+            => Read(source, out var uv, out var triangles, out var positions, out var halves) ? Cut(source, triangles, Find(uv, triangles, positions, halves)) : null;
+
+        /// <summary>
+        /// The same copy, with <paramref name="useAsync"/> the pieces found on a worker, where the operation's
+        /// Cancel stops it: the calling thread reads the mesh and makes the copy.
+        /// </summary>
+        internal static async Task<Mesh> CopyForRepackAsync(Mesh source, bool useAsync, CancellationToken token = default)
         {
-            if (!SubmeshTopology.OnlyFaces(source)) return null;
-            var uv = source.uv;
-            if (uv == null || uv.Length != source.vertexCount) return null;
-            var triangles = source.triangles;
-            var plan = Find(uv, triangles, source.vertices, SubmeshTopology.OtherHalves(source));
+            if (!Read(source, out var uv, out var triangles, out var positions, out var halves)) return null;
+            var plan = await ReverseUvTransfer.RunForwardCpuWork(t => Find(uv, triangles, positions, halves, t), useAsync, token);
+            return Cut(source, triangles, plan);
+        }
+
+        // What the pieces are found from; false for a mesh without a UV0, which has no shells, or with lines or points.
+        static bool Read(Mesh source, out Vector2[] uv, out int[] triangles, out Vector3[] positions, out int[] halves)
+        {
+            uv = source.uv;
+            triangles = null;
+            positions = null;
+            halves = null;
+            if (uv == null || uv.Length != source.vertexCount || !SubmeshTopology.OnlyFaces(source)) return false;
+            triangles = source.triangles;
+            positions = source.vertices;
+            halves = SubmeshTopology.OtherHalves(source);
+            return true;
+        }
+
+        static Mesh Cut(Mesh source, int[] triangles, Plan plan)
+        {
             if (plan.cuts == 0) return null;
             var tags = new Vector2[triangles.Length];
             for (int i = 0; i < tags.Length; ++i) tags[i] = new Vector2(plan.regions[i / 3], 0);
