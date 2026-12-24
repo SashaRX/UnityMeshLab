@@ -10,8 +10,10 @@
 // That is not taken on trust. Before the file is replaced, a copy of it as it is and the converted one are both imported
 // with the model's own settings and compared object by object and vertex by vertex: the same objects and meshes under the
 // same IDs, each standing at the same place, turned and scaled alike; the same vertices in the same order at the same positions, with
-// the same faces, normals, UVs, colours, bones' bind poses and blend shapes. One difference that can be seen and the file stays as it
-// was, with the reason. The file is written whole or not at all, over the very bytes the conversion was made from.
+// the same faces, normals, UVs, colours, bones' bind poses and blend shapes. A mesh whose vertices Unity numbers anew passes
+// when every face is found again with the same corners and nothing keeps data by the vertices' numbers (a sidecar). One difference that can be seen and the file stays as it
+// was, with the reason. The copies are compared uncompressed: a model imported with Mesh Compression has its normals rounded
+// anew at the import, by no more than the compression rounded them before. The file is written whole or not at all, over the very bytes the conversion was made from.
 
 using System;
 using System.Collections.Generic;
@@ -23,6 +25,17 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
 {
+    /// <summary>What a conversion to metres changes in a model's import without it being seen.</summary>
+    [Flags]
+    internal enum FbxUnitsNote
+    {
+        None = 0,
+        /// <summary>The lightmap UV Unity generates at the import is laid out anew: a baked light no longer fits it.</summary>
+        LightmapUv = 1,
+        /// <summary>A mesh's vertices have other numbers.</summary>
+        Renumbered = 2,
+    }
+
     internal static class FbxUnits
     {
         /// <summary>
@@ -51,8 +64,29 @@ namespace SashaRX.UnityMeshLab
                 return "Unity reads another unit from it than the file names";
             string path = importer.assetPath;
             string full = AssetFilePath.Physical(path);
+            if (NamesTheFile(importer.userData, full))
+                return "another tool of the project keeps a hash of the file in its import settings (.meta) and would no longer know the model";
             return FbxGeometryCleanup.ReadOnlyReason(path, UnityEditor.PackageManager.PackageInfo.FindForAssetPath(path)?.source,
                 File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0);
+        }
+
+        /// <summary>
+        /// Whether <paramref name="userData"/> (what other tools keep with a model's import settings) holds a hash of the file at
+        /// <paramref name="full"/>: such a tool goes by the file's bytes, and drops what it knows of a file with others.
+        /// </summary>
+        internal static bool NamesTheFile(string userData, string full)
+        {
+            // The shortest hash looked for, a Base64 MD5, has 24 characters.
+            if (string.IsNullOrEmpty(userData) || userData.Length < 24 || !File.Exists(full)) return false;
+            byte[] bytes = File.ReadAllBytes(full);
+            foreach (string name in new[] { "MD5", "SHA1", "SHA256" })
+            {
+                using var algorithm = System.Security.Cryptography.HashAlgorithm.Create(name);
+                byte[] hash = algorithm.ComputeHash(bytes);
+                if (userData.IndexOf(BitConverter.ToString(hash).Replace("-", ""), StringComparison.OrdinalIgnoreCase) >= 0
+                    || userData.Contains(Convert.ToBase64String(hash))) return true;
+            }
+            return false;
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -60,9 +94,10 @@ namespace SashaRX.UnityMeshLab
         /// Converts the FBX at <paramref name="assetPath"/> to metres and reimports it, <paramref name="graph"/> being its scene as
         /// planned. <paramref name="sliced"/>: the file work on a worker (<see cref="UiJob.Wait"/>), each import a step of its own.
         /// <paramref name="done"/> hears null once it is written, else why the file was left as it was; stopped before that, the file
-        /// is as it was. <paramref name="lightmapMoved"/> hears of a lightmap UV that Unity generates and laid out anew.
+        /// is as it was. <paramref name="note"/> hears of what changes without being seen: a
+        /// lightmap UV that Unity generates laid out anew, vertices numbered anew.
         /// </summary>
-        internal static IEnumerator<float> WriteSteps(string assetPath, FbxSceneGraph graph, Action<string> done, Action lightmapMoved, bool sliced)
+        internal static IEnumerator<float> WriteSteps(string assetPath, FbxSceneGraph graph, Action<string> done, Action<FbxUnitsNote> note, bool sliced)
         {
             string full = AssetFilePath.Physical(assetPath);
             string scratch = Path.Combine(Path.GetTempPath(), "meshlab-units-" + Guid.NewGuid().ToString("N"));
@@ -94,9 +129,12 @@ namespace SashaRX.UnityMeshLab
                 yield return .3f;
                 now = FbxChannelWrite.ImportTrial(second, assetPath, needs);
                 yield return .5f;
-                bool generated = (AssetImporter.GetAtPath(assetPath) as ModelImporter)?.generateSecondaryUV ?? false, moved = false;
+                bool generated = (AssetImporter.GetAtPath(assetPath) as ModelImporter)?.generateSecondaryUV ?? false;
+                var notes = FbxUnitsNote.None;
+                // A sidecar keeps a lightmap UV by the vertices' numbers.
+                bool numbered = SidecarStore.Exists(assetPath);
                 string difference = null;
-                using (var compare = CompareSteps(was, now, generated, d => difference = d, () => moved = true))
+                using (var compare = CompareSteps(was, now, generated, numbered, d => difference = d, n => notes |= n))
                     while (compare.MoveNext()) yield return .5f + .2f * compare.Current;
                 if (difference != null)
                 {
@@ -124,7 +162,7 @@ namespace SashaRX.UnityMeshLab
                     if (FbxPolygonSplitFile.SourceFingerprint(full) != stamp) throw new IOException("the file was saved by something else meanwhile; run Fix again");
                 });
                 AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                if (moved) lightmapMoved?.Invoke();
+                note?.Invoke(notes);
                 UvtLog.Info($"[FBX Units] '{assetPath}' converted to metres; its size and places in Unity are as they were.");
                 done(null);
             }
@@ -146,9 +184,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Compares two imported models, a mesh a step: <paramref name="found"/> hears the first difference that can be seen, in
         /// words; it is not called when there is none. With <paramref name="generated"/> the lightmap UV is Unity's own, laid out from
-        /// the positions at each import: another layout is no refusal, <paramref name="lightmapMoved"/> hears of it.
+        /// the positions at each import: another layout is no refusal, <paramref name="note"/> hears of it, and of vertices numbered anew, unless
+        /// something keeps data by their numbers (<paramref name="numbered"/>): then they are a difference.
         /// </summary>
-        internal static IEnumerator<float> CompareSteps(string was, string now, bool generated, Action<string> found, Action lightmapMoved)
+        internal static IEnumerator<float> CompareSteps(string was, string now, bool generated, bool numbered, Action<string> found, Action<FbxUnitsNote> note)
         {
             var before = ById(was);
             var after = ById(now);
@@ -171,12 +210,12 @@ namespace SashaRX.UnityMeshLab
             {
                 yield return (float)m / meshes.Count;
                 var mesh = (Mesh)meshes[m].Value;
-                if (Difference(mesh, (Mesh)after[meshes[m].Key], reach, generated, out bool laidOut) is string difference)
+                if (Difference(mesh, (Mesh)after[meshes[m].Key], reach, generated, numbered, out var notes) is string difference)
                 {
                     found($"the mesh '{mesh.name}' {difference}");
                     yield break;
                 }
-                if (laidOut) lightmapMoved?.Invoke();
+                if (notes != FbxUnitsNote.None) note?.Invoke(notes);
             }
         }
 
@@ -206,11 +245,116 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// What of <paramref name="now"/> differs from <paramref name="was"/> by more than rounding, in words; null for the same
-        /// mesh. Its places may lie <paramref name="reach"/> apart. A normal counts only on a face with area: elsewhere it shows nothing.
+        /// mesh. Its places may lie <paramref name="reach"/> apart. Vertices numbered anew are no difference where every face
+        /// is found again, unless something keeps data by their numbers (<paramref name="numbered"/>). A normal counts only on a face with area: elsewhere it shows nothing.
         /// </summary>
-        internal static string Difference(Mesh was, Mesh now, float reach, bool generated, out bool lightmapMoved)
+        internal static string Difference(Mesh was, Mesh now, float reach, bool generated, bool numbered, out FbxUnitsNote notes)
         {
-            lightmapMoved = false;
+            string difference = InOrder(was, now, reach, generated, out notes);
+            // Bones and blend shapes go by the vertices' numbers as well.
+            if (difference == null || numbered || was.subMeshCount != now.subMeshCount || was.bindposes.Length + now.bindposes.Length > 0
+                || was.blendShapeCount + now.blendShapeCount > 0) return difference;
+            if (!SameFaces(was, now, reach, generated, out bool laidOut)) return difference;
+            notes = FbxUnitsNote.Renumbered | (laidOut ? FbxUnitsNote.LightmapUv : FbxUnitsNote.None);
+            return null;
+        }
+
+        // What a corner of a face shows: its normal, its colour and its UVs, one list a channel (empty: it has none).
+        sealed class Corners
+        {
+            public readonly Vector3[] places, normals;
+            public readonly Color32[] colours;
+            public readonly List<Vector4>[] uvs = new List<Vector4>[8];
+
+            public Corners(Mesh mesh)
+            {
+                places = mesh.vertices;
+                normals = mesh.normals;
+                colours = mesh.colors32;
+                for (int channel = 0; channel < uvs.Length; channel++) mesh.GetUVs(channel, uvs[channel] = new List<Vector4>());
+            }
+
+            public bool HasWhat(Corners other) => normals.Length > 0 == other.normals.Length > 0 && colours.Length > 0 == other.colours.Length > 0
+                && Enumerable.Range(0, uvs.Length).All(c => uvs[c].Count > 0 == other.uvs[c].Count > 0);
+
+            // Whether corner a of this mesh shows what corner b of the other does; skipUv: a channel left out, -1 for none.
+            public bool Same(int a, Corners other, int b, float reach, bool shown, int skipUv)
+            {
+                if (!Near(places[a], other.places[b], reach)) return false;
+                if (shown && normals.Length > 0 && Vector3.Angle(normals[a], other.normals[b]) > 1f) return false;
+                if (colours.Length > 0 && !colours[a].Equals(other.colours[b])) return false;
+                for (int channel = 0; channel < uvs.Length; channel++)
+                    if (channel != skipUv && uvs[channel].Count > 0 && (uvs[channel][a] - other.uvs[channel][b]).sqrMagnitude > ValueTolerance * ValueTolerance) return false;
+                return true;
+            }
+        }
+
+        // Whether each face of one mesh is found in the other, in the same submesh, turned the same way, with the same corners,
+        // whatever the numbers of its vertices and its place in the list.
+        static bool SameFaces(Mesh was, Mesh now, float reach, bool generated, out bool laidOut)
+        {
+            laidOut = false;
+            Corners a = new Corners(was), b = new Corners(now);
+            if (!a.HasWhat(b)) return false;
+            // A face's middle lies as near the other's as its corners do, so in its cell or in one beside it.
+            float cell = Mathf.Max(reach * 4f, 1e-4f);
+            for (int s = 0; s < was.subMeshCount; s++)
+            {
+                var topology = was.GetTopology(s);
+                if (topology != now.GetTopology(s) || topology != MeshTopology.Triangles && topology != MeshTopology.Quads) return false;
+                int[] faces = was.GetTriangles(s), others = now.GetTriangles(s);
+                if (faces.Length != others.Length) return false;
+                var byCell = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
+                for (int f = 0; f < others.Length; f += 3)
+                {
+                    var at = Cell(b.places, others, f, cell);
+                    if (!byCell.TryGetValue(at, out var list)) byCell[at] = list = new List<int>(1);
+                    list.Add(f);
+                }
+                for (int f = 0; f < faces.Length; f += 3)
+                {
+                    bool shown = MeshGeometry.HasArea(a.places[faces[f]], a.places[faces[f + 1]], a.places[faces[f + 2]]);
+                    var at = Cell(a.places, faces, f, cell);
+                    if (Take(byCell, at, o => SameFace(a, faces, f, b, others, o, reach, shown, -1))) continue;
+                    if (!generated || !Take(byCell, at, o => SameFace(a, faces, f, b, others, o, reach, shown, 1))) return false;
+                    laidOut = true;
+                }
+            }
+            return true;
+        }
+
+        static Vector3Int Cell(Vector3[] places, int[] faces, int f, float cell)
+            => Vector3Int.FloorToInt((places[faces[f]] + places[faces[f + 1]] + places[faces[f + 2]]) / 3f / cell);
+
+        // Takes the first face that fits out of the cells around, so that it stands for one face only.
+        static bool Take(Dictionary<Vector3Int, List<int>> byCell, Vector3Int at, Predicate<int> fits)
+        {
+            for (int n = 0; n < 27; n++)
+            {
+                if (!byCell.TryGetValue(at + new Vector3Int(n % 3 - 1, n / 3 % 3 - 1, n / 9 - 1), out var list)) continue;
+                int found = list.FindIndex(fits);
+                if (found < 0) continue;
+                list.RemoveAt(found);
+                return true;
+            }
+            return false;
+        }
+
+        static bool SameFace(Corners a, int[] faces, int f, Corners b, int[] others, int o, float reach, bool shown, int skipUv)
+        {
+            for (int turn = 0; turn < 3; turn++)
+            {
+                bool same = true;
+                for (int c = 0; c < 3 && same; c++) same = a.Same(faces[f + c], b, others[o + (c + turn) % 3], reach, shown, skipUv);
+                if (same) return true;
+            }
+            return false;
+        }
+
+        // The vertices compared one by one, in their order.
+        static string InOrder(Mesh was, Mesh now, float reach, bool generated, out FbxUnitsNote notes)
+        {
+            notes = FbxUnitsNote.None;
             if (was.vertexCount != now.vertexCount) return $"would have {now.vertexCount} vertices, not {was.vertexCount}";
             if (was.subMeshCount != now.subMeshCount) return "would have other materials";
             var places = was.vertices;
@@ -240,7 +384,7 @@ namespace SashaRX.UnityMeshLab
                 now.GetUVs(channel, uvNow);
                 if (uv.Count == uvNow.Count && !Enumerable.Range(0, uv.Count).Any(v => (uv[v] - uvNow[v]).sqrMagnitude > ValueTolerance * ValueTolerance)) continue;
                 if (channel != 1 || !generated) return $"would have another UV{channel}";
-                lightmapMoved = true;
+                notes = FbxUnitsNote.LightmapUv;
             }
             var colours = was.colors32;
             var coloursNow = now.colors32;

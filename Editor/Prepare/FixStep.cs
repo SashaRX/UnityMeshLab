@@ -342,7 +342,8 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Unchanged, subject, ModelRequirements.UnitsCheck, $"the file stays in {unit}: {refusal}");
                 yield break;
             }
-            string message = $"the file converted from {unit} to metres; the model's size, places and shape in Unity stay as they are";
+            string message = $"the file converted from {unit} to metres; the model's size, places and shape in Unity stay as they are"
+                + (importer.meshCompression == ModelImporterMeshCompression.Off ? "" : ". Mesh Compression rounds its normals anew: the shading may change a little, within the error it has now");
             if (!apply)
             {
                 report.Add(PrepareLevel.Changed, subject, ModelRequirements.UnitsCheck, message);
@@ -350,8 +351,8 @@ namespace SashaRX.UnityMeshLab
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             string failure = "it was stopped";
-            bool lightmap = false;
-            var steps = FbxUnits.WriteSteps(model, read.graph, f => failure = f, () => lightmap = true, sliced);
+            var notes = FbxUnitsNote.None;
+            var steps = FbxUnits.WriteSteps(model, read.graph, f => failure = f, n => notes = n, sliced);
             try
             {
                 while (true)
@@ -374,7 +375,10 @@ namespace SashaRX.UnityMeshLab
             }
             done();
             report.Add(PrepareLevel.Changed, subject, ModelRequirements.UnitsCheck, message);
-            if (lightmap)
+            if ((notes & FbxUnitsNote.Renumbered) != 0)
+                report.Add(PrepareLevel.Warning, subject, ModelRequirements.UnitsCheck,
+                    "Unity numbers the vertices of a mesh anew; its look is the same, but what another tool keeps by vertex number (vertex colours painted on an object in a scene) no longer fits it");
+            if ((notes & FbxUnitsNote.LightmapUv) != 0)
                 report.Add(PrepareLevel.Warning, subject, ModelRequirements.LightmapUvCheck,
                     "Unity laid out the lightmap UV it generates anew at the import: bake the lighting of the scenes that use the model again");
 #endif

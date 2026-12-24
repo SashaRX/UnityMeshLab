@@ -31,10 +31,10 @@ namespace SashaRX.UnityMeshLab.Tests
             return mesh;
         }
 
-        static string Difference(Action<Mesh> change, out bool lightmapMoved, bool generated = false)
+        static string Difference(Action<Mesh> change, out FbxUnitsNote notes, bool generated = false, bool numbered = false)
         {
             Mesh was = Quad(), now = Quad(change);
-            try { return FbxUnits.Difference(was, now, FbxUnits.PlaceTolerance, generated, out lightmapMoved); }
+            try { return FbxUnits.Difference(was, now, FbxUnits.PlaceTolerance, generated, numbered, out notes); }
             finally
             {
                 UnityEngine.Object.DestroyImmediate(was);
@@ -59,13 +59,47 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("colours", Difference(m => m.colors32 = new Color32[4], out _));
         }
 
+        // The same quad with its vertices in the opposite order and its faces in another.
+        static void Renumber(Mesh m)
+        {
+            Vector2[] uv = m.uv, uv2 = m.uv2;
+            m.vertices = m.vertices.Reverse().ToArray();
+            m.uv = uv.Reverse().ToArray();
+            m.uv2 = uv2.Reverse().ToArray();
+            m.triangles = new[] { 0, 1, 3, 2, 3, 1 };
+        }
+
+        [Test]
+        public void VerticesNumberedAnew_AreNoDifference_UnlessSomethingGoesByTheirNumbers()
+        {
+            Assert.IsNull(Difference(Renumber, out var notes));
+            Assert.AreEqual(FbxUnitsNote.Renumbered, notes);
+            Assert.IsNotNull(Difference(Renumber, out _, numbered: true));
+            Assert.IsNotNull(Difference(m => { Renumber(m); m.uv = m.uv.Reverse().ToArray(); }, out _), "with other UVs it looks otherwise");
+            Assert.IsNotNull(Difference(m => { Renumber(m); m.triangles = new[] { 0, 3, 1, 2, 3, 1 }; }, out _), "a face turned round");
+        }
+
+        [Test]
+        public void AHashOfTheFileAnotherToolKeeps_IsFound()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "meshlab-units-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(path, "abc");
+            try
+            {
+                Assert.IsTrue(FbxUnits.NamesTheFile("{\"hash\":\"900150983CD24FB0D6963F7D28E17F72\"}", path), "the MD5 of abc");
+                Assert.IsFalse(FbxUnits.NamesTheFile("{\"hash\":\"900150983CD24FB0D6963F7D28E17F73\"}", path));
+                Assert.IsFalse(FbxUnits.NamesTheFile("", path));
+            }
+            finally { File.Delete(path); }
+        }
+
         [Test]
         public void ALightmapUvUnityGeneratesMayBeLaidOutAnew_OneOfTheFileMayNot()
         {
-            StringAssert.Contains("UV1", Difference(m => m.uv2 = m.uv2.Select(uv => uv * .5f).ToArray(), out bool moved));
-            Assert.IsFalse(moved);
-            Assert.IsNull(Difference(m => m.uv2 = m.uv2.Select(uv => uv * .5f).ToArray(), out moved, generated: true));
-            Assert.IsTrue(moved);
+            StringAssert.Contains("UV1", Difference(m => m.uv2 = m.uv2.Select(uv => uv * .5f).ToArray(), out var notes));
+            Assert.AreEqual(FbxUnitsNote.None, notes);
+            Assert.IsNull(Difference(m => m.uv2 = m.uv2.Select(uv => uv * .5f).ToArray(), out notes, generated: true));
+            Assert.AreEqual(FbxUnitsNote.LightmapUv, notes);
         }
     }
 
@@ -159,7 +193,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(leg.GetControlPointsCount(), legNow.GetControlPointsCount());
                 for (int i = 0; i < leg.GetControlPointsCount(); i++)
                     for (int axis = 0; axis < 3; axis++)
-                        Assert.AreEqual(leg.GetControlPointAt(i)[axis] / 100, legNow.GetControlPointAt(i)[axis], 1e-12);
+                        Assert.AreEqual(leg.GetControlPointAt(i)[axis] / 100, legNow.GetControlPointAt(i)[axis], 1e-8);
             }));
             Assert.AreEqual(1, FbxSceneCleanup.Read(target).animationStacks);
         }

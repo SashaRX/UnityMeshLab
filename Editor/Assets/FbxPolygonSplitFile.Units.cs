@@ -162,7 +162,7 @@ namespace SashaRX.UnityMeshLab
                         break;
                     case GeometryRecord:
                         int size = PointSize(Kind(record));
-                        if (size > 0) DivideArray(record.Child(size == 3 && Kind(record) != "Line" ? "Vertices" : "Points"), unitsPerMetre, i => i % size < 3);
+                        if (size > 0) DivideArray(record.Child(size == 3 && Kind(record) != "Line" ? "Vertices" : "Points"), unitsPerMetre, i => i % size < 3, asUnity: true);
                         DivideProperties(record, BoxLengths, unitsPerMetre);
                         break;
                     case DeformerRecord:
@@ -226,8 +226,11 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static void DivideArray(Node node, double by, Func<int, bool> which)
+        // asUnity: a point as Unity's import works it out, the float of its number times the float of the unit. The file then
+        // holds the very float the import made of it before, and the vertices are told apart and numbered as they were.
+        static void DivideArray(Node node, double by, Func<int, bool> which, bool asUnity = false)
         {
+            float unit = (float)(1 / by);
             if (node == null) return;
             if (!IsArray(node) || node.properties[0][0] != 'd' && node.properties[0][0] != 'f') throw new IOException("its points are no real numbers.");
             char type = (char)node.properties[0][0];
@@ -236,14 +239,14 @@ namespace SashaRX.UnityMeshLab
             {
                 var values = new double[bytes.Length / 8];
                 Buffer.BlockCopy(bytes, 0, values, 0, bytes.Length);
-                for (int i = 0; i < values.Length; i++) if (which(i)) values[i] /= by;
+                for (int i = 0; i < values.Length; i++) if (which(i)) values[i] = asUnity ? (float)values[i] * unit : values[i] / by;
                 Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
             }
             else
             {
                 var values = new float[bytes.Length / 4];
                 Buffer.BlockCopy(bytes, 0, values, 0, bytes.Length);
-                for (int i = 0; i < values.Length; i++) if (which(i)) values[i] = (float)(values[i] / by);
+                for (int i = 0; i < values.Length; i++) if (which(i)) values[i] = asUnity ? values[i] * unit : (float)(values[i] / by);
                 Buffer.BlockCopy(values, 0, bytes, 0, bytes.Length);
             }
             node.properties[0] = ArrayProperty(type, bytes);

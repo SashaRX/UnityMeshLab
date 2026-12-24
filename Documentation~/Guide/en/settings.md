@@ -122,7 +122,7 @@ The nine steps:
 |---|---|
 | **1 Validate** | Checks the model against the **Requirements** below. |
 | **2 Fix** | Repairs the FBX file, with the next three settings. |
-| **Convert to Metres** | On. A file exported in centimetres or another unit is converted to metres. In Unity nothing changes: size, objects, colliders, LODs, lightmap UVs and the prefabs made of the model. Mesh Lab imports the file both ways first and compares; if anything differs, the file is left alone and the result says why. No Undo. |
+| **Convert to Metres** | On. A file exported in centimetres or another unit is converted to metres. In Unity nothing changes: size, objects, colliders, LODs, lightmap UVs and the prefabs made of the model. Mesh Lab imports the file both ways first and compares; if anything differs, the file is left alone and the result says why. On a model with Mesh Compression the shading may change a little, within what the compression changed already. No Undo. |
 | **Move UVs Within** | How far a lightmap UV may stick out of its square and still be moved onto the edge. 0.02 at first, two hundredths of the lightmap. Farther out it stays an error, since its faces would be squashed. |
 | **Scene Cleanup** | What is taken out of the FBX: Cameras And Lights, Hidden Objects, Empty Dummies, Animation, Embedded Media (textures packed inside that also lie beside the file). At first all but hidden objects and animation. Add Animation to them only for models that never move. What a scene or a prefab uses stays. |
 | **3 Preset** | Gives the model the import settings of a preset. |
