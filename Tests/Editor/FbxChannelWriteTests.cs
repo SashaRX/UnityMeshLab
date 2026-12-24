@@ -1741,7 +1741,8 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // Two values of a lightmap seam nearer than Unity's import tells apart stand on points of their own. A Weld joins those
-        // points: the seam gets them back, also with no lightmap UV written, or with those of another mesh alone.
+        // points: the seam gets them back, also with no lightmap UV written, or with those of another mesh alone. Two values that
+        // are one to Unity, apart in a double's last digits alone, are no seam.
         [TestCase(false)] [TestCase(true)]
         public void ChannelWrite_AWeldKeepsANearbyLightmapSeamApart(bool anotherIsEdited)
         {
@@ -1751,7 +1752,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Mesh working = null;
             try
             {
-                var lightmap = new[] { .1,.1, .4,.1, .4,.4, .101,.1, .401,.4, .1,.4 };
+                var lightmap = new[] { .1,.1, .4,.1, .4,.4, .101,.1, (float).4,.4, .1,.4 };
                 WriteSplitAndWeld(source, lightmap);
                 AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
                 var importer = (ModelImporter)AssetImporter.GetAtPath(source);
@@ -1770,7 +1771,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 using var written = WrittenVariant(source, entries, FbxExportIntent.UV1, plan => plan.joins.Add("Weld"), false, weld);
                 Assert.AreEqual(2, weld.joined["Weld"], "The two points repeated at the shared edge are joined.");
                 var mesh = written.Meshes.Single(m => m.GetName() == "Weld");
-                Assert.AreEqual(6, mesh.GetControlPointsCount(), "Each side of the seam has its points.");
+                Assert.AreEqual(5, mesh.GetControlPointsCount(), "Each side of the seam has its point; the other point stays joined.");
                 var topology = new FbxLayerChannels.Topology(mesh);
                 CollectionAssert.AreEqual(lightmap, FbxLayerChannels.ReadUv(FbxLayerChannels.UvElements(mesh)[1], topology));
             }
@@ -1782,10 +1783,11 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // The copy with the corner tags shows other lightmap UVs than an import of the file itself: Mesh Compression rounds
-        // them by the range of all UVs, the tags among them. A mesh whose colours alone were edited keeps the file's.
-        [Test]
-        public void ChannelWrite_AColourEditOfACompressedModelLeavesItsUvsInTheFile()
-            => AssertAColourEditLeavesTheUvs(parts: 14, ModelImporterMeshCompression.High);
+        // them by the range of all UVs, the tags among them, which grow with the mesh's place in the file. A mesh whose
+        // colours alone were edited keeps the file's, also on other vertices (a Weld, a seam split).
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_AColourEditOfACompressedModelLeavesItsUvsInTheFile(bool otherVertices)
+            => AssertAColourEditLeavesTheUvs(parts: 14, ModelImporterMeshCompression.High, otherVertices);
 
         // The same for a postprocessor of the project that makes the lightmap UVs anew for the vertices of every import.
         [Test]
@@ -1803,13 +1805,13 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { MeshAccessImportWatch.EveryModel = null; }
         }
 
-        // The colours of the last of the meshes are edited; the UVs in the file stay its own to the last bit.
-        static void AssertAColourEditLeavesTheUvs(int parts, ModelImporterMeshCompression compression)
+        // The colours of the last of the meshes are edited, the one mesh saved; the UVs in the file stay its own to the last bit.
+        static void AssertAColourEditLeavesTheUvs(int parts, ModelImporterMeshCompression compression, bool otherVertices = false)
         {
             string assetFolder = "Assets/MeshLabKeptUvs_" + Guid.NewGuid().ToString("N");
             string source = assetFolder + "/source.fbx";
             AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
-            var copies = new List<Mesh>();
+            Mesh edited = null, renumbered = null;
             try
             {
                 var grids = Enumerable.Range(0, parts).Select(i => (name: "Part" + i, data: LightmappedGrid(i))).ToArray();
@@ -1820,16 +1822,14 @@ namespace SashaRX.UnityMeshLab.Tests
                 importer.generateSecondaryUV = false;
                 importer.meshCompression = compression;
                 importer.SaveAndReimport();
-                var entries = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Select(imported =>
-                {
-                    copies.Add(UnityEngine.Object.Instantiate(imported));
-                    return new MeshEntry { fbxMesh = imported, originalMesh = copies[copies.Count - 1] };
-                }).ToArray();
                 string last = "Part" + (parts - 1);
-                var edited = entries.Single(e => e.fbxMesh.name == last).originalMesh;
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single(m => m.name == last);
+                edited = UnityEngine.Object.Instantiate(imported);
                 edited.colors = Enumerable.Repeat(Color.red, edited.vertexCount).ToArray();
+                if (otherVertices) renumbered = WithItsFirstVertexTwice(edited);
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = otherVertices ? renumbered : edited };
 
-                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(source, entries,
+                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(source, new[] { entry },
                     FbxExportIntent.UV1 | FbxExportIntent.VertexColors, null, null));
 
                 using (var document = FbxSourceDocument.Load(Path.GetFullPath(source)))
@@ -1846,7 +1846,8 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             finally
             {
-                foreach (var copy in copies) UnityEngine.Object.DestroyImmediate(copy);
+                if (edited != null) UnityEngine.Object.DestroyImmediate(edited);
+                if (renumbered != null) UnityEngine.Object.DestroyImmediate(renumbered);
                 AssetDatabase.DeleteAsset(assetFolder);
             }
         }
@@ -1867,14 +1868,22 @@ namespace SashaRX.UnityMeshLab.Tests
             return data;
         }
 
-        // The sidecar of an FBX written earlier under the variant's name holds UVs of then: the new file shows its own.
-        [Test]
-        public void ChannelWrite_AVariantWithTheSourcesUvsIsNotGivenItsOldSidecar()
+        // The sidecar of an FBX written earlier under the new file's name holds lightmap UVs of then: a file that has its own
+        // shows those, one that has none shows the sidecar's, as on every import.
+        [TestCase(true)] [TestCase(false)]
+        public void ChannelWrite_ANewFileShowsItsOwnLightmapUvsBeforeAnOldSidecars(bool ownUvs)
         {
             using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
-            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
+            if (ownUvs) Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
             using var asset = new PreviewMaterialAsset(first.Path);
-            FbxWriteOutcome Export() => FbxChannelWrite.WriteOutcome(asset.Path, new[] { asset.entry }, FbxExportIntent.UV1, asset.Output, null);
+            var working = asset.entry.originalMesh;
+            if (!ownUvs)
+            {
+                working.uv2 = null;
+                working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            }
+            FbxWriteOutcome Export() => FbxChannelWrite.WriteOutcome(asset.Path, new[] { asset.entry },
+                FbxExportIntent.UV1 | FbxExportIntent.VertexColors, asset.Output, null);
             Mesh Exported() => AssetDatabase.LoadAllAssetsAtPath(asset.Output).OfType<Mesh>().Single();
             Assert.AreEqual(FbxWriteOutcome.Written, Export());
             bool before = PostprocessorDefineManager.IsEnabled();
@@ -1887,10 +1896,12 @@ namespace SashaRX.UnityMeshLab.Tests
                     old, false, default, out var entry));
                 SidecarStore.SaveEntries(asset.Output, new[] { entry });
                 AssetDatabase.ImportAsset(asset.Output, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
-                CollectionAssert.AreNotEqual(asset.entry.originalMesh.uv2, Exported().uv2, "The sidecar is replayed on an import of its own.");
+                var replayed = Exported().uv2;
+                Assert.IsNotEmpty(replayed);
+                CollectionAssert.AreNotEqual(working.uv2, replayed, "The sidecar is replayed on an import of its own.");
 
                 Assert.AreEqual(FbxWriteOutcome.Written, Export());
-                CollectionAssert.AreEqual(asset.entry.originalMesh.uv2, Exported().uv2);
+                CollectionAssert.AreEqual(ownUvs ? working.uv2 : replayed, Exported().uv2);
             }
             finally { PostprocessorDefineManager.SetEnabled(before); }
         }

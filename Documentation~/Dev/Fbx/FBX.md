@@ -252,7 +252,8 @@ Read this before changing any code that writes an FBX.
 18. Raising `Uv2AssetPostprocessor.GetVersion` reimports every model of every project. At most once a release. Its order
     (10000) is after Bakery's, so the sidecar's UV2 wins.
 19. Sidecar UV2 Mode on: the sidecar is replayed on every import. Off: once, for the import of the save. UV2 stays in
-    the sidecar after an overwrite, since Bakery may unwrap the model again.
+    the sidecar after an overwrite, since Bakery may unwrap the model again. A new FBX written over an earlier one shows
+    its own UV1, not that of the sidecar left there, when every mesh the sidecar gives UVs has some in the new file.
 
 **The hierarchy.**
 

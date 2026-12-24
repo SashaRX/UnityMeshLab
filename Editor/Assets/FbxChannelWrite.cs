@@ -523,11 +523,11 @@ namespace SashaRX.UnityMeshLab
             // The sidecar's UV2 replay is held off for the import that follows only when that
             // import brings a UV1 written (or removed) here; otherwise the sidecar still applies.
             bool uv1Changed = uv1Written || channelsWritten.Contains("UV1 (removed)");
-            // A variant asked for with its UV1 has it in the file whether or not it differs from the source's: a sidecar
-            // left beside an earlier file of that name holds other values.
-            bool holdSidecar = uv1Changed || (isVariant && intent.IncludesUv(1));
             // Preflight exercises the same donor, instance and corner mapping checks in a disposable document.
             if (validationOnly) { run.outcome = FbxWriteOutcome.Written; run.over = true; yield break; }
+            // A variant has its source's UV1 whether or not it is an edit: a sidecar left beside an earlier file of that
+            // name holds other values.
+            bool holdSidecar = uv1Changed || (isVariant && intent.IncludesUv(1) && SidecarMeshesHaveUv1(document, targetFbxPath, generatedUv1, FbxUvSet(1, swapUv)));
             // A variant written over one already imported has an importer to set up before the
             // file's one import; a new file has one only once imported, and is imported again.
             bool variantImporter = isVariant && inProject && AssetImporter.GetAtPath(targetFbxPath) is ModelImporter;
@@ -1071,6 +1071,16 @@ namespace SashaRX.UnityMeshLab
             return new HashSet<string>(sidecar.entries.Where(e => e != null && e.meshName != null).Select(e => e.meshName), StringComparer.Ordinal);
         }
 
+        // Whether the document has lightmap UVs for every mesh of it that the sidecar beside the file gives some to. One without
+        // a set of its own keeps the sidecar's, as on every import.
+        static bool SidecarMeshesHaveUv1(FbxSourceDocument document, string fbxPath, bool generatedUv1, int uvSet)
+        {
+            var replayed = ReplayedNames(fbxPath);
+            if (replayed == null) return false;
+            var meshes = document.Meshes.Where(m => Enumerable.Range(0, m.GetNodeCount()).Any(i => replayed.Contains(m.GetNode(i).GetName()))).ToList();
+            return meshes.Count > 0 && (generatedUv1 || meshes.All(m => FbxLayerChannels.UvElements(m).Count > uvSet));
+        }
+
         sealed class Uv1Baseline
         {
             readonly Vector3[] positions;
@@ -1098,6 +1108,27 @@ namespace SashaRX.UnityMeshLab
                 mesh.GetUVs(0, uv0);
                 return KeepsImportedUvs(mesh.vertices, uv0, values, positions, channels[0], channels[channel], faces);
             }
+
+            /// <summary>
+            /// Whether a mesh whose vertex count differs from this import has its faces with its lightmap UVs: a Weld or a seam
+            /// split gave them other vertices, whatever it made of UV0.
+            /// </summary>
+            public bool KeepsFaces(Mesh mesh, List<Vector2> values)
+            {
+                if (mesh.vertexCount == positions.Length || uvs.Length != positions.Length) return false;
+                ReadFaces(mesh, out var otherFaces, out var otherSizes);
+                var uv0 = mesh.uv;
+                var here = new FbxUvCompare.Side { positions = Components(positions), values = uvs, faces = faces, faceSizes = faceSizes };
+                var there = new FbxUvCompare.Side { positions = Components(mesh.vertices), values = values.ToArray(), faces = otherFaces, faceSizes = otherSizes };
+                if (FbxUvCompare.Compare(there, here) == FbxUvCompare.Answer.Kept) return true;
+                // Faces on one another with other lightmap UVs: only UV0 tells which is which.
+                if (channels[0] == null || uv0.Length != mesh.vertexCount) return false;
+                here.uv0 = channels[0];
+                there.uv0 = uv0;
+                return FbxUvCompare.Compare(there, here) == FbxUvCompare.Answer.Kept;
+            }
+
+            static float[] Components(Vector3[] points) => points.SelectMany(p => new[] { p.x, p.y, p.z }).ToArray();
 
             public bool Matches(Mesh mesh, List<Vector2> values)
             {
@@ -1523,7 +1554,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!capture.bakeUv1 && capture.uv1Baseline != null
                         && capture.uv1Baseline.TryGetValue(donor.name, out var baseline)
-                        && baseline != null && baseline.Matches(mesh, list))
+                        && baseline != null && (baseline.Matches(mesh, list) || (!generatedUv1 && baseline.KeepsFaces(mesh, list))))
                     {
                         if (!generatedUv1) donor.signatureUvs[ch] = list.ToArray();
                         continue;
