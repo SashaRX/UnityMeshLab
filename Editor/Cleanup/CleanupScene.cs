@@ -95,11 +95,9 @@ namespace SashaRX.UnityMeshLab
                     // A part the LODGroup shows nothing of was left out of it on purpose (a LODGroup made by the names leaves
                     // out a part with fewer LODs) or forgotten: this may be all there is of it, so Fix never deletes it.
                     bool leftover = orphanedFromPrefab || shownParts.Contains(LodHierarchy.PartOf(child, root));
-                    bool missing = leftover && IsMissingLod(child, root, referenced);
-                    string deletes = "deletes it";
-                    if (missing)
-                        deletes = (byNames.Values.Any(level => level.Contains(childRenderer))
-                            ? "puts it into its level with the LODGroup's own line, and " : "") + "deletes it only with a tick here";
+                    // Deleting is the user's word: such a line starts without its tick.
+                    bool placed = leftover && IsMissingLod(child, root, referenced) && byNames.Values.Any(level => level.Contains(childRenderer));
+                    string deletes = (placed ? "puts it into its level with the LODGroup's own line, and " : "") + "deletes it only with a tick here";
                     issues.Add(new Issue
                     {
                         kind = Issue.Kind.OrphanedLod,
@@ -108,7 +106,7 @@ namespace SashaRX.UnityMeshLab
                             (drawn ? "so it is drawn at every distance" : "and turned off") +
                             (orphanedFromPrefab ? " (the prefab has no such object)" : ""),
                         repair = leftover ? deletes : null,
-                        LeftOut = missing,
+                        LeftOut = leftover,
                     });
                 }
             }

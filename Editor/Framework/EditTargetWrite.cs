@@ -7,7 +7,8 @@
 // level the prefab's contents are loaded, the scene's objects are mapped to theirs by their
 // place under the root, the edit runs there, and the prefab is saved when it changed: every
 // instance takes the change, and the variants made from it where they do not override it. A
-// prefab's save is not undone by Undo; the operation's row says so.
+// prefab's save is not undone by Undo; the operation's row says so, and the prefab as it was
+// before the save is kept (FileBackup.OfPrefab, BackupOf).
 
 using System;
 using System.Collections.Generic;
@@ -52,8 +53,21 @@ namespace SashaRX.UnityMeshLab
                 if (changed)
                 {
                     RecordInstanceChanges(contents);
+                    using var backup = FileBackup.OfPrefab($"{undoLabel}, saved in '{target.AssetPath}'", target.AssetPath);
+                    // Undo does not bring the file back, so nothing is saved over one that could not be copied.
+                    if (!backup.HasCopyOf(target.AssetPath))
+                    {
+                        string why = string.Join("; ", backup.CopyFailures());
+                        backup.Discard();
+                        throw new InvalidOperationException($"{undoLabel}: nothing was saved, since no copy of the prefab could be made first: {why}.");
+                    }
                     PrefabUtility.SaveAsPrefabAsset(contents, target.AssetPath, out bool saved);
-                    if (!saved) throw new InvalidOperationException($"{undoLabel}: '{target.AssetPath}' could not be saved.");
+                    if (!saved)
+                    {
+                        backup.Discard();
+                        throw new InvalidOperationException($"{undoLabel}: '{target.AssetPath}' could not be saved.");
+                    }
+                    SessionState.SetString(BackupKey + target.AssetPath, backup.Folder);
                     UvtLog.Info($"{undoLabel}: saved in {target.Kind.ToLowerInvariant()} '{target.AssetPath}'.");
                 }
                 return changed;
@@ -62,6 +76,16 @@ namespace SashaRX.UnityMeshLab
             {
                 PrefabUtility.UnloadPrefabContents(contents);
             }
+        }
+
+        const string BackupKey = "SashaRX.UnityMeshLab.EditTargetWrite.Backup.";
+
+        /// <summary>The folder with the prefab at <paramref name="assetPath"/> as it was before the last edit saved it in this
+        /// session; null when none did.</summary>
+        internal static string BackupOf(string assetPath)
+        {
+            string folder = string.IsNullOrEmpty(assetPath) ? "" : SessionState.GetString(BackupKey + assetPath, "");
+            return folder.Length > 0 ? folder : null;
         }
 
         /// <summary>
