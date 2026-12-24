@@ -60,6 +60,40 @@ warning: its lightmap UVs are made again with UV2 Transfer before a bake.
 A pruned piece counts in the measured error by its own radius at most. Gone, it changes the picture by its size, not by its
 distance from the rest.
 
+## A model with quads
+
+With **Keep Quads** on in the import settings a mesh comes with its quads, and the quads and the triangles of one material are two
+submeshes. The core works on triangles all the same, and uses what the quads tell:
+
+- **One material is one surface.** `LodMeshSource.MaterialOf` reads from the renderer which submeshes show one material. No border
+  is kept between them. Taken for two materials, a turned leg kept every vertex between its quads and its caps.
+- **A diagonal is no hard edge.** Both halves of a quad get one normal, and the line between them is never a shape edge. A bent
+  quad showed one before.
+- **Whole edge loops go first.** `LodQuadLoops` follows the loops of a quad surface and takes out those whose loss, by estimate, stays
+  within the level's error; `LodChain.WithoutLoops` reduces what is left and measures it. The result is taken only when it is at
+  least 2% lighter than the level made the usual way, within the same error, and gives up no seam that one keeps. It is not
+  tried on a level that reached its ceiling, nor where the loops hold less than a twentieth of the triangles. A loop never leaves
+  along a seam, a hard edge or a material's border.
+- **Written as quads.** `QuadPairing` puts a level's triangles back into quads when the FBX is written: pairs that share both vertices,
+  within 10° of one plane, with corners of 20 to 160°. Each quad starts at the edge its triangles share, where Unity cuts it
+  again, so the import shows the triangles that were looked at. This is done only when Keep Quads is on and the source mesh in the
+  file has quads. In the scene a level is triangles until it is saved.
+
+Measured outside Unity on 2026-12-24 on 13 quad models (chess pieces, a car, a helmet, heads; `_cc1` is one step of Catmull-Clark),
+three levels with the default settings, triangles before → after:
+
+| Model | Source | LOD1 | LOD2 | LOD3 |
+|---|---:|---:|---:|---:|
+| rook_cc1 | 6,128 | 5,426 → 4,347 | 4,493 → 2,930 | 1,884 → 1,884 |
+| pawn_cc1 | 4,704 | 2,952 → 2,884 | 2,400 → 1,718 | 964 → 692 |
+| bishop | 1,804 | 1,288 → 1,300 | 1,024 → 1,024 | 940 → 672 |
+| helmet_cc1 | 464 | 396 → 396 | 348 → 340 | 262 → 180 |
+
+Turned shapes gain 20 to 35% on some of the levels that the error holds, by whole rings: they use up the pixel error that stayed
+unused before (rook_cc1's LOD1 went from 0.41 to 0.99 of a pixel). A level that reaches its ceiling gains nothing. Free forms (a car's
+body, a head) lose up to 11% on the far level and are within 1% of before elsewhere, heavier at worst by that 1%. 31 to 98% of a
+level's triangles pair into quads. The run takes about twice as long where the loops are tried (0.3 to 3 s a model here).
+
 ## How a run goes
 
 `LodPipelineOps.Job` is a `UiJob` over a `LodPipelineOps.Run`:
@@ -125,6 +159,8 @@ below 3.
 |---|---|
 | `Editor/Lod/LodSurface.cs`, `LodMeshIo.cs` | A mesh as the core reads it, and a level back as a Unity mesh |
 | `Editor/Lod/LodFeatures.cs` | Hard edges, seams, borders, corners |
+| `Editor/Lod/LodQuadLoops.cs` | The edge loops of a quad surface that a level can do without |
+| `Editor/Core/Geometry/QuadPairing.cs` | Triangles back into quads, for the FBX |
 | `Editor/Lod/LodReducer.cs` | One run of the native simplifier |
 | `Editor/Lod/LodChain.cs` | The levels: error, ceilings, retries, what is let go |
 | `Editor/Lod/LodDistance.cs` | Measures against the source |
@@ -138,5 +174,5 @@ Everything from `LodSurface` to `LodReport` is pure data and runs on a worker, e
 meshes, on the main thread.
 
 Tests: `LodChainTests`, `LodMeasureTests` (with `LodMeasure`) and `LodDistanceFallbackTests` work on shapes made in code (`LodTestShapes`,
-`LodFurnitureShapes`). `LodCoreGenerateTests`, `LodGenerationToolTests`, `LodLivePreviewTests`, `LodReduceSourceTests` and
-`LodSaveSourceRenameTests` run the stages on objects in a scene.
+`LodFurnitureShapes`), `LodQuadTests` on turned shapes of quads. `LodCoreGenerateTests`, `LodGenerationToolTests`, `LodLivePreviewTests`, `LodReduceSourceTests`,
+`LodSaveSourceRenameTests` and `LodKeepQuadsSaveTests` run the stages on objects in a scene.

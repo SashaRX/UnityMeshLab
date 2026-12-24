@@ -478,6 +478,22 @@ What it left is in use: `Absorb`, `Join`, `Box`, `Hull` and `Sheet` of `Collisio
 of the proxy, the compound and the single shape. `Build` itself is called only by its tests and the bench, to compare
 with.
 
+## Turned down: using the quads of a Keep Quads import
+
+A model imported with Keep Quads is read as its triangles, and its colliders are those of the same model imported without it
+(`KeepQuadsTabsTests`). Using the quads for more was measured outside Unity on 2026-12-24, on 12 quad models, with what every
+surface here goes through, `CollisionSimplifier`:
+
+| Tried | Result |
+|---|---|
+| Whole edge loops out before the reduction (as LOD Gen does), Max Error 0.5, 1 and 2% | 0 to 12% fewer triangles, the distance to the model grown by about the same share; heavier on some |
+| The same at a limit of 256 triangles | the same fit |
+| A quad's diagonal never a shape edge | 0 to 3% fewer triangles |
+| Convex shapes | nothing to use: a hull stands on the points, whichever way the faces are cut |
+
+A collider keeps no seams and no normals, so the simplifier already takes the rings out where the error allows it. A
+MeshCollider works on triangles, so quads in the collision mesh would save nothing either.
+
 ## Measuring again
 
 ```
