@@ -2327,6 +2327,9 @@ namespace SashaRX.MeshLab
         /// levels finer still use that one. An island as small as Stage D's tiny shells takes no room of its own.</summary>
         static void AppendIslandsTheCanonicalLacks(Options opts, Result r, LightingDomainGroup grp,
             DomainPackInput input, Vector2 uvc, float S, CancellationToken token) {
+            if (grp.members == null) {
+                return; // A group the cascade never saw is its canonical shell alone.
+            }
             var corners = new HashSet<Vector3>(ExactVector3Comparer.Instance);
             var triA = new List<Vector2>();
             var triB = new List<Vector2>();
