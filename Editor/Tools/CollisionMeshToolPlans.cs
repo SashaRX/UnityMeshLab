@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab
             try
             {
                 var kept = JsonUtility.FromJson<Kept>(File.ReadAllText(file));
-                return kept?.plan != null && kept.saved == Text(saved) ? kept.plan : null;
+                return kept?.plan != null && Plain(kept.saved) == Text(saved) ? kept.plan : null;
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException)
             {
@@ -71,6 +71,9 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn("[Collision] The methods chosen for the model's parts could not be kept: " + error.Message);
             }
         }
+
+        // The plan written down as text, as this version writes it: one of a version before has fewer fields and says the same.
+        static string Plain(string text) => string.IsNullOrEmpty(text) ? "" : Text(JsonUtility.FromJson<CollisionPlan.Model>(text));
 
         // A plan that sets nothing is no plan, whether the sidecar holds an empty one or none.
         static string Text(CollisionPlan.Model plan) => plan != null && CollisionPlan.SetsAnything(plan) ? JsonUtility.ToJson(plan) : "";
