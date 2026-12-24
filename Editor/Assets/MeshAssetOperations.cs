@@ -1840,7 +1840,7 @@ namespace SashaRX.UnityMeshLab
         // name of a new file. Answers the files left.
         int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, Dictionary<string, FbxSaveChanges.Found> fileChanges)
         {
-            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges, sliced: false)) while (steps.MoveNext()) { }
+            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges, sliced: false)) while (steps.MoveNext()) { /* one call: each step right after the last */ }
             return fbxGroups.Count;
         }
 

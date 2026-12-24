@@ -535,7 +535,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var error = Assert.Throws<IOException>(() =>
             {
                 using var steps = FbxGeometryCleanup.CommitSteps(edited, null, true, _ => done = true);
-                while (steps.MoveNext()) { }
+                while (steps.MoveNext()) { /* each step right after the last */ }
             });
             StringAssert.Contains("something else saved the file", error.Message);
             Assert.IsFalse(done);

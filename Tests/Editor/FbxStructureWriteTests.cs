@@ -200,7 +200,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     (new MeshEntry { fbxMesh = imported, sceneEditMesh = flipped }, painted),
                 };
                 var check = new FbxStructureWrite.FaceCheck();
-                using (var steps = check.Steps("Assets/model.fbx", group, withEdits: true)) while (steps.MoveNext()) { }
+                using (var steps = check.Steps("Assets/model.fbx", group, withEdits: true)) while (steps.MoveNext()) { /* each step right after the last */ }
 
                 Assert.IsTrue(check.Knows(imported, painted, out bool differs));
                 Assert.IsFalse(differs, "the file's faces with colours of their own");

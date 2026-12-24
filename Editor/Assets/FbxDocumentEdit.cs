@@ -149,7 +149,7 @@ namespace SashaRX.UnityMeshLab
         static void Drain(IEnumerator<float> steps)
         {
             using (steps)
-                while (steps.MoveNext()) { }
+                while (steps.MoveNext()) { /* one call: each step right after the last */ }
         }
 
         // A caller discarding a successfully committed variant must remove only
