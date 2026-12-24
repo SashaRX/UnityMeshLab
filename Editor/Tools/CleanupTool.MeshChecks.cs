@@ -615,9 +615,8 @@ namespace SashaRX.UnityMeshLab
                     var shape = new FindingShape { positions = positions };
                     for (int s = 0; s < mesh.subMeshCount; s++)
                     {
-                        if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                        var tris = mesh.GetTriangles(s);
-                        var copies = MeshValidation.DuplicateFaceMask(positions, tris);
+                        var tris = MeshFaces.Triangles(mesh, s);
+                        var copies = MeshHygieneUtility.DuplicateTriangles(mesh, s, positions);
                         for (int f = 0; f < copies.Length; f++)
                         {
                             if (!copies[f]) continue;

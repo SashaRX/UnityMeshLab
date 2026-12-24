@@ -693,7 +693,7 @@ namespace SashaRX.UnityMeshLab.Tests
             owned.Add(mesh);
             mesh.SetIndices(new[] { 0, 3, 2, 1 }, MeshTopology.Quads, 0);
 
-            Assert.AreEqual(2, MeshValidation.TriangleCount(mesh));
+            Assert.AreEqual(2, MeshFaces.TriangleCount(mesh));
         }
 
         // ── The instructions ──

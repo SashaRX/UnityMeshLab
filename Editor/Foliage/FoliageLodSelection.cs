@@ -111,10 +111,10 @@ namespace SashaRX.UnityMeshLab
             renderer.gameObject.activeInHierarchy && mesh && !MeshNaming.IsCollision(renderer.name) && !MeshNaming.IsCollision(mesh.name) && HasTriangles(mesh);
 
         static bool HasTriangles(Mesh mesh, bool[] mask = null) => Enumerable.Range(0, mesh.subMeshCount).Any(sub =>
-            mesh.GetTopology(sub) == MeshTopology.Triangles && mesh.GetIndexCount(sub) > 0 && (mask == null || mask[sub]));
+            MeshFaces.Is(mesh.GetTopology(sub)) && mesh.GetIndexCount(sub) > 0 && (mask == null || mask[sub]));
 
         static bool[] Mask(Mesh mesh, Material[] materials, FoliageNormalsSettings settings) =>
-            Enumerable.Range(0, mesh.subMeshCount).Select(s => mesh.GetTopology(s) == MeshTopology.Triangles &&
+            Enumerable.Range(0, mesh.subMeshCount).Select(s => MeshFaces.Is(mesh.GetTopology(s)) &&
                 FoliageTargetSnapshot.SelectsSubmesh(s, materials, settings)).ToArray();
 
         internal static int Level(MeshRenderer renderer, Mesh mesh)

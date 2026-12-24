@@ -54,13 +54,14 @@ namespace SashaRX.UnityMeshLab.Tests
             return node;
         }
 
-        string Import(string name, Action<FbxScene> build)
+        string Import(string name, Action<FbxScene> build, bool keepQuads = false)
         {
             string path = folder + "/" + name + ".fbx";
             Write(path, build);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
+            importer.keepQuads = keepQuads;
             importer.SaveAndReimport();
             return path;
         }
@@ -123,6 +124,31 @@ namespace SashaRX.UnityMeshLab.Tests
             var plate = FbxStructureEdit.FindNodes(saved.Scene, "Plate").Single().GetMesh();
             CollectionAssert.AreEqual(new[] { 3, 3, 3, 4, 4 }, Sizes(plate), "two quads as quads, the pentagon cut as Unity cut it, the removed quad gone");
             Assert.AreEqual(new List<string> { "map1" }, saved.UvSetNames("Plate"), "the UV set keeps its name");
+        }
+
+        // Half of a quad taken away makes the whole Quads submesh of a Keep Quads import triangles in Unity;
+        // in the file only that quad becomes one.
+        [Test]
+        public void AnEditedQuadOfAKeepQuadsImportLeavesTheOthersQuads()
+        {
+            string path = Import("plate", scene => Node(scene, scene.GetRootNode(), "Plate", Plate()), keepQuads: true);
+            var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Plate");
+            int quads = Enumerable.Range(0, imported.subMeshCount).Single(s => imported.GetTopology(s) == MeshTopology.Quads);
+            var edited = UnityEngine.Object.Instantiate(imported);
+            edited.name = "Plate";
+            created.Add(edited);
+            var left = edited.GetTriangles(quads).ToList();
+            Assert.AreEqual(18, left.Count, "the fixture's three quads");
+            int half = Enumerable.Range(0, 6).First(t => Along(edited, edited.GetTriangles(quads), t) < 10);
+            left.RemoveRange(half * 3, 3);
+            edited.SetTriangles(left, quads);
+
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxExport.WriteRepairs(path, null, new[] { edited }));
+
+            using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+            var plate = FbxStructureEdit.FindNodes(saved.Scene, "Plate").Single().GetMesh();
+            CollectionAssert.AreEqual(new[] { 3, 3, 3, 3, 4, 4 }, Sizes(plate), "one half left of the edited quad, the pentagon cut, two quads");
+            AssertKeptAsTheFileHasThem(Plate(), plate, new[] { 1, 2 });
         }
 
         // A file without normals cannot hold edited ones beside its polygons: the mesh is written whole, with them.

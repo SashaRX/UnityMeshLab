@@ -1691,6 +1691,13 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn("[Repack] " + e.renderer.name + ": no UV0");
                     continue;
                 }
+                // Handed to the shared pack, a mesh with no face at all fails it for every other mesh, or crashes it.
+                if (!SubmeshTopology.HasFaces(e.originalMesh))
+                {
+                    ProblemOf(e, NoFaces);
+                    UvtLog.Warn($"[Repack] {e.renderer.name}: {NoFaces}. It is left out of the lightmap.");
+                    continue;
+                }
                 var cp = UnityEngine.Object.Instantiate(e.originalMesh);
                 cp.name = e.originalMesh.name + "_repack";
                 validEntries.Add(e);
@@ -2315,6 +2322,8 @@ namespace SashaRX.UnityMeshLab
             {
                 var fallback=new SharedLightmapFallback.Report();
                 (Mesh mesh,int[] sources) placed;
+                if (!SubmeshTopology.OnlyFaces(tgtMesh))
+                    UvtLog.Warn($"[Transfer] '{tgt.renderer.name}' has a submesh of lines or points: faces without lightmap area stay as they were transferred.");
                 using (ForwardPerformance?.Accumulated("Forward shared-lightmap fallback"))
                     placed=SharedLightmapFallback.Apply(srcMesh,tgtMesh,tr.uv2,tr.vertexToSourceShell,fallback);
                 if (placed.mesh)
@@ -3026,18 +3035,7 @@ namespace SashaRX.UnityMeshLab
             // Inspect index metadata before reading mesh arrays: those properties make
             // full managed copies and shell extraction is linear in the face count.
             // Skip a mesh rather than partially testing it, which could report a false hit.
-            ulong meshIndexCount = 0;
-            for (int subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
-            {
-                ulong indexCount = mesh.GetIndexCount(subMesh);
-                if (indexCount > (ulong)remainingTriangleBudget * 3UL - meshIndexCount)
-                {
-                    meshIndexCount = ulong.MaxValue;
-                    break;
-                }
-                meshIndexCount += indexCount;
-            }
-            return meshIndexCount != ulong.MaxValue;
+            return MeshFaces.TriangleCount(mesh) <= remainingTriangleBudget;
         }
 
         bool RaycastPreviewMesh(MeshEntry entry, Mesh mesh, Matrix4x4 l2w, Ray ray,

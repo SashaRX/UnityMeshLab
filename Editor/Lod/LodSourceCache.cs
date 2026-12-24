@@ -22,13 +22,17 @@ namespace SashaRX.UnityMeshLab
         /// <summary>How many sources were read (not found kept): a test sees a run made again read nothing.</summary>
         internal int Reads { get; private set; }
 
-        /// <summary>Main thread: <paramref name="mesh"/> as read, read now when it was not or its <see cref="Stamp"/> changed.</summary>
-        internal LodMeshSource Source(Mesh mesh)
+        /// <summary>
+        /// Main thread: <paramref name="mesh"/> as read, read now when it was not, its <see cref="Stamp"/> changed or its
+        /// submeshes are shown in other materials (<see cref="LodMeshSource.MaterialOf"/>).
+        /// </summary>
+        internal LodMeshSource Source(Mesh mesh, int[] materialOf = null)
         {
             int id = mesh.GetInstanceID();
             string stamp = Stamp(mesh);
+            if (materialOf != null) stamp += "/" + string.Join(",", materialOf);
             if (sources.TryGetValue(id, out var kept) && kept.stamp == stamp) return kept.source;
-            var source = new LodMeshSource(mesh);
+            var source = new LodMeshSource(mesh, materialOf);
             Reads++;
             sources[id] = (stamp, source);
             lock (gate)

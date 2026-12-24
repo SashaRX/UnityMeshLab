@@ -17,6 +17,7 @@ namespace SashaRX.UnityMeshLab
     {
         const string UnsavedWords = "the new lightmap UVs";
         const string NoTextureUv = "no texture UV (UV0)";
+        const string NoFaces = "no faces, only lines or points";
         const int NamedMeshes = 3;
 
         /// <summary>Where the lightmap UV the model shows comes from.</summary>

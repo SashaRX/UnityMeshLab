@@ -206,15 +206,16 @@ namespace SashaRX.UnityMeshLab
             if (lodIndex <= 0 || lodIndex >= lods.Length) { error = $"LOD{lodIndex} cannot be made again: LOD0 is the source."; return null; }
             if (!core.IsValid) { error = "Invalid LOD core settings"; return null; }
             if (!LodReducer.NativeReady(out string nativeReason)) { error = nativeReason; return null; }
-            var sourceByKey = new Dictionary<string, Mesh>();
+            var sourceByKey = new Dictionary<string, (Mesh mesh, Renderer renderer)>();
             foreach (var r in lods[0].renderers ?? System.Array.Empty<Renderer>())
             {
                 var mf = r != null ? r.GetComponent<MeshFilter>() : null;
                 if (mf == null || mf.sharedMesh == null) continue;
                 string key = MeshNaming.GroupKey(r.name);
-                if (!string.IsNullOrEmpty(key)) sourceByKey[key] = mf.sharedMesh;
+                if (!string.IsNullOrEmpty(key)) sourceByKey[key] = (mf.sharedMesh, r);
             }
             var targets = new List<(MeshFilter filter, CoreChain chain)>();
+            var shownIn = new Dictionary<MeshFilter, Renderer>();
             var chains = new List<CoreChain>();
             foreach (var r in lods[lodIndex].renderers ?? System.Array.Empty<Renderer>())
             {
@@ -222,13 +223,15 @@ namespace SashaRX.UnityMeshLab
                 string key = r != null ? MeshNaming.GroupKey(r.name) : null;
                 if (mf == null || string.IsNullOrEmpty(key) || !sourceByKey.TryGetValue(key, out var source)) continue;
                 float size = CoreObjectSize(group, r);
-                var chain = chains.Find(c => c.mesh == source && Mathf.Approximately(c.size, size));
+                var materialOf = CoreChain.MaterialOf(source.mesh, source.renderer);
+                var chain = chains.Find(c => c.Is(source.mesh, size, materialOf));
                 if (chain == null)
                 {
-                    chain = new CoreChain { mesh = source, size = size };
+                    chain = new CoreChain { mesh = source.mesh, size = size, materialOf = materialOf };
                     chains.Add(chain);
                 }
                 targets.Add((mf, chain));
+                shownIn[mf] = source.renderer;
             }
             if (targets.Count == 0) { error = $"LOD{lodIndex}: no renderer shares a name with a LOD0 mesh (Wall_LOD2 takes Wall_LOD0's)."; return null; }
             float entryHeight = lods[lodIndex - 1].screenRelativeTransitionHeight;
@@ -276,6 +279,7 @@ namespace SashaRX.UnityMeshLab
                             Undo.RegisterCreatedObjectUndo(mesh, "Remake LOD Mesh");
                             Undo.RecordObject(filter, "Remake LOD");
                             filter.sharedMesh = mesh;
+                            TakeSourceMaterials(filter.GetComponent<Renderer>(), shownIn[filter], mesh);
                             UvtLog.Info($"[LOD] {mesh.name}: {UiNumber.Count(chain.levels[0].sourceTriangles)} → {UiNumber.Count(chain.levels[0].triangles)} tris. {LodReport.Note(chain.levels[0])}");
                             replaced++;
                         }
@@ -304,6 +308,20 @@ namespace SashaRX.UnityMeshLab
                 });
         }
 
+        // The new mesh has the source's submeshes; the level's own may stand in another order or number (saved with Keep
+        // Quads, the quads and the triangles of a material are two). Its renderer then takes the source's slots; one
+        // whose slots still fit keeps materials of its own.
+        static void TakeSourceMaterials(Renderer level, Renderer source, Mesh mesh)
+        {
+            if (level == null || source == null) return;
+            var own = PreviewMaterials.Original(level);
+            var wanted = PreviewMaterials.Original(source);
+            if (own.SequenceEqual(wanted) || own.Length == mesh.subMeshCount && !new HashSet<Material>(own).SetEquals(wanted)) return;
+            Undo.RecordObject(level, "Remake LOD");
+            level.sharedMaterials = wanted;
+            if (PrefabUtility.IsPartOfPrefabInstance(level)) PrefabUtility.RecordPrefabInstancePropertyModifications(level);
+        }
+
         static void RefuseChangedLevel(LODGroup group, int lodIndex, float entryHeight, List<(MeshFilter filter, CoreChain chain)> targets)
         {
             const string changed = "The LODGroup changed while the level was made: regenerate again.";
@@ -325,7 +343,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < chains.Count; i++)
             {
                 if (chains[i].mesh == null) throw new System.InvalidOperationException("A source mesh was destroyed before it was read.");
-                chains[i].source = new LodMeshSource(chains[i].mesh);
+                chains[i].source = new LodMeshSource(chains[i].mesh, chains[i].materialOf);
                 yield return (i + 1f) / chains.Count;
             }
         }
@@ -363,6 +381,14 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The mesh's instance id, read on the main thread: a worker keys the source cache by it.</summary>
             public int meshId;
             public float size;
+            /// <summary>Which submeshes are of one material (<see cref="LodMeshSource.MaterialOf"/>): two renderers may show one mesh in different ones.</summary>
+            public int[] materialOf;
+
+            internal static int[] MaterialOf(Mesh mesh, Renderer renderer) =>
+                renderer != null ? LodMeshSource.MaterialOf(mesh, PreviewMaterials.Original(renderer)) : null;
+
+            internal bool Is(Mesh other, float otherSize, int[] otherMaterialOf) => mesh == other && Mathf.Approximately(size, otherSize)
+                && (materialOf == null ? otherMaterialOf == null : otherMaterialOf != null && materialOf.SequenceEqual(otherMaterialOf));
             public LodMeshSource source;
             public LodLevel[] levels;
             /// <summary>The source level reduced (<see cref="Options.reduceSource"/>); null when it stays as it is.</summary>
@@ -403,10 +429,11 @@ namespace SashaRX.UnityMeshLab
                 {
                     var (entry, mesh) = sourceMeshes[i];
                     float size = CoreObjectSize(ctx.LodGroup, entry.renderer);
-                    var chain = unique.Find(c => c.mesh == mesh && Mathf.Approximately(c.size, size));
+                    var materialOf = CoreChain.MaterialOf(mesh, entry.renderer);
+                    var chain = unique.Find(c => c.Is(mesh, size, materialOf));
                     if (chain == null)
                     {
-                        chain = new CoreChain { mesh = mesh, meshId = mesh.GetInstanceID(), size = size };
+                        chain = new CoreChain { mesh = mesh, meshId = mesh.GetInstanceID(), size = size, materialOf = materialOf };
                         unique.Add(chain);
                     }
                     chains[i] = chain;
@@ -499,7 +526,7 @@ namespace SashaRX.UnityMeshLab
                     var chain = unique[i];
                     if (chain.mesh == null) throw new System.InvalidOperationException("A source mesh was destroyed before it was read.");
                     if (!Quiet) UvProgress.Report((float)i / unique.Count, $"Reading {chain.mesh.name}");
-                    chain.source = Cache != null ? Cache.Source(chain.mesh) : new LodMeshSource(chain.mesh);
+                    chain.source = Cache != null ? Cache.Source(chain.mesh, chain.materialOf) : new LodMeshSource(chain.mesh, chain.materialOf);
                     yield return (i + 1f) / unique.Count;
                 }
             }
@@ -918,14 +945,8 @@ namespace SashaRX.UnityMeshLab
 
             static long TriangleIndexCount(Mesh mesh)
             {
-                long count = 0;
-                for (int s = 0; s < mesh.subMeshCount; s++)
-                {
-                    // Quads are faces too: the source read splits them into triangles.
-                    var topology = mesh.GetTopology(s);
-                    if (topology == MeshTopology.Triangles || topology == MeshTopology.Quads) count += mesh.GetIndexCount(s);
-                }
-                return count;
+                // Quads are faces too: the source read splits them into triangles.
+                return MeshFaces.TriangleCount(mesh) * 3;
             }
 
             static bool SameHeights(float[] a, float[] b)

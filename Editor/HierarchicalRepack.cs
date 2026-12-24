@@ -2912,9 +2912,7 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 0; i < localVerts.Length; i++)
                     wv[i] = xform.TransformPoint(localVerts[i]);
 
-                int srcFaces = 0;
-                for (int sm = 0; sm < mesh.subMeshCount; sm++)
-                    srcFaces += (int)(mesh.GetIndexCount(sm) / 3);
+                int srcFaces = (int)MeshFaces.TriangleCount(mesh);
 
                 int faceCount = tris.Length / 3;
                 m.srcFaces = srcFaces;
