@@ -44,48 +44,9 @@ namespace SashaRX.UnityMeshLab
         internal const FbxExportIntent ChannelsOnly = FbxExportIntent.AnyUv | FbxExportIntent.VertexColors;
         /// <summary>Everything this path writes: the channels, plus normals and tangents through the mesh's fit.</summary>
         internal const FbxExportIntent Supported = ChannelsOnly | FbxExportIntent.Normals | FbxExportIntent.Tangents;
-        const string TempFolder = "Assets/__MeshLabTemp";
 
         /// <summary>Whether <paramref name="assetPath"/> is one of the temporary copies a write imports and deletes.</summary>
-        internal static bool IsTemporary(string assetPath)
-            => !string.IsNullOrEmpty(assetPath) && (assetPath == TempFolder || assetPath.StartsWith(TempFolder + "/", StringComparison.Ordinal));
-
-        // A save imports several trial copies one after another (lightmap UV baseline, corner
-        // tags): the folder stays between them, instead of an asset refresh to delete it and
-        // another to make it again, and goes once the outermost hold ends.
-        static int tempFolderHolds;
-
-        sealed class TempFolderHold : IDisposable
-        {
-            bool released;
-            public void Dispose()
-            {
-                if (released) return;
-                released = true;
-                Release();
-            }
-
-            static void Release()
-            {
-                tempFolderHolds--;
-                DropTempFolderIfEmpty();
-            }
-        }
-
-        static IDisposable HoldTempFolder()
-        {
-            // With no save at work, what stands in the folder was left by an editor that ended during one: nobody comes back for it.
-            if (tempFolderHolds == 0 && AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.DeleteAsset(TempFolder);
-            tempFolderHolds++;
-            return new TempFolderHold();
-        }
-
-        static void DropTempFolderIfEmpty()
-        {
-            if (tempFolderHolds > 0) return;
-            if (AssetDatabase.IsValidFolder(TempFolder) && AssetDatabase.FindAssets(string.Empty, new[] { TempFolder }).Length == 0)
-                AssetDatabase.DeleteAsset(TempFolder);
-        }
+        internal static bool IsTemporary(string assetPath) => FbxTempFolder.Contains(assetPath);
 
         /// <summary>True when every bit of <paramref name="intent"/> is a channel this path writes.</summary>
         internal static bool Handles(FbxExportIntent intent) => intent != FbxExportIntent.None && (intent & ~Supported) == 0;
@@ -107,6 +68,8 @@ namespace SashaRX.UnityMeshLab
             /// <summary>UV channels the import has; a channel it lacks was added after the import.</summary>
             public readonly bool[] importedUvs = new bool[8];
             public bool removedColors, removedNormals, removedTangents;
+            /// <summary>The channels a tool says it wrote: edits whatever they hold.</summary>
+            public FbxExportIntent written;
             /// <summary>Unity-space normals the save writes; with <see cref="tangents"/>, the normals the binormals are built from.</summary>
             public Vector3[] normals, frameNormals;
             public Vector4[] tangents;
@@ -145,6 +108,14 @@ namespace SashaRX.UnityMeshLab
             public int[][] submeshCorners;
             /// <summary>Corners per face of each submesh: 3, or 4 for a Keep Quads submesh.</summary>
             public int[] submeshFaceSizes;
+
+            /// <summary>The file's faces with the values of UV channel <paramref name="ch"/>, by corner.</summary>
+            internal FbxUvCompare.Side UvSide(int ch) => new FbxUvCompare.Side
+            {
+                positions = cornerPositions, uv0 = ch == 0 ? null : uvs[0], values = uvs[ch],
+                faces = submeshCorners.SelectMany(corners => corners).ToArray(),
+                faceSizes = submeshCorners.SelectMany((corners, s) => Enumerable.Repeat(submeshFaceSizes[s], corners.Length / submeshFaceSizes[s])).ToArray(),
+            };
 
             /// <summary>A copy that shares no array with this one: a cached import is handed out as copies.</summary>
             public Tagged Clone()
@@ -240,7 +211,7 @@ namespace SashaRX.UnityMeshLab
             string outputFbxPath, LODGroup sceneRoot, FbxStructurePlan structure, FbxExport.ShadingSelection shadingSelection, bool validationOnly,
             WeldWriteReport weld, WriteRun run, bool sliced, ModelImportBatch batch = null)
         {
-            using var tempFolderHold = HoldTempFolder();
+            using var tempFolderHold = FbxTempFolder.Hold();
             string targetFbxPath = string.IsNullOrEmpty(outputFbxPath) ? sourceFbxPath : outputFbxPath;
             using var phases = validationOnly ? null : FbxSavePhases.Begin(targetFbxPath);
             bool isVariant = !string.Equals(targetFbxPath, sourceFbxPath, StringComparison.OrdinalIgnoreCase);
@@ -311,21 +282,13 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             // A structure edit of a mesh's UV1 bakes every generated UV1 into the file, read against the baseline too.
-            if (intent.IncludesUv(1) && (needsBaseline || (generatedUv1 && hasStructure && structure.wholeMeshUv1Edited)))
-            {
-                // A Unity import: one step that cannot be split, its own so the reading above is not added to it.
-                if (sliced) yield return 0.05f;
-                capture.uv1Baseline = ImportUv1Baseline(sourceFbxPath);
-                FbxSavePhases.Mark("UV1 baseline import");
-                if (sliced) yield return 0.1f;
-                donors = null;
-            }
-            if (donors == null)
-            {
-                donors = new List<Donor>();
-                using (var read = CaptureDonorsSteps(entryList, capture, skip, donors))
-                    while (read.MoveNext()) if (sliced) yield return 0.12f;
-            }
+            bool againstImport = intent.IncludesUv(1) && (needsBaseline || (generatedUv1 && hasStructure && structure.wholeMeshUv1Edited));
+            // The tagged copy read below holds the file's own UVs too, a value per corner, and the donors are held against
+            // them there: no import for the baseline alone. Lightmap UVs that Unity generates are in no file.
+            bool againstTags = againstImport && !generatedUv1 && donors != null;
+            if (donors == null || (againstImport && !againstTags))
+                using (var read = CaptureAgainstImportSteps(sourceFbxPath, entryList, capture, skip, againstImport, 0.1f, d => donors = d))
+                    while (read.MoveNext()) if (sliced) yield return read.Current;
             // Writing UV1 switches 'Generate Lightmap UVs' off for the whole model, so every
             // mesh's generated UV1 goes into the file with it, edited or not.
             bool bakeUv1 = generatedUv1 && intent.IncludesUv(1)
@@ -370,6 +333,18 @@ namespace SashaRX.UnityMeshLab
             // The temporary copy deleted and the tags kept for the next save are the last mesh's step; what follows is its own.
             if (sliced) yield return 0.49f;
             FbxSavePhases.Mark("reading the tags");
+            if (againstTags)
+            {
+                using (var compare = AgainstTagsSteps(document, sourceFbxPath, entryList, capture, skip, tagged, donors, sliced, d => donors = d))
+                    while (compare.MoveNext()) if (sliced) yield return compare.Current;
+                if (donors.Count == 0 && !hasStructure)
+                {
+                    LogNothingToWrite(sourceFbxPath, entries, intent);
+                    run.outcome = FbxWriteOutcome.NotWritten;
+                    run.over = true;
+                    yield break;
+                }
+            }
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, file);
             // A Weld by position keeps hard edges. Read here: the setting is an editor preference, out of a worker's reach.
             bool weldKeepsHardEdges = hasStructure && WeldSettings.Mode == WeldMode.ByPosition;
@@ -692,9 +667,14 @@ namespace SashaRX.UnityMeshLab
                         if (!isVariant) SetSourceImportSettings();
                         else if (variantImporter)
                             configured = SetImportSettings(targetFbxPath, ConfigureVariant);
-                        if (!isVariant && weld != null)
-                            weld.importAsset(targetFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
-                        else ImportWrittenAsset(targetFbxPath, shadingSelection);
+                        ModelImportPass.Run("Unity's import of the written FBX", 1, () =>
+                        {
+                            // The copies this write read go in the same pass, not in a refresh of their own.
+                            FbxTempFolder.DeleteSpent();
+                            if (!isVariant && weld != null)
+                                weld.importAsset(targetFbxPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                            else ImportWrittenAsset(targetFbxPath, shadingSelection);
+                        });
                     }
                     finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(targetFbxPath); FbxSavePhases.Mark("import"); }
                     if (isVariant && !variantImporter)
@@ -1168,6 +1148,83 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        // The donors read again, against an import of the untouched file when asked for (againstImport); the import is a
+        // step of its own, so the reading is not added to it. progress: what the steps yield.
+        static IEnumerator<float> CaptureAgainstImportSteps(string sourceFbxPath, IList<MeshEntry> entries, Capture capture, ICollection<string> skip,
+            bool againstImport, float progress, Action<List<Donor>> take)
+        {
+            if (againstImport)
+            {
+                yield return progress;
+                capture.uv1Baseline = ImportUv1Baseline(sourceFbxPath);
+                FbxSavePhases.Mark("UV1 baseline import");
+                yield return progress;
+            }
+            var donors = new List<Donor>();
+            using (var read = CaptureDonorsSteps(entries, capture, skip, donors))
+                while (read.MoveNext()) yield return progress;
+            FbxSavePhases.Mark("read meshes");
+            take(donors);
+        }
+
+        // The donors without the UVs the file holds already, told from the corner tags (FbxUvCompare); where they cannot
+        // tell, the donors read again against an import of the untouched file.
+        static IEnumerator<float> AgainstTagsSteps(FbxSourceDocument document, string sourceFbxPath, IList<MeshEntry> entries, Capture capture,
+            ICollection<string> skip, Dictionary<string, Tagged> tagged, List<Donor> donors, bool sliced, Action<List<Donor>> take)
+        {
+            bool swapUv = AssetImporter.GetAtPath(sourceFbxPath) is ModelImporter { swapUVChannels: true };
+            string unsure = null;
+            using (var compare = document.Work("Comparing the UVs with " + Path.GetFileName(sourceFbxPath),
+                () => unsure = LeaveOutKeptUvs(document, donors, tagged, swapUv), 0.49f, sliced))
+                while (compare.MoveNext()) yield return compare.Current;
+            FbxSavePhases.Mark("comparing the UVs");
+            if (unsure == null)
+            {
+                take(donors);
+                yield break;
+            }
+            UvtLog.Verbose($"[FBX Export] {unsure}: the FBX is imported once more to tell whether it is an edit.");
+            using var read = CaptureAgainstImportSteps(sourceFbxPath, entries, capture, skip, true, 0.49f, take);
+            while (read.MoveNext()) yield return read.Current;
+        }
+
+        // Takes out of the donors the UVs that are the file's, and the donors left with nothing to write. The first UV that
+        // the tags cannot tell, in words, and the donors as they were; else null. No Unity object: safe on a worker.
+        static string LeaveOutKeptUvs(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged, bool swapUv)
+        {
+            var kept = new List<(Donor donor, int channel)>();
+            foreach (var donor in donors)
+            {
+                // A channel the tool says it wrote is an edit, whatever the file holds.
+                foreach (int ch in Enumerable.Range(0, 8).Where(c => donor.uvs[c] != null && !donor.written.IncludesUv(c)))
+                {
+                    var answer = AgainstTags(document, donor, ch, tagged, swapUv);
+                    if (answer == FbxUvCompare.Answer.Unsure) return $"'{donor.name}': UV{ch} cannot be told from the file's by the corner tags";
+                    if (answer == FbxUvCompare.Answer.Kept) kept.Add((donor, ch));
+                }
+            }
+            foreach (var (donor, ch) in kept)
+            {
+                donor.signatureUvs[ch] = donor.uvs[ch];
+                donor.uvs[ch] = null;
+            }
+            donors.RemoveAll(d => Channels(d) == FbxExportIntent.None);
+            return null;
+        }
+
+        static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv)
+        {
+            if (!tagged.TryGetValue(donor.name, out var tag) || tag.ambiguous) return FbxUvCompare.Answer.Unsure;
+            // A set the file does not have was added in Unity.
+            if (FbxUvSet(ch, swapUv) >= FbxLayerChannels.UvElements(document.Meshes[tag.ordinal]).Count) return FbxUvCompare.Answer.Edited;
+            var mesh = new FbxUvCompare.Side
+            {
+                positions = donor.positions, faces = donor.faces, faceSizes = donor.faceSizes,
+                uv0 = ch == 0 ? null : donor.uvs[0] ?? donor.signatureUvs[0], values = donor.uvs[ch],
+            };
+            return FbxUvCompare.Compare(mesh, tag.UvSide(ch));
+        }
+
         // The entry's working mesh with the intent's channels it edited, or null when it edited
         // none. With bakeUv1, its UV1 counts as edited whatever it holds.
         /// <summary>Whether a save with <paramref name="intent"/> takes anything of the entry's mesh.</summary>
@@ -1400,7 +1457,7 @@ namespace SashaRX.UnityMeshLab
             var weldedBaseline = imported == null && entry.fbxMesh != null && !inPlace && capture.uv1Baseline != null
                 && capture.uv1Baseline.TryGetValue(name, out var baseline) ? baseline : null;
             // A channel the tool says it wrote is an edit whatever the asset mesh holds.
-            var written = WrittenBy(entry, working) & intent;
+            var written = donor.written = WrittenBy(entry, working) & intent;
             bool any = CaptureUvs(donor, mesh, imported, weldedBaseline, capture, written);
             if ((intent & FbxExportIntent.VertexColors) != 0)
                 any |= CaptureColors(donor, mesh, (written & FbxExportIntent.VertexColors) != 0 ? null : imported);
@@ -1734,8 +1791,8 @@ namespace SashaRX.UnityMeshLab
 
         static Dictionary<string, Uv1Baseline> ImportUv1BaselineUncached(string sourceFbxPath)
         {
-            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
-            string tempPath = $"{TempFolder}/uv1_baseline_{Guid.NewGuid():N}.fbx";
+            FbxTempFolder.MakeOnDisk();
+            string tempPath = FbxTempFolder.NewPath("uv1_baseline");
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
             try
             {
@@ -1754,19 +1811,8 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
-                DeleteTemp(tempPath);
+                FbxTempFolder.Drop(tempPath);
             }
-        }
-
-        // A copy that failed before its import is a plain file the database does not know.
-        static void DeleteTemp(string tempPath)
-        {
-            if (!AssetDatabase.DeleteAsset(tempPath))
-            {
-                File.Delete(Path.GetFullPath(tempPath));
-                File.Delete(Path.GetFullPath(tempPath + ".meta"));
-            }
-            DropTempFolderIfEmpty();
         }
 
         /// <summary>
@@ -1776,8 +1822,8 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static T ImportEditedCopy<T>(FbxSourceDocument document, string sourceFbxPath, Func<string, T> read)
         {
-            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
-            string tempPath = $"{TempFolder}/edited_copy_{Guid.NewGuid():N}.fbx";
+            FbxTempFolder.MakeOnDisk();
+            string tempPath = FbxTempFolder.NewPath("edited_copy");
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
             try
             {
@@ -1789,7 +1835,7 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
-                DeleteTemp(tempPath);
+                FbxTempFolder.Drop(tempPath);
             }
         }
 
@@ -1843,7 +1889,7 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
 
-            string tempPath = $"{TempFolder}/corner_tags_{Guid.NewGuid():N}.fbx";
+            string tempPath = FbxTempFolder.NewPath("corner_tags");
             string fullSource = Path.GetFullPath(sourceFbxPath);
             string fullTemp = Path.GetFullPath(tempPath);
             TagCopy copy = null;
@@ -1861,7 +1907,7 @@ namespace SashaRX.UnityMeshLab
                     yield return 0.42f;
                     // The maps the copy references are imported here, on the main thread, before the copy is.
                     FbxExternalMedia.ImportMedia(copy.media);
-                    if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+                    FbxTempFolder.MakeOnDisk();
                     File.Move(staged, fullTemp);
                 }
                 // A work still running when the job stopped deletes its copy itself, once written (abandon).
@@ -1869,7 +1915,7 @@ namespace SashaRX.UnityMeshLab
             }
             else
             {
-                if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+                FbxTempFolder.MakeOnDisk();
                 copy = WriteTagCopy(fullSource, swapUv, fullTemp);
             }
 
@@ -1902,7 +1948,8 @@ namespace SashaRX.UnityMeshLab
                         if (sliced) yield return 0.47f;
                         importer = (ModelImporter)AssetImporter.GetAtPath(tempPath);
                         importer.meshCompression = ModelImporterMeshCompression.Off;
-                        importer.SaveAndReimport();
+                        UiJob.UnityCall("Unity's import of a temporary copy, uncompressed");
+                        using (ModelImportPass.InEditor()) importer.SaveAndReimport();
                         FbxSavePhases.Mark("tagged copy import, uncompressed");
                         if (sliced) yield return 0.49f;
                         using var read = ReadImportedTags(tempPath, copy, importedNames, tagged, compressed);
@@ -1914,7 +1961,7 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
-                DeleteTemp(tempPath);
+                FbxTempFolder.Drop(tempPath);
             }
             FbxImportCache.Put(key, new TaggedImport
             {

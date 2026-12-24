@@ -230,6 +230,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes: a result says what was found with its number, and leaves out what was not; with no rooms listed, the result has the whole pane. A remark about a room shows where the room is and says what to do.
 - Visibility: a missing AI module is said with where to turn it on.
 - FBX save: matching, seams, welds, smoothing, new levels and collision, and the writing of the file no longer hold the editor for seconds on a large model, and Cancel works until the new file is put in place.
+- FBX save: Unity imports one temporary copy of the model instead of two when lightmap UVs are saved, and a save no longer has Unity look through the project once more for each copy it deletes. In a large project each of these held the editor for half a second to two seconds.
+- FBX save and Prepare UV input: a single model is imported by the editor itself, also with Parallel Import on; it was handed to an import worker and waited for.
+- FBX save: the UV2 kept beside the FBX is read a mesh a step, so the editor is not held on a model of many meshes.
 - FBX save: the corners of each mesh are matched once instead of twice, meshes that are not loaded and need new lightmap UVs are split in one pass over the file, and files with many maps, many collision parts or meshes split into many materials are saved quicker.
 - Cleanup writes a fixed FBX in the background, so Cancel works meanwhile, and checks an FBX in less time and memory.
 

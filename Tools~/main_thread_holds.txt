@@ -47,8 +47,7 @@ Editor/XatlasRepack.cs | sleep | 1 | DEBT: the sync wrappers' wait for the nativ
 # Each place imports or saves what one operation wrote, once; DEBT lines are holds to remove.
 Editor/Assets/FbxChannelWrite.cs | fbx-load | 3 | One on a worker (WriteSteps' load in a job); the drain's load on the caller's thread; the tagged copy's (WriteTagCopy) on a worker in a job's steps, on the caller's thread for a save outside one.
 Editor/Assets/FbxChannelWrite.cs | import | 2 | A compressed model's corner-tag copy reimported uncompressed (its own step) and the written file's import; Unity's import cannot be split.
-Editor/Assets/FbxTempImport.cs | import | 2 | A temporary copy's one import (settings in its .meta first), again only when those could not be written; each its own step in a job; Unity's import cannot be split.
-Editor/Assets/FbxChannelWrite.cs | project-scan | 1 | FindAssets limited to the temporary folder, when it is dropped.
+Editor/Assets/FbxTempImport.cs | import | 3 | A temporary copy's one import (settings in its .meta first), its folder in the same pass when it is new, and the copy again only when its settings could not be written; each its own step in a job; Unity's import cannot be split.
 Editor/Assets/FbxExport.cs | fbx-load | 1 | The seam pass over a file the FBX Exporter wrote (SeamsKeptApart): read, edited and written on a worker in a save job's steps (WriteAtomicSteps: the hub's Rebuild FBX after a refused edit); also the Remesh save job; DEBT: inline in the sync writes (the legacy hierarchy loop).
 Editor/Assets/FbxExport.cs | import | 2 | The import of a written FBX (material remap cleanup) and the rebuild's ModelExporter call: Unity's import and the exporter cannot be split.
 Editor/Assets/FbxExport.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users, once per save, to relink them after the import: grows with the loaded objects, not the project.
@@ -104,4 +103,4 @@ Editor/Assets/ModelReimport.cs | import | 1 | The models of a reimport job (Rese
 Editor/Bench/BenchmarkSweep.cs | block-wait | 2 | DEBT (debug UI): git probes for a sweep's manifest wait for git, 2 s at most each.
 Editor/Bench/TransferPerformanceProfile.cs | block-wait | 1 | DEBT (debug UI): a native profiling process waited for, 180 s at most.
 Editor/Framework/UvToolHub.cs | block-wait | 2 | Backup from main: git waited for on the job's worker (ExtractFromMain, RunGit), never on the main thread.
-Editor/Assets/ModelImportBatch.cs | import | 2 | The written files of a save queued between StartAssetEditing and StopAssetEditing and imported in one pass (with Parallel Import on, side by side in the import workers); and a file put back after a stop whose .meta the save had changed, imported once to read its settings again. Unity's import cannot be split.
+Editor/Assets/ModelImportBatch.cs | import | 2 | The written files of a save queued between StartAssetEditing and StopAssetEditing and imported in one pass (with Parallel Import on, several side by side in the import workers); and a file put back after a stop whose .meta the save had changed, imported once to read its settings again. Unity's import cannot be split.

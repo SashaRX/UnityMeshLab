@@ -1038,17 +1038,24 @@ namespace SashaRX.UnityMeshLab
 
         SidecarSync PrepareSidecarSync(string fbxPath, List<(MeshEntry entry, Mesh resultMesh)> group)
         {
-            if (!PostprocessorDefineManager.IsEnabled() || SidecarStore.Load(fbxPath) == null) return null;
+            SidecarSync sync = null;
+            using (var steps = PrepareSidecarSyncSteps(fbxPath, group, s => sync = s))
+                while (steps.MoveNext()) { /* in one call: the steps are for a job */ }
+            return sync;
+        }
+
+        // One mesh's entry a step (a step's answer: the share of the meshes read); take hears null when no sidecar is kept in step.
+        IEnumerator<float> PrepareSidecarSyncSteps(string fbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, Action<SidecarSync> take)
+        {
+            if (!PostprocessorDefineManager.IsEnabled() || SidecarStore.Load(fbxPath) == null) { take(null); yield break; }
             // A UV1 the working mesh dropped leaves the file too; its entry would bring it back.
             const UnityEngine.Rendering.VertexAttribute uv1 = UnityEngine.Rendering.VertexAttribute.TexCoord1;
             var dropped = group.Where(p => p.entry.fbxMesh != null && p.resultMesh != null && p.resultMesh != p.entry.fbxMesh
                 && p.entry.fbxMesh.HasVertexAttribute(uv1) && !p.resultMesh.HasVertexAttribute(uv1)).ToList();
-            return new SidecarSync
-            {
-                fbxPath = fbxPath,
-                entries = BuildSidecarEntriesForExport(group.Except(dropped).ToList()),
-                dropped = dropped.Select(p => p.entry.fbxMesh.name).ToList(),
-            };
+            var sync = new SidecarSync { fbxPath = fbxPath, entries = new List<MeshUv2Entry>(), dropped = dropped.Select(p => p.entry.fbxMesh.name).ToList() };
+            using (var build = BuildSidecarEntriesSteps(group.Except(dropped).ToList(), sync.entries))
+                while (build.MoveNext()) yield return build.Current;
+            take(sync);
         }
 
         // A Cancel hold taken once, at the step that needs it, and let go with the scope.
@@ -2082,7 +2089,19 @@ namespace SashaRX.UnityMeshLab
             // The source's persistent sidecar, or a variant's written into the project that
             // may already have one of its own.
             string sidecarFbx = SidecarFbxPath(sourceFbxPath, outputFbxPath, isVariant);
-            var sidecar = sidecarFbx == null ? null : PrepareSidecarSync(sidecarFbx, kv.Value);
+            SidecarSync sidecar = null;
+            if (sidecarFbx != null)
+            {
+                using (var read = PrepareSidecarSyncSteps(sidecarFbx, kv.Value, r => sidecar = r))
+                    while (read.MoveNext())
+                    {
+                        if (sliced) yield return 0.02f;
+                        if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+                    }
+                FbxSavePhases.Mark("sidecar");
+                if (sliced) yield return 0.02f;
+                if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+            }
             // The sidecar's entries (the source's, or the variant's own) take the names the renamed nodes give their
             // meshes in the written file.
             if (sidecar != null && plan.nodeRenames != null) RenameSidecarSync(sidecar, plan.nodeRenames.MeshNames);
@@ -2871,17 +2890,23 @@ namespace SashaRX.UnityMeshLab
         List<MeshUv2Entry> BuildSidecarEntriesForExport(List<(MeshEntry entry, Mesh resultMesh)> entries)
         {
             var sidecarEntries = new List<MeshUv2Entry>();
-            var withoutPlace = MeshInstances.WithoutPlaceInSidecar(entries.Select(p => p.entry));
-            foreach (var (e, resultMesh) in entries)
-            {
-                if (resultMesh == null || withoutPlace.Contains(e)) continue;
-                if (!TryBuildSidecarEntry(e, resultMesh, out var sidecarEntry))
-                    continue;
-
-                sidecarEntries.Add(sidecarEntry);
-            }
-
+            using (var steps = BuildSidecarEntriesSteps(entries, sidecarEntries))
+                while (steps.MoveNext()) { /* in one call: the steps are for a job */ }
             return sidecarEntries;
+        }
+
+        // The entries into sidecarEntries, one mesh a step.
+        IEnumerator<float> BuildSidecarEntriesSteps(List<(MeshEntry entry, Mesh resultMesh)> entries, List<MeshUv2Entry> sidecarEntries)
+        {
+            var withoutPlace = MeshInstances.WithoutPlaceInSidecar(entries.Select(p => p.entry));
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var (e, resultMesh) = entries[i];
+                if (resultMesh == null || withoutPlace.Contains(e)) continue;
+                yield return (float)i / entries.Count;
+                // Released while the editor drew: nothing of it is left to read.
+                if (resultMesh != null && TryBuildSidecarEntry(e, resultMesh, out var sidecarEntry)) sidecarEntries.Add(sidecarEntry);
+            }
         }
 
         internal static bool EnsureOutputFolder(string path)

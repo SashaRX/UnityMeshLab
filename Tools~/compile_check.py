@@ -85,6 +85,8 @@ SHIMS = [
      "EditorSettings.refreshImportMode (Parallel Import) is 2021.2+; the shim below stands in."),
     ("**/*.cs", r"AssetDatabase\.RefreshImportMode\b", "RefreshImportModeShim",
      "AssetDatabase.RefreshImportMode is 2021.2+; the shim enum below stands in."),
+    ("**/*.cs", r"AssetDatabase\.ActiveRefreshImportMode\b", "EditorSettingsShim.refreshImportMode",
+     "AssetDatabase.ActiveRefreshImportMode is 2021.2+; the same shim stands in for the session's mode."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
      "NamedBuildTarget is 2021.2+; the 2021.1 GetNormalMapEncoding overload takes BuildTargetGroup."),
 ]

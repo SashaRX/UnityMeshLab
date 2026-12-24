@@ -2000,6 +2000,44 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(saved.uv2[v].x < .5f ? Color.red : Color.blue, saved.colors[v]);
         }
 
+        // Whether the lightmap UVs of a working mesh are an edit is read from the tagged copy, with no import for that alone; the
+        // copy goes with the model's import, not in a pass of the asset database of its own.
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_ImportsOneCopyAndDeletesItWithTheModelsImport(bool editedUv)
+        {
+            using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path, new[] { asset.entry }, FbxExportIntent.UV1, null, null),
+                "The file has lightmap UVs of its own from here on.");
+            var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+            working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            if (editedUv) working.uv2 = working.uv2.Select(uv => uv + new Vector2(.05f, 0)).ToArray();
+            var expected = working.uv2;
+            FbxImportCache.Clear();
+
+            List<(string[] imported, string[] deleted)> passes;
+            using (var watch = ImportPassWatch.Begin())
+            {
+                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
+                    new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxExportIntent.UV1 | FbxExportIntent.VertexColors, null, null));
+                passes = watch.passes;
+            }
+
+            var copies = passes.SelectMany(pass => pass.imported).Where(path => FbxTempFolder.Contains(path) && path != FbxTempFolder.Folder).ToArray();
+            Assert.AreEqual(1, copies.Length, string.Join(", ", copies));
+            StringAssert.StartsWith(FbxTempFolder.Folder + "/corner_tags_", copies[0]);
+            var touching = passes.Where(pass => pass.imported.Concat(pass.deleted).Any(FbxTempFolder.Contains)).ToArray();
+            Assert.AreEqual(2, touching.Length, "The copy comes in one pass and goes in another.");
+            CollectionAssert.Contains(touching[1].imported, asset.Path, "It goes in the pass that imports the model.");
+            Assert.AreEqual(1, passes.Count(pass => pass.imported.Contains(asset.Path)));
+            Assert.IsFalse(AssetDatabase.IsValidFolder(FbxTempFolder.Folder));
+            Assert.IsFalse(Directory.Exists(Path.GetFullPath(FbxTempFolder.Folder)));
+
+            var saved = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            Assert.IsTrue(saved.colors.All(color => color == Color.red));
+            foreach (var uv in saved.uv2) Assert.IsTrue(expected.Any(e => Vector2.Distance(e, uv) < 1e-5f), $"{uv}");
+        }
+
         static void AssertPersistentMaterial(Material expected, Material actual)
         {
             Assert.IsNotNull(expected);

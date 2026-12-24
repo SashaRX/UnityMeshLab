@@ -41,7 +41,14 @@ namespace SashaRX.UnityMeshLab
         {
             var carried = new HashSet<string>(StringComparer.Ordinal);
             bool metaWritten = WriteMeta(sourcePath, tempPath, needs, carried);
-            AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
+            ModelImportPass.Run("Unity's import of a temporary copy", 1, () =>
+            {
+                // One refresh: the copies read before this one go, their folder comes in with the first.
+                FbxTempFolder.DeleteSpent();
+                if (FbxTempFolder.Contains(tempPath) && !AssetDatabase.IsValidFolder(FbxTempFolder.Folder))
+                    AssetDatabase.ImportAsset(FbxTempFolder.Folder);
+                AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
+            });
             if (phase != null) FbxSavePhases.Mark(phase);
             var importer = AssetImporter.GetAtPath(tempPath) as ModelImporter
                 ?? throw new InvalidOperationException($"The temporary copy '{tempPath}' did not import as a model.");
@@ -56,7 +63,8 @@ namespace SashaRX.UnityMeshLab
             // The .meta did not carry the settings (none written, or a field not found): set them and import again.
             if (!metaWritten && AssetImporter.GetAtPath(sourcePath) is ModelImporter source) CopySettings(source, importer);
             Apply(importer, needs);
-            importer.SaveAndReimport();
+            UiJob.UnityCall("Unity's import of a temporary copy, again");
+            using (ModelImportPass.InEditor()) importer.SaveAndReimport();
             if (phase != null) FbxSavePhases.Mark(phase + " again");
             UvtLog.Verbose($"[FBX Export] '{tempPath}' imported twice: its settings ({string.Join(", ", unsettled)}) could not be written before the import.");
             return importer;
