@@ -4,6 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
@@ -76,6 +77,97 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("Streets/Market", area.objects.Single().path);
             Assert.AreEqual(new Bounds(new Vector3(1f, 2f, 3f), new Vector3(4f, 5f, 6f)), area.boxes.Single().Bounds);
             Assert.IsEmpty(ProbeAreaSet.Load(_folder, "Assets/Scenes/Other.unity").areas, "Another scene has its own areas");
+        }
+
+        const string Level = "Assets/Scenes/Level.unity";
+        string Project => Path.Combine(_folder, "Project");
+        string Local => Path.Combine(_folder, "Library");
+
+        static ProbeAreaSet WithArea(string name) => new ProbeAreaSet { scenePath = Level, areas = { new ProbeArea { name = name } } };
+
+        // The areas as a version of Mesh Lab before the project kept them left them under Library/.
+        void WriteOld(string name, bool tickPending)
+        {
+            Directory.CreateDirectory(Local);
+            string json = JsonUtility.ToJson(WithArea(name));
+            File.WriteAllText(ProbeDraft.PathFor(Local, Level), json.Insert(1, $"\"structureTickPending\":{(tickPending ? "true" : "false")},"));
+        }
+
+        [Test]
+        public void TheAreasOfThisComputerGoIntoTheProjectOnce()
+        {
+            WriteOld("Market", tickPending: true);
+            var read = ProbeAreaSet.Load(Project, Local, Level);
+            Assert.AreEqual("Market", read.areas.Single().name);
+            Assert.IsTrue(read.structureTickPending);
+            Assert.IsTrue(File.Exists(ProbeDraft.PathFor(Project, Level)), "In the project without an edit");
+            Assert.IsFalse(File.Exists(ProbeDraft.PathFor(Local, Level)));
+            Assert.IsTrue(File.Exists(ProbeDraft.PathFor(Local, Level) + ".moved"), "The old file is kept under another name");
+
+            Directory.Delete(Local, true);
+            read = ProbeAreaSet.Load(Project, Local, Level);
+            Assert.AreEqual("Market", read.areas.Single().name, "Deleting Library deletes no area");
+            Assert.IsFalse(read.structureTickPending, "Whether rooms are still to be ticked is this computer's own");
+        }
+
+        [Test]
+        public void TheProjectsAreasWinOverThoseOfThisComputerWhichAreKept()
+        {
+            WithArea("Theirs").Save(Project, Local);
+            WriteOld("Mine", tickPending: false);
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("are used\\. Those drawn on this computer before are kept"));
+            Assert.AreEqual("Theirs", ProbeAreaSet.Load(Project, Local, Level).areas.Single().name);
+            StringAssert.Contains("Mine", File.ReadAllText(ProbeDraft.PathFor(Local, Level) + ".unused"));
+        }
+
+        [Test]
+        public void ASceneWithNoAreasGetsNoFile()
+        {
+            var set = ProbeAreaSet.Load(Project, Local, Level);
+            set.SaveFlags(Project);
+            Assert.IsFalse(File.Exists(ProbeDraft.PathFor(Project, Level)));
+            Assert.IsFalse(set.ChangedOnDisk(Project));
+
+            set.areas.Add(new ProbeArea());
+            set.Save(Project, Local);
+            set.areas.Clear();
+            set.Save(Project, Local);
+            Assert.IsEmpty(ProbeAreaSet.Load(Project, Local, Level).areas, "The last area deleted is deleted for the team too");
+        }
+
+        [Test]
+        public void AreasThatCameFromVersionControlAreSeenAndNeverWrittenOverForGood()
+        {
+            var mine = WithArea("Mine");
+            mine.Save(Project, Local);
+            Assert.IsFalse(mine.ChangedOnDisk(Project));
+            string path = ProbeDraft.PathFor(Project, Level);
+
+            File.WriteAllText(path, File.ReadAllText(path).Replace("\n", "\r\n"));
+            File.SetLastWriteTimeUtc(path, System.DateTime.UtcNow.AddSeconds(5));
+            Assert.IsFalse(mine.ChangedOnDisk(Project), "Other line ends are the same areas");
+
+            File.WriteAllText(path, JsonUtility.ToJson(WithArea("Theirs"), true));
+            File.SetLastWriteTimeUtc(path, System.DateTime.UtcNow.AddSeconds(10));
+            Assert.IsTrue(mine.ChangedOnDisk(Project));
+
+            mine.areas[0].name = "Mine again";
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("changed outside this window"));
+            mine.Save(Project, Local);
+            Assert.AreEqual("Mine again", ProbeAreaSet.Load(Project, Local, Level).areas.Single().name);
+            StringAssert.Contains("Theirs", File.ReadAllText(Directory.GetFiles(Local, "*.replaced.*").Single()));
+        }
+
+        [Test]
+        public void SavingWhatIsThereAlreadyLeavesTheFileAlone()
+        {
+            var set = WithArea("Market");
+            set.Save(Project, Local);
+            string path = ProbeDraft.PathFor(Project, Level);
+            var before = new System.DateTime(2026, 1, 2, 3, 4, 5, System.DateTimeKind.Utc);
+            File.SetLastWriteTimeUtc(path, before);
+            set.Save(Project, Local);
+            Assert.AreEqual(before, File.GetLastWriteTimeUtc(path));
         }
 
         // Save as Rooms Area replaces the area it made before without a word only while that area is as it was made.

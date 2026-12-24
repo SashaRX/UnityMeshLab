@@ -26,6 +26,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Layout)
             {
                 ReadPipelineOnFocus();
+                TakeAreasFromDisk();
                 ReadVolumeProblem();
                 ReadHeader();
                 ReadNext();
