@@ -58,6 +58,8 @@ import { pathToFileURL } from 'node:url';
 //         the reminder to drop it belongs to the release notes, not a merge gate.
 // Rules switched OFF altogether (S125, S1104, S107, S1168; S1215 in Editor/Bench) live in
 // the scanner's begin step (.github/workflows/sonar-static-analysis.yml), with their reasons.
+// The same step leaves the rules below out of the analysis of MAIN, so main's gate does not
+// fail on what a pull request may bring; a rule added here has to be added there too.
 export const ADVISORY_RULES = new Set(['csharpsquid:S3776', 'csharpsquid:S3267', 'csharpsquid:S3358', 'csharpsquid:S1075', 'csharpsquid:S4036', 'csharpsquid:S1133']);
 
 export function isAdvisory(finding) {
