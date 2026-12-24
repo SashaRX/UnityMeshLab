@@ -133,6 +133,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var chain = EditTargetChain.Resolve(instance);
             var body = instance.transform.Find("Body").gameObject;
+            // Kept for the session: another test of this fixture may have saved the prefab of this path.
+            string baseBackup = EditTargetWrite.BackupOf(Folder + "/Barrier.prefab");
 
             bool changed = EditTargetWrite.Run(chain.NearestPrefab, instance, "Test", (root, map) => Rename(root, map, body, "Body_LOD0"));
 
@@ -141,7 +143,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(savedVariant.transform.Find("Body_LOD0"), "The variant took the change.");
             string kept = System.IO.File.ReadAllText(System.IO.Path.Combine(EditTargetWrite.BackupOf(Folder + "/Barrier_Red.prefab"), "files", Folder, "Barrier_Red.prefab"));
             StringAssert.DoesNotContain("Body_LOD0", kept, "The copy holds the prefab as it was before the save.");
-            Assert.IsNull(EditTargetWrite.BackupOf(Folder + "/Barrier.prefab"), "The base was not written.");
+            Assert.AreEqual(baseBackup, EditTargetWrite.BackupOf(Folder + "/Barrier.prefab"), "The base was not written.");
             Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Barrier.prefab").transform.Find("Body"), "The base prefab is left as it is.");
             Assert.IsNotNull(instance.transform.Find("Body_LOD0"), "The instance shows its prefab's change.");
             Assert.AreEqual(0, EditTargetChain.Resolve(instance).Instance.Overrides, "No override is left on the instance.");
