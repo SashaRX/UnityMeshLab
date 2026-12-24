@@ -28,7 +28,7 @@ namespace SashaRX.MeshLab
         public bool hidden;
         /// <summary>A skin is bound to it (a cluster's link), a bind pose holds it, or it is a skeleton node.</summary>
         public bool bound;
-        /// <summary>A curve node drives this model or its attribute. Removing it also removes the associated curves.</summary>
+        /// <summary>An animation curve moves it or changes its attribute: the curve goes with it when it is left out.</summary>
         public bool animated;
         /// <summary>The models whose objects (constraints, look-at targets, attributes) name this one.</summary>
         public readonly List<long> users = new List<long>();
@@ -239,9 +239,12 @@ namespace SashaRX.MeshLab
                     model.geometry = true;
                 }
             }
+            // The curve nodes that hold a curve: exporters also write some without, for objects that never move.
+            var curved = new HashSet<long>(connections.Where(c => c.kind == "OP" && records.TryGetValue(c.child, out var curve) && curve.name == CurveRecord)
+                .Select(c => c.parent));
             foreach (var (kind, child, parent, _) in connections)
             {
-                if (kind == "OP" && records.TryGetValue(child, out var driver) && driver.name == CurveNodeRecord)
+                if (kind == "OP" && curved.Contains(child))
                 {
                     var target = graph.Node(parent);
                     if (target == null && owner.TryGetValue(parent, out long ownerId)) target = graph.Node(ownerId);

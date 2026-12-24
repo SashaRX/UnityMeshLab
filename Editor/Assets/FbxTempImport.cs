@@ -25,14 +25,17 @@ namespace SashaRX.MeshLab
             public bool noSecondaryUv;
             /// <summary>The cameras and lights the source's import has.</summary>
             public bool viewpoints;
-            /// <summary>Units trials need the source's animation and visibility settings, including clip slicing.</summary>
-            public bool preserveAnimation;
+            /// <summary>
+            /// The file's animation, cut into clips as the source's settings say, with every key: compression drops keys by
+            /// the values' size, which rounds in another place in another unit. Imported also where the source leaves it out.
+            /// </summary>
+            public bool animation;
         }
 
         /// <summary>
         /// Imports the model file at <paramref name="tempPath"/> (an Assets path not yet imported) with the
         /// settings of <paramref name="sourcePath"/>, readable, without materials, colliders, cameras,
-        /// lights or constraints. Animation and visibility are off unless requested by <paramref name="needs"/>. Returns its importer. The caller keeps the
+        /// lights or constraints, without animation and visibility unless <paramref name="needs"/> says so. Returns its importer. The caller keeps the
         /// path out of the sidecar replay.
         /// </summary>
         /// The copy is imported a second time only when a setting its meshes depend on (readable, uncompressed, no
@@ -45,7 +48,7 @@ namespace SashaRX.MeshLab
         {
             var carried = new HashSet<string>(StringComparer.Ordinal);
             bool metaWritten = WriteMeta(sourcePath, tempPath, needs, carried);
-            if (needs.preserveAnimation && !metaWritten)
+            if (needs.animation && !metaWritten)
                 throw new InvalidOperationException("the source's animation import settings could not be copied");
             AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
             if (phase != null) FbxSavePhases.Mark(phase);
@@ -83,6 +86,9 @@ namespace SashaRX.MeshLab
             if (!importer.isReadable) unsettled.Add("isReadable");
             if (needs.uncompressed && importer.meshCompression != ModelImporterMeshCompression.Off) unsettled.Add("meshCompression");
             if (needs.noSecondaryUv && importer.generateSecondaryUV) unsettled.Add("generateSecondaryUV");
+            if (needs.animation && !importer.importAnimation) unsettled.Add("importAnimation");
+            if (needs.animation && importer.animationType == ModelImporterAnimationType.None) unsettled.Add("animationType");
+            if (needs.animation && importer.animationCompression != ModelImporterAnimationCompression.Off) unsettled.Add("animationCompression");
             return unsettled;
         }
 
@@ -99,11 +105,16 @@ namespace SashaRX.MeshLab
         static void Apply(ModelImporter importer, Needs needs)
         {
             importer.isReadable = true;
-            if (!needs.preserveAnimation) importer.importAnimation = false;
+            importer.importAnimation = needs.animation;
+            if (needs.animation)
+            {
+                if (importer.animationType == ModelImporterAnimationType.None) importer.animationType = ModelImporterAnimationType.Generic;
+                importer.animationCompression = ModelImporterAnimationCompression.Off;
+            }
             importer.materialImportMode = ModelImporterMaterialImportMode.None;
             importer.addCollider = false;
             if (!needs.viewpoints) importer.importCameras = importer.importLights = false;
-            if (!needs.preserveAnimation) importer.importVisibility = false;
+            if (!needs.animation) importer.importVisibility = false;
             importer.importConstraints = false;
             if (needs.uncompressed) importer.meshCompression = ModelImporterMeshCompression.Off;
             if (needs.noSecondaryUv) importer.generateSecondaryUV = false;
@@ -142,7 +153,13 @@ namespace SashaRX.MeshLab
                 carried?.Add(key);
             }
             Set("isReadable", "1");
-            if (!needs.preserveAnimation) Set("importAnimation", "0");
+            Set("importAnimation", needs.animation ? "1" : "0");
+            if (needs.animation)
+            {
+                Set("animationCompression", "0");
+                // A rig of None plays nothing: Generic does.
+                if (Field(text, "animationType", "0") == text) Set("animationType", "2");
+            }
             Set("materialImportMode", "0");
             // Lighter: nothing of these reaches the copy's meshes.
             Set("addColliders", "0");
@@ -151,7 +168,7 @@ namespace SashaRX.MeshLab
                 Set("importCameras", "0");
                 Set("importLights", "0");
             }
-            if (!needs.preserveAnimation) Set("importVisibility", "0");
+            if (!needs.animation) Set("importVisibility", "0");
             Set("importConstraints", "0");
             if (needs.uncompressed) Set("meshCompression", "0");
             if (needs.noSecondaryUv) Set("generateSecondaryUV", "0");

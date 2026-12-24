@@ -64,6 +64,28 @@ namespace SashaRX.MeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(a); UnityEngine.Object.DestroyImmediate(b); }
         }
 
+        // Keys a frame apart far from the origin: a rounding of the places counts thirty times over in the tangents.
+        [Test]
+        public void TheRoundingOfAPlaceFarOut_IsNoOtherCurve()
+        {
+            var a = new AnimationClip { name = "Take" };
+            var b = new AnimationClip { name = "Take" };
+            try
+            {
+                var binding = EditorCurveBinding.FloatCurve("Rig", typeof(Transform), "m_LocalPosition.x");
+                AnimationCurve Walk(float place, float slope) => new AnimationCurve(Enumerable.Range(0, 31)
+                    .Select(i => new Keyframe(i / 30f, 40f + i / 30f + (i % 2) * place, 1f + slope, 1f + slope)).ToArray());
+                AnimationUtility.SetEditorCurve(a, binding, Walk(0, 0));
+                AnimationUtility.SetEditorCurve(b, binding, Walk(8e-6f, 5e-4f));
+                Assert.IsNull(FbxUnits.ClipChecks(a, b).FirstOrDefault(e => e != null));
+                AnimationUtility.SetEditorCurve(b, binding, Walk(0, .1f));
+                Assert.IsTrue(FbxUnits.ClipChecks(a, b).Any(e => e != null));
+                AnimationUtility.SetEditorCurve(b, binding, Walk(.001f, 0));
+                Assert.IsTrue(FbxUnits.ClipChecks(a, b).Any(e => e != null));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(a); UnityEngine.Object.DestroyImmediate(b); }
+        }
+
         [Test]
         public void AChangedTangentOrEventIsDetectedWithIdenticalKeyValues()
         {
@@ -284,13 +306,14 @@ namespace SashaRX.MeshLab.Tests
         }
 
         // The model of Source in a folder of its own under Assets/, and a prefab variant of it that moves the seat and adds a collider.
-        string Imported(out string prefab)
+        // source: another file in its place.
+        string Imported(out string prefab, string source = null, string name = "SM_Bench.fbx")
         {
-            string name = "MeshLabMetres_" + Guid.NewGuid().ToString("N");
-            AssetDatabase.CreateFolder("Assets", name);
-            project = "Assets/" + name;
-            string model = project + "/SM_Bench.fbx";
-            File.Copy(Source(), Path.GetFullPath(model));
+            string own = "MeshLabMetres_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", own);
+            project = "Assets/" + own;
+            string model = project + "/" + name;
+            File.Copy(source ?? Source(), Path.GetFullPath(model));
             AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport);
             prefab = project + "/Bench.prefab";
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(model));
@@ -344,64 +367,119 @@ namespace SashaRX.MeshLab.Tests
                 return $"{guid}/{id}/{c.name}";
             }).OrderBy(s => s, StringComparer.Ordinal).ToArray();
 
-        [Test]
-        public void CleanupAfterConversionKeepsAnAnimatedSocketUnlessAnimationIsRemoved()
+        // Source with a take that moves Marker, the empty dummy, by 25 cm.
+        string WithAMovingMarker()
         {
             string path = Path.Combine(folder, "socket.fbx");
             WithScene(Source(), scene =>
             {
-                var socket = Find(scene, "Marker");
-                var stack = FbxAnimStack.Create(scene, "Socket");
-                var layer = FbxAnimLayer.Create(scene, "Base");
-                stack.AddMember(layer);
-                scene.SetCurrentAnimationStack(stack);
-                socket.LclTranslation.GetCurveNode(layer, true);
-                var curve = socket.LclTranslation.GetCurve(layer, "X", true);
+                var marker = Find(scene, "Marker");
+                var stack = scene.GetCurrentAnimationStack();
+                var layer = stack.GetAnimLayerMember();
+                marker.LclTranslation.GetCurveNode(layer, true);
+                var curve = marker.LclTranslation.GetCurve(layer, "X", true);
                 curve.KeyModifyBegin();
                 curve.KeySet(curve.KeyAdd(FbxTime.FromSecondDouble(0)), FbxTime.FromSecondDouble(0), 0);
                 curve.KeySet(curve.KeyAdd(FbxTime.FromSecondDouble(1)), FbxTime.FromSecondDouble(1), 25);
                 curve.KeyModifyEnd();
             }, path);
+            return path;
+        }
+
+        [Test]
+        public void CleanupAfterConversionKeepsAnAnimatedSocketUnlessAnimationIsRemoved()
+        {
             string metres = Path.Combine(folder, "socket-m.fbx");
-            FbxPolygonSplitFile.ConvertToMetres(path, metres);
+            FbxPolygonSplitFile.ConvertToMetres(WithAMovingMarker(), metres);
             var graph = FbxSceneCleanup.Read(metres);
             var marker = graph.nodes.Single(n => n.name == "Marker");
             Assert.IsTrue(marker.IsDummy && marker.animated);
+            Assert.IsFalse(graph.nodes.Single(n => n.name == "Leg").animated);
             var defaults = PrepareRecipe.DefaultCleanup;
             var plan = FbxSceneCleanup.Plan(graph, defaults, metres);
             Assert.IsFalse(plan.edit.models.Contains(marker.id));
             string cleaned = Path.Combine(folder, "cleaned.fbx");
             FbxPolygonSplitFile.ApplyScene(metres, cleaned, plan.edit, graph.contentHash);
             Assert.AreEqual(graph.animationCurves, FbxSceneCleanup.Read(cleaned).animationCurves);
-            var explicitRemoval = defaults | FbxSceneFaults.Animation;
-            Assert.IsTrue(FbxSceneCleanup.Plan(graph, explicitRemoval, metres).edit.models.Contains(marker.id));
-            Assert.IsFalse(FbxSceneCleanup.Plan(graph, explicitRemoval, metres, animationKeep: "used by a controller").edit.models.Contains(marker.id));
+            Assert.IsTrue(FbxSceneCleanup.Plan(graph, defaults | FbxSceneFaults.Animation, metres).edit.models.Contains(marker.id));
         }
 
         [Test]
-        public void DisabledAnimationImportCannotHideCurvesInTheFile()
+        public void FixWithTheDefaultCleanup_KeepsWhatTheAnimationMoves()
+        {
+            string model = Imported(out _, WithAMovingMarker());
+            string[] moves = Moves(model), clips = ClipIds(model);
+            Assert.IsTrue(moves.Any(m => m.Contains("Marker") && m.Contains("Position")), "the model must move its empty dummy");
+
+            var result = PrepareRunner.Apply(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(scene: PrepareRecipe.DefaultCleanup, metres: true) });
+
+            Assert.AreEqual(1f, ((ModelImporter)AssetImporter.GetAtPath(model)).fileScale, 1e-6f, Lines(result));
+            var left = AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Select(t => t.name).ToArray();
+            CollectionAssert.Contains(left, "Marker", Lines(result));
+            CollectionAssert.DoesNotContain(left, "Lamp", "the cleanup was made:\n" + Lines(result));
+            CollectionAssert.AreEqual(moves, Moves(model));
+            CollectionAssert.AreEqual(clips, ClipIds(model));
+        }
+
+        [TestCase(ModelImporterAnimationType.Generic)]
+        [TestCase(ModelImporterAnimationType.None)]
+        public void AModelWhoseAnimationUnityLeavesOut_IsConverted_AndMovesAsBeforeOnceItIsImported(ModelImporterAnimationType rig)
         {
             string model = Imported(out _);
+            string[] moves = Moves(model);
             var importer = (ModelImporter)AssetImporter.GetAtPath(model);
+            var played = importer.animationType;
             importer.importAnimation = false;
+            importer.animationType = rig;
             importer.SaveAndReimport();
-            var bytes = File.ReadAllBytes(model);
-            Assert.Greater(FbxSceneCleanup.Read(AssetFilePath.Physical(model)).animationCurves, 0);
+            CollectionAssert.IsEmpty(ClipIds(model));
+
             var result = PrepareRunner.Apply(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(metres: true) });
-            StringAssert.Contains("animation import is off", Lines(result));
-            CollectionAssert.AreEqual(bytes, File.ReadAllBytes(model));
+
+            importer = (ModelImporter)AssetImporter.GetAtPath(model);
+            Assert.AreEqual(1f, importer.fileScale, 1e-6f, Lines(result));
+            Assert.IsFalse(importer.importAnimation, "the import settings stay as they were");
+            Assert.AreEqual(rig, importer.animationType);
+            importer.importAnimation = true;
+            importer.animationType = played;
+            importer.SaveAndReimport();
+            CollectionAssert.AreEqual(moves, Moves(model));
+        }
+
+        // Unity can name the clip of such a file after what follows the @; the copies it is checked by have other names.
+        [Test]
+        public void AFileNamedAfterItsClip_WithRootMotionFromANode_IsConverted()
+        {
+            string model = Imported(out _, name: "SM_Bench@slide.fbx");
+            var importer = (ModelImporter)AssetImporter.GetAtPath(model);
+            importer.animationType = ModelImporterAnimationType.Generic;
+            importer.avatarSetup = ModelImporterAvatarSetup.CreateFromThisModel;
+            importer.motionNodeName = "Bench/Seat";
+            importer.SaveAndReimport();
+            string[] moves = Moves(model), clips = ClipIds(model);
+            Assert.IsNotEmpty(moves);
+            var clip = AssetDatabase.LoadAllAssetsAtPath(model).OfType<AnimationClip>().First(c => !c.name.StartsWith("__preview__", StringComparison.Ordinal));
+            string flags = $"root {clip.hasRootCurves}, motion {clip.hasMotionCurves}, float {clip.hasMotionFloatCurves}, generic {clip.hasGenericRootTransform}, speed {clip.averageSpeed}\n" + string.Join("\n", moves);
+            Assert.Greater(clip.averageSpeed.magnitude, 0f, "the fixture must have root motion: " + flags);
+
+            var result = PrepareRunner.Apply(PrepareTarget.ForAsset(model), new IPrepareStep[] { new FixStep(metres: true) });
+
+            Assert.AreEqual(1f, ((ModelImporter)AssetImporter.GetAtPath(model)).fileScale, 1e-6f, Lines(result) + "\n" + flags);
+            CollectionAssert.AreEqual(moves, Moves(model));
+            CollectionAssert.AreEqual(clips, ClipIds(model));
         }
 
         [TestCase("copy")]
         [TestCase("import")]
         [TestCase("reimport")]
         [TestCase("concurrent")]
+        [TestCase("vanished")]
         public void AFailedReplacementKeepsTheOriginalAndRespectsLaterSaves(string fault)
         {
             string model = Path.Combine(folder, "file.fbx"), old = Path.Combine(folder, "old.fbx"), next = Path.Combine(folder, "new.fbx");
             File.WriteAllText(old, "old");
             File.Copy(old, model);
-            if (fault != "copy") File.WriteAllText(next, "converted");
+            if (fault != "copy" && fault != "vanished") File.WriteAllText(next, "converted");
             int calls = 0;
             void Import(bool changed)
             {
@@ -411,6 +489,8 @@ namespace SashaRX.MeshLab.Tests
                 if (changed || fault == "reimport") throw new InvalidOperationException("test import failure");
             }
             var stamp = FbxPolygonSplitFile.SourceFingerprint(model);
+            // As a swap that fails half way leaves it on Windows: the write did not succeed and the file is gone.
+            if (fault == "vanished") File.Delete(model);
             var error = Assert.Catch(() => FbxUnits.ReplaceAndImport(model, next, old, stamp, Import));
             if (fault == "concurrent" || fault == "reimport")
             {
@@ -418,7 +498,7 @@ namespace SashaRX.MeshLab.Tests
                 StringAssert.Contains(old, error.Message);
             }
             else Assert.IsInstanceOf<IOException>(error);
-            Assert.AreEqual(fault == "copy" ? 0 : fault == "concurrent" ? 1 : 2, calls);
+            Assert.AreEqual(fault == "copy" || fault == "vanished" ? 0 : fault == "concurrent" ? 1 : 2, calls);
             Assert.AreEqual(fault == "concurrent" ? "external" : "old", File.ReadAllText(model));
             Assert.AreEqual("old", File.ReadAllText(old));
             Assert.IsEmpty(Directory.GetFiles(folder, "*.tmp"));

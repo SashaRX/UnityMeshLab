@@ -7,7 +7,7 @@
 // polygons and values and the objects that stay keep their places, and so their IDs in Unity
 // (an object's ID comes from its place in the hierarchy). An object goes with everything under
 // it, and only when all of that goes too; it stays, and the report says why, when:
-// - animation that will stay in the file drives it or its attribute;
+// - an animation that stays in the file moves it or changes its camera or light (its curves would go with it);
 // - a skin is bound to it or a bind pose holds it (a bone), or another object of the file uses it;
 // - a scene or a prefab saved as text refers to it, overrides it or adds to it (FileIdRebind),
 //   a file saved as binary uses the model (it cannot be read), or an open scene is unsaved;
@@ -104,6 +104,7 @@ namespace SashaRX.MeshLab
             Func<FbxSceneMedium, string> mediaKeep = null)
         {
             var plan = new FbxScenePlan();
+            // What moves in an animation goes only together with the animation.
             bool keepAnimation = (faults & FbxSceneFaults.Animation) == 0 || graph.animationStacks == 0 || animationKeep != null;
             var blocked = new Dictionary<long, string>();
             var asked = new HashSet<long>();
@@ -163,7 +164,7 @@ namespace SashaRX.MeshLab
                     continue;
                 }
                 string why = blocked.TryGetValue(node.id, out string reason) ? reason
-                    : keepAnimation && node.animated ? "an animation curve drives it"
+                    : keepAnimation && node.animated ? "an animation that stays in the file moves it"
                     : node.bound ? "a skin is bound to it, or a bind pose holds it"
                     : node.usedElsewhere ? "another object of the file uses it"
                     : node.users.Any(u => u != node.id && !going.Contains(u)) ? "an object that stays uses it (a constraint, a look-at target)"

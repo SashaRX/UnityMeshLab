@@ -118,7 +118,7 @@ the open editor its edits back afterwards. An edit that was not saved into the F
 | No cameras, lights, patches or IK effectors | A game model has no use for them; Prepare's Scene Cleanup takes cameras and lights out |
 | Collision meshes carry the `_COL` suffix | `MeshNaming` finds them by it |
 | **No generic mesh names** (`Scene`, `Geometry`, `Default`, empty): a mesh is named as its node | Max resets mesh names to `Scene`; Unity needs a stable name to keep the mesh's ID |
-| No empty leaf dummies | Left behind by edits; Scene Cleanup takes them out unless something uses them |
+| No empty leaf dummies | Left behind by edits; Scene Cleanup takes them out unless something uses them or an animation moves them |
 | Hidden nodes are collision or nothing | A hidden render mesh is a forgotten one |
 
 ## 6. Skin
@@ -195,7 +195,9 @@ Prepare's Fix changes the unit alone (`FbxUnits`, the recipe's Convert to Metres
 divided (`FbxPolygonSplitFile.ConvertToMetres`: points, shapes, places and pivots, the skin's and the bind pose's matrices, the
 curves that move a node, cameras and lights), and nothing is baked, turned or exported again. So the import, which multiplied
 by the unit before, comes out the same with the same IDs. Before the file is replaced both versions are imported and compared; a
-difference leaves the file as it was. A camera's near and far planes are divided twice: Unity's import counts the file's unit into
+difference leaves the file as it was. The clips are compared key by key, uncompressed, and with the animation imported for the
+trial where the model leaves it out. When the converted file does not import, or not with the same clips, the original is put
+back. A camera's near and far planes are divided twice: Unity's import counts the file's unit into
 them twice (value × unit² / 100, the unit in centimetres; measured on five units), so in another program they stand nearer than
 they did. The comparison is made without Mesh Compression, which rounds the normals anew at the
 import. Points are multiplied as floats, the way Unity's import does it; where Unity still numbers the vertices anew, the
