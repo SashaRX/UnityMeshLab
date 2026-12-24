@@ -17,25 +17,35 @@ set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 FetchContent_MakeAvailable(meshoptimizer)
 
-# CoACD (MIT; its CDT submodule is MPL-2.0), pinned. Only its sources are compiled, into an
-# object library baked into our shared lib: its own CMake project (OpenVDB, Boost, spdlog, a
-# command-line tool) is never configured. Without OpenVDB there is no voxel preprocessing, so
-# CoACD takes closed meshes only; the bridge answers anything else as not manifold.
+# CoACD (MIT), pinned. Only its sources are compiled, into an object library baked into our
+# shared lib: its own CMake project (OpenVDB, Boost, spdlog, a command-line tool) is never
+# configured. Without OpenVDB there is no voxel preprocessing, so CoACD takes closed meshes
+# only; the bridge answers anything else as not manifold.
+#
+# Two parts of it are ours (src/coacd): the triangulation of a cut, for which CoACD takes the
+# CDT library (MPL-2.0), and the spread points of its sobol.cpp (GNU LGPL). So the package holds
+# no code whose licence asks for its source to be passed on. CDT is not downloaded; the sources
+# are copied without sobol.*, so CoACD's own includes find the files of these names in src/coacd.
 FetchContent_Declare(
     coacd
     GIT_REPOSITORY https://github.com/SarahWeiii/CoACD.git
     GIT_TAG        841fcd66e8720722db48abf633f59172dba5d2f8 # main, 2026-12-02
-    GIT_SUBMODULES "3rd/cdt"
+    GIT_SUBMODULES ""
     SOURCE_SUBDIR  "no-cmake-project"
 )
 FetchContent_MakeAvailable(coacd)
-file(GLOB_RECURSE COACD_SOURCES "${coacd_SOURCE_DIR}/src/*.cpp" "${coacd_SOURCE_DIR}/src/*.cc")
-list(FILTER COACD_SOURCES EXCLUDE REGEX ".*preprocess.*")
-add_library(meshlab-coacd OBJECT ${COACD_SOURCES} "${coacd_SOURCE_DIR}/public/coacd.cpp")
+set(COACD_COPY "${CMAKE_BINARY_DIR}/coacd-sources")
+file(REMOVE_RECURSE "${COACD_COPY}")
+file(COPY "${coacd_SOURCE_DIR}/src" "${coacd_SOURCE_DIR}/public" DESTINATION "${COACD_COPY}"
+    PATTERN "sobol.*" EXCLUDE
+    PATTERN "preprocess.cpp" EXCLUDE)
+file(GLOB_RECURSE COACD_SOURCES "${COACD_COPY}/src/*.cpp" "${COACD_COPY}/src/*.cc")
+add_library(meshlab-coacd OBJECT ${COACD_SOURCES} "${COACD_COPY}/public/coacd.cpp"
+    src/coacd/cut_triangulation.cpp src/coacd/sobol.cpp)
 target_compile_features(meshlab-coacd PUBLIC cxx_std_20)
 target_include_directories(meshlab-coacd
-    PUBLIC "${coacd_SOURCE_DIR}/public"
-    PRIVATE "${coacd_SOURCE_DIR}/3rd/cdt/CDT/include")
+    PUBLIC "${COACD_COPY}/public"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/coacd")
 target_compile_definitions(meshlab-coacd PUBLIC COACD_STATIC
     PRIVATE WITH_3RD_PARTY_LIBS=0 DISABLE_SPDLOG WITH_STD_THREADS=1 _USE_MATH_DEFINES)
 target_compile_options(meshlab-coacd PRIVATE
@@ -232,6 +242,10 @@ if(MESHLAB_BUILD_TESTS)
     add_executable(meshlab-coacd-test tests/coacd_test.cpp)
     target_link_libraries(meshlab-coacd-test PRIVATE xatlas-unity)
     add_test(NAME coacd COMMAND meshlab-coacd-test)
+    add_executable(meshlab-cut-triangulation-test tests/cut_triangulation_test.cpp
+        src/coacd/cut_triangulation.cpp src/coacd/sobol.cpp)
+    target_include_directories(meshlab-cut-triangulation-test PRIVATE src)
+    add_test(NAME cut-triangulation COMMAND meshlab-cut-triangulation-test)
     add_executable(meshlab-filter-faces-test tests/filter_faces_test.cpp)
     target_link_libraries(meshlab-filter-faces-test PRIVATE xatlas-unity)
     add_test(NAME filter-faces COMMAND meshlab-filter-faces-test)

@@ -424,7 +424,16 @@ same cache.
 CoACD and V-HACD, kept as the third way for a model no method of the plan suits. It stood five times farther from the
 models than a hand-made collider, filled openings, took up to 164 s for one model and made nothing for a mesh of two of
 them. **Cutting Method** chooses between CoACD (**By Planes**, the default) and V-HACD (**By Voxels**); a piece that is
-not closed is cut by voxels either way. Three buttons set it up:
+not closed is cut by voxels either way.
+
+CoACD is built with two parts of ours (`Native~/src/coacd/`), so that the package holds nothing under the LGPL or the
+MPL: the triangulation that closes a cut, in place of the CDT library, and the Sobol points, in place of its `sobol.cpp`.
+The points are the same to the bit. The triangles of a cut can come in another order, so the hulls differ about as much as
+with another seed. Measured on 2026-12-24 outside Unity, 24 closed shapes (12, as they are and turned), 3 seeds each,
+concavity 0.05: the same shapes were cut and the same one was refused before and after, the number of hulls was
+692 before and 687 after in all (the middle of each three), and it took no longer.
+
+Three buttons set it up:
 
 - **Detailed**: the decomposition alone, 16 hulls.
 - **Coarse Pieces**: the mesh's elements grouped and prepared before the decomposition, 8 hulls.
