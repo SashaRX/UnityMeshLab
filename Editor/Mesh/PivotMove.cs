@@ -117,11 +117,8 @@ namespace SashaRX.UnityMeshLab
             // A model instance nested in another prefab's instance: the nearest instance root that is the model's.
             for (var t = selected.transform; t != null; t = t.parent)
             {
-                if (!PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject)) continue;
-                var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(t.gameObject);
-                string path = source != null ? AssetDatabase.GetAssetPath(source) : null;
-                if (source == null || !SidecarStore.IsFbxPath(path) || !(AssetImporter.GetAtPath(path) is ModelImporter)) continue;
-                if (source.transform.parent != null) continue;
+                var source = ModelInstances.ModelOf(t.gameObject, out string path);
+                if (source == null || !(AssetImporter.GetAtPath(path) is ModelImporter)) continue;
                 model = source;
                 fbxPath = path;
                 return t;
@@ -197,14 +194,9 @@ namespace SashaRX.UnityMeshLab
             bool keep = known != null && !EditorUtility.IsDirty(mesh);
             int stamp = keep ? Stamp(mesh) : 0;
             if (keep && known.TryGetValue(mesh, out var kept) && kept.stamp == stamp) return (kept.points, kept.triangles);
-            var readable = MeshAccess.Readable(mesh, out bool copy);
-            try
-            {
-                var read = (readable.vertices, TriangleCount(readable));
-                if (keep) known[mesh] = (read.Item1, read.Item2, stamp);
-                return read;
-            }
-            finally { if (copy) Object.DestroyImmediate(readable); }
+            var read = (MeshAccess.Positions(mesh), TriangleCount(mesh));
+            if (keep) known[mesh] = (read.Item1, read.Item2, stamp);
+            return read;
         }
 
         // What a mesh edit that is not marked dirty still changes: the vertex count and the bounds the Mesh API recalculates.

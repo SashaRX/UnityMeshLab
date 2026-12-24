@@ -351,6 +351,22 @@ namespace SashaRX.UnityMeshLab
         internal void NotifyMeshEntriesChanged() => OnMeshEntriesChanged?.Invoke();
 
         EditTargetChain editTarget;
+        GameObject editTargetRoot;
+
+        /// <summary>
+        /// The object whose levels <see cref="EditTarget"/> lists in place of the shown model, set by the window for a tab
+        /// that chooses among an object's models (<see cref="IUvToolModelPick"/>); null for the shown model.
+        /// </summary>
+        internal GameObject EditTargetRoot
+        {
+            get => editTargetRoot;
+            set
+            {
+                if (ReferenceEquals(editTargetRoot, value)) return;
+                editTargetRoot = value;
+                ForgetEditTarget();
+            }
+        }
 
         /// <summary>
         /// The levels of the shown model (its scene object, prefab variants, base prefab, model file):
@@ -363,7 +379,7 @@ namespace SashaRX.UnityMeshLab
             get
             {
                 if (editTarget != null) return editTarget;
-                editTarget = EditTargetChain.Resolve(ShownRoot, false);
+                editTarget = EditTargetChain.Resolve(editTargetRoot != null ? editTargetRoot : ShownRoot, false);
                 EditTargetOverrideCount.Start(editTarget.Instance, () => OnEditTargetCounted?.Invoke());
                 return editTarget;
             }

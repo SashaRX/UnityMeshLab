@@ -9,6 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The window: tabs in two rows. The first row is what you work on (**Model**, **Surface**, **Level**), the second holds that group's tabs in the order the work is usually done; before, 13 tabs stood in one row in no order. Each group opens the tab it was left on, and a tab's tooltip says what it is for.
 - The **Start** tab: every job Mesh Lab does as a card in plain words, with the tab that does it. It opens the first time the window is used.
 - The **Guide**: a button at the top of the window opens a guide beside the tab, in English or Russian. It shows the page of the open tab, explains the control under the pointer, and gives lessons that point at each control and go on by themselves once the step is done. The same pages are on GitHub (`Documentation~/Guide`). Every tab has its page, and every tab of Model, Surface and Level a lesson; the lesson First steps in Mesh Lab is the tour of the window.
+- AI agents (Codex, Claude Code) and scripts can work with Mesh Lab: `MeshLabAgent.Run("help")` lists commands that check a model or a folder, say what a model is made of, show what Prepare would change and carry out exactly that preview, with JSON in and out. The files are copied before they are changed, no dialog is shown, and progress and Cancel stand in the window's strip. `MeshLabAgent.RunBatch` runs a command without an open editor.
+- Project Settings: **AI Agents** puts the instructions for Codex and Claude Code into the project. The guide has a page about it, in English and Russian.
 - The window: **Auto** beside the LOD buttons lets the Scene view switch LODs by distance again after one was forced.
 - The window: closing it with work that is in no file asks first, naming the work and the tab, and an Undo that read the model again says what unsaved work went with it.
 - UV2 Transfer: Save UV2 into FBX (or Save UV2 (Sidecar) with Sidecar UV2 Mode on) stands under the run button and on the page Check & Save, and keeps the new lightmap UVs for good; a line under it names the file it writes.
@@ -30,6 +32,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Cleanup: after a fix the row is checked again by itself, and a line says what stayed and why.
 - Cleanup: the meshes with a problem stand under each Mesh Data row with their LOD; **Show** turns the previews to that LOD and points at the object.
 - Cleanup: a line on top counts the meshes changed and not saved yet: only Overwrite FBX keeps them, saving the scene does not.
+- reStruct: an object made of several models (a car: its body, doors, wheels) no longer leaves the tab empty. Its models stand in the **Target** fold, a click on one works on it, the list stays while you go from one to the next, and an object with one model needs no choice.
+- reStruct: **Find in Open Scenes** for an FBX or a prefab picked in the Project window: its copy in the open scenes is found and selected.
 - reStruct: edits of a model's tree are kept while you select other objects, until Unity is closed; a line names each model whose edits are not written yet, with Select It and Drop.
 - reStruct: Undo Edit takes back the last edit of the tree, and every deleted node is listed with Restore until the tree is written.
 - reStruct: Ctrl / Cmd and Shift + click pick several rows of the tree; dragging, Delete and Merge Meshes take them together.
@@ -250,6 +254,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Guide: the tab Diagnostics has a page, in English and Russian. Before, the pane said that the guide had no page about it.
 - Create LODGroup by names, and a rebuild of a LODGroup's levels in LOD Setup and Cleanup: a level that was off is switched on, and a collision mesh filed under that level came into view with it. It stays hidden, as it already did when the group was made from sibling objects.
 - Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
+- Prepare: the line that says which files Apply writes, and the question before an FBX is replaced, also name the import settings that a new lightmap UV changes.
+- Prepare: a model the step LOD can make no LODs of (its mesh is on the file's root, or its LOD Group leaves a mesh out) says so in the preview instead of after an Apply. An LOD step that was stopped, or that wrote no LODs, after it had named the source nodes in the FBX now says that the file was changed.
+- Prepare: Cancel in the first seconds of the step UV2 stops the making of the lightmap UV too. Before, it went on out of sight and kept the next operation from starting.
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.
 - Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.

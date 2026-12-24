@@ -64,6 +64,10 @@ Most tabs of **Model** and **Surface** work on the object you select in the **Hi
 | [Light Probes](Documentation~/Guide/en/light-probes.md) | Probes placed where the light changes, in rooms and in the open, and checked after a bake. |
 | [Visibility](Documentation~/Guide/en/visibility.md) | The objects nobody can see from anywhere the player walks, to turn off or to leave out of prefabs. |
 
+**With an AI agent**
+
+Codex, Claude Code or a script can check models, show what would change and, with your consent, prepare them: [AI agents](Documentation~/Guide/en/agents.md). Mesh Lab opens no port of its own; the page says how an agent reaches the open editor.
+
 ## What happens to your files
 
 - Most of what a tab makes is only in memory at first. Closing Unity, Play mode, a compiled script or Ctrl+Z can take it away, and saving the scene does not keep changed meshes: save them into the FBX after each tab. Colliders and LOD distances are kept by saving the scene (Ctrl+S).
@@ -73,7 +77,7 @@ Most tabs of **Model** and **Surface** work on the object you select in the **Hi
 - Some buttons write files at once, and their tooltips say so. Examples are those of reStruct, which keeps a copy of every file it changed, **Fix in FBX…** and **Fix and Reimport…** in Cleanup, **Remove from FBX…** in Collision and **Apply** in Prepare.
 - If the object is a copy of a prefab, **Fix** in the Scene row of Cleanup (and **Fix All** over it) and the names and levels in LOD Setup change the prefab at once, for every copy and without Undo. Choose **Instance** above the button to change only this object.
 - UV2 Transfer turns off the import settings of the model that would change its mesh. It names them before the run and can put them back until the new UVs are saved into the FBX; after that they have to stay off.
-- A model is prepared without a press only where a recipe of Prepare has **Run on First Import** on. It is off to begin with.
+- A model is prepared without a press only where a recipe of Prepare has **Run on First Import** on, which is off to begin with, or where an AI agent you gave access to the editor does it. Mesh Lab then copies the files first.
 - Long work runs in the background with progress and **Cancel**; Unity stays usable meanwhile.
 
 ## Documentation

@@ -45,6 +45,7 @@ namespace SashaRX.UnityMeshLab
             var replaced = new List<MeshEntry>();
             bool locked = false;
             System.Threading.Tasks.Task<bool> run = null;
+            UvTransferWorkflow workflow = null;
             try
             {
                 root = (GameObject)PrefabUtility.InstantiatePrefab(asset, scene);
@@ -58,7 +59,7 @@ namespace SashaRX.UnityMeshLab
                 context.Refresh(group);
                 var held = context;
                 context.BeforeRefresh += () => replaced.AddRange(held.MeshEntries);
-                var workflow = new UvTransferWorkflow { ctx = context };
+                workflow = new UvTransferWorkflow { ctx = context };
                 workflow.UpdateSelectedSidecar();
                 workflow.TryLoadSettingsFromSidecar();
 
@@ -114,6 +115,9 @@ namespace SashaRX.UnityMeshLab
                 if (run != null && !run.IsCompleted)
                 {
                     // Stopped while the pipeline runs (Cancel): it is asked to stop, and what it works on goes once it has.
+                    // Told to it alone too: its first stages run before it has an operation of its own, and the job's,
+                    // whose Cancel this was, is over by its next step.
+                    workflow.stopAsked = true;
                     UvProgress.RequestCancel();
                     run.ContinueWith(_ => Release(), System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
                 }

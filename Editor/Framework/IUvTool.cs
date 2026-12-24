@@ -279,6 +279,29 @@ namespace SashaRX.UnityMeshLab
     }
 
     /// <summary>
+    /// The tab works on one model file (FBX) at a time, and an object made of several offers the choice in the window's
+    /// Target fold: its Model rows are picked by a click there, the one worked on stands on the selection's band.
+    /// </summary>
+    internal interface IUvToolModelPick
+    {
+        /// <summary>
+        /// Called on the window's layout pass, before anything of it is drawn: the tab reads its model here when the
+        /// selection or the scene changed, and answers with the object whose levels Target lists; null for the model the
+        /// window shows.
+        /// </summary>
+        UnityEngine.GameObject ReadModels();
+
+        /// <summary>The file worked on now; null while none is chosen. A look at a field.</summary>
+        string PickedModel { get; }
+
+        /// <summary>What a click on the row of <paramref name="assetPath"/> does, for its tooltip.</summary>
+        string PickTooltip(string assetPath);
+
+        /// <summary>The row of <paramref name="assetPath"/> was clicked, and it is not the one worked on.</summary>
+        void PickModel(string assetPath);
+    }
+
+    /// <summary>
     /// The tab's own settings go back with Unity's Undo (the Collision tab's plan). The window asks it after each Undo or
     /// Redo, on this tab or behind another: a step that was only the tab's leaves the model, and the work of the other
     /// tabs on it, as they are.

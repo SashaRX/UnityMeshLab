@@ -33,13 +33,25 @@ namespace SashaRX.UnityMeshLab
     {
         internal EditTargetLink(EditLevel level, GameObject root, string assetPath)
         {
-            Level = level; Root = root; AssetPath = assetPath;
+            Level = level; this.root = root; AssetPath = assetPath;
         }
+
+        GameObject root;
 
         internal EditLevel Level { get; }
 
-        /// <summary>The scene object for the instance level; the asset's root for a prefab or a model.</summary>
-        internal GameObject Root { get; }
+        /// <summary>
+        /// The scene object for the instance level; the asset's root for a prefab or a model. A level found by its path
+        /// alone loads its asset when asked: a car of seventeen models loaded each of them to be listed by name.
+        /// </summary>
+        internal GameObject Root
+        {
+            get
+            {
+                if (root == null && AssetPath != null) root = AssetDatabase.LoadAssetAtPath<GameObject>(AssetPath);
+                return root;
+            }
+        }
 
         /// <summary>The asset's path; null for the instance level.</summary>
         internal string AssetPath { get; }
@@ -205,7 +217,7 @@ namespace SashaRX.UnityMeshLab
             var named = new HashSet<string>(links.Where(l => l.Level == EditLevel.Model).Select(l => l.AssetPath), StringComparer.OrdinalIgnoreCase);
             foreach (string path in ModelsRenderedBy(shown))
                 if (named.Add(path))
-                    links.Add(new EditTargetLink(EditLevel.Model, AssetDatabase.LoadAssetAtPath<GameObject>(path), path) { FromMeshes = true });
+                    links.Add(new EditTargetLink(EditLevel.Model, null, path) { FromMeshes = true });
         }
 
         /// <summary>
@@ -348,12 +360,18 @@ namespace SashaRX.UnityMeshLab
             return root.GetComponentsInChildren<MeshFilter>(true).Select(ImportedMesh)
                 .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(renderer => renderer.sharedMesh))
                 .Where(mesh => mesh != null)
+                .Distinct()
                 .Select(AssetDatabase.GetAssetPath)
-                .Where(path => !string.IsNullOrEmpty(path) && AssetImporter.GetAtPath(path) is ModelImporter)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Where(IsModel)
                 .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
+
+        // Each file once, an FBX by its name alone: asked for every mesh, its importer was loaded for every one of them,
+        // which held a frame of the window 230 ms on a car.
+        static bool IsModel(string path)
+            => SidecarStore.IsFbxPath(path) || !string.IsNullOrEmpty(path) && AssetImporter.GetAtPath(path) is ModelImporter;
 
         /// <summary>The filter's mesh, or for a scene copy of a model's mesh (an edit not saved yet) the mesh it was made from.</summary>
         static Mesh ImportedMesh(MeshFilter filter)

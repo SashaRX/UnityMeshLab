@@ -33,6 +33,24 @@ namespace SashaRX.UnityMeshLab
             return copy;
         }
 
+        /// <summary>
+        /// The mesh's positions alone. A mesh with Read/Write off is read from the editor's snapshot, never copied whole
+        /// for them (<see cref="Readable"/> takes every attribute and index); refused as there when no snapshot is given.
+        /// </summary>
+        internal static Vector3[] Positions(Mesh mesh)
+        {
+            if (mesh == null || mesh.vertexCount == 0) return Array.Empty<Vector3>();
+            if (mesh.isReadable) return mesh.vertices;
+            try
+            {
+                using var snapshot = MeshUtility.AcquireReadOnlyMeshData(mesh);
+                if (snapshot.Length != 1) throw new MeshDataUnavailableException("MeshData snapshot is incomplete.");
+                ValidateMeshData(mesh, snapshot[0]);
+                return ReadVertices(snapshot[0], mesh.vertexCount);
+            }
+            catch (Exception error) when (SnapshotUnavailable(error)) { throw Refused(mesh, error); }
+        }
+
         /// <summary>A new readable mesh with every attribute of <paramref name="src"/> (the caller owns it).</summary>
         public static Mesh ReadableCopy(Mesh src)
         {

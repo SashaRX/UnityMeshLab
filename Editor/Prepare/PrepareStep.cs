@@ -256,6 +256,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether edits are recorded with Undo (a scene object's are).</summary>
         internal bool UsesUndo { get; }
 
+        /// <summary>
+        /// Whether a step planned before turns the model's Preserve Hierarchy on: a mesh on the model's root, as the model is
+        /// imported now, is on a node of its own when the steps after it come to it.
+        /// </summary>
+        internal bool RootMeshGetsNode { get; set; }
+
         /// <summary>The asset a search for related assets starts from: the target's, else its scene's.</summary>
         internal string NearPath => Target.AssetPath ?? Target.SceneObject?.scene.path;
 

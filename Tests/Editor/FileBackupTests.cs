@@ -109,6 +109,77 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AWholeRunsBackupHoldsWhatEveryWriteInItKeeps()
+        {
+            Write("Assets/Models/Box.fbx", "before the run");
+            Write("Assets/Level.unity", "scene before the run");
+            var run = FileBackup.Detached("run", null, project, "Library/Run");
+            run.Add("Assets/Models/Box.fbx");
+            Assert.IsTrue(run.WriteReadme());
+            string readme = Path.Combine(run.Folder, "README.txt");
+            StringAssert.Contains("Assets/Models/Box.fbx", File.ReadAllText(readme), "written while the run goes on");
+            Write("Assets/Models/Box.fbx", "changed by the run's first step");
+            try
+            {
+                FileBackup.Collect(run);
+                using (FileBackup.Begin("rename", "Assets/Models/Box.fbx", project))
+                {
+                    FileBackup.Keep("Assets/Models/Box.fbx");
+                    FileBackup.Keep("Assets/Level.unity");
+                    StringAssert.Contains("Assets/Level.unity", File.ReadAllText(readme), "told as soon as it is kept");
+                    FileBackup.Note("Box took another name");
+                }
+                StringAssert.Contains("Box took another name", File.ReadAllText(readme));
+                string backups = Path.Combine(project, FileBackup.FolderName);
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => !Directory.Exists(backups) || Directory.GetDirectories(backups).Length == 0, 5000),
+                    "the run has all of it: no second copy pushes an older backup out");
+            }
+            finally { run.Dispose(); }
+            Assert.AreEqual("before the run", File.ReadAllText(Copy(run, "Assets/Models/Box.fbx")), "the first copy stays");
+            Assert.AreEqual("scene before the run", File.ReadAllText(Copy(run, "Assets/Level.unity")));
+
+            Write("Assets/Later.unity", "x");
+            using (FileBackup.Begin("later", "Assets/Models/Box.fbx", project)) FileBackup.Keep("Assets/Later.unity");
+            Assert.IsFalse(File.Exists(Copy(run, "Assets/Later.unity")), "a closed one takes no more");
+        }
+
+        [Test]
+        public void ASceneSavedByHandBetweenTwoWritesOfARunKeepsItsCopy()
+        {
+            Write("Assets/Models/Box.fbx", "before the run");
+            Write("Assets/Level.unity", "scene before the run");
+            string backups = Path.Combine(project, FileBackup.FolderName);
+            var run = FileBackup.Detached("run", null, project, "Library/Run");
+            run.Add("Assets/Models/Box.fbx");
+            void Rename(string scene)
+            {
+                using (FileBackup.Begin("rename", "Assets/Models/Box.fbx", project))
+                {
+                    FileBackup.Keep("Assets/Models/Box.fbx");
+                    FileBackup.Keep("Assets/Level.unity");
+                    Write("Assets/Level.unity", scene);
+                }
+            }
+            bool None() => System.Threading.SpinWait.SpinUntil(() => !Directory.Exists(backups) || Directory.GetDirectories(backups).Length == 0, 5000);
+            try
+            {
+                FileBackup.Collect(run);
+                Rename("after the first write");
+                Write("Assets/Models/Box.fbx", "changed by a step that keeps no copy of its own");
+                Rename("after the second");
+                Assert.IsTrue(None(), "each write found the scene as the one before left it");
+
+                Write("Assets/Level.unity", "saved by hand, with an hour's work");
+                Rename("after the third write");
+            }
+            finally { run.Dispose(); }
+            string kept = Directory.GetDirectories(backups).Single();
+            Assert.AreEqual("saved by hand, with an hour's work", File.ReadAllText(Path.Combine(kept, "files", "Assets", "Level.unity")));
+            StringAssert.Contains("'Assets/Level.unity' was saved by hand during the run", File.ReadAllText(Path.Combine(run.Folder, "README.txt")));
+            Assert.AreEqual("scene before the run", File.ReadAllText(Copy(run, "Assets/Level.unity")));
+        }
+
+        [Test]
         public void ADetachedBackupIsFilledFromAWorkerAndIsNeverCurrent()
         {
             Write("Assets/Level.unity", "unsaved scene's file");
