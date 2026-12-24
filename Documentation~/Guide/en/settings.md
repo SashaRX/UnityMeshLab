@@ -7,7 +7,7 @@ What holds for the whole project: which tabs are shown, how files are saved, the
 
 Press **Settings** at the top right of the Mesh Lab window, or open **Edit > Project Settings > Mesh Lab**.
 
-The page has nine parts. The header of a closed part says what is set in it. When a tab opens the page (for example with **Edit Recipes…** in Prepare), the part it is about is open and the others are closed. Click a header to open a part.
+The page has ten parts. The header of a closed part says what is set in it. When a tab opens the page (for example with **Edit Recipes…** in Prepare), the part it is about is open and the others are closed. Click a header to open a part.
 
 A change is saved at once, into `ProjectSettings/MeshLabSettings.asset`. There is no Save button and no Undo. The file belongs to the project: commit it, and the whole team works by the same settings. Two of them, **Log Level** and **Fast Ray Queries**, are yours alone.
 
@@ -96,6 +96,10 @@ Both tabs work without any names. A new project has example names from another o
 | **Probe at Centre** | Components of things that move or break, such as a door: the name of the script. An object that has one gets a light probe in its middle, and a door leaf that is part of the bake gets two, one on each side. For Visibility the object is a door too: it hides nothing while **Doors are open** is on. Empty at first. |
 | **Reference Root** | The top object of probes placed by hand, marked by sphere colliders, to compare a result with. Not needed for ordinary work. At first `Probs`. |
 | **Player Layer** | The layer of the player's body. What does not collide with it does not stop the player. Layer 3 at first, so check it before the first run: with a wrong layer walls may not stop the player. |
+
+### Player
+
+The player of your game, whose eyes [Visibility](visibility.md) looks through: how high the camera is, how high a jump goes, how far the player sees. The numbers are those of the box Player in that tab and are explained there. Whoever opens the project starts from them, so a level gives the whole team the same result. Numbers typed in the tab itself stay on that computer until **Set for the Project** is pressed there.
 
 ### Prepare: Recipes
 
