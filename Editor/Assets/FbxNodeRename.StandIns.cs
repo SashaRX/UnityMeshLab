@@ -16,30 +16,29 @@ namespace SashaRX.UnityMeshLab
         static long? IdOf(UnityEngine.Object obj)
             => AssetDatabase.TryGetGUIDAndLocalFileIdentifier(obj, out _, out long id) ? id : (long?)null;
 
-        // The renderers that leave, each with those that may show its part in its place, the first best: what its node is
-        // merged into, else the LODs of the same part that stay. A LODGroup over several models (a car: its body, doors and
-        // wheels) keeps a level while another of them has it, and the part with no LOD there would be gone at that distance.
-        // A part that leaves whole has none.
-        static IEnumerable<(Renderer away, IEnumerable<Renderer> lods)> StandIns(Plan plan, HashSet<Transform> gone)
+        // Fills the plan with what LODGroups show in the place of the renderers that leave: the LODs of the same part that
+        // stay, the first best, and the one that stands at its path once the write is done (a LOD deleted, a new one named as
+        // it). A LODGroup over several models (a car: its body, doors and wheels) keeps a level while another of them has it,
+        // and the part with no LOD there would be gone at that distance.
+        static void StandIns(Plan plan, HashSet<Transform> removed, Dictionary<HierarchyNode, string> before, HierarchyPaths<HierarchyNode> after)
         {
+            if (plan.dropped.Count == 0) return;
             var root = plan.model.transform;
-            var stays = new Dictionary<(Transform owner, string name), List<Renderer>>(LodHierarchy.SamePart);
-            var leaves = new List<Renderer>();
-            foreach (var renderer in plan.model.GetComponentsInChildren<Renderer>(true))
+            var namesAfter = after.Entries.Where(e => e.node.source != null)
+                .ToDictionary(e => e.node.source, e => e.node.Ancestors().TakeWhile(n => n.parent != null || n == e.node).Select(n => n.name).Reverse().ToArray());
+            // Named as the part it is of, and never drawn for it.
+            var renderers = plan.model.GetComponentsInChildren<Renderer>(true).Where(r => !MeshNaming.IsCollision(r.name)).ToList();
+            var lods = new PartLods(renderers.Select(r => (NamesTo(r.transform, root), namesAfter.TryGetValue(r.transform, out var names) ? names : null)));
+            var pathBefore = before.ToDictionary(p => p.Key.source, p => p.Value);
+            for (int k = 0; k < renderers.Count; k++)
             {
-                // Named as the part it is of, and never drawn for it.
-                if (MeshNaming.IsCollision(renderer.name)) continue;
-                if (gone.Contains(renderer.transform)) { leaves.Add(renderer); continue; }
-                var part = LodHierarchy.PartOf(renderer.transform, root);
-                if (!stays.TryGetValue(part, out var lods)) stays[part] = lods = new List<Renderer>();
-                lods.Add(renderer);
-            }
-            var into = plan.mergeInto != null ? plan.mergeInto.GetComponent<Renderer>() : null;
-            foreach (var away in leaves)
-            {
-                if (into != null) yield return (away, new[] { into });
-                else if (stays.TryGetValue(LodHierarchy.PartOf(away.transform, root), out var lods))
-                    yield return (away, NearestLods(NamesTo(away.transform, root), lods.Select(r => NamesTo(r.transform, root)).ToList()).Select(k => lods[k]));
+                var away = renderers[k];
+                if (!removed.Contains(away.transform) || !(IdOf(away) is long id)) continue;
+                plan.standIns[id] = lods.StandInsFor(k).Select(i => IdOf(renderers[i])).OfType<long>().ToArray();
+                // Unity numbers an object by its path: a slot that names the one that left names the one there after the import.
+                var follows = after.Find(pathBefore[away.transform])?.source;
+                if (follows != null && follows.TryGetComponent<Renderer>(out var by) && by.GetType() == away.GetType() && IdOf(by) is long next)
+                    plan.followedBy[id] = next;
             }
         }
 
@@ -53,51 +52,82 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Of the renderers <paramref name="kept"/>, all named as LODs of one part, those that are LODs of the one
-        /// <paramref name="away"/>, the nearest first and the finer of two as near; each by the names of the nodes down to it.
-        /// Those under the same parent come alone where there are any: four wheels are each called Wheel_LOD1. The number is
-        /// its own name's or, with none there, that of the nearest node above (Car_LOD1/Body); two without any are no LODs of
-        /// one another.
+        /// The renderers of a model by the part each is a LOD of, read from the names of the nodes down to it before a write
+        /// and after it: which of those that stay may stand in for one that leaves.
         /// </summary>
-        internal static IEnumerable<int> NearestLods(IReadOnlyList<string> away, IReadOnlyList<IReadOnlyList<string>> kept)
+        internal sealed class PartLods
         {
-            int lod = LodAlong(away);
-            var lods = Enumerable.Range(0, kept.Count).Where(k => lod >= 0 || LodAlong(kept[k]) >= 0).ToLookup(k => StepsBetween(away, kept[k]));
-            if (lods.Count == 0) return Array.Empty<int>();
-            // A name without a number is the model's own mesh: LOD0.
-            int Level(int k) => Math.Max(LodAlong(kept[k]), 0);
-            return lods[lods.Min(group => group.Key)].OrderBy(k => Math.Abs(Level(k) - Math.Max(lod, 0))).ThenBy(Level).ToArray();
-        }
+            static readonly StringComparer SameName = StringComparer.OrdinalIgnoreCase;
 
-        // A node named by its number alone (LOD1) is read as one with an ending.
-        static string AsEnding(string name) => "_" + name;
-
-        static int LodAlong(IReadOnlyList<string> names)
-        {
-            for (int i = names.Count - 1; i >= 0; i--)
-                if (MeshNaming.LodIndex(AsEnding(names[i])) is int lod && lod >= 0) return lod;
-            return -1;
-        }
-
-        // How many nodes lie between the parents of the two, those of a part's levels (Car_LOD0, Car_LOD1) being one.
-        static int StepsBetween(IReadOnlyList<string> a, IReadOnlyList<string> b)
-        {
-            int above = Math.Min(a.Count, b.Count) - 1, same = 0;
-            while (same < above && string.Equals(MeshNaming.GroupKey(AsEnding(a[same])), MeshNaming.GroupKey(AsEnding(b[same])), StringComparison.OrdinalIgnoreCase)) same++;
-            return a.Count + b.Count - 2 - 2 * same;
-        }
-
-        // The removed renderers at whose path another stands once the write is done (a LOD deleted and a new one named as it):
-        // Unity numbers an object by its path, so a group's slot that names the old one names the new one after the import.
-        static void FollowedBy(Plan plan, HashSet<Transform> removed, Dictionary<HierarchyNode, string> before, HierarchyPaths<HierarchyNode> after)
-        {
-            if (plan.dropped.Count == 0) return;
-            foreach (var pair in before.Where(p => removed.Contains(p.Key.source)))
+            // What the names down to a renderer say: the part it is of, its number and where it stands.
+            sealed class Place
             {
-                var follows = after.Find(pair.Value)?.source;
-                if (follows != null && pair.Key.source.TryGetComponent<Renderer>(out var away) && follows.TryGetComponent<Renderer>(out var by)
-                    && by.GetType() == away.GetType() && IdOf(away) is long id && IdOf(by) is long next) plan.followedBy[id] = next;
+                /// <summary>Its name and the path of its part, without the LOD endings: the nodes of a part's levels (Car_LOD0, Car_LOD1) are one.</summary>
+                internal readonly string part, path;
+                /// <summary>Its own name's number or, with none there, that of the nearest node above (Car_LOD1/Body); -1 without any.</summary>
+                internal readonly int number = -1;
+                readonly string[] names;
+
+                internal Place(string[] nodes)
+                {
+                    // A node named by its number alone (LOD1) is read as one with an ending.
+                    var read = Array.ConvertAll(nodes, name => "_" + name);
+                    for (int i = read.Length - 1; i >= 0 && number < 0; i--) number = MeshNaming.LodIndex(read[i]);
+                    names = Array.ConvertAll(read, MeshNaming.GroupKey);
+                    part = names[names.Length - 1];
+                    path = string.Join("/", names);
+                }
+
+                /// <summary>The number of the level it is, a name without one being the model's own mesh: LOD0.</summary>
+                internal int Level => Math.Max(number, 0);
+
+                /// <summary>How many nodes lie between the two, down from the one they are both under.</summary>
+                internal int StepsTo(Place other)
+                {
+                    int least = Math.Min(names.Length, other.names.Length) - 1, same = 0;
+                    while (same < least && SameName.Equals(names[same], other.names[same])) same++;
+                    return names.Length + other.names.Length - 2 - 2 * same;
+                }
             }
+
+            readonly List<(Place before, Place after)> places;
+            // The renderers by their part, before or after the write; the levels a part had at its path before.
+            readonly ILookup<string, int> ofPart;
+            readonly ILookup<string, int> levels;
+
+            /// <param name="renderers">The names down to each renderer, before the write and after it (null: it leaves).</param>
+            internal PartLods(IEnumerable<(string[] before, string[] after)> renderers)
+            {
+                places = renderers.Select(r => (new Place(r.before), r.after != null ? new Place(r.after) : null)).ToList();
+                ofPart = places.SelectMany((p, k) => new[] { (p.before.part, k), (part: (p.after ?? p.before).part, k) }).Distinct().ToLookup(p => p.part, p => p.k, SameName);
+                levels = places.ToLookup(p => p.before.path, p => p.before.Level, SameName);
+            }
+
+            /// <summary>
+            /// The renderers that stay which may stand in for renderer <paramref name="away"/>, the nearest first and the finer
+            /// of two as near: the LODs of its part under the same node, or in the nearest place that has some. None for a part
+            /// that leaves whole, also where another of its name stays: four wheels are each called Wheel_LOD1.
+            /// </summary>
+            internal IReadOnlyList<int> StandInsFor(int away)
+            {
+                var place = places[away].before;
+                var stay = ofPart[place.part].Where(k => places[k].after != null).Select(k => (k, at: Now(k, place))).ToList();
+                var lods = stay.Where(s => SameName.Equals(s.at.path, place.path)).ToList();
+                if (lods.Count == 0)
+                {
+                    var elsewhere = stay.Where(s => (place.number >= 0 || s.at.number >= 0) && !IsAnother(places[s.k].before, place)).ToLookup(s => place.StepsTo(s.at));
+                    if (elsewhere.Count == 0) return Array.Empty<int>();
+                    lods = elsewhere[elsewhere.Min(group => group.Key)].ToList();
+                }
+                return lods.OrderBy(s => Math.Abs(s.at.Level - place.Level)).ThenBy(s => s.at.Level).Select(s => s.k).ToArray();
+            }
+
+            // Where it stands as a LOD of that part: after the write, or before it when the write gives it another part's name.
+            Place Now(int k, Place of) => SameName.Equals(places[k].after.part, of.part) ? places[k].after : places[k].before;
+
+            // Two of a name whose places each had a level of the same number are two objects.
+            bool IsAnother(Place kept, Place place)
+                => SameName.Equals(kept.part, place.part) && !SameName.Equals(kept.path, place.path) && levels[kept.path].Intersect(levels[place.path]).Any();
         }
     }
 }

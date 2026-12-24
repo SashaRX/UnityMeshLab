@@ -933,19 +933,21 @@ namespace SashaRX.UnityMeshLab
             else backup.Discard();
             if (!open) return;
             string saved = any ? SavedWords(saves.saved) : "";
+            bool elsewhere = how == UiJobOutcome.Done && saves.failed == null
+                && (target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal));
             if (how == UiJobOutcome.Cancelled)
                 Say(Place.Tree, UiState.NotRun, (any ? "Cancelled: the FBX is not written" : "Cancelled before the scenes were saved: nothing written") + saved, true);
             else if (how != UiJobOutcome.Done)
                 Say(Place.Tree, UiState.Error, $"Nothing written: the scenes could not be saved, or their files not kept before it ({error?.Message}){saved}", true);
             else if (saves.failed != null)
                 Say(Place.Tree, UiState.Error, $"Nothing written: the scene '{saves.failed}' holds the model, has unsaved changes and could not be saved{saved}", true);
-            else if (any && (target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)))
-                Say(Place.Tree, UiState.Error, $"Nothing written: another object was selected while the scenes were saved for '{System.IO.Path.GetFileName(modelPath)}'. " +
+            else if (elsewhere)
+                Say(Place.Tree, UiState.Error, $"Nothing written: another object was selected before '{System.IO.Path.GetFileName(modelPath)}' could be written. " +
                     $"Its edits still wait: select it and press Apply Names & Hierarchy again{saved}", true);
             else if (any)
                 Say(Place.Tree, UiState.Error, $"Nothing written: the tree changed while the scenes were saved for it{saved}", true);
             else if (resultState == UiState.Running) RefusedHierarchy(refused);
-            if (!any && saves.failed == null) return;
+            if (!any && saves.failed == null && !elsewhere) return;
             if (any) TookBackup(backup.Folder, SavedFor(modelPath));
             UvtLog.Warn(LogTag + resultLine + (any ? $" in '{backup.Folder}'" : ""));
         }
@@ -1059,7 +1061,8 @@ namespace SashaRX.UnityMeshLab
             var again = savedScenes == null ? null : outcome.unsavedScenes.Where(savedScenes.Contains).ToList();
             Say(Place.Tree, UiState.Error, again == null || again.Count == 0 ? "Nothing written: " + outcome.refusal
                 : $"Nothing written: {string.Join(", ", again)} was saved for this write and has unsaved changes again (an edit of yours, or a script of the project " +
-                    "that changes the scene when it is saved). The edits of the tree still wait: press Apply Names & Hierarchy again", true);
+                    "that changes the scene when it is saved). The edits of the tree still wait: press Apply Names & Hierarchy again. If a script changes the scene " +
+                    "after every save, turn that script off first", true);
             UvtLog.Warn(LogTag + resultLine);
         }
 #endif

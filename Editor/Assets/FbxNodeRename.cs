@@ -93,7 +93,7 @@ namespace SashaRX.UnityMeshLab
             internal readonly HashSet<long> dropped = new HashSet<long>();
             /// <summary>By the ID of a removed renderer: the kept ones a LODGroup may show in its place, the first best (<see cref="StandIns"/>).</summary>
             internal readonly Dictionary<long, long[]> standIns = new Dictionary<long, long[]>();
-            /// <summary>By the ID of a removed renderer: the one that stands at its path after the write (<see cref="FollowedBy"/>).</summary>
+            /// <summary>By the ID of a removed renderer: the one that stands at its path after the write (<see cref="StandIns"/>).</summary>
             internal readonly Dictionary<long, long> followedBy = new Dictionary<long, long>();
             /// <summary>The files that set something on the removed objects (filled by the removal check).</summary>
             internal readonly List<string> usersOfRemoved = new List<string>();
@@ -485,8 +485,6 @@ namespace SashaRX.UnityMeshLab
             if (plan.dropUses)
             {
                 plan.dropped.UnionWith(ids);
-                foreach (var (away, lods) in StandIns(plan, gone))
-                    if (IdOf(away) is long id) plan.standIns[id] = lods.Select(IdOf).OfType<long>().ToArray();
                 return null;
             }
             return

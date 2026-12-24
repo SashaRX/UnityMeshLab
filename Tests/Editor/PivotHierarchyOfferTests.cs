@@ -92,6 +92,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     while (steps.MoveNext()) { }
                 NotWritten(tool, UiJobOutcome.Done, saves, backup);
                 CollectionAssert.IsEmpty(saves.saved);
+                if (change == "model") StringAssert.Contains("another object was selected", Get<string>(tool, "resultLine"), "What stopped it, not the scene.");
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(path), "the delayed save must not save the scene for other steps");
                 Assert.IsTrue(scene.isDirty, "the user's unsaved changes are still unsaved");
                 Assert.AreEqual("Unsaved", scene.GetRootGameObjects().Single().name);

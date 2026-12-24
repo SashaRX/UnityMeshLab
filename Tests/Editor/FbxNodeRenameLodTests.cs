@@ -69,8 +69,10 @@ namespace SashaRX.UnityMeshLab.Tests
             AssertCarShows(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath), "Body_LOD0");
         }
 
-        [Test]
-        public void ALodReplacedInOneWriteIsShownAtItsLevel()
+        // One LOD away, or both: the level of the one with nothing in its place shows the new one too.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ALodReplacedInOneWriteIsShownAtItsLevel(bool bothLeave)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var car = Car();
@@ -80,17 +82,16 @@ namespace SashaRX.UnityMeshLab.Tests
             float replaced = car.GetComponent<LODGroup>().GetLODs()[1].renderers[0].bounds.size.x;
 
             // The second LOD away and another mesh of the model put in its place, under its name.
-            var outcome = FbxNodeRename.ApplyHierarchy(model, new[]
-            {
-                RemoveHierarchyNode("Body_LOD1[0]"), MoveHierarchyNode("Holder[0]/Pin[0]", "."), RenameHierarchyNode("Pin[0]", "Body_LOD1"),
-            }, null, true);
+            var steps = new[] { RemoveHierarchyNode("Body_LOD1[0]"), MoveHierarchyNode("Holder[0]/Pin[0]", "."), RenameHierarchyNode("Pin[0]", "Body_LOD1") };
+            if (bothLeave) steps = steps.Prepend(RemoveHierarchyNode("Body_LOD0[0]")).ToArray();
+            var outcome = FbxNodeRename.ApplyHierarchy(model, steps, null, true);
             Assert.IsTrue(outcome.Done, outcome.refusal);
 
             void Shows(GameObject shown)
             {
                 var lods = shown.GetComponent<LODGroup>().GetLODs();
                 Assert.AreEqual(2, lods.Length);
-                CollectionAssert.AreEqual(new[] { "Body_LOD0", "Wheel_A" }, lods[0].renderers.Select(r => r != null ? r.name : null));
+                CollectionAssert.AreEqual(new[] { bothLeave ? "Body_LOD1" : "Body_LOD0", "Wheel_A" }, lods[0].renderers.Select(r => r != null ? r.name : null));
                 CollectionAssert.AreEqual(new[] { "Body_LOD1", "Wheel_B" }, lods[1].renderers.Select(r => r != null ? r.name : null));
                 Assert.Less(lods[1].renderers[0].GetComponent<MeshFilter>().sharedMesh.bounds.size.x, replaced * .5f, "the mesh put there, not the one that left");
             }

@@ -17,7 +17,7 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Removal
         {
             internal readonly HashSet<long> ids;
-            /// <summary>By a removed renderer: the kept ones of the same part of the model, the nearest LOD first, or what it was merged into.</summary>
+            /// <summary>By a removed renderer: the kept ones of the same part of the model, the nearest LOD first.</summary>
             internal readonly Dictionary<long, long[]> standIns = new Dictionary<long, long[]>();
             /// <summary>
             /// By a removed renderer: the kept one that stands at its path once the asset is written (a LOD deleted, a new one
@@ -64,16 +64,18 @@ namespace SashaRX.UnityMeshLab
             internal Func<long, bool> setByNumber;
 
             readonly Dictionary<long, long> innerFollowedBy = new Dictionary<long, long>();
-            // The documents of this file that stand for a renderer another takes the place of (Followed).
+            // The documents of this file that stand for a renderer another takes the place of (Followed), and, by the document of
+            // one that left all the same, that of the one there now.
             readonly HashSet<long> followed = new HashSet<long>();
+            readonly Dictionary<long, long> placeTaken = new Dictionary<long, long>();
 
-            /// <summary>What this file's own objects lost.</summary>
-            internal Removal Inner => new Removal(gone, innerStandIns, innerFollowedBy);
+            /// <summary>What this file's own objects lost. What stays for a LODGroup here (Followed) left for a file built on this one, which goes by the same rule.</summary>
+            internal Removal Inner => new Removal(gone.Concat(followed), innerStandIns, innerFollowedBy);
 
             /// <summary>
             /// The renderers a LODGroup of this file shows whose place another takes in the same write: they do not leave it
             /// (after <see cref="Instances"/>, before <see cref="Subtrees"/>). Not where this file names the one that takes the
-            /// place too: that is the same object under an ID of its own already.
+            /// place too: the slot takes that one then, as the first that stands in.
             /// </summary>
             internal void Followed()
             {
@@ -82,8 +84,9 @@ namespace SashaRX.UnityMeshLab
                 var stay = new HashSet<long>(docs.Where(d => d.correspondingGuid == source && followedBy.TryGetValue(d.correspondingId, out long by)
                     && !named.Contains((d.prefabInstance, by))).Select(d => d.id));
                 if (stay.Count == 0) return;
-                foreach (var doc in docs.Where(d => d.type == LodGroupClass))
-                    followed.UnionWith(ReadLevels(doc).SelectMany(level => level.slots).Select(slot => slot.id).Where(stay.Contains));
+                foreach (var doc in docs)
+                    if (doc.type == LodGroupClass) followed.UnionWith(ReadLevels(doc).SelectMany(level => level.slots).Select(slot => slot.id).Where(stay.Contains));
+                    else if (doc.type == PrefabInstanceClass) followed.UnionWith(OverriddenSlots(doc, stay).Select(slot => slot.id));
                 gone.ExceptWith(followed);
             }
 
@@ -97,7 +100,7 @@ namespace SashaRX.UnityMeshLab
                 FindStandIns();
                 foreach (var doc in docs.Where(d => !d.deleted))
                     if (doc.type == LodGroupClass) LevelsOf(doc);
-                    else if (doc.type == PrefabInstanceClass) OverriddenSlots(doc);
+                    else if (doc.type == PrefabInstanceClass) FillOverridden(doc);
             }
 
             // An instance's object that is named in this file has a document that says what it stands for: the stand-in of a
@@ -106,12 +109,15 @@ namespace SashaRX.UnityMeshLab
             {
                 if (standIns.Count == 0) return;
                 var kept = new Dictionary<(long instance, long id), long>();
-                foreach (var doc in docs.Where(d => !d.deleted && d.correspondingGuid == source)) kept[(doc.prefabInstance, doc.correspondingId)] = doc.id;
+                foreach (var doc in docs.Where(d => !d.deleted && d.correspondingGuid == source))
+                    // One that stays for the renderer that takes its place stands for that one.
+                    kept[(doc.prefabInstance, followed.Contains(doc.id) ? followedBy[doc.correspondingId] : doc.correspondingId)] = doc.id;
                 foreach (var doc in docs.Where(d => d.correspondingGuid == source))
                 {
                     if (!standIns.TryGetValue(doc.correspondingId, out var lods)) continue;
                     var here = lods.Where(id => kept.ContainsKey((doc.prefabInstance, id))).Select(id => kept[(doc.prefabInstance, id)]).ToArray();
                     if (here.Length > 0) standInsHere[doc.id] = here;
+                    if (followedBy.TryGetValue(doc.correspondingId, out long by) && kept.TryGetValue((doc.prefabInstance, by), out long takes)) placeTaken[doc.id] = takes;
                 }
             }
 
@@ -119,8 +125,11 @@ namespace SashaRX.UnityMeshLab
             {
                 var levels = ReadLevels(doc);
                 if (!levels.Any(level => level.slots.Any(slot => gone.Contains(slot.id)))) return;
-                // A stand-in is one the group shows: what it was set not to show does not come in.
-                var shown = new HashSet<long>(levels.SelectMany(level => level.slots).Select(slot => slot.id).Where(id => !gone.Contains(id)));
+                // A stand-in is one the group shows: what it was set not to show does not come in, but for one put in the place
+                // of a renderer it did show.
+                var named = levels.SelectMany(level => level.slots).Select(slot => slot.id).ToList();
+                var shown = new HashSet<long>(named.Where(id => !gone.Contains(id)));
+                shown.UnionWith(named.Where(placeTaken.ContainsKey).Select(id => placeTaken[id]));
                 bool numbered = setByNumber != null && setByNumber(doc.id);
                 foreach (var level in levels) FillSlots(level, shown, numbered);
                 if (numbered)
@@ -172,16 +181,9 @@ namespace SashaRX.UnityMeshLab
             // The levels an instance sets otherwise than its asset's LODGroup has them: the stand-in takes the slot here too. One
             // this file does not name leaves no slot set to nothing over the asset's: the entry goes, and the asset's own slot,
             // filled in its own file, shows again.
-            void OverriddenSlots(Doc doc)
+            void FillOverridden(Doc doc)
             {
-                for (int i = doc.start + 1; i < doc.end; i++)
-                {
-                    if (cut[i] || inString[i] || !lines.HoldsBrace(i)) continue;
-                    var line = lines.At(i);
-                    if (!line.Has(0, OverriddenValue) || !line.Number(OverriddenValue.Length, out long id, out int end) || !line.Has(end, "}")
-                        || !gone.Contains(id)) continue;
-                    int entry = SlotEntry(i, doc.start);
-                    if (entry < 0) continue;
+                foreach (var (i, entry, id) in OverriddenSlots(doc, gone))
                     if (standInsHere.TryGetValue(id, out var lods))
                     {
                         Refer(i, id, lods[0]);
@@ -192,6 +194,19 @@ namespace SashaRX.UnityMeshLab
                         CutItem(entry, doc.end);
                         count.overrides++;
                     }
+            }
+
+            // The slots of a LODGroup's levels the instance sets to one of those: the value's line, its entry's first, and which.
+            IEnumerable<(int line, int entry, long id)> OverriddenSlots(Doc doc, HashSet<long> of)
+            {
+                for (int i = doc.start + 1; i < doc.end; i++)
+                {
+                    if (cut[i] || inString[i] || !lines.HoldsBrace(i)) continue;
+                    var line = lines.At(i);
+                    if (!line.Has(0, OverriddenValue) || !line.Number(OverriddenValue.Length, out long id, out int end) || !line.Has(end, "}")
+                        || !of.Contains(id)) continue;
+                    int entry = SlotEntry(i, doc.start);
+                    if (entry >= 0) yield return (i, entry, id);
                 }
             }
 

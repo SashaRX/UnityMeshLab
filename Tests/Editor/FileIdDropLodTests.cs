@@ -200,12 +200,51 @@ namespace SashaRX.UnityMeshLab.Tests
             string text = Head + Instance(Car) + group;
             Assert.AreEqual(text, Drop(text, removal, out var count));
             Assert.IsFalse(count.Any, count.Words());
-            // Named by the file already, under an ID of its own: the nearest LOD stands in as for any other.
-            string both = Drop(Head + Instance(Car, " []", Lod0, Lod1, Lod2, next) + group, removal, out _);
-            StringAssert.EndsWith(Group(Level("0.25", At(Car, Lod0)), Level("0.01", At(Car, Lod2))), both);
+            // Named by the file already: the slot takes that one, also where the group did not show it.
+            removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { next, Lod0 } }, new Dictionary<long, long> { [Lod1] = next });
+            string all = Instance(Car, " []", Lod0, Lod1, Lod2, next);
+            StringAssert.EndsWith(Group(Level("0.5", At(Car, Lod0)), Level("0.25", At(Car, next)), Level("0.01", At(Car, Lod2))), Drop(Head + all + group, removal, out _));
+            string beside = Group(Level("0.5", At(Car, Lod0)), Level("0.25", At(Car, Lod1), At(Car, next)));
+            StringAssert.EndsWith(Group(Level("0.5", At(Car, Lod0)), Level("0.25", At(Car, next))), Drop(Head + all + beside, removal, out _));
             // Shown by no group, what names it is left as for any removed object.
             string script = "--- !u!114 &800\nMonoBehaviour:\n  target: {fileID: " + At(Car, Lod1) + "}\n";
             StringAssert.Contains("  target: {fileID: 0}\n", Drop(Head + Instance(Car) + script, removal, out _));
+        }
+
+        [Test]
+        public void TwoLodsReplacedByOneShowItAtBothLevels()
+        {
+            const long next = 13;
+            var removal = new FileIdRebind.Removal(new[] { Lod1, Lod2 },
+                new Dictionary<long, long[]> { [Lod1] = new[] { next, Lod0 }, [Lod2] = new[] { next, Lod0 } }, new Dictionary<long, long> { [Lod1] = next });
+            // The document of the one that left is the new one's after the import.
+            LevelsAre(Head + Instance(Car) + Group(Level("0.5", At(Car, Lod0), Wheel), Level("0.25", At(Car, Lod1), Wheel + 1), Level("0.01", At(Car, Lod2), Wheel + 2)),
+                removal, new FileIdRebind.Dropped { stoodIn = 1 },
+                Level("0.5", At(Car, Lod0), Wheel), Level("0.25", At(Car, Lod1), Wheel + 1), Level("0.01", At(Car, Lod1), Wheel + 2));
+            LevelsAre(Head + Instance(Car) + Group(Level("0.5", At(Car, Lod0)), Level("0.25", At(Car, Lod1)), Level("0.01", At(Car, Lod2))),
+                removal, new FileIdRebind.Dropped { levels = 1 }, Level("0.5", At(Car, Lod0)), Level("0.01", At(Car, Lod1)));
+        }
+
+        [Test]
+        public void AReplacedLodStaysInASlotSetOverThePrefab()
+        {
+            var removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { 13L, Lod0 } }, new Dictionary<long, long> { [Lod1] = 13 });
+            foreach (var named in new[] { new[] { Lod1 }, new[] { Lod0, Lod1 } })
+            {
+                string text = Head + Instance(Car, Slot(At(Car, Lod1)), named);
+                Assert.AreEqual(text, Drop(text, removal, out _));
+            }
+        }
+
+        [Test]
+        public void AFileBuiltOnOneThatKeepsAReplacedLodStillDropsWhatItSetOnTheOldOne()
+        {
+            const long mask = 0x7FFFFFFFFFFFFFFF;
+            var removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { 13L, Lod0 } }, new Dictionary<long, long> { [Lod1] = 13 });
+            FileIdRebind.Drop(Head + Instance(Car) + Group(Level("0.5", At(Car, Lod0)), Level("0.01", At(Car, Lod1))), Model, removal, new FileIdRebind.Dropped(), null,
+                out FileIdRebind.Removal inner);
+            CollectionAssert.Contains(inner.ids, (Car ^ Lod1) & mask);
+            Assert.AreEqual((Car ^ 13) & mask, inner.followedBy[(Car ^ Lod1) & mask]);
         }
 
         [Test]
