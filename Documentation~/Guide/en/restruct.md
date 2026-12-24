@@ -73,6 +73,8 @@ Under them stands the model's tree: every node of the FBX. All buttons work on t
 
 **Of the whole model.** Pick the top row. The meshes stay in place. The pivots of the parts and the empty nodes move along with the main one. So place the pivot of the model first, and the pivots of its parts after it.
 
+Do the parts have their pivots already, a door on its hinge for example? Tick **Parts keep their pivots**. Then only the model's own pivot moves. A collision node (`_COL`) right under the model still goes with it.
+
 **Of one part**, for example a door leaf that should turn on its hinge:
 
 1. Click the part in the tree, or its purple dot on the model.

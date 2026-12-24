@@ -80,6 +80,11 @@ namespace SashaRX.UnityMeshLab
         {
             /// <summary>The node's path below the imported root (CollisionHierarchyAnalyzer.RelativePath).</summary>
             public string path;
+            /// <summary>
+            /// The node is the imported root itself, whose place in the file is the model's: it stays, and the
+            /// children in <see cref="kept"/> take the move back, as the points of its own mesh do.
+            /// </summary>
+            public bool ofRoot;
             public Vector3 pivot;
             /// <summary>The node's placement in the imported root's space.</summary>
             public Matrix4x4 rootFromNode;
@@ -1512,7 +1517,7 @@ namespace SashaRX.UnityMeshLab
                 throw new FbxStructureRefusalException("a pivot move is saved on its own, not with a merge or a split of nodes");
             foreach (var move in plan.nodeMoves)
             {
-                var node = NodeAtImportedPath(document, move.path, preserveHierarchy)
+                var node = (move.ofRoot ? FbxNodeRename.ImportRoot(document.Scene, preserveHierarchy) : NodeAtImportedPath(document, move.path, preserveHierarchy))
                     ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(move.path)}' is not a node of the FBX");
                 string name = node.GetName();
                 for (var at = node; at != null; at = at.GetParent())
@@ -1530,7 +1535,8 @@ namespace SashaRX.UnityMeshLab
                 foreach (var (path, _) in move.kept)
                     target.kept.Add(NodeAtImportedPath(document, path, preserveHierarchy)
                         ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
-                for (int i = 0; i < node.GetChildCount(); i++)
+                // Under the root nothing moves that is not named: a camera Unity leaves out of the import stays as it is.
+                for (int i = 0; i < node.GetChildCount() && !move.ofRoot; i++)
                 {
                     var child = node.GetChild(i);
                     if (target.kept.Contains(child)) continue;
@@ -1544,15 +1550,21 @@ namespace SashaRX.UnityMeshLab
                     if (FbxStructureEdit.HasTransformCurves(child))
                         throw new FbxStructureRefusalException($"'{child.GetName()}' has transform curves, which would put its old place back when they play");
                 }
-                if (FbxStructureEdit.HasTransformCurves(node))
+                if (!move.ofRoot && FbxStructureEdit.HasTransformCurves(node))
                     throw new FbxStructureRefusalException($"'{name}' has transform curves, which would put its old place back when they play");
                 var reference = resolve(move.referenceMesh);
                 var global = SceneVector(move, reference);
                 var nodeLinear = FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()).linear;
-                var parent = node.GetParent();
-                var parentLinear = parent != null ? FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()).linear : FbxPolygonCopy.Affine.Identity().linear;
                 target.back = Solve3(nodeLinear, global)
                     ?? throw new FbxStructureRefusalException($"'{name}' is scaled to zero in the FBX");
+                if (move.ofRoot)
+                {
+                    target.translation = new double[3];
+                    targets.Add(target);
+                    continue;
+                }
+                var parent = node.GetParent();
+                var parentLinear = parent != null ? FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()).linear : FbxPolygonCopy.Affine.Identity().linear;
                 target.translation = Solve3(parentLinear, global)
                     ?? throw new FbxStructureRefusalException($"'{name}': its parent is scaled to zero in the FBX");
                 targets.Add(target);
