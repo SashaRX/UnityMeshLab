@@ -42,6 +42,23 @@ ModelImporter:
         }
 
         [Test]
+        public void ACopyWithAnimationImportsEveryKeyOfIt_AlsoWhereTheSourceLeavesItOut()
+        {
+            var needs = new FbxTempImport.Needs { uncompressed = true, viewpoints = true, animation = true };
+            string text = FbxTempImport.MetaText(Source, needs, "11111111111111111111111111111111");
+            StringAssert.Contains("importAnimation: 1", text);
+            StringAssert.Contains("importVisibility: 1", text);
+            StringAssert.Contains("meshCompression: 0", text);
+            StringAssert.Contains("importAnimation: 0", FbxTempImport.MetaText(Source, default, "11111111111111111111111111111111"));
+            string Rig(int animation, int type) => FbxTempImport.MetaText(Source.Replace("importAnimation: 1", $"importAnimation: {animation}\n    animationCompression: 3")
+                + $"  animationType: {type}\n", needs, "11111111111111111111111111111111");
+            StringAssert.Contains("importAnimation: 1", Rig(0, 0));
+            StringAssert.Contains("animationCompression: 0", Rig(0, 0));
+            StringAssert.Contains("animationType: 2", Rig(0, 0), "a rig of None plays nothing");
+            StringAssert.Contains("animationType: 3", Rig(1, 3), "a rig that plays stays the one it is");
+        }
+
+        [Test]
         public void TheCopyLeavesOutWhatItsMeshesDoNotNeed()
         {
             string text = FbxTempImport.MetaText(Source.Replace("\r\n", "\n"), default, "11111111111111111111111111111111");
