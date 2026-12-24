@@ -125,7 +125,7 @@ namespace SashaRX.UnityMeshLab
         {
             var lost = new Dictionary<string, Dropped>(StringComparer.OrdinalIgnoreCase);
             var pending = new Queue<(string guid, Removal removal)>();
-            pending.Enqueue((guid, new Removal(dropped.ids, dropped.standIns)));
+            pending.Enqueue((guid, new Removal(dropped.ids, dropped.standIns, dropped.followedBy)));
             var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
             var known = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
             // The edited asset is imported already: an instance of it saved in the files names its objects by the old
@@ -134,6 +134,8 @@ namespace SashaRX.UnityMeshLab
             if (moved != null) before.UnionWith(moved.Keys);
             before.UnionWith(dropped.ids);
             Func<string, ICollection<long>> objectsOf = g => ObjectIdsOf(g, known);
+            string TextOf(string file) => texts.TryGetValue(file, out string text) ? text : File.ReadAllText(file);
+            var setByNumber = new LevelsSetByNumber(() => files.Select(TextOf), PrefabText);
             while (pending.Count > 0)
             {
                 var (source, removal) = pending.Dequeue();
@@ -143,24 +145,34 @@ namespace SashaRX.UnityMeshLab
                 if (ids.Count == 0) continue;
                 seen.UnionWith(ids);
                 foreach (string file in files)
-                    DropFile(file, source, removal, texts, changed, lost, pending, read, objectsOf);
+                    DropFile(file, source, removal, texts, changed, lost, pending, read, objectsOf, setByNumber);
             }
             return lost;
         }
 
         static void DropFile(string file, string source, Removal removal, Dictionary<string, string> texts, HashSet<string> changed,
             Dictionary<string, Dropped> lost, Queue<(string guid, Removal removal)> pending, ProjectFiles read,
-            Func<string, ICollection<long>> objectsOf)
+            Func<string, ICollection<long>> objectsOf, LevelsSetByNumber setByNumber)
         {
             if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
             if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) return;
+            // Only a prefab has files built on it.
+            string fileGuid = !file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? null : read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file);
+            bool builtOn = !string.IsNullOrEmpty(fileGuid);
             if (!lost.TryGetValue(file, out var count)) lost[file] = count = new Dropped();
-            string after = Drop(text, source, removal, count, objectsOf, out Removal inner);
+            string after = Drop(text, source, removal, count, objectsOf, out Removal inner, builtOn ? id => setByNumber.Contains(fileGuid, id) : null);
             texts[file] = after;
             if (after != text) changed.Add(file);
-            if (inner.ids.Count == 0 || !file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return;
-            string fileGuid = read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file);
-            if (!string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, inner));
+            if (builtOn && inner.ids.Count > 0) pending.Enqueue((fileGuid, inner));
+        }
+
+        // The prefab of that GUID as its file has it; null for another asset, or one saved as binary.
+        static string PrefabText(string guid)
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            if (string.IsNullOrEmpty(path) || !path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return null;
+            string text = File.ReadAllText(path);
+            return IsText(text) ? text : null;
         }
 
         // Every object the asset with GUID guid holds, by the IDs it names them by: a prefab's documents and, through each
@@ -175,8 +187,8 @@ namespace SashaRX.UnityMeshLab
             string path = AssetDatabase.GUIDToAssetPath(guid);
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return ids;
             // From disk: the files are written only after every drop, so this is the text the instances' IDs were made of.
-            string text = path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? File.ReadAllText(path) : null;
-            if (text != null && IsText(text))
+            string text = PrefabText(guid);
+            if (text != null)
             {
                 var lines = new YamlLines(text);
                 var inString = StringLines(lines);

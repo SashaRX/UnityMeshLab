@@ -181,7 +181,7 @@ On the top row it takes the scale that the prefab or the scene gives the model. 
 
 The mouse in the tree:
 
-- Click: picks the node and selects its object in the scene. Its mesh, or all the meshes under it, is lit in the 3D view, also when other meshes cover it.
+- Click: picks the node and selects its object in the scene. Its mesh, or all the meshes under it, is lit in the 3D view, also when other meshes cover it. Nothing is lit when that is the whole model.
 - Ctrl or Cmd + click: adds a row, or takes it out. Shift + click picks all rows between.
 - Drag onto another row: puts the node under it, as the last one.
 - Double click, or F: shows the object close up in the Scene view.

@@ -61,17 +61,20 @@ namespace SashaRX.UnityMeshLab
         {
             if (ElementsShown) return;
             bool xray = view.XRay;
-            foreach (int k in PickedMeshes())
+            try
             {
-                if (ShownHidden(target.shownSource[k])) continue;
-                var (mesh, rootFromNode, _) = target.shown[k];
-                view.XRay = true;
-                view.DrawHighlightMesh(mesh, rootFromNode, PivotPalette.PickedBehind);
-                if (MeshInspection.TriangleCount(mesh) <= PickedEdgesLimit) view.DrawWire(mesh, rootFromNode, PivotPalette.PickedEdge);
-                view.XRay = false;
-                view.DrawHighlightMesh(mesh, rootFromNode, PivotPalette.Picked);
+                foreach (int k in PickedMeshes())
+                {
+                    if (ShownHidden(target.shownSource[k])) continue;
+                    var (mesh, rootFromNode, _) = target.shown[k];
+                    view.XRay = true;
+                    view.DrawHighlightMesh(mesh, rootFromNode, PivotPalette.PickedBehind);
+                    if (MeshInspection.TriangleCount(mesh) <= PickedEdgesLimit) view.DrawWire(mesh, rootFromNode, PivotPalette.PickedEdge);
+                    view.XRay = false;
+                    view.DrawHighlightMesh(mesh, rootFromNode, PivotPalette.Picked);
+                }
             }
-            view.XRay = xray;
+            finally { view.XRay = xray; }
         }
     }
 }

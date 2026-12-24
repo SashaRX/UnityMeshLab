@@ -1,8 +1,6 @@
 // FbxNodeRenameLodTests.cs — a tree write that takes a LOD out of a model shown by a LODGroup over several objects: the
-// part's LOD left stands in at the level that lost its own, in a scene and in a prefab. And a write that goes on past a
-// scene saved for it which has unsaved changes again.
+// part's LOD left stands in at the level that lost its own, in a scene and in a prefab, or the one named as it does.
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
@@ -72,32 +70,34 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
-        public void ASceneSavedForTheWriteThatChangedAgainIsSavedWithItAndDoesNotRefuseIt()
+        public void ALodReplacedInOneWriteIsShownAtItsLevel()
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            PrefabUtility.InstantiatePrefab(Model, scene);
-            string scenePath = folder + "/SetUpOnSave.unity";
+            var car = Car();
+            string prefabPath = folder + "/Car.prefab", scenePath = folder + "/Car.unity";
+            Assert.IsNotNull(PrefabUtility.SaveAsPrefabAsset(car, prefabPath));
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
-            // As a script of the project that sets its scene up on every save does.
-            void Change(string name)
+            float replaced = car.GetComponent<LODGroup>().GetLODs()[1].renderers[0].bounds.size.x;
+
+            // The second LOD away and another mesh of the model put in its place, under its name.
+            var outcome = FbxNodeRename.ApplyHierarchy(model, new[]
             {
-                SceneManager.MoveGameObjectToScene(new GameObject(name), scene);
-                EditorSceneManager.MarkSceneDirty(scene);
-            }
-            Change("Set up on save");
-            Assert.IsFalse(FbxNodeRename.ApplyHierarchy(model, RemoveHolder(), null, true).Done, "a scene not saved for it refuses it still");
-
-            var outcome = HierarchyAfterWorker(() => FbxNodeRename.ApplyHierarchy(model, RemoveHolder(), null, true, new[] { scenePath }),
-                () => Change("Changed while the FBX was edited"));
-
+                RemoveHierarchyNode("Body_LOD1[0]"), MoveHierarchyNode("Holder[0]/Pin[0]", "."), RenameHierarchyNode("Pin[0]", "Body_LOD1"),
+            }, null, true);
             Assert.IsTrue(outcome.Done, outcome.refusal);
-            Assert.IsEmpty(outcome.unsavedScenes);
-            Assert.IsNull(Deep(Model.transform, "Holder"));
-            Assert.IsTrue(outcome.warnings.Any(w => w.Contains(scenePath) && w.Contains("was saved before its file was rebound")),
-                string.Join(" | ", outcome.warnings));
-            string saved = File.ReadAllText(scenePath);
-            StringAssert.Contains("m_Name: Set up on save", saved, "nothing the scene held is lost");
-            StringAssert.Contains("m_Name: Changed while the FBX was edited", saved);
+
+            void Shows(GameObject shown)
+            {
+                var lods = shown.GetComponent<LODGroup>().GetLODs();
+                Assert.AreEqual(2, lods.Length);
+                CollectionAssert.AreEqual(new[] { "Body_LOD0", "Wheel_A" }, lods[0].renderers.Select(r => r != null ? r.name : null));
+                CollectionAssert.AreEqual(new[] { "Body_LOD1", "Wheel_B" }, lods[1].renderers.Select(r => r != null ? r.name : null));
+                Assert.Less(lods[1].renderers[0].GetComponent<MeshFilter>().sharedMesh.bounds.size.x, replaced * .5f, "the mesh put there, not the one that left");
+            }
+            // As its file has it, not as it stood open through the import.
+            Shows(EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single).GetRootGameObjects().Single());
+            AssetDatabase.ImportAsset(prefabPath);
+            Shows(AssetDatabase.LoadAssetAtPath<GameObject>(prefabPath));
         }
     }
 }

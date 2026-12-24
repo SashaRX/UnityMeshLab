@@ -2,7 +2,8 @@
 // leave a model's file. A slot left naming nothing keeps its level: the object is gone at that distance, and every list of
 // the model's LODs goes on offering a level the model no longer has. So another LOD of the same part stands in for the one
 // that left, and a level that shows nothing more, or what the level before it shows, leaves the group with the distance it
-// covered given to that level.
+// covered given to that level. A group whose levels or slots a file built on its prefab sets by number keeps them all: that
+// file's numbers would name other levels else.
 
 using System;
 using System.Collections.Generic;
@@ -16,19 +17,27 @@ namespace SashaRX.UnityMeshLab
         internal sealed class Removal
         {
             internal readonly HashSet<long> ids;
-            /// <summary>By a removed renderer: the kept one of the same part of the model, its nearest LOD or what it was merged into.</summary>
-            internal readonly Dictionary<long, long> standIns;
+            /// <summary>By a removed renderer: the kept ones of the same part of the model, the nearest LOD first, or what it was merged into.</summary>
+            internal readonly Dictionary<long, long[]> standIns = new Dictionary<long, long[]>();
+            /// <summary>
+            /// By a removed renderer: the kept one that stands at its path once the asset is written (a LOD deleted, a new one
+            /// named as it). Its ID is that one's from then on, objects being numbered by their paths.
+            /// </summary>
+            internal readonly Dictionary<long, long> followedBy = new Dictionary<long, long>();
 
-            internal Removal(IEnumerable<long> ids, IEnumerable<KeyValuePair<long, long>> standIns = null)
+            internal Removal(IEnumerable<long> ids, IReadOnlyDictionary<long, long[]> standIns = null, IReadOnlyDictionary<long, long> followedBy = null)
             {
                 this.ids = new HashSet<long>(ids ?? Array.Empty<long>());
-                this.standIns = new Dictionary<long, long>();
-                foreach (var pair in standIns ?? Array.Empty<KeyValuePair<long, long>>()) this.standIns[pair.Key] = pair.Value;
+                if (standIns != null)
+                    foreach (var pair in standIns) this.standIns[pair.Key] = pair.Value;
+                if (followedBy != null)
+                    foreach (var pair in followedBy) this.followedBy[pair.Key] = pair.Value;
             }
         }
 
         const string LevelsField = "  m_LODs:", LevelStart = "  - ", SlotStart = "    - renderer: {fileID: ", HeightField = "screenRelativeHeight: ",
-            OverriddenSlot = "      propertyPath: m_LODs.Array.data[", SlotEnd = ".renderer", OverriddenValue = "      objectReference: {fileID: ";
+            OverrideStart = "    - ", OverriddenLevels = "propertyPath: m_LODs.Array.", OverriddenSlot = "      " + OverriddenLevels + "data[", SlotEnd = ".renderer",
+            OverriddenValue = "      objectReference: {fileID: ", OverrideTarget = "- target: {fileID: ";
 
         // One level of a LODGroup as its document has it: its lines [start, end), the line of its height, its renderers' lines.
         sealed class LodLevel
@@ -49,10 +58,37 @@ namespace SashaRX.UnityMeshLab
         {
             // The stand-ins by the IDs the files built on this one know them by, and by those this file's own references do
             // (a scene gives an instance's object an ID of its own).
-            readonly Dictionary<long, long> innerStandIns = new Dictionary<long, long>(), standInsHere = new Dictionary<long, long>();
+            readonly Dictionary<long, long[]> innerStandIns = new Dictionary<long, long[]>(), standInsHere = new Dictionary<long, long[]>();
+
+            /// <summary>Whether a file built on this one sets levels or slots of the LODGroup of that ID by number; null where none is.</summary>
+            internal Func<long, bool> setByNumber;
+
+            readonly Dictionary<long, long> innerFollowedBy = new Dictionary<long, long>();
+            // The documents of this file that stand for a renderer another takes the place of (Followed).
+            readonly HashSet<long> followed = new HashSet<long>();
 
             /// <summary>What this file's own objects lost.</summary>
-            internal Removal Inner => new Removal(gone, innerStandIns);
+            internal Removal Inner => new Removal(gone, innerStandIns, innerFollowedBy);
+
+            /// <summary>
+            /// The renderers a LODGroup of this file shows whose place another takes in the same write: they do not leave it
+            /// (after <see cref="Instances"/>, before <see cref="Subtrees"/>). Not where this file names the one that takes the
+            /// place too: that is the same object under an ID of its own already.
+            /// </summary>
+            internal void Followed()
+            {
+                if (followedBy.Count == 0) return;
+                var named = new HashSet<(long instance, long id)>(docs.Where(d => d.correspondingGuid == source).Select(d => (d.prefabInstance, d.correspondingId)));
+                var stay = new HashSet<long>(docs.Where(d => d.correspondingGuid == source && followedBy.TryGetValue(d.correspondingId, out long by)
+                    && !named.Contains((d.prefabInstance, by))).Select(d => d.id));
+                if (stay.Count == 0) return;
+                foreach (var doc in docs.Where(d => d.type == LodGroupClass))
+                    followed.UnionWith(ReadLevels(doc).SelectMany(level => level.slots).Select(slot => slot.id).Where(stay.Contains));
+                gone.ExceptWith(followed);
+            }
+
+            // The line by which one of those documents says what it stands for: true again once the asset is written.
+            bool SaysWhatFollowed(int i) => followed.Count > 0 && lines.At(i).Has(0, CorrespondingField) && DocOf(i) is Doc doc && followed.Contains(doc.id);
 
             /// <summary>The LODGroups of this file without what left them (after <see cref="Subtrees"/>, before <see cref="Clear"/>).</summary>
             internal void Levels()
@@ -61,7 +97,7 @@ namespace SashaRX.UnityMeshLab
                 FindStandIns();
                 foreach (var doc in docs.Where(d => !d.deleted))
                     if (doc.type == LodGroupClass) LevelsOf(doc);
-                    else if (doc.type == PrefabInstanceClass && standInsHere.Count > 0) OverriddenSlots(doc);
+                    else if (doc.type == PrefabInstanceClass) OverriddenSlots(doc);
             }
 
             // An instance's object that is named in this file has a document that says what it stands for: the stand-in of a
@@ -72,8 +108,11 @@ namespace SashaRX.UnityMeshLab
                 var kept = new Dictionary<(long instance, long id), long>();
                 foreach (var doc in docs.Where(d => !d.deleted && d.correspondingGuid == source)) kept[(doc.prefabInstance, doc.correspondingId)] = doc.id;
                 foreach (var doc in docs.Where(d => d.correspondingGuid == source))
-                    if (standIns.TryGetValue(doc.correspondingId, out long by) && kept.TryGetValue((doc.prefabInstance, by), out long here))
-                        standInsHere[doc.id] = here;
+                {
+                    if (!standIns.TryGetValue(doc.correspondingId, out var lods)) continue;
+                    var here = lods.Where(id => kept.ContainsKey((doc.prefabInstance, id))).Select(id => kept[(doc.prefabInstance, id)]).ToArray();
+                    if (here.Length > 0) standInsHere[doc.id] = here;
+                }
             }
 
             void LevelsOf(Doc doc)
@@ -82,7 +121,13 @@ namespace SashaRX.UnityMeshLab
                 if (!levels.Any(level => level.slots.Any(slot => gone.Contains(slot.id)))) return;
                 // A stand-in is one the group shows: what it was set not to show does not come in.
                 var shown = new HashSet<long>(levels.SelectMany(level => level.slots).Select(slot => slot.id).Where(id => !gone.Contains(id)));
-                foreach (var level in levels) FillSlots(level, shown);
+                bool numbered = setByNumber != null && setByNumber(doc.id);
+                foreach (var level in levels) FillSlots(level, shown, numbered);
+                if (numbered)
+                {
+                    count.stoodIn += levels.Sum(level => level.stoodIn);
+                    return;
+                }
                 LodLevel before = null;
                 foreach (var level in levels)
                 {
@@ -100,19 +145,21 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // Each slot of a renderer that left takes the one that stands in for it, unless the level shows that one; else it goes.
-            void FillSlots(LodLevel level, HashSet<long> shown)
+            // Each slot of a renderer that left takes the nearest one of its part the group shows, unless the level shows that
+            // one; else it goes, or stays with nothing in it (Clear) where the slots after it are set by number.
+            void FillSlots(LodLevel level, HashSet<long> shown, bool numbered)
             {
                 level.shown.UnionWith(level.slots.Select(slot => slot.id).Where(id => id != 0 && !gone.Contains(id)));
                 foreach (var (line, id) in level.slots.Where(slot => gone.Contains(slot.id)))
                 {
                     level.changed = true;
-                    if (standInsHere.TryGetValue(id, out long by) && shown.Contains(by) && level.shown.Add(by))
+                    long by = standInsHere.TryGetValue(id, out var lods) ? lods.FirstOrDefault(shown.Contains) : 0;
+                    if (by != 0 && level.shown.Add(by))
                     {
                         Refer(line, id, by);
                         level.stoodIn++;
                     }
-                    else
+                    else if (!numbered)
                     {
                         CutItem(line, level.end);
                         level.left++;
@@ -122,21 +169,43 @@ namespace SashaRX.UnityMeshLab
 
             void Refer(int line, long id, long by) => lines[line] = lines[line].Replace($"{{fileID: {id}}}", $"{{fileID: {by}}}");
 
-            // The levels an instance sets otherwise than its asset's LODGroup has them: the stand-in takes the slot here too. The
-            // levels stay, their number and distances being set entry by entry over the asset's.
+            // The levels an instance sets otherwise than its asset's LODGroup has them: the stand-in takes the slot here too. One
+            // this file does not name leaves no slot set to nothing over the asset's: the entry goes, and the asset's own slot,
+            // filled in its own file, shows again.
             void OverriddenSlots(Doc doc)
             {
-                bool slot = false;
                 for (int i = doc.start + 1; i < doc.end; i++)
                 {
-                    if (inString[i] || cut[i]) continue;
-                    var line = lines.Trimmed(i);
-                    if (line.Has(0, "      propertyPath: ")) slot = line.Has(0, OverriddenSlot) && line.Has(line.Length - SlotEnd.Length, SlotEnd);
-                    if (!slot || !line.Has(0, OverriddenValue) || !line.Number(OverriddenValue.Length, out long id, out _)
-                        || !gone.Contains(id) || !standInsHere.TryGetValue(id, out long by)) continue;
-                    Refer(i, id, by);
-                    count.stoodIn++;
+                    if (cut[i] || inString[i] || !lines.HoldsBrace(i)) continue;
+                    var line = lines.At(i);
+                    if (!line.Has(0, OverriddenValue) || !line.Number(OverriddenValue.Length, out long id, out int end) || !line.Has(end, "}")
+                        || !gone.Contains(id)) continue;
+                    int entry = SlotEntry(i, doc.start);
+                    if (entry < 0) continue;
+                    if (standInsHere.TryGetValue(id, out var lods))
+                    {
+                        Refer(i, id, lods[0]);
+                        count.stoodIn++;
+                    }
+                    else
+                    {
+                        CutItem(entry, doc.end);
+                        count.overrides++;
+                    }
                 }
+            }
+
+            // The first line of the override whose value stands at line i, when it is of a slot of a LODGroup's level; else -1.
+            int SlotEntry(int i, int from)
+            {
+                bool slot = false;
+                for (int k = i - 1; k > from; k--)
+                {
+                    var line = lines.Trimmed(k);
+                    slot |= line.Has(0, OverriddenSlot) && line.Has(line.Length - SlotEnd.Length, SlotEnd);
+                    if (line.Has(0, OverrideStart)) return slot ? k : -1;
+                }
+                return -1;
             }
 
             // The distance a level that left covered goes to the one before it: the object would not be drawn there else.
@@ -158,7 +227,11 @@ namespace SashaRX.UnityMeshLab
                     var line = lines.Trimmed(i);
                     bool starts = line.Has(0, LevelStart);
                     if (!starts && line.Indent <= 2) break;
-                    if (starts) levels.Add(level = new LodLevel { start = i });
+                    if (starts)
+                    {
+                        level = new LodLevel { start = i };
+                        levels.Add(level);
+                    }
                     if (level != null) ReadLevelLine(level, line, i);
                 }
                 return levels;
@@ -170,6 +243,77 @@ namespace SashaRX.UnityMeshLab
                 // Four in: a level's own field, also the first, which its dash stands before.
                 if (line.Has(4, HeightField)) level.height = i;
                 else if (line.Has(0, SlotStart) && line.Number(SlotStart.Length, out long id, out _)) level.slots.Add((i, id));
+            }
+        }
+
+        /// <summary>
+        /// The LODGroups whose levels or slots a scene or a prefab built on theirs sets by their number (a distance dragged on
+        /// an instance): read from the files' texts when first asked, by the GUID of the group's file and its ID there.
+        /// </summary>
+        internal sealed class LevelsSetByNumber
+        {
+            readonly Func<IEnumerable<string>> texts;
+            readonly Func<string, string> prefabText;
+            HashSet<(string guid, long id)> groups;
+
+            /// <param name="texts">The texts of the files that may set some.</param>
+            /// <param name="prefabText">The text of the prefab of a GUID; null for an asset that is none, or is binary.</param>
+            internal LevelsSetByNumber(Func<IEnumerable<string>> texts, Func<string, string> prefabText)
+            {
+                this.texts = texts;
+                this.prefabText = prefabText;
+            }
+
+            internal bool Contains(string guid, long id)
+            {
+                groups ??= Read();
+                return groups.Contains((guid, id & InstanceMask));
+            }
+
+            HashSet<(string guid, long id)> Read()
+            {
+                var found = new HashSet<(string guid, long id)>();
+                var pending = new Queue<(string guid, long id)>();
+                void Add(string guid, long id)
+                {
+                    if (found.Add((guid, id & InstanceMask))) pending.Enqueue((guid, id & InstanceMask));
+                }
+                foreach (string text in texts()) ReadTargets(text, Add);
+                // An override names the group by the ID it has in the prefab placed: the prefab nested there has it by another,
+                // which of its instances' objects it is not being said. An ID no group has is asked about by nobody.
+                var nested = new Dictionary<string, List<(long instance, string source)>>(StringComparer.Ordinal);
+                while (pending.Count > 0)
+                {
+                    var (guid, id) = pending.Dequeue();
+                    if (!nested.TryGetValue(guid, out var instances)) nested[guid] = instances = InstancesIn(prefabText(guid));
+                    foreach (var (instance, source) in instances) Add(source, instance ^ id);
+                }
+                return found;
+            }
+
+            static void ReadTargets(string text, Action<string, long> add)
+            {
+                for (int at = text.IndexOf(OverriddenLevels, StringComparison.Ordinal); at >= 0;
+                    at = text.IndexOf(OverriddenLevels, at + OverriddenLevels.Length, StringComparison.Ordinal))
+                {
+                    // The entry's first line, the one before or (a long line wrapped) two before.
+                    int target = text.LastIndexOf(OverrideTarget, at, StringComparison.Ordinal);
+                    if (target < 0) continue;
+                    var line = new Line(text, target, at - target);
+                    if (line.Number(OverrideTarget.Length, out long id, out int end) && line.Has(end, GuidStart) && end + GuidStart.Length + 32 <= line.Length)
+                        add(text.Substring(target + end + GuidStart.Length, 32), id);
+                }
+            }
+
+            static List<(long instance, string source)> InstancesIn(string text)
+            {
+                var instances = new List<(long instance, string source)>();
+                if (text == null) return instances;
+                var lines = new YamlLines(text);
+                var inString = StringLines(lines);
+                foreach (var doc in ReadDocs(lines, inString).Where(d => d.type == PrefabInstanceClass))
+                    if (NestedSource(lines, inString, doc) is string source) instances.Add((doc.id, source));
+                return instances;
             }
         }
     }

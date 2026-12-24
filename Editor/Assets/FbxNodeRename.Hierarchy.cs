@@ -80,27 +80,24 @@ namespace SashaRX.UnityMeshLab
         /// the original IDs are rebound directly to the final IDs after the final import. With <paramref name="dropUses"/>,
         /// what scenes and prefabs set on the removed nodes (overrides, added components and objects, references) is taken
         /// out of them with the write instead of refusing it; the outcome's <see cref="Outcome.droppable"/> names those files
-        /// when the write is refused for them alone. <paramref name="savedForIt"/>: the scenes saved so that this write could
-        /// go on; their unsaved changes since do not refuse it, they are saved once more before the scene's file is rebound.</summary>
+        /// when the write is refused for them alone.</summary>
         internal static Outcome ApplyHierarchy(string modelPath, IReadOnlyList<PivotHierarchyDraft.Step> steps,
-            IReadOnlyList<string> expectedPaths = null, bool dropUses = false, IEnumerable<string> savedForIt = null)
+            IReadOnlyList<string> expectedPaths = null, bool dropUses = false)
         {
             var outcome = new Outcome();
             if (steps == null || steps.Count == 0) { outcome.refusal = "no hierarchy edit"; return outcome; }
             var timings = new PlanTimings($"Applying {steps.Count} hierarchy step(s)");
-            var plan = new Plan { modelPath = modelPath, hierarchySteps = steps, dropUses = dropUses };
-            plan.savedForIt.UnionWith(savedForIt ?? Array.Empty<string>());
-            try { return PlanHierarchy(plan, expectedPaths, outcome, timings); }
+            try { return PlanHierarchy(modelPath, steps, expectedPaths, dropUses, outcome, timings); }
             finally { timings.Report(modelPath); }
         }
 
-        static Outcome PlanHierarchy(Plan plan, IReadOnlyList<string> expectedPaths, Outcome outcome, PlanTimings timings)
+        static Outcome PlanHierarchy(string modelPath, IReadOnlyList<PivotHierarchyDraft.Step> steps,
+            IReadOnlyList<string> expectedPaths, bool dropUses, Outcome outcome, PlanTimings timings)
         {
-            var steps = plan.hierarchySteps;
-            outcome.refusal = ModelRefusal(plan.modelPath, null);
+            outcome.refusal = ModelRefusal(modelPath, null);
             timings.Lap("the model's file and its binary users");
             if (!outcome.Done) return outcome;
-            plan.model = AssetDatabase.LoadAssetAtPath<GameObject>(plan.modelPath);
+            var plan = new Plan { modelPath = modelPath, model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath), hierarchySteps = steps, dropUses = dropUses };
             var paths = IndexHierarchy(HierarchyNode.Read(plan.model.transform));
             if (expectedPaths != null && !paths.Entries.Select(e => HierarchyStamp(e.path, e.node.source)).SequenceEqual(expectedPaths))
             {
@@ -121,6 +118,7 @@ namespace SashaRX.UnityMeshLab
             outcome.refusal = HierarchyReferenceRefusal(plan, removed, placed, outcome.unsavedScenes, outcome.warnings, timings, out bool forUses);
             if (forUses) outcome.droppable.AddRange(plan.usersOfRemoved);
             if (!outcome.Done) return outcome;
+            FollowedBy(plan, removed, originalPaths, paths);
             PlanHierarchyNodes(plan, paths, originalPaths);
             plan.inputs = string.Join("\n", steps.Select(s => s.ToString())) + "\n" +
                 string.Join("\n", plan.nodes.Select(n => n.oldPath + " -> " + n.newPath));
@@ -144,7 +142,7 @@ namespace SashaRX.UnityMeshLab
             List<string> unsaved, List<string> warnings, PlanTimings timings, out bool forUses)
         {
             forUses = false;
-            string refusal = OpenWorkRefusal(plan.modelPath, unsaved, plan.savedForIt);
+            string refusal = OpenWorkRefusal(plan.modelPath, unsaved);
             timings.Lap("open scenes and Prefab Mode");
             if (refusal != null) return refusal;
             // A single saved-project read for all of the draft's delete and move checks. A mesh shared

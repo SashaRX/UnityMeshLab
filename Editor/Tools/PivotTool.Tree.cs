@@ -821,7 +821,6 @@ namespace SashaRX.UnityMeshLab
         // Why the write did not start after the scenes were saved for it.
         string WriteNotStarted()
         {
-            if (target == null || draft == null) return "the model is not shown any more";
             if (renaming >= 0) return "a name is being typed in the tree";
             return HierarchyBlockedBy() ?? "another operation is running";
         }
@@ -912,7 +911,7 @@ namespace SashaRX.UnityMeshLab
             string why = WriteNotStarted();
             Say(Place.Tree, UiState.Error, $"Nothing written: {why}. The edits still wait: press Apply Names & Hierarchy again"
                 + (any ? SavedWords(saved) : ""), true);
-            UvtLog.Warn("[reStruct] " + resultLine + (any ? $" in '{backup.Folder}'" : ""));
+            UvtLog.Warn(LogTag + resultLine + (any ? $" in '{backup.Folder}'" : ""));
             if (!any) return;
             EndCarriedBackup();
             TookBackup(backup.Folder, SavedFor(modelPath));
@@ -940,12 +939,15 @@ namespace SashaRX.UnityMeshLab
                 Say(Place.Tree, UiState.Error, $"Nothing written: the scenes could not be saved, or their files not kept before it ({error?.Message}){saved}", true);
             else if (saves.failed != null)
                 Say(Place.Tree, UiState.Error, $"Nothing written: the scene '{saves.failed}' holds the model, has unsaved changes and could not be saved{saved}", true);
+            else if (any && (target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)))
+                Say(Place.Tree, UiState.Error, $"Nothing written: another object was selected while the scenes were saved for '{System.IO.Path.GetFileName(modelPath)}'. " +
+                    $"Its edits still wait: select it and press Apply Names & Hierarchy again{saved}", true);
             else if (any)
                 Say(Place.Tree, UiState.Error, $"Nothing written: the tree changed while the scenes were saved for it{saved}", true);
             else if (resultState == UiState.Running) RefusedHierarchy(refused);
             if (!any && saves.failed == null) return;
             if (any) TookBackup(backup.Folder, SavedFor(modelPath));
-            UvtLog.Warn("[reStruct] " + resultLine + (any ? $" in '{backup.Folder}'" : ""));
+            UvtLog.Warn(LogTag + resultLine + (any ? $" in '{backup.Folder}'" : ""));
         }
 
 #endif
@@ -966,13 +968,11 @@ namespace SashaRX.UnityMeshLab
             var expected = target.nodes.Select(n => FbxNodeRename.HierarchyStamp(n.parent < 0 ? "." :
                 CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
             FbxNodeRename.Outcome outcome = null;
-            // Saved for this write, a scene does not refuse it again: a script of the project may change it as it is saved.
-            var forWrite = scenesSaved ? savedScenes : null;
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {MeshValidation.Plural(steps.Count, "hierarchy step", "hierarchy steps")} in {file}",
                 // What scenes and prefabs set on the removed nodes is taken out of them with the write (named in the
                 // result), never a reason to write nothing.
-                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses: true, savedForIt: forWrite), took => outcome = took);
+                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses: true), took => outcome = took);
             string backupBefore = FileBackup.Last;
             bool started = Run(job.Then((_, error) =>
             {
@@ -1003,7 +1003,7 @@ namespace SashaRX.UnityMeshLab
                 Say(Place.Tree, UiState.Error, FbxNodeRename.WrittenBefore(error)
                     ? $"The FBX is written, but bringing it back into Unity failed: {error.Message}. See the Console"
                     : $"Nothing written: {error.Message}. The FBX is as it was, the edits still wait", true);
-                UvtLog.Error("[reStruct] " + error);
+                UvtLog.Error(LogTag + error);
             }
             else if (!outcome.Done)
             {
@@ -1055,8 +1055,12 @@ namespace SashaRX.UnityMeshLab
 
         void RefusedHierarchy(FbxNodeRename.Outcome outcome)
         {
-            Say(Place.Tree, UiState.Error, "Nothing written: " + outcome.refusal, true);
-            UvtLog.Warn("[reStruct] " + resultLine);
+            // "Save it first" of a scene saved a moment ago for this very write would send the user round in a circle.
+            var again = savedScenes == null ? null : outcome.unsavedScenes.Where(savedScenes.Contains).ToList();
+            Say(Place.Tree, UiState.Error, again == null || again.Count == 0 ? "Nothing written: " + outcome.refusal
+                : $"Nothing written: {string.Join(", ", again)} was saved for this write and has unsaved changes again (an edit of yours, or a script of the project " +
+                    "that changes the scene when it is saved). The edits of the tree still wait: press Apply Names & Hierarchy again", true);
+            UvtLog.Warn(LogTag + resultLine);
         }
 #endif
     }

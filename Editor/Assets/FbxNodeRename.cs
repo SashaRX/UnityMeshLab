@@ -91,10 +91,10 @@ namespace SashaRX.UnityMeshLab
             internal bool dropUses;
             /// <summary>The IDs of the removed objects whose uses the rebind drops (with <see cref="dropUses"/>).</summary>
             internal readonly HashSet<long> dropped = new HashSet<long>();
-            /// <summary>By the ID of a removed renderer: the kept one a LODGroup shows in its place (<see cref="StandIns"/>).</summary>
-            internal readonly Dictionary<long, long> standIns = new Dictionary<long, long>();
-            /// <summary>The scenes saved so that this change could go on (<see cref="OpenWorkRefusal(string, List{string}, ICollection{string})"/>).</summary>
-            internal readonly HashSet<string> savedForIt = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>By the ID of a removed renderer: the kept ones a LODGroup may show in its place, the first best (<see cref="StandIns"/>).</summary>
+            internal readonly Dictionary<long, long[]> standIns = new Dictionary<long, long[]>();
+            /// <summary>By the ID of a removed renderer: the one that stands at its path after the write (<see cref="FollowedBy"/>).</summary>
+            internal readonly Dictionary<long, long> followedBy = new Dictionary<long, long>();
             /// <summary>The files that set something on the removed objects (filled by the removal check).</summary>
             internal readonly List<string> usersOfRemoved = new List<string>();
             /// <summary>The meshes of the removed nodes whose UV2 or collision the sidecar keeps: taken out of it with the
@@ -485,47 +485,14 @@ namespace SashaRX.UnityMeshLab
             if (plan.dropUses)
             {
                 plan.dropped.UnionWith(ids);
-                foreach (var (away, by) in StandIns(plan, gone))
-                    if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(away, out _, out long id)
-                        && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(by, out _, out long shows)) plan.standIns[id] = shows;
+                foreach (var (away, lods) in StandIns(plan, gone))
+                    if (IdOf(away) is long id) plan.standIns[id] = lods.Select(IdOf).OfType<long>().ToArray();
                 return null;
             }
             return
                 $"{files.Count} scene/prefab file(s) override, add to or refer to {what} " +
                   $"({string.Join(", ", files.Take(3))}); that would be lost. Revert or remove those first";
         }
-
-        // The renderers that leave, each with the one that shows its part in its place: what its node is merged into, else the
-        // nearest LOD of the same part that stays, the finer of two as near. A LODGroup over several models (a car: its body,
-        // doors and wheels) keeps a level while another of them has it, and the part with no LOD there would be gone at that
-        // distance. A part that leaves whole has none.
-        static IEnumerable<(Renderer away, Renderer by)> StandIns(Plan plan, HashSet<Transform> gone)
-        {
-            var root = plan.model.transform;
-            var stays = new Dictionary<(Transform owner, string name), List<Renderer>>(LodHierarchy.SamePart);
-            var leaves = new List<Renderer>();
-            foreach (var renderer in plan.model.GetComponentsInChildren<Renderer>(true))
-            {
-                // Named as the part it is of, and never drawn for it.
-                if (MeshNaming.IsCollision(renderer.name)) continue;
-                if (gone.Contains(renderer.transform)) { leaves.Add(renderer); continue; }
-                var part = LodHierarchy.PartOf(renderer.transform, root);
-                if (!stays.TryGetValue(part, out var lods)) stays[part] = lods = new List<Renderer>();
-                lods.Add(renderer);
-            }
-            var into = plan.mergeInto != null ? plan.mergeInto.GetComponent<Renderer>() : null;
-            foreach (var away in leaves)
-            {
-                if (into != null) yield return (away, into);
-                else if (stays.TryGetValue(LodHierarchy.PartOf(away.transform, root), out var lods)) yield return (away, NearestLod(lods, LodOf(away)));
-            }
-        }
-
-        static Renderer NearestLod(List<Renderer> lods, int lod)
-            => lods.OrderBy(r => Mathf.Abs(LodOf(r) - lod)).ThenBy(LodOf).First();
-
-        // A name without a number is the model's own mesh: LOD0.
-        static int LodOf(Renderer renderer) => Mathf.Max(MeshNaming.LodIndex(renderer.name), 0);
 
         // A node's path once the removed nodes have left.
         static string PathWithout(Transform root, Transform node, ISet<Transform> removed)
@@ -821,6 +788,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     running.plan.dropped.UnionWith(again.plan.dropped);
                     foreach (var pair in again.plan.standIns) running.plan.standIns[pair.Key] = pair.Value;
+                    foreach (var pair in again.plan.followedBy) running.plan.followedBy[pair.Key] = pair.Value;
                     // The sidecar's data of a removed mesh saved meanwhile leaves with it too.
                     running.plan.sidecarDropped.UnionWith(again.plan.sidecarDropped);
                 }
@@ -1518,7 +1486,7 @@ namespace SashaRX.UnityMeshLab
                 SaveAssets();
                 // The editor was the user's while the worker edited: a scene holding the model may have unsaved changes
                 // now, or a prefab using it be open, which the reimport and the scene reload would drop. Asked again here.
-                string late = OpenWorkRefusal(plan.modelPath, outcome.unsavedScenes, plan.savedForIt);
+                string late = OpenWorkRefusal(plan.modelPath, outcome.unsavedScenes);
                 if (late != null)
                 {
                     outcome.refusal = late + "; the FBX is left as it was";
@@ -1643,14 +1611,14 @@ namespace SashaRX.UnityMeshLab
                     if (!EditorSceneManager.SaveScene(scene))
                         throw new InvalidOperationException($"the scene '{path}' changed while the FBX was written and could not be saved, so its file was not rebound; " +
                             "save it, then put the FBX back from the backup or run the change again");
-                    outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (its file before that save is in the backup)");
+                    outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (the backup holds its file as it was before the write)");
                 }
                 if (changed.Count > 0) Timed("scenes changed meanwhile saved");
 
                 UiJob.Doing("rebinding the scenes and prefabs");
                 var moved = MovedIds(modelPath, oldIds, outcome.warnings);
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
-                    new FileIdRebind.Removal(plan.dropped, plan.standIns), outcome.warnings));
+                    new FileIdRebind.Removal(plan.dropped, plan.standIns, plan.followedBy), outcome.warnings));
                 Timed($"{outcome.rebound.Count} file(s) rebound");
                 // Every rewritten file imported and every loaded scene among them opened again in this same step: an edit of
                 // one of them in a frame between the rewrite and its import or reload (a scene, a ScriptableObject held in
@@ -1795,10 +1763,8 @@ namespace SashaRX.UnityMeshLab
         static string OpenWorkRefusal(string modelPath) => OpenWorkRefusal(modelPath, null);
 
         // As above; unsaved takes the paths of the saved scenes whose unsaved changes alone refuse it (none when an untitled
-        // scene or an open prefab does): saving them lets the change go on. Those in savedForIt were, for this very change:
-        // one with unsaved changes again (a script of the project that sets its scene up each time it is saved) would refuse
-        // it for good, and what changed is saved with the change itself (Running.AfterSave).
-        static string OpenWorkRefusal(string modelPath, List<string> unsaved, ICollection<string> savedForIt = null)
+        // scene or an open prefab does): saving them lets the change go on.
+        static string OpenWorkRefusal(string modelPath, List<string> unsaved)
         {
             // A property edit and commit can occur before the next changesPublished event. The staged project's Undo
             // callback observes these pending records now, before any cached scene answer is trusted.
@@ -1809,7 +1775,6 @@ namespace SashaRX.UnityMeshLab
             {
                 var scene = SceneManager.GetSceneAt(i);
                 if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path))) continue;
-                if (savedForIt != null && savedForIt.Contains(scene.path)) continue;
                 // What is open no longer holding the model is not enough: while its saved file still names the model, the
                 // rebind may rewrite that file and the reload after it would drop the unsaved edits. Saved first, then.
                 if (!Holds(scene, modelPath) && (string.IsNullOrEmpty(scene.path) || !Uses(scene.path, modelPath, known))) continue;

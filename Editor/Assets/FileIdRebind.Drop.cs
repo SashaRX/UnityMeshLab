@@ -58,7 +58,7 @@ namespace SashaRX.UnityMeshLab
         // A scalar that opens with a quote: its quote, after the indent, a list's dash, a key.
         static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:" + ScalarKey + @": )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex BlockScalarStart = new Regex(@"^(\s*)(- )?(" + ScalarKey + @": )?[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex Corresponding = new Regex(@"^  m_CorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex Corresponding = new Regex(@"^  m_CorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex InstanceSource = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
 
@@ -126,17 +126,22 @@ namespace SashaRX.UnityMeshLab
             return after;
         }
 
-        /// <summary>As above; <paramref name="inner"/> is what the file's own objects lose with it, for the files built on this one.</summary>
+        /// <summary>
+        /// As above; <paramref name="inner"/> is what the file's own objects lose with it, for the files built on this one.
+        /// <paramref name="setByNumber"/> answers whether one of those sets levels of the LODGroup of that ID by their number:
+        /// its levels and slots keep their places then.
+        /// </summary>
         internal static string Drop(string text, string source, Removal removal, Dropped count, Func<string, ICollection<long>> objectsOf,
-            out Removal inner)
+            out Removal inner, Func<long, bool> setByNumber = null)
         {
             if (removal.ids.Count == 0 || text.IndexOf(source, StringComparison.Ordinal) < 0)
             {
                 inner = new Removal(null);
                 return text;
             }
-            var pass = new DropPass(text, source, removal, count) { objectsOf = objectsOf };
+            var pass = new DropPass(text, source, removal, count) { objectsOf = objectsOf, setByNumber = setByNumber };
             pass.Instances();
+            pass.Followed();
             pass.Subtrees();
             pass.Levels();
             pass.Clear();
@@ -156,7 +161,8 @@ namespace SashaRX.UnityMeshLab
             readonly bool[] inString;
             readonly string source;
             readonly HashSet<long> removed;
-            readonly Dictionary<long, long> standIns;
+            readonly Dictionary<long, long[]> standIns;
+            readonly Dictionary<long, long> followedBy;
             readonly Dropped count;
             readonly HashSet<long> gone = new HashSet<long>();
             internal Func<string, ICollection<long>> objectsOf;
@@ -170,6 +176,7 @@ namespace SashaRX.UnityMeshLab
                 this.source = source;
                 removed = removal.ids;
                 standIns = removal.standIns;
+                followedBy = removal.followedBy;
                 this.count = count;
             }
 
@@ -182,7 +189,9 @@ namespace SashaRX.UnityMeshLab
                     for (int i = doc.start + 1; i < doc.end; i++)
                         if (!cut[i] && !inString[i]) InstanceLine(i, doc.end);
                     foreach (long id in removed) gone.Add((doc.id ^ id) & InstanceMask);
-                    foreach (var pair in standIns) innerStandIns[(doc.id ^ pair.Key) & InstanceMask] = (doc.id ^ pair.Value) & InstanceMask;
+                    foreach (var pair in standIns)
+                        innerStandIns[(doc.id ^ pair.Key) & InstanceMask] = Array.ConvertAll(pair.Value, id => (doc.id ^ id) & InstanceMask);
+                    foreach (var pair in followedBy) innerFollowedBy[(doc.id ^ pair.Key) & InstanceMask] = (doc.id ^ pair.Value) & InstanceMask;
                 }
                 // A scene names an instance's object by an ID of its own (not the instance's ^ the source's): the document
                 // that stands for a removed object of the asset goes by what it says it stands for.
@@ -272,7 +281,8 @@ namespace SashaRX.UnityMeshLab
                 Func<long, bool> left = gone.Contains, leftSource = removed.Contains;
                 for (int i = 0; i < lines.Count; i++)
                 {
-                    if (cut[i] || inString[i] || !lines.HoldsBrace(i) || !MayName(lines.At(i), source, left, leftSource)) continue;
+                    if (cut[i] || inString[i] || !lines.HoldsBrace(i) || !MayName(lines.At(i), source, left, leftSource)
+                        || SaysWhatFollowed(i)) continue;
                     var item = LocalItem.Match(lines[i].TrimEnd('\r'));
                     if (item.Success && long.TryParse(item.Groups[1].Value, out long itemId) && gone.Contains(itemId)
                         && Structural(i))
@@ -400,14 +410,17 @@ namespace SashaRX.UnityMeshLab
                 inString[i] = open != '\0';
                 // Only a quote opens or closes a quoted string, only a bar or an angle bracket a block.
                 if (lines.HoldsQuote(i)) open = OpenAfter(lines[i].TrimEnd('\r'), open);
-                if (!inString[i] && open == '\0' && lines.HoldsBlock(i))
-                {
-                    var block = BlockScalarStart.Match(lines[i].TrimEnd('\r'));
-                    if (block.Success)
-                        blockIndent = block.Groups[1].Value.Length + (block.Groups[2].Success && block.Groups[3].Success ? 2 : 0);
-                }
+                if (!inString[i] && open == '\0' && lines.HoldsBlock(i)) blockIndent = BlockIndent(lines[i].TrimEnd('\r'));
             }
             return inString;
+        }
+
+        // How far in the block scalar that the line opens has its key, or -1 when it opens none.
+        static int BlockIndent(string line)
+        {
+            var block = BlockScalarStart.Match(line);
+            if (!block.Success) return -1;
+            return block.Groups[1].Value.Length + (block.Groups[2].Success && block.Groups[3].Success ? 2 : 0);
         }
 
         // The quote a string is still open by after the line, given the one open before it ('\0' for none).
@@ -521,7 +534,11 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
             // The object's own field: two spaces in, the first of its name (a script's field of that name comes later).
-            if (indent != 2 || !doc.First(field)) return;
+            if (indent == 2 && doc.First(field)) SetOwner(doc, field, id);
+        }
+
+        static void SetOwner(Doc doc, OwnFields field, long id)
+        {
             if (field == OwnFields.GameObject && doc.type != GameObjectClass) doc.gameObject = id;
             else if (field == OwnFields.Father && doc.IsTransform) doc.father = id;
             else if (field == OwnFields.PrefabInstance) doc.prefabInstance = id;
@@ -539,14 +556,20 @@ namespace SashaRX.UnityMeshLab
         // The field at a place of the line that names an object of this file ("m_Father: {fileID: 5}"), and the object's ID.
         static OwnFields OwnerField(Line line, int at, out long id)
         {
-            var (field, name) = line.Has(at, "m_GameObject: ") ? (OwnFields.GameObject, "m_GameObject: ")
-                : line.Has(at, "m_Father: ") ? (OwnFields.Father, "m_Father: ")
-                : line.Has(at, "m_PrefabInstance: ") ? (OwnFields.PrefabInstance, "m_PrefabInstance: ")
-                : line.Has(at, "m_TransformParent: ") ? (OwnFields.TransformParent, "m_TransformParent: ")
-                : (OwnFields.None, "");
             id = 0;
-            if (field == OwnFields.None || !line.Has(at + name.Length, FileIdStart)) return OwnFields.None;
-            return line.Number(at + name.Length + FileIdStart.Length, out id, out int end) && line.Has(end, "}") ? field : OwnFields.None;
+            foreach (var (name, field) in OwnerFields)
+            {
+                if (!line.Has(at, name)) continue;
+                int number = at + name.Length + FileIdStart.Length;
+                return line.Has(at + name.Length, FileIdStart) && line.Number(number, out id, out int end) && line.Has(end, "}") ? field : OwnFields.None;
+            }
+            return OwnFields.None;
         }
+
+        static readonly (string name, OwnFields field)[] OwnerFields =
+        {
+            ("m_GameObject: ", OwnFields.GameObject), ("m_Father: ", OwnFields.Father),
+            ("m_PrefabInstance: ", OwnFields.PrefabInstance), ("m_TransformParent: ", OwnFields.TransformParent),
+        };
     }
 }

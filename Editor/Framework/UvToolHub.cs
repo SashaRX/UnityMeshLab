@@ -585,9 +585,9 @@ namespace SashaRX.UnityMeshLab
             bool toolMeshPanel;
             using (UiHoldMeter.Part("mesh list")) toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
             bool atlasPerMesh = ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1;
-            // Over a tab's own meshes (reStruct's) the picker picks nothing in the 3D view, and its lit mesh would read as
-            // the part picked in the tab: it stands beside the UV layout only there. Said by the layout, for both passes.
-            if (layoutPass) pickerHidden = canvas3D && toolOwns3DContent;
+            // Over a tab's own meshes (reStruct's) the picker picks nothing, in the 3D view or in a flat one, and its lit mesh
+            // would read as the part picked in the tab. Said by the layout, for both passes.
+            if (layoutPass) pickerHidden = toolOwns3DContent;
             bool showGroupPanel = toolMeshPanel || (atlasPerMesh && !pickerHidden);
             // A mesh picked in a list the model no longer has stops hiding the others (the canvas and 3D view show one
             // mesh whenever one is picked).

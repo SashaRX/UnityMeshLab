@@ -16,10 +16,10 @@ namespace SashaRX.UnityMeshLab.Tests
         // An instance's renderer as a scene names it: by an ID of its own.
         static long At(long car, long renderer) => car * 10 + renderer;
 
-        static string Instance(long car, string modifications = " []")
+        static string Instance(long car, string modifications = " []", params long[] named)
             => $"--- !u!1001 &{car}\nPrefabInstance:\n  m_Modification:\n    m_Modifications:{modifications}\n"
                 + $"  m_SourcePrefab: {{fileID: 100100000, guid: {Model}, type: 3}}\n"
-                + string.Concat(new[] { Lod0, Lod1, Lod2 }.Select(id => $"--- !u!23 &{At(car, id)} stripped\nMeshRenderer:\n"
+                + string.Concat((named.Length > 0 ? named : new[] { Lod0, Lod1, Lod2 }).Select(id => $"--- !u!23 &{At(car, id)} stripped\nMeshRenderer:\n"
                     + $"  m_CorrespondingSourceObject: {{fileID: {id}, guid: {Model}, type: 3}}\n  m_PrefabInstance: {{fileID: {car}}}\n"));
 
         static string Level(string height, params long[] renderers)
@@ -32,7 +32,7 @@ namespace SashaRX.UnityMeshLab.Tests
         const string Head = "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n";
 
         static FileIdRebind.Removal Removed(params (long away, long by)[] lods)
-            => new FileIdRebind.Removal(lods.Select(l => l.away), lods.Where(l => l.by != 0).ToDictionary(l => l.away, l => l.by));
+            => new FileIdRebind.Removal(lods.Select(l => l.away), lods.Where(l => l.by != 0).ToDictionary(l => l.away, l => new[] { l.by }));
 
         static readonly FileIdRebind.Removal OnlyLod0Left = Removed((Lod1, Lod0), (Lod2, Lod0));
 
@@ -126,15 +126,96 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(Drop(text, OnlyLod0Left, out _).Replace("\n", "\r\n"), Drop(text.Replace("\n", "\r\n"), OnlyLod0Left, out _));
         }
 
+        const string Prefab = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Outer = "cccccccccccccccccccccccccccccccc";
+
+        static string Override(string property, string value = "", long objectReference = 0, long target = 77, string of = Prefab)
+            => $"\n    - target: {{fileID: {target}, guid: {of}, type: 3}}\n      propertyPath: m_LODs.Array.{property}\n      value: {value}\n"
+                + $"      objectReference: {{fileID: {objectReference}}}";
+
+        static string Slot(long renderer) => Override("data[1].renderers.Array.data[0].renderer", "", renderer);
+
         [Test]
         public void ASlotSetOverThePrefabTakesTheStandInToo()
         {
-            string Slot(long id) => "\n    - target: {fileID: 77, guid: " + new string('b', 32) + ", type: 3}\n"
-                + "      propertyPath: m_LODs.Array.data[1].renderers.Array.data[0].renderer\n      value: \n"
-                + $"      objectReference: {{fileID: {id}}}";
             string after = Drop(Head + Instance(Car, Slot(At(Car, Lod1))), OnlyLod0Left, out var count);
             StringAssert.Contains(Slot(At(Car, Lod0)), after);
             Assert.AreEqual((1, 0), (count.stoodIn, count.cleared));
+        }
+
+        [Test]
+        public void ASlotSetOverThePrefabWithNoStandInNamedHereShowsThePrefabsAgain()
+        {
+            // As an instance with one slot set names only the renderer in it; the slot's prefab is filled in its own file.
+            string height = Override("data[1].screenRelativeHeight", "0.3");
+            string after = Drop(Head + Instance(Car, Slot(At(Car, Lod1)) + height, Lod1), OnlyLod0Left, out var count);
+            StringAssert.Contains($"m_Modifications:{height}\n", after);
+            StringAssert.DoesNotContain("renderer\n", after);
+            Assert.AreEqual((0, 0, 1), (count.stoodIn, count.cleared, count.overrides));
+        }
+
+        [Test]
+        public void TheNearestLodTheGroupShowsStandsIn()
+        {
+            // LOD0 is as near as LOD2 and comes first, but the group does not show it.
+            var removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { Lod0, Lod2 } });
+            LevelsAre(Head + Instance(Car) + Group(Level("0.5", At(Car, Lod1), Wheel), Level("0.01", At(Car, Lod2), Wheel + 1)),
+                removal, new FileIdRebind.Dropped { stoodIn = 1 },
+                Level("0.5", At(Car, Lod2), Wheel), Level("0.01", At(Car, Lod2), Wheel + 1));
+        }
+
+        [Test]
+        public void LevelsAFileBuiltOnThisOneSetsByNumberKeepTheirPlaces()
+        {
+            string text = Head + Instance(Car) + Group(Level("0.5", At(Car, Lod0)), Level("0.25", At(Car, Lod1), At(Car, Lod0)), Level("0.01", At(Car, Lod2)));
+            var count = new FileIdRebind.Dropped();
+            string after = FileIdRebind.Drop(text, Model, OnlyLod0Left, count, null, out FileIdRebind.Removal _, id => id == 700);
+            StringAssert.EndsWith(Group(Level("0.5", At(Car, Lod0)), Level("0.25", 0, At(Car, Lod0)), Level("0.01", At(Car, Lod0))), after);
+            Assert.AreEqual((1, 1, 0), (count.stoodIn, count.cleared, count.levels));
+        }
+
+        [Test]
+        public void AGroupSetByNumberIsFoundThroughThePrefabsAroundIt()
+        {
+            const long nested = 4000, group = 700;
+            const long mask = 0x7FFFFFFFFFFFFFFF;
+            string placed = Head + Instance(Car, Override("data[2].screenRelativeHeight", "0.02", 0, (nested ^ group) & mask, Outer) + Slot(0));
+            // A line Unity wraps: the target's own line ends after the GUID.
+            string wrapped = Head + Instance(Car, Override("size", "2", 0, 88).Replace(", type: 3}", ",\n        type: 3}"));
+            string outer = Head + $"--- !u!1001 &{nested}\nPrefabInstance:\n  m_SourcePrefab: {{fileID: 100100000, guid: {Prefab}, type: 3}}\n";
+            var set = new FileIdRebind.LevelsSetByNumber(() => new[] { placed, wrapped, Head + Group(Level("0.5", Wheel)) }, guid => guid == Outer ? outer : null);
+            Assert.IsTrue(set.Contains(Outer, nested ^ group), "the group as the prefab placed has it");
+            Assert.IsTrue(set.Contains(Prefab, group), "and in the prefab nested there");
+            Assert.IsTrue(set.Contains(Prefab, 77) && set.Contains(Prefab, 88));
+            Assert.IsFalse(set.Contains(Prefab, 701) || set.Contains(Outer, group));
+        }
+
+        [Test]
+        public void ALodReplacedInTheSameWriteStaysInItsLevel()
+        {
+            // LOD1 deleted and a new one (13) named as it: its ID is the new one's after the import.
+            const long next = 13;
+            var removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { Lod0 } },
+                new Dictionary<long, long> { [Lod1] = next });
+            string group = Group(Level("0.5", At(Car, Lod0)), Level("0.25", At(Car, Lod1)), Level("0.01", At(Car, Lod2)));
+            string text = Head + Instance(Car) + group;
+            Assert.AreEqual(text, Drop(text, removal, out var count));
+            Assert.IsFalse(count.Any, count.Words());
+            // Named by the file already, under an ID of its own: the nearest LOD stands in as for any other.
+            string both = Drop(Head + Instance(Car, " []", Lod0, Lod1, Lod2, next) + group, removal, out _);
+            StringAssert.EndsWith(Group(Level("0.25", At(Car, Lod0)), Level("0.01", At(Car, Lod2))), both);
+            // Shown by no group, what names it is left as for any removed object.
+            string script = "--- !u!114 &800\nMonoBehaviour:\n  target: {fileID: " + At(Car, Lod1) + "}\n";
+            StringAssert.Contains("  target: {fileID: 0}\n", Drop(Head + Instance(Car) + script, removal, out _));
+        }
+
+        [Test]
+        public void LinesWrappedByTheProjectsSettingAreRead()
+        {
+            string Wrapped(string text) => text.Replace(", type: 3}\n  m_PrefabInstance", ",\n    type: 3}\n  m_PrefabInstance");
+            string text = Head + Instance(Car) + Group(Level("0.5", At(Car, Lod0), Wheel), Level("0.25", At(Car, Lod1), Wheel + 1));
+            Assert.AreNotEqual(text, Wrapped(text));
+            Assert.AreEqual(Wrapped(Drop(text, OnlyLod0Left, out _)), Drop(Wrapped(text), OnlyLod0Left, out var count));
+            Assert.AreEqual(1, count.stoodIn);
         }
 
         [Test]
@@ -142,7 +223,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             const long mask = 0x7FFFFFFFFFFFFFFF;
             FileIdRebind.Drop(Head + Instance(Car), Model, OnlyLod0Left, new FileIdRebind.Dropped(), null, out FileIdRebind.Removal inner);
-            Assert.AreEqual((Car ^ Lod0) & mask, inner.standIns[(Car ^ Lod1) & mask]);
+            CollectionAssert.AreEqual(new[] { (Car ^ Lod0) & mask }, inner.standIns[(Car ^ Lod1) & mask]);
             CollectionAssert.Contains(inner.ids, (Car ^ Lod1) & mask);
             CollectionAssert.DoesNotContain(inner.ids, (Car ^ Lod0) & mask);
         }

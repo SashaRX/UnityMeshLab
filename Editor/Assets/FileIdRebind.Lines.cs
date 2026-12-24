@@ -101,7 +101,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>A text by its lines (split at '\n', a '\r' before it part of the line): none is copied until it is asked for as a string or set.</summary>
         sealed class YamlLines
         {
-            [Flags] enum Holds : byte { Nothing = 0, Quote = 1, Block = 2, Brace = 4 }
+            [Flags] enum Holds : byte { None = 0, Quote = 1, Block = 2, Brace = 4 }
 
             readonly string text;
             // Where each line starts; one more entry, past the end, so that a line ends one before the next one's start.
@@ -116,7 +116,7 @@ namespace SashaRX.UnityMeshLab
                 var at = new int[text.Length / 32 + 16];
                 var held = new Holds[at.Length];
                 int count = 0;
-                var now = Holds.Nothing;
+                var now = Holds.None;
                 for (int i = 0; i < text.Length; i++)
                 {
                     char c = text[i];
@@ -126,7 +126,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         case '\n':
                             held[count++] = now;
-                            now = Holds.Nothing;
+                            now = Holds.None;
                             if (count == at.Length - 1)
                             {
                                 Array.Resize(ref at, at.Length * 2);
@@ -220,10 +220,19 @@ namespace SashaRX.UnityMeshLab
         {
             for (int at = line.Next('{', 0); at >= 0; at = line.Next('{', at + 1))
             {
-                if (!line.Has(at, FileIdStart) || !line.Number(at + FileIdStart.Length, out long id, out int end)) continue;
-                if (line.Has(end, "}") ? local(id) : line.Has(end, GuidStart) && line.Has(end + GuidStart.Length, source) && ofSource(id)) return true;
+                if (line.Has(at, FileIdStart) && line.Number(at + FileIdStart.Length, out long id, out int end)
+                    && Named(line, end, source, local, ofSource)(id)) return true;
             }
             return false;
         }
+
+        // Which of the two may hold the object named up to end: this file's own, the asset's, or neither (another asset's).
+        static Func<long, bool> Named(Line line, int end, string source, Func<long, bool> local, Func<long, bool> ofSource)
+        {
+            if (line.Has(end, "}")) return local;
+            return line.Has(end, GuidStart) && line.Has(end + GuidStart.Length, source) ? ofSource : Neither;
+        }
+
+        static readonly Func<long, bool> Neither = _ => false;
     }
 }
