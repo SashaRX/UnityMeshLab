@@ -294,6 +294,30 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); UnityEngine.Object.DestroyImmediate(other); }
         }
 
+        [Test]
+        public void ARendererMovedToAnotherLevelDuringTheBuildIsLeftAsItIs()
+        {
+            var root = new GameObject("HierarchyMovedRendererTest");
+            var mesh = Plane();
+            try
+            {
+                var group = Group(root, mesh, mesh);
+                var result = new HierarchicalRepack.Result {
+                    source = HierarchicalRepack.ReadSourceAsync("test", group.GetLODs(), interactive: false).Result,
+                    finalUv2 = new[] { new Vector2[6], null }, finalFaceSource = new[] { new[] { 0, 1 }, null } };
+                HierarchicalRepack.BuildFinalMeshes(result);
+                Assert.IsNotNull(result.finalMeshes[0]);
+                var lods = group.GetLODs();
+                (lods[0].renderers, lods[1].renderers) = (lods[1].renderers, lods[0].renderers);
+                group.SetLODs(lods);
+
+                Assert.AreEqual(0, HierarchicalApply.ApplyFinalMeshesToLodGroup(group, result));
+                Assert.IsNull(result.finalMeshes[0]);
+                foreach (var filter in root.GetComponentsInChildren<MeshFilter>()) Assert.AreSame(mesh, filter.sharedMesh);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
         static Mesh Plane()
         {
             var mesh = new Mesh { name = "SharedPlane" };

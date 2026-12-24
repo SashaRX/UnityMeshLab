@@ -127,7 +127,7 @@ namespace SashaRX.UnityMeshLab
                         NamedIds(naming, file, guid);
                     }
                     // What is built on a prefab names its objects through its instances: asked of prefabs alone.
-                    if (file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) Instances(file);
+                    if (IsPrefab(file)) Instances(file);
                 }
             }
 

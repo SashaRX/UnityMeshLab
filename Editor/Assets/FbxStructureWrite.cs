@@ -2688,9 +2688,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The node of the mesh at a path of the document, as ImportedCollisionDocumentPath gave it when the collision was saved.
+        // A path that no node of the import has is one in the file's own names, as sidecars of older versions hold it.
         static FbxNode CollisionNode(FbxSourceDocument document, FbxMesh mesh, string path)
         {
-            var node = FbxNodeRename.FbxNodeAt(document.Scene.GetRootNode(), path);
+            var root = document.Scene.GetRootNode();
+            var node = FbxNodeRename.FbxNodeAt(root, path) ?? FbxNodeRename.FbxNodeAt(root, path, fileNames: true);
             return node != null && node.GetMesh() == mesh ? node
                 : throw new FbxStructureRefusalException($"collision path '{path}' has no source node in the FBX");
         }

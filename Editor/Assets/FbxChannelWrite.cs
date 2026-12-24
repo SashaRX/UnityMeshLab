@@ -778,7 +778,17 @@ namespace SashaRX.UnityMeshLab
                 {
                     yield return 0.97f;
                     using var rebind = nodeRenames.RebindAhead(0.97f);
-                    while (rebind.MoveNext()) yield return rebind.Current;
+                    while (true)
+                    {
+                        // Work made ready early: without it the rebind below does all of it itself.
+                        try { if (!rebind.MoveNext()) break; }
+                        catch (Exception ex) when (!(ex is OutOfMemoryException))
+                        {
+                            UvtLog.Verbose($"[FBX Rename] '{targetFbxPath}': the files using it are rebound without the work done ahead: {ex}");
+                            break;
+                        }
+                        yield return rebind.Current;
+                    }
                 }
                 var warnings = new List<string>();
                 try { nodeRenames.AfterImport(sceneRoot, warnings); }

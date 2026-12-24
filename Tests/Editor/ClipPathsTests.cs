@@ -52,7 +52,9 @@ namespace SashaRX.UnityMeshLab.Tests
             string text = Clip("Frame/Door", "'Frame: old/It''s'", "\"\\u0414\\u0432\\u0435\\u0440\\u044C/\\\"A\\\"\"", "",
                 "Frame/A very long name of a node that Unity breaks\n      between two of its words");
             CollectionAssert.AreEquivalent(new[] { "Frame/Door", "Frame: old/It's", "\u0414\u0432\u0435\u0440\u044C/\"A\"",
-                "Frame/A very long name of a node that Unity breaks between two of its words", "2341553" }, ClipPaths.In(text.Split('\n')));
+                "Frame/A very long name of a node that Unity breaks between two of its words" }, ClipPaths.In(text.Split('\n')), "the number under the clip's bindings is no name");
+            CollectionAssert.AreEquivalent(new[] { "2341553", "0" }, ClipPaths.In((Clip("2341553") + "  m_PPtrCurves:\n  - curve: []\n    path: 0\n").Split('\n')),
+                "a node may be called by a number, and curves may follow the bindings");
         }
 
         [Test]

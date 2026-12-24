@@ -21,7 +21,8 @@ namespace SashaRX.UnityMeshLab
             int over = 0;
             IEnumerator<float> Steps()
             {
-                var project = new CollisionConsumers.ProjectPrefabs();
+                using var project = new CollisionConsumers.ProjectPrefabs();
+                project.WatchProject();
                 for (; over < paths.Count; over++)
                 {
                     float Share(float done) => (over + done) / paths.Count;

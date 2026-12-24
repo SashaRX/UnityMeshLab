@@ -17,6 +17,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -35,8 +36,13 @@ namespace SashaRX.UnityMeshLab
         readonly List<KeyValuePair<string, List<(string node, Matrix4x4 world, string path)>>> prefabs
             = new List<KeyValuePair<string, List<(string, Matrix4x4, string)>>>();
         readonly List<string> refusals = new List<string>();
-        // The scene objects moved, each with the transform it had.
-        readonly List<(Transform node, Vector3 position, Quaternion rotation, Vector3 scale)> moved = new List<(Transform, Vector3, Quaternion, Vector3)>();
+        // The scene objects moved, each with the transform it had and the one it was given.
+        readonly List<((Transform node, Vector3 position, Quaternion rotation, Vector3 scale) had, Matrix4x4 given)> moved
+            = new List<((Transform, Vector3, Quaternion, Vector3), Matrix4x4)>();
+        // Each prefab's file as it stood when it was read.
+        readonly Dictionary<string, DateTime> stamps = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+
+        static DateTime Stamp(string prefab) => File.GetLastWriteTimeUtc(prefab);
 
         /// <summary>Why the change must not happen; empty when it may.</summary>
         internal IReadOnlyList<string> Refusals => refusals;
@@ -78,6 +84,7 @@ namespace SashaRX.UnityMeshLab
             var users = project.UsersOf(fbxPath);
             for (int p = 0; p < users.Count; p++)
             {
+                stamps[users[p]] = Stamp(users[p]);
                 WithContents(users[p], root => { ScanRoot(root, users[p], model, meshes); return false; });
                 yield return .7f + .3f * (p + 1) / users.Count;
             }
@@ -168,7 +175,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var (node, local) in SceneLocals(before, after))
             {
                 var had = (node, node.localPosition, node.localRotation, node.localScale);
-                if (Set(node, local, true)) moved.Add(had);
+                if (Set(node, local, true)) moved.Add((had, Local(node)));
             }
         }
 
@@ -177,8 +184,14 @@ namespace SashaRX.UnityMeshLab
         {
             for (int p = 0; p < prefabs.Count; p++)
             {
-                var uses = prefabs[p].Value;
-                bool changed = WithContents(prefabs[p].Key, root =>
+                var (path, uses) = (prefabs[p].Key, prefabs[p].Value);
+                // Saved by someone since it was read (the editor runs between the steps): the places read would go over that change.
+                if (!Stamp(path).Equals(stamps[path]))
+                {
+                    UvtLog.Warn($"[Collision] '{path}' was changed while the collision was moved and is left as it is: check that its collision stands where it did.");
+                    continue;
+                }
+                bool changed = WithContents(path, root =>
                 {
                     bool any = false;
                     foreach (var (node, local) in PrefabLocals(root, uses, before, after))
@@ -190,11 +203,18 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>The objects <see cref="ApplyToScenes"/> moved, back at the transforms they had: the meshes did not move after all.</summary>
+        /// <summary>
+        /// The objects <see cref="ApplyToScenes"/> moved, back at the transforms they had: the meshes did not move after all.
+        /// One moved again since, by the user, stays there.
+        /// </summary>
         internal void SetScenesBack()
         {
-            foreach (var (node, position, rotation, scale) in moved)
-                if (node != null) Set(node, position, rotation, scale, true);
+            foreach (var ((node, position, rotation, scale), given) in moved)
+            {
+                if (node == null) continue;
+                if (SameMatrix(Local(node), given)) Set(node, position, rotation, scale, true);
+                else UvtLog.Warn($"[Collision] '{node.name}' was moved meanwhile and is left where it stands: check its collision.");
+            }
             moved.Clear();
         }
 
@@ -281,7 +301,7 @@ namespace SashaRX.UnityMeshLab
         /// prefabs use it. Each asset is read once and remembered (a recursive read per prefab took minutes in a large
         /// project); who reaches a model is walked back from it, so a cycle among the assets leaves nobody out.
         /// </summary>
-        internal sealed class ProjectPrefabs
+        internal sealed class ProjectPrefabs : IDisposable
         {
             readonly Func<IEnumerable<string>> find;
             readonly Func<string, IEnumerable<string>> usedDirectly;
@@ -301,25 +321,71 @@ namespace SashaRX.UnityMeshLab
                 this.usedDirectly = usedDirectly;
             }
 
-            /// <summary>Reads them, an asset a step; no step at all once they are read. Yields the share done.</summary>
+            // The prefabs changed since they were read, true for one that still stands.
+            readonly Dictionary<string, bool> changed = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>From here on until <see cref="Dispose"/>, a prefab made, changed or deleted is read again by the next <see cref="Reading"/>.</summary>
+            internal void WatchProject() => ChangeWatch.PrefabsChanged += Changed;
+
+            public void Dispose() => ChangeWatch.PrefabsChanged -= Changed;
+
+            internal void Changed(IReadOnlyList<string> present, IReadOnlyList<string> gone)
+            {
+                foreach (string path in gone) changed[path] = false;
+                foreach (string path in present) changed[path] = true;
+            }
+
+            /// <summary>Reads them, an asset a step; once they are read, only those changed since. Yields the share done.</summary>
             internal IEnumerator<float> Reading()
             {
-                if (paths != null) yield break;
+                if (paths != null)
+                {
+                    using var again = ReadingChanged();
+                    while (again.MoveNext()) yield return again.Current;
+                    yield break;
+                }
                 Forget();
                 var found = find().Distinct(StringComparer.Ordinal).ToList();
                 var pending = new Stack<string>();
                 for (int i = 0; i < found.Count; i++)
                 {
                     pending.Push(found[i]);
-                    while (pending.Count > 0)
-                    {
-                        string at = pending.Pop();
-                        if (graph.ContainsKey(at)) continue;
-                        Take(at, pending);
-                        yield return (float)i / found.Count;
-                    }
+                    while (TakeNext(pending)) yield return (float)i / found.Count;
                 }
                 paths = found;
+            }
+
+            IEnumerator<float> ReadingChanged()
+            {
+                var pending = new Stack<string>();
+                int done = 0;
+                while (changed.Count > 0)
+                {
+                    done++;
+                    var (path, stands) = (changed.First().Key, changed.First().Value);
+                    changed.Remove(path);
+                    paths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
+                    if (graph.TryGetValue(path, out var direct))
+                        foreach (string d in direct) usersDirectly[d].Remove(path);
+                    graph.Remove(path);
+                    if (!stands) continue;
+                    paths.Add(path);
+                    pending.Push(path);
+                    while (TakeNext(pending)) yield return (float)done / (done + changed.Count);
+                }
+            }
+
+            // Reads the next asset not read yet; false when none is left.
+            bool TakeNext(Stack<string> pending)
+            {
+                while (pending.Count > 0)
+                {
+                    string at = pending.Pop();
+                    if (graph.ContainsKey(at)) continue;
+                    Take(at, pending);
+                    return true;
+                }
+                return false;
             }
 
             void Take(string at, Stack<string> pending)
@@ -334,10 +400,10 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            /// <summary>Drops what was read: the project changed since, so the next <see cref="Reading"/> reads it again.</summary>
-            internal void Forget()
+            // What a reading left half done took is read again.
+            void Forget()
             {
-                paths = null;
+                changed.Clear();
                 graph.Clear();
                 usersDirectly.Clear();
             }

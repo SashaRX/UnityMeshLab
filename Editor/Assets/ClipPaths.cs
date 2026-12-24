@@ -17,6 +17,8 @@ namespace SashaRX.UnityMeshLab
     internal static class ClipPaths
     {
         const string ClipExtension = ".anim", Key = "path: ";
+        // What the engine made of the curves: a path there is a number, the hash of the name.
+        const string Bindings = "m_ClipBindingConstant:";
         static readonly string[] Playing = { ClipExtension, ".controller", ".overrideController" };
         // How many clips the warning names.
         const int Named = 3;
@@ -36,7 +38,7 @@ namespace SashaRX.UnityMeshLab
             var paths = new HashSet<string>(StringComparer.Ordinal);
             // The value of the last key while it may go on, null outside one.
             StringBuilder value = null;
-            int indent = 0;
+            int indent = 0, bindings = -1;
             foreach (string line in lines)
             {
                 int at = line.Length - line.TrimStart(' ').Length;
@@ -48,6 +50,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 Add(paths, value?.ToString());
                 value = null;
+                if (bindings >= 0 && at > bindings) continue;
+                bindings = string.CompareOrdinal(line, at, Bindings, 0, Bindings.Length) == 0 ? at : -1;
                 if (string.CompareOrdinal(line, at, Key, 0, Key.Length) != 0) continue;
                 value = new StringBuilder(line.Substring(at + Key.Length).Trim());
                 indent = at;

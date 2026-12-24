@@ -661,7 +661,13 @@ namespace SashaRX.UnityMeshLab
                 if (found > 1)
                     UvtLog.Warn(UvtLog.Category.Benchmark,
                         $"[HierRepack] LOD{li}: {found} renderers — using first only (multi-mesh deferred).");
-                if (filter == null) continue;
+                if (filter == null)
+                {
+                    if (lods[li].renderers != null && Array.Exists(lods[li].renderers, r => r is SkinnedMeshRenderer))
+                        UvtLog.Warn(UvtLog.Category.Benchmark,
+                            $"[HierRepack] LOD{li} of '{name}' has only a skinned mesh, which takes no part — left out.");
+                    continue;
+                }
                 var lod = ReadLod(filter);
                 if (lod.tris.Length < 3) continue;
                 source.lods[li] = lod;
@@ -1581,7 +1587,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (local == null) return null;
             var w = new Vector3[local.Length];
-            for (int i = 0; i < local.Length; i++) w[i] = xform.TransformPoint(local[i]);
+            var toWorld = xform.localToWorldMatrix;
+            for (int i = 0; i < local.Length; i++) w[i] = toWorld.MultiplyPoint3x4(local[i]);
             return w;
         }
 

@@ -376,6 +376,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Bottom Centre takes the side that faces the floor, also on models turned or scaled in their file.
 - reStruct: deleting a new empty node no longer deletes the model's nodes that were dragged into it.
 - reStruct: Bake Scale on the root of a file scaled by 100 says that the scale comes from the FBX, not that it is 1.
+- reStruct: renaming an object whose mesh another object shares, to a name another mesh bears, no longer gives both meshes one UV2 and one collision in the sidecar.
+- FBX save: a failure while the scenes and prefabs of renamed objects are read ahead no longer reports the written file as not written and leaves their references behind.
+- Moving collision to the model's origin: a prefab or a scene object changed by you while it runs is no longer put back to what it was before; it is left as it is and named in the Console.
 - reStruct: a change refused because Mesh Lab keeps UV2 or collision beside the FBX says how to end it. It asked for Overwrite FBX and came back after it.
 - reStruct: Rename and Create Empty open the tree and scroll to the row, so the name can be typed also with the box Model closed or the row out of view. Apply Names & Hierarchy takes a name still being typed.
 - reStruct: moving the model's pivot also names the closed scenes that add an object, a collider or a LODGroup to the model inside another prefab, and says when closed scenes are not looked for because the project does not save them as text.

@@ -184,7 +184,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The atlas side in pixels the layout is laid out for: <see cref="RepackOptions.resolution"/>,
         /// or, packed at <see cref="RepackOptions.densityResolution"/> or <see cref="RepackOptions.texelsPerUnit"/>,
-        /// the power of two its charts and padding need.
+        /// the power of two its charts and padding need. 0 where no resolution was asked for: the atlas is then what the
+        /// charts took.
         /// </summary>
         public uint resolution;
     }

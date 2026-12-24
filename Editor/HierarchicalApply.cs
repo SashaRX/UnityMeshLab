@@ -167,6 +167,9 @@ namespace SashaRX.UnityMeshLab
             return sel != null && sel.GetComponentInParent<LODGroup>() != null;
         }
 
+        static bool Holds(LOD level, MeshFilter filter)
+            => level.renderers != null && Array.Exists(level.renderers, r => r != null && r.gameObject == filter.gameObject);
+
         /// <summary>Swap each fine LOD's MeshFilter.sharedMesh for the
         /// matching <c>result.finalMeshes[li]</c>. All swaps land in one
         /// Undo group named after the LODGroup so a single Ctrl+Z reverts
@@ -181,6 +184,7 @@ namespace SashaRX.UnityMeshLab
             Undo.SetCurrentGroupName($"Apply Hier UV2 ({lg.name})");
 
             int applied = 0;
+            var levels = lg.GetLODs();
             try
             {
                 for (int li = 0; li < result.finalMeshes.Length; li++)
@@ -189,6 +193,14 @@ namespace SashaRX.UnityMeshLab
                     if (clone == null) continue;
                     // The renderer the UV2 was built for, not another of the same LOD.
                     var mf = result.source.lods[li].filter;
+                    if (li >= levels.Length || !Holds(levels[li], mf))
+                    {
+                        UvtLog.Warn(UvtLog.Category.Benchmark,
+                            $"[HierRepack] '{mf.name}' left LOD{li} of '{lg.name}' during the build — left as it is.");
+                        UnityEngine.Object.DestroyImmediate(clone);
+                        result.finalMeshes[li] = null;
+                        continue;
+                    }
 
                     // Register the new mesh first — RegisterCreatedObjectUndo
                     // attaches it to the current undo group so Ctrl+Z

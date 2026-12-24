@@ -206,7 +206,6 @@ namespace SashaRX.UnityMeshLab
             var outcome = FbxWriteOutcome.NotWritten;
             using (var write = WriteSteps(fbxPath, plan, watch, sliced, result => outcome = result))
                 while (write.MoveNext()) yield return .35f + .6f * write.Current;
-            if (watch.Changed) project.Forget();
             if (outcome == FbxWriteOutcome.NotWritten || outcome == FbxWriteOutcome.Unchanged) yield break;
             // The file is written and imported from here on, with or without every import setting: its collision lies at
             // the root, so the objects that used the old placement follow now, the scenes' in the step of the import.

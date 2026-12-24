@@ -2325,6 +2325,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheSidecarsMeshNamesAreRenamedTwiceWithoutTwoMeshesBecomingOne()
+        {
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+            try
+            {
+                foreach (string name in new[] { "Crate", "Lid" })
+                {
+                    data.entries.Add(new MeshUv2Entry { meshName = name });
+                    data.collisionEntries.Add(new CollisionMeshEntry { sourceMeshName = name, meshGroupKey = name });
+                }
+                var names = new FbxNodeRename.SidecarMeshNames(data);
+                Assert.IsTrue(names.Take(data, new Dictionary<string, string> { { "Crate", "Lid" } }), "foreseen: Crate takes the name another mesh bears");
+                Assert.IsTrue(names.Take(data, new Dictionary<string, string> { { "Crate", "Box" } }), "the import named it otherwise");
+                CollectionAssert.AreEqual(new[] { "Box", "Lid" }, data.entries.Select(e => e.meshName));
+                CollectionAssert.AreEqual(new[] { ("Box", "Box"), ("Lid", "Lid") }, data.collisionEntries.Select(e => (e.sourceMeshName, e.meshGroupKey)));
+                Assert.IsFalse(names.Take(data, new Dictionary<string, string> { { "Crate", "Box" } }));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(data); }
+        }
+
+        [Test]
         public void PlacementOverrides_ReadsOnlyPlaceOverridesOfTheAsset()
         {
             const string guid = "0123456789abcdef0123456789abcdef";

@@ -161,6 +161,33 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Consumers_LeaveAnObjectTheUserMovedMeanwhileWhereItStands()
+        {
+            var mesh = Box("Seat_COL");
+            var node = Node(null, "Seat_COL", mesh, new Vector3(.4f, 0, 0), Quaternion.identity); owned.Add(node.gameObject);
+            var before = new Dictionary<string, Matrix4x4> { { "Seat_COL[0]", CollisionConsumers.Local(node) } };
+            var after = new Dictionary<string, Matrix4x4> { { "Seat_COL[0]", Matrix4x4.identity } };
+            var consumers = CollisionConsumers.Scan("Assets/None.fbx", null, new Dictionary<Mesh, string> { { mesh, "Seat_COL[0]" } });
+            consumers.ApplyToScenes(before, after);
+            node.localPosition = new Vector3(0, 7, 0);
+            LogAssert.Expect(LogType.Warning, new Regex("'Seat_COL' was moved meanwhile"));
+            consumers.SetScenesBack();
+            Assert.AreEqual(new Vector3(0, 7, 0), node.localPosition);
+        }
+
+        [Test]
+        public void ChangeWatch_CountsAPrefabImportedWhileTheFileIsWritten()
+        {
+            using var watch = new ChangeWatch();
+            watch.Start();
+            watch.WritingFile = true;
+            ChangeWatch.AfterImports(new[] { "Assets/Crate.fbx", "Packages/Kit/Lamp.prefab" }, Array.Empty<string>());
+            Assert.IsFalse(watch.Changed, "neither may hold a copy the write has to keep in place");
+            ChangeWatch.AfterImports(new[] { "Assets/Crate.prefab" }, Array.Empty<string>());
+            Assert.IsTrue(watch.Changed);
+        }
+
+        [Test]
         public void Consumers_SetAMovedSceneObjectBackAtTheTransformItHad()
         {
             var mesh = Box("Seat_COL");
@@ -217,9 +244,11 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.IsEmpty(project.UsersOf("Assets/Bench.fbx"));
             CollectionAssert.AllItemsAreUnique(read, "one read of an asset, however many models are asked for");
             int once = read.Count;
-            project.Forget();
+            project.Changed(new[] { "Assets/A_Red.prefab" }, new[] { "Assets/A_Yard.prefab" });
             Read();
-            Assert.AreEqual(2 * once, read.Count, "read again once the project changed");
+            CollectionAssert.AreEqual(new[] { "Assets/A_Red.prefab" }, read.Skip(once), "only what changed is read again");
+            CollectionAssert.AreEqual(new[] { "Assets/Crate.prefab", "Assets/A_Red.prefab" }, project.UsersOf("Assets/Crate.fbx"));
+            CollectionAssert.AreEqual(new[] { "Assets/Lamp.prefab" }, project.UsersOf("Assets/Lamp.fbx"), "a prefab deleted uses nothing");
         }
 
         [Test]

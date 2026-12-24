@@ -333,8 +333,6 @@ namespace SashaRX.UnityMeshLab
                 count.Add(pass.lost);
                 return pass;
             }
-
-            static bool IsPrefab(string file) => file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase);
         }
     }
 }

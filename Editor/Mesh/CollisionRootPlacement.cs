@@ -284,7 +284,6 @@ namespace SashaRX.UnityMeshLab
                 yield return .6f;
                 if (watch.Changed)
                 {
-                    project.Forget();
                     UvtLog.Warn($"[Collision] '{fbxPath}': the sidecar was not changed: something in an open scene or the project changed while its users were read. Run it again.");
                     yield break;
                 }
