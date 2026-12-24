@@ -801,22 +801,8 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void CreateFromRenderersAndSiblings()
+        public void CreateFromSiblingsClosesGapsAndKeepsAGroupThatIsThere()
         {
-            var root = Node("Chair", null);
-            Node("A", root.transform, Tris(1));
-            Node("B", root.transform, Tris(1));
-            var lg = LodHierarchy.CreateFromRenderers(root, 0.5f, requireRenderers: true, out int count);
-            Assert.AreEqual(2, count);
-            Assert.AreEqual(2, lg.GetLODs()[0].renderers.Length);
-            Assert.AreEqual(.5f, lg.GetLODs()[0].screenRelativeTransitionHeight);
-
-            var empty = Node("Empty", null);
-            Assert.IsNull(LodHierarchy.CreateFromRenderers(empty, 0.5f, requireRenderers: true, out _));
-            Assert.IsNotNull(LodHierarchy.CreateFromRenderers(empty, 0.5f, requireRenderers: false, out _), "an empty group when none is required");
-            Assert.AreSame(lg, LodHierarchy.CreateFromRenderers(root, 0.25f, requireRenderers: true, out _), "a root that already has a group keeps it");
-            Assert.AreEqual(.25f, lg.GetLODs()[0].screenRelativeTransitionHeight, "and the group is rewritten");
-
             var parent = Node("Desk", null);
             var s0 = Node("Desk_LOD0", parent.transform, Tris(3));
             var s2 = Node("Desk_LOD2", parent.transform, Tris(1));
@@ -824,6 +810,9 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreSame(parent, fromSiblings.gameObject);
             Assert.AreEqual(2, fromSiblings.GetLODs().Length, "gaps close up");
             Assert.AreEqual(.01f, fromSiblings.GetLODs()[1].screenRelativeTransitionHeight, "the last level ends where the model is tiny");
+
+            Assert.AreSame(fromSiblings, LodHierarchy.CreateFromSiblings(new List<(GameObject, int)> { (s0, 0) }), "a parent that already has a group keeps it");
+            Assert.AreEqual(1, fromSiblings.GetLODs().Length, "and the group is rewritten");
         }
 
         [Test]
@@ -899,11 +888,12 @@ namespace SashaRX.MeshLab.Tests
             var root = Node("Chair", null);
             var lg = root.AddComponent<LODGroup>();
             var r = Node("Chair_LOD0", root.transform, Tris(1)).GetComponent<Renderer>();
-            lg.SetLODs(new[] { new LOD(.5f, new[] { r, null }), new LOD(.25f, new Renderer[0]) });
+            lg.SetLODs(new[] { new LOD(.5f, new[] { r, null }) { fadeTransitionWidth = .3f }, new LOD(.25f, new Renderer[0]) });
 
             Assert.IsTrue(LodHierarchy.Compact(lg, removeEmptySlots: false));
             Assert.AreEqual(2, lg.GetLODs().Length);
             Assert.AreEqual(1, lg.GetLODs()[0].renderers.Length);
+            Assert.AreEqual(.3f, lg.GetLODs()[0].fadeTransitionWidth, 1e-5f, "the level keeps its cross-fade");
             Assert.IsFalse(LodHierarchy.Compact(lg, removeEmptySlots: false), "nothing left to do");
             Assert.IsTrue(LodHierarchy.Compact(lg, removeEmptySlots: true));
             Assert.AreEqual(1, lg.GetLODs().Length);
@@ -914,6 +904,7 @@ namespace SashaRX.MeshLab.Tests
         {
             var root = Node("Chair.01", null, Tris(5));
             root.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            root.layer = 4;
             var lg = root.AddComponent<LODGroup>();
             Node("Low", root.transform, Tris(1));
             Node("Mid", root.transform, Tris(3));
@@ -927,6 +918,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreSame(root.transform, lod0.transform.parent);
             Assert.AreEqual(5 * 3, lod0.GetComponent<MeshFilter>().sharedMesh.triangles.Length);
             Assert.AreEqual(UnityEngine.Rendering.ShadowCastingMode.Off, lod0.GetComponent<MeshRenderer>().shadowCastingMode);
+            Assert.AreEqual(4, lod0.layer, "a camera or a light that leaves the root's layer out leaves the mesh out as before");
             CollectionAssert.AreEqual(new[] { "Low", "Mid", "Chair_COL", "Chair_01_LOD0" }, root.transform.Cast<Transform>().Select(t => t.name),
                 "a part must not become a level for its triangle count");
             Assert.IsNull(LodHierarchy.MoveRootMeshToChild(root), "nothing left to move");

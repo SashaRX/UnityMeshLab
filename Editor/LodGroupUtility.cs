@@ -115,7 +115,8 @@ namespace SashaRX.MeshLab
         /// Unity requires LOD[i].screenRelativeTransitionHeight &gt;
         /// LOD[i+1].screenRelativeTransitionHeight; out-of-order entries cause
         /// silent LOD flicker or the wrong mesh rendering. Preserves the
-        /// first value and nudges later ones down when needed.
+        /// first value and nudges later ones down when needed. Only the heights
+        /// change: a level keeps its cross-fade width.
         /// </summary>
         internal static LOD[] NormalizeTransitions(LOD[] lods)
         {
@@ -125,7 +126,7 @@ namespace SashaRX.MeshLab
 
             // Clamp the first into (0,1].
             if (copy[0].screenRelativeTransitionHeight <= 0f || copy[0].screenRelativeTransitionHeight > 1f)
-                copy[0] = new LOD(Mathf.Clamp(copy[0].screenRelativeTransitionHeight, 0.01f, 1f), copy[0].renderers);
+                copy[0].screenRelativeTransitionHeight = Mathf.Clamp(copy[0].screenRelativeTransitionHeight, 0.01f, 1f);
 
             const float minStep = 0.001f;
             for (int i = 1; i < copy.Length; i++)
@@ -138,11 +139,11 @@ namespace SashaRX.MeshLab
                     // minStep. Falling back to half of prev when the current
                     // value was absurd (>=prev) or missing.
                     h = h < prev - minStep ? h : Mathf.Max(prev * 0.5f, minStep);
-                    copy[i] = new LOD(h, copy[i].renderers);
+                    copy[i].screenRelativeTransitionHeight = h;
                 }
                 // Clamp lower bound.
                 if (copy[i].screenRelativeTransitionHeight < minStep)
-                    copy[i] = new LOD(minStep, copy[i].renderers);
+                    copy[i].screenRelativeTransitionHeight = minStep;
             }
             return copy;
         }
@@ -294,11 +295,17 @@ namespace SashaRX.MeshLab
         /// <summary>Whether a loaded MeshFilter or SkinnedMeshRenderer other than <paramref name="except"/> shows <paramref name="mesh"/>.</summary>
         internal static bool IsMeshReferenced(Mesh mesh, Component except = null)
         {
-            foreach (var filter in Resources.FindObjectsOfTypeAll<MeshFilter>())
-                if (filter != except && filter.sharedMesh == mesh) return true;
-            foreach (var renderer in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>())
-                if (renderer != except && renderer.sharedMesh == mesh) return true;
+            foreach (var (user, shown) in LoadedMeshUsers())
+                if (user != except && shown == mesh) return true;
             return false;
+        }
+
+        /// <summary>Every loaded MeshFilter and SkinnedMeshRenderer with the mesh it shows (null for none); a question about
+        /// many meshes asks <see cref="MeshUsers"/>, which walks them once.</summary>
+        internal static IEnumerable<(Component user, Mesh mesh)> LoadedMeshUsers()
+        {
+            foreach (var filter in Resources.FindObjectsOfTypeAll<MeshFilter>()) yield return (filter, filter.sharedMesh);
+            foreach (var renderer in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>()) yield return (renderer, renderer.sharedMesh);
         }
 
         /// <summary>
@@ -470,6 +477,18 @@ namespace SashaRX.MeshLab
             return remaining;
         }
 
+        /// <summary>
+        /// The mesh a run made for a generated object, in no file: the one noted for it, or the one the object shows where
+        /// that is gone (an Undo of a remake took the remade mesh away and brought the one before back). Null for an object
+        /// no run made and once its mesh is in a file.
+        /// </summary>
+        internal static Mesh GeneratedMesh(UvToolContext ctx, GameObject go)
+        {
+            if (!ctx.GeneratedLodMeshes.TryGetValue(go, out var mesh)) return null;
+            if (!mesh && go && go.TryGetComponent(out MeshFilter filter)) mesh = filter.sharedMesh;
+            return mesh && !EditorUtility.IsPersistent(mesh) ? mesh : null;
+        }
+
         static void DestroyGeneratedLodObjects(UvToolContext ctx) => DestroyGeneratedLodObjects(ctx, ctx.GeneratedLodObjects);
 
         static void DestroyGeneratedLodObjects(UvToolContext ctx, IEnumerable<GameObject> objects)
@@ -477,16 +496,24 @@ namespace SashaRX.MeshLab
             var ownedMeshes = new HashSet<Mesh>();
             foreach (var go in objects)
             {
-                if (ctx.GeneratedLodMeshes.TryGetValue(go, out var mesh))
-                {
-                    if (mesh && !EditorUtility.IsPersistent(mesh)) ownedMeshes.Add(mesh);
-                    ctx.GeneratedLodMeshes.Remove(go);
-                }
+                var made = GeneratedMesh(ctx, go);
+                if (made != null) ownedMeshes.Add(made);
+                ctx.GeneratedLodMeshes.Remove(go);
                 RemoveLevelObject(go);
             }
-            foreach (var mesh in ownedMeshes)
-                if (!IsMeshReferenced(mesh)) Undo.DestroyObjectImmediate(mesh);
+            DestroyUnshown(ownedMeshes);
         }
 
+        /// <summary>
+        /// Takes away those of <paramref name="meshes"/> that no loaded object shows, through Undo: an Undo of the step
+        /// brings them back on their renderers. The loaded objects are gone through once, however many meshes there are.
+        /// </summary>
+        internal static void DestroyUnshown(IReadOnlyCollection<Mesh> meshes)
+        {
+            if (meshes.Count == 0) return;
+            var shown = new HashSet<Mesh>(LoadedMeshUsers().Select(user => user.mesh));
+            foreach (var mesh in meshes)
+                if (!shown.Contains(mesh)) Undo.DestroyObjectImmediate(mesh);
+        }
     }
 }

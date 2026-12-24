@@ -16,6 +16,8 @@ namespace SashaRX.MeshLab
             public enum Kind { HiddenShader, MismatchedMaterial, ExtraSlot, ImporterRemap, DuplicateSlot, NullSlot }
             public Kind kind;
             public Renderer renderer;
+            /// <summary>The mesh a duplicate slot is joined in; null for the other kinds.</summary>
+            public MeshEntry entry;
             public int submeshIndex;
             public Material current;
             public Material suggested;
@@ -183,7 +185,7 @@ namespace SashaRX.MeshLab
                 {
                     // An FBX model's slots are its node's: a save cannot drop one, and refuses the whole file, with every
                     // other change waiting for it, when the model in the scene has fewer.
-                    bool keepsSlots = FromFbx(e);
+                    bool keepsSlots = MeshHygieneUtility.FromFbx(e);
                     var seen = new Dictionary<(int material, MeshTopology topology), int>(); // → first slot index
                     for (int i = 0; i < mats.Length && i < mesh.subMeshCount; i++)
                     {
@@ -196,6 +198,7 @@ namespace SashaRX.MeshLab
                             {
                                 kind = Issue.Kind.DuplicateSlot,
                                 renderer = e.renderer,
+                                entry = e,
                                 submeshIndex = i,
                                 current = mats[i],
                                 suggested = null,
@@ -214,29 +217,7 @@ namespace SashaRX.MeshLab
             }
 
             // Scan FBX importer material remaps
-            var fbxPaths = new HashSet<string>();
-            foreach (var e in entries)
-            {
-                Mesh m = e.fbxMesh ?? e.originalMesh;
-                if (m == null) continue;
-                string p = AssetDatabase.GetAssetPath(m);
-                if (!string.IsNullOrEmpty(p) && p.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase))
-                    fbxPaths.Add(p);
-            }
-
-            // Collect correct materials from LOD0 scene renderers
-            var correctMats = new Dictionary<string, Material>();
-            foreach (var e in entries)
-            {
-                if (e.lodIndex != 0 || e.renderer == null) continue;
-                foreach (var mat in OwnMaterials(e.renderer))
-                {
-                    if (mat != null && !CheckerTexturePreview.IsToolShader(mat.shader.name))
-                        correctMats[mat.name] = mat;
-                }
-            }
-
-            foreach (string fbxPath in fbxPaths)
+            foreach (string fbxPath in SidecarStore.FbxPaths(entries))
             {
                 var imp = AssetImporter.GetAtPath(fbxPath) as ModelImporter;
                 if (imp == null) continue;
@@ -271,7 +252,6 @@ namespace SashaRX.MeshLab
                             fbxPath = fbxPath,
                             remapSourceName = sourceName,
                             current = mat,
-                            suggested = mat,
                             description = $"{fbxName}: a material in the file is named \"{sourceName}\"" +
                                 (mat != null ? $" (the import shows \"{mat.name}\" for it)" : "") + RenameIt
                         });
@@ -302,17 +282,12 @@ namespace SashaRX.MeshLab
 
                     if (isHidden || isDefault)
                     {
-                        Material suggested = null;
-                        if (correctMats.TryGetValue(mat.name, out var found))
-                            suggested = found;
-
                         issues.Add(new Issue
                         {
                             kind = Issue.Kind.ImporterRemap,
                             fbxPath = fbxPath,
                             remapSourceName = mat.name,
                             current = mat,
-                            suggested = suggested,
                             description = $"{fbxName}: a material in the file is named \"{mat.name}\", the name a preview or an export left" + RenameIt
                         });
                     }
@@ -323,9 +298,9 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// Fixes the scene's renderer issues among <paramref name="issues"/> in one Undo group: a slot takes its
         /// suggestion, extra slots go, a slot with the material of an earlier one joins it. A material's name in the
-        /// file is not fixed here: it is the 3D program's.
+        /// file is not fixed here: it is the 3D program's. True when slots were joined, which changes meshes.
         /// </summary>
-        internal static void Fix(List<Issue> issues)
+        internal static bool Fix(List<Issue> issues)
         {
             using var _undo = MeshHygieneUtility.BeginUndoGroup("Cleanup: Fix Materials");
             var processed = new HashSet<Renderer>();
@@ -350,6 +325,7 @@ namespace SashaRX.MeshLab
                         {
                             mats[issue.submeshIndex] = issue.suggested;
                             r.sharedMaterials = mats;
+                            MeshHygieneUtility.RecordOverride(r);
                             UvtLog.Info($"Fixed material [{issue.submeshIndex}] on {r.name}");
                         }
                         else
@@ -367,6 +343,7 @@ namespace SashaRX.MeshLab
                                 var trimmed = new Material[mesh.subMeshCount];
                                 Array.Copy(mats, trimmed, Mathf.Min(mats.Length, trimmed.Length));
                                 r.sharedMaterials = trimmed;
+                                MeshHygieneUtility.RecordOverride(r);
                                 UvtLog.Info($"Trimmed materials on {r.name}: {mats.Length} → {trimmed.Length}");
                             }
                             processed.Add(r);
@@ -376,20 +353,71 @@ namespace SashaRX.MeshLab
             }
 
             // The slots of a renderer in one go: each index is the scan's, and joining a slot moves those after it.
-            foreach (var slots in issues.Where(i => i.kind == Issue.Kind.DuplicateSlot && i.renderer != null).GroupBy(i => i.renderer))
-                JoinSlots(slots.Key, new HashSet<int>(slots.Select(i => i.submeshIndex)));
+            var joined = new List<Mesh>();
+            MeshUsers users = null;
+            foreach (var slots in issues.Where(i => i.kind == Issue.Kind.DuplicateSlot && i.renderer != null).GroupBy(i => i.entry))
+            {
+                users ??= new MeshUsers();
+                var mesh = JoinSlots(slots.Key, new HashSet<int>(slots.Select(i => i.submeshIndex)), users);
+                if (mesh != null) joined.Add(mesh);
+            }
+            VertexChannels.RaiseChanged(joined);
+            return joined.Count > 0;
         }
 
+        const string JoinUndo = "Merge Duplicate Material Slots";
+
         /// <summary>
-        /// Joins each of <paramref name="slots"/> into the first slot of <paramref name="renderer"/> with the same material,
-        /// on a copy of its mesh. Every other slot stays: another pair left without its tick, and empty slots, which share
-        /// nothing.
+        /// Joins each of <paramref name="slots"/> into the first slot of the entry's renderer with the same material, in the
+        /// entry's own mesh where it alone shows it and else on a copy, as the tab's other mesh fixes edit one, and returns
+        /// the mesh it has now; null when nothing was joined. Every other slot stays: another pair left without its tick,
+        /// and empty slots, which share nothing.
         /// </summary>
-        static void JoinSlots(Renderer renderer, HashSet<int> slots)
+        static Mesh JoinSlots(MeshEntry entry, HashSet<int> slots, MeshUsers users)
         {
-            var mf = renderer.GetComponent<MeshFilter>();
-            var mesh = mf != null ? mf.sharedMesh : null;
-            if (mesh == null || mesh.subMeshCount <= 1) return;
+            var renderer = entry.renderer;
+            var mesh = entry.originalMesh ?? entry.fbxMesh;
+            if (mesh == null || mesh.subMeshCount <= 1) return null;
+            // The slots were read off the mesh shown. It may be the one a working copy of UV2 Transfer was taken from, with the
+            // same parts; one put there since the model was read is not this entry's to edit.
+            var shown = entry.meshFilter != null ? entry.meshFilter.sharedMesh : null;
+            if (shown == null || shown != mesh && (shown != entry.Baseline || shown.subMeshCount != mesh.subMeshCount))
+            {
+                UvtLog.Warn($"[Cleanup] {renderer.name}: shows another mesh than when the model was read, so its slots stay. Select the model again, then check it again.");
+                return null;
+            }
+            var into = JoinedParts(renderer, mesh, slots);
+            int parts = into.Length;
+            var kept = Enumerable.Range(0, parts).Where(s => into[s] == s).ToList();
+            if (kept.Count == parts) return null;
+
+            var edited = MeshHygieneUtility.CopyToEdit(entry, out _);
+            if (edited == null) return null;
+            var topology = kept.Select(k => edited.GetTopology(k)).ToList();
+            var indices = kept.Select(k => Enumerable.Range(0, parts).Where(s => into[s] == k)
+                .SelectMany(s => edited.GetIndices(s)).ToArray()).ToList();
+            edited.subMeshCount = kept.Count;
+            for (int k = 0; k < kept.Count; k++) edited.SetIndices(indices[k], topology[k], k);
+
+            // The slots are this renderer's: another one that shows the mesh keeps its parts.
+            var placed = MeshHygieneUtility.PutInPlace(entry, edited, JoinUndo, users, forThisRenderer: true);
+            if (placed == null)
+            {
+                UnityEngine.Object.DestroyImmediate(edited);
+                return null;
+            }
+            var mats = renderer.sharedMaterials;
+            Undo.RecordObject(renderer, JoinUndo);
+            renderer.sharedMaterials = kept.Where(k => k < mats.Length).Select(k => mats[k]).Concat(mats.Skip(parts)).ToArray();
+            MeshHygieneUtility.RecordOverride(renderer);
+
+            UvtLog.Info($"Merged submeshes on {renderer.name}: {parts} → {kept.Count} submeshes");
+            return placed;
+        }
+
+        // The part each part of the mesh goes to: itself, or for one of the slots the first with its material.
+        static int[] JoinedParts(Renderer renderer, Mesh mesh, HashSet<int> slots)
+        {
             var mats = renderer.sharedMaterials;
             int parts = mesh.subMeshCount;
 
@@ -405,35 +433,7 @@ namespace SashaRX.MeshLab
                 }
                 return Enumerable.Range(0, s + 1).First(first => mats[first] == mats[s] && mesh.GetTopology(first) == mesh.GetTopology(s));
             }
-            var into = Enumerable.Range(0, parts).Select(SlotOf).ToArray();
-            var kept = Enumerable.Range(0, parts).Where(s => into[s] == s).ToList();
-            if (kept.Count == parts) return;
-
-            // A readable copy through MeshData: no importer flip, no reimport.
-            var newMesh = MeshAccess.ReadableCopy(mesh);
-            newMesh.name = mesh.name;
-            var topology = kept.Select(k => newMesh.GetTopology(k)).ToList();
-            var indices = kept.Select(k => Enumerable.Range(0, parts).Where(s => into[s] == k)
-                .SelectMany(s => newMesh.GetIndices(s)).ToArray()).ToList();
-            newMesh.subMeshCount = kept.Count;
-            for (int k = 0; k < kept.Count; k++) newMesh.SetIndices(indices[k], topology[k], k);
-            var newMats = kept.Where(k => k < mats.Length).Select(k => mats[k]).Concat(mats.Skip(parts)).ToArray();
-
-            // The copy exists only in the scene: Undo takes it away again with the assignment.
-            Undo.RegisterCreatedObjectUndo(newMesh, "Merge Duplicate Material Slots");
-            Undo.RecordObject(mf, "Merge Duplicate Material Slots");
-            mf.sharedMesh = newMesh;
-            Undo.RecordObject(renderer, "Merge Duplicate Material Slots");
-            renderer.sharedMaterials = newMats;
-
-            UvtLog.Info($"Merged submeshes on {renderer.name}: {parts} → {kept.Count} submeshes");
-        }
-
-        // Whether an entry's mesh is an FBX's, changed in the scene or not.
-        static bool FromFbx(MeshEntry entry)
-        {
-            var imported = entry.fbxMesh != null ? entry.fbxMesh : entry.originalMesh;
-            return imported != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(imported));
+            return Enumerable.Range(0, parts).Select(SlotOf).ToArray();
         }
     }
 }

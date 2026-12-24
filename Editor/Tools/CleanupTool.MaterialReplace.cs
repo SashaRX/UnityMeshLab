@@ -72,7 +72,7 @@ namespace SashaRX.MeshLab
                     {
                         int slots = ReplaceMaterial(ctx.MeshEntries, from, target, ReplaceUndo);
                         UvtLog.Info($"[Cleanup] Replaced '{fromName}' with '{target.name}' in {slots} slot(s). " + ReplaceNote);
-                        ScanMaterials();
+                        AfterMaterialsChanged();
                         requestRepaint?.Invoke();
                     });
                 }
@@ -128,8 +128,7 @@ namespace SashaRX.MeshLab
             if (changed == 0) return 0;
             Undo.RecordObject(renderer, undoLabel);
             renderer.sharedMaterials = materials;
-            if (PrefabUtility.IsPartOfPrefabInstance(renderer))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            MeshHygieneUtility.RecordOverride(renderer);
             return changed;
         }
     }

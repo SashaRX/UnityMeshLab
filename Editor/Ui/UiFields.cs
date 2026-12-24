@@ -80,6 +80,18 @@ namespace SashaRX.MeshLab
             return value;
         }
 
+        /// <summary>A number applied on Enter or when the field loses focus, for one that starts work when it changes.</summary>
+        internal static float DelayedFloat(string label, string tooltip, float value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.DelayedFloatField(value, GUILayout.Width(UiTheme.NumberWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
         /// <summary>A whole number applied on Enter or when the field loses focus, for a count that starts work when it changes.</summary>
         internal static int DelayedInt(string label, string tooltip, int value)
         {

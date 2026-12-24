@@ -117,7 +117,7 @@ namespace SashaRX.MeshLab
             AddFaces(shape, triangles, faces);
         }
 
-        static void AddFaces(FindingShape shape, int[] triangles, bool[] mask, bool outline = false)
+        internal static void AddFaces(FindingShape shape, int[] triangles, bool[] mask, bool outline = false)
         {
             for (int f = 0; f < mask.Length; ++f)
             {
@@ -131,7 +131,7 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static void AddPoints(FindingShape shape, bool[] mask)
+        internal static void AddPoints(FindingShape shape, bool[] mask)
         {
             for (int i = 0; i < mask.Length && i < shape.positions.Length; ++i) if (mask[i]) shape.points.Add(i);
         }

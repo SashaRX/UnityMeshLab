@@ -738,6 +738,7 @@ namespace SashaRX.MeshLab
         static bool Collides(GameObject go) => go.GetComponents<Collider>().Any(Collides);
         static bool Collides(Collider collider) => !collider.isTrigger && (!(collider is MeshCollider mesh) || mesh.sharedMesh != null);
 
+
         void RemoveFromScene()
         {
             if (ModelObject == null) return;

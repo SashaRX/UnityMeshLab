@@ -611,8 +611,7 @@ namespace SashaRX.MeshLab
                 foreach (var entry in entries)
                 {
                     var mesh = Counted(entry);
-                    if (!mesh) continue;
-                    tris += MeshFaces.TriangleCount(mesh);
+                    if (mesh) tris += MeshFaces.TriangleCount(mesh);
                 }
                 return tris;
             }

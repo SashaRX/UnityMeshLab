@@ -29,19 +29,20 @@ namespace SashaRX.MeshLab
             foreach (string line in meshReport.fbxFixRefusals) UiStatus.Message(UiState.Error, "FBX geometry: " + line);
         }
 
-        // The FBX files the checked meshes are imported from, each once.
-        static List<string> ModelFiles(IEnumerable<MeshEntry> entries)
-            => entries.Select(e => e.fbxMesh != null ? AssetDatabase.GetAssetPath(e.fbxMesh) : null)
-                .Where(path => !string.IsNullOrEmpty(path) && path.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase))
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // The FBX files the checked meshes are imported from, each once, with the names of those meshes: the path of a mesh
+        // is asked for once, however many files the model has.
+        static List<IGrouping<string, string>> ModelFiles(IEnumerable<MeshEntry> entries)
+            => entries.Where(e => e.fbxMesh != null)
+                .Select(e => (path: AssetDatabase.GetAssetPath(e.fbxMesh), e.fbxMesh.name))
+                .Where(mesh => SidecarStore.IsFbxPath(mesh.path))
+                .GroupBy(mesh => mesh.path, mesh => mesh.name, StringComparer.OrdinalIgnoreCase).ToList();
 
         // A file's meshes with faults, of those the checked meshes show (a file's other meshes are
         // not this model's), matched by the node Unity names each mesh after. What could not be
         // read is kept apart: such a file is not reported clean.
         // The file is read through the FBX SDK on a worker; the frame is the editor's meanwhile.
-        IEnumerator<float> ReadFbxFile(string path, List<MeshEntry> entries, float progress)
+        IEnumerator<float> ReadFbxFile(string path, IEnumerable<string> names, float progress)
         {
-            var names = entries.Where(e => e.fbxMesh != null && AssetDatabase.GetAssetPath(e.fbxMesh) == path).Select(e => e.fbxMesh.name);
             var input = FbxGeometryCleanup.ReadScan(path, names);
             FbxCleanupScan scan = null;
             using (var wait = UiJob.Wait("Reading " + path, _ => FbxGeometryCleanup.ScanFile(input), read => scan = read, progress))

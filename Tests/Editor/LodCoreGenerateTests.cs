@@ -280,6 +280,70 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(mesh.name, Is.EqualTo("Barrier_LOD2"));
         }
 
+        // LOD1 of the barrier with a mesh in no file, as a run or the user leaves it.
+        MeshFilter AddLevel(UvToolContext context)
+        {
+            var level = new GameObject("Barrier_LOD1");
+            level.transform.SetParent(root.transform, false);
+            var mesh = ToMesh(LodTestShapes.Barrier());
+            mesh.name = level.name;
+            owned.Add(mesh);
+            var filter = level.AddComponent<MeshFilter>();
+            filter.sharedMesh = mesh;
+            var group = context.LodGroup;
+            group.SetLODs(new[] { group.GetLODs()[0], new LOD(.1f, new Renderer[] { level.AddComponent<MeshRenderer>() }) });
+            context.Refresh(group);
+            return filter;
+        }
+
+        Mesh Remake(UvToolContext context, MeshFilter filter)
+        {
+            Undo.IncrementCurrentGroup();
+            var job = LodPipelineOps.RegenerateLevelJob(context.LodGroup, 1, .5f, LodPipelineOps.CoreOptions.Default, null, out string error, context);
+            Assert.That(job, Is.Not.Null, error);
+            Assert.That(RunToEnd(job), Is.EqualTo(UiJobOutcome.Done));
+            owned.Add(filter.sharedMesh);
+            return filter.sharedMesh;
+        }
+
+        [Test]
+        public void AGeneratedLevelMadeAgainLeavesNoMeshBehind()
+        {
+            var context = CreateBarrier();
+            var filter = AddLevel(context);
+            var generated = filter.sharedMesh;
+            context.GeneratedLodObjects.Add(filter.gameObject);
+            context.GeneratedLodMeshes.Add(filter.gameObject, generated);
+
+            var first = Remake(context, filter);
+            Assert.That(generated == null, Is.True, "the mesh the run made goes with the level it was of");
+            Assert.That(context.GeneratedLodMeshes[filter.gameObject], Is.SameAs(first));
+            var second = Remake(context, filter);
+            Assert.That(first == null, Is.True);
+            Assert.That(second != first, Is.True);
+
+            Undo.PerformUndo();
+            Assert.That(filter.sharedMesh == first, Is.True, "an Undo brings the mesh before back");
+            Assert.That(first != null, Is.True);
+            LodGroupUtility.ClearGeneratedLods(context);
+            Assert.That(first == null, Is.True, "the level deleted, the mesh it shows goes too");
+        }
+
+        [Test]
+        public void ALevelMadeAgainLeavesTheUsersMeshAloneAndTakesItsOwnAway()
+        {
+            var context = CreateBarrier();
+            var filter = AddLevel(context);
+            var users = filter.sharedMesh;
+
+            var first = Remake(context, filter);
+            Assert.That(users != null, Is.True, "a mesh nobody here made");
+            Remake(context, filter);
+            Assert.That(users != null, Is.True);
+            Assert.That(first == null, Is.True, "the remake before");
+            Assert.That(context.GeneratedLodMeshes, Is.Empty, "a level of the model is not one of the tab's");
+        }
+
         [Test]
         public void GeneratingAgainKeepsTheNamesOfTheObjectHoldingTheGroup()
         {

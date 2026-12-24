@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -16,6 +15,7 @@ namespace SashaRX.MeshLab
             return MeshFaces.Triangles(indices, topology);
         }
 
-        internal static int TriangleCount(Mesh mesh) => (int)MeshFaces.TriangleCount(mesh);
+        /// <summary>The faces a level is made from: triangles, a quad as two, lines and points as none; 0 for no mesh.</summary>
+        internal static int TriangleCount(Mesh mesh) => MeshHygieneUtility.GetTriangleCount(mesh);
     }
 }

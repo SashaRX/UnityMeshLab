@@ -61,14 +61,17 @@ namespace SashaRX.MeshLab
 
         public static EdgeReport Analyze(Mesh mesh,
             out Dictionary<long, EdgeInfo> edges, float hardEdgeAngleDeg = 1f)
+            => Analyze(mesh.vertices, mesh.uv, mesh.triangles, SubmeshTopology.FirstHalves(mesh), out edges, hardEdgeAngleDeg);
+
+        /// <summary>
+        /// The same over the mesh's arrays: no Unity object is touched, so a worker may run it. <paramref name="firstHalves"/>
+        /// tells the quads (<see cref="SubmeshTopology.FirstHalves(Mesh)"/>), null for a mesh with none.
+        /// </summary>
+        internal static EdgeReport Analyze(Vector3[] verts, Vector2[] uv0, int[] tris, bool[] firstHalves,
+            out Dictionary<long, EdgeInfo> edges, float hardEdgeAngleDeg = 1f)
         {
-            var verts   = mesh.vertices;
-            var normals = mesh.normals;
-            var uv0     = mesh.uv;
-            var tris    = mesh.triangles;
             int vertCount = verts.Length;
             int triCount  = tris.Length / 3;
-            bool hasNormals = normals != null && normals.Length == vertCount;
             bool hasUv0     = uv0 != null && uv0.Length == vertCount;
 
             float hardEdgeCos = Mathf.Cos(hardEdgeAngleDeg * Mathf.Deg2Rad);
@@ -80,7 +83,6 @@ namespace SashaRX.MeshLab
             // EdgeKey = sorted pair of position group IDs. The diagonal Unity splits a quad
             // along (corner 0 to corner 2, in both halves) is no edge of the model.
             edges = new Dictionary<long, EdgeInfo>(PackedKeyComparer.Instance);
-            var firstHalves = SubmeshTopology.FirstHalves(mesh);
 
             for (int f = 0; f < triCount; f++)
             {

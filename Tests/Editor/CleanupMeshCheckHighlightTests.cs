@@ -6,6 +6,7 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.MeshLab.Tests
@@ -162,6 +163,86 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsEmpty(Shapes);
         }
 
+        // A row on the root of a level may have a thousand meshes: only what the previews show is worked out.
+        [Test]
+        public void ShowReadsTheMeshesThePreviewsShowAndKeepsThem()
+        {
+            AddEntry(UnusedMesh(), group: "First");
+            var second = AddEntry(UnusedMesh(), group: "Second");
+            context.RepackPerMesh = true;
+            context.IsolatedMeshGroup = 1;
+            Run("Unused", false);
+
+            Show("Unused");
+
+            Assert.AreEqual(1, Shapes.Count, "The other mesh is hidden.");
+            Assert.AreSame(second, Field(Shapes[0], "entry"));
+            var shape = Shape();
+            context.IsolatedMeshGroup = -1;
+            Call("BuildShownShapes");
+            Assert.AreEqual(2, Shapes.Count, "The previews turned to it since.");
+            Assert.AreSame(shape, Shape(), "What was worked out stays.");
+        }
+
+        [Test]
+        public void WhatIsDrawnOfARowGoesWithIt()
+        {
+            AddEntry(UnusedMesh());
+            Run("Unused", false);
+            Show("Unused");
+            var meshes = (CleanupShapeMeshes)Field(tool, "shapeMeshes");
+            var points = meshes.Meshes(Shape()).points;
+            Assert.IsTrue(points);
+
+            tool.OnDeactivate();
+
+            Assert.IsFalse(points, "Another tab is shown.");
+        }
+
+        [Test]
+        public void ShowTurnsThePreviewsToAMeshWithTheProblems()
+        {
+            var first = AddEntry(UnusedMesh(), group: "First");
+            AddEntry(MakeMesh("Sound", new[] { Vector3.zero, Vector3.right, Vector3.up }, new[] { 0, 1, 2 }), group: "Second");
+            context.RepackPerMesh = true;
+            context.IsolatedMeshGroup = 1;
+            Run("Unused", false);
+
+            Call("ShowCheck", Check("Unused"));
+
+            Assert.AreEqual(-1, context.IsolatedMeshGroup);
+            Assert.AreEqual(1, Shapes.Count);
+            Assert.AreSame(first, Field(Shapes[0], "entry"));
+        }
+
+        [UnityTest]
+        public IEnumerator ADenseMeshIsWorkedOutOnAWorkerAndDrawnWhenItIsThere()
+        {
+            var mesh = UnusedMesh();
+            mesh.triangles = Enumerable.Range(0, 24000).Select(i => i % 3).ToArray();
+            AddEntry(mesh);
+            Run("Unused", false);
+
+            Show("Unused");
+
+            var nothing = typeof(CleanupTool).GetProperty("NothingToDraw", Private);
+            Assert.IsEmpty(Shapes, "The click does not wait for it.");
+            Assert.IsFalse((bool)nothing.GetValue(tool), "It is not known yet.");
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (Shapes.Count == 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.AreEqual(1, Shapes.Count);
+            CollectionAssert.AreEqual(new[] { 3 }, Shape().points);
+
+            Show("Unused");
+            Assert.IsNotEmpty((IDictionary)Field(tool, "shapesAtWork"));
+            while (PreviewWorkTicks.ActiveWorkers == 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
+            Call("ClearShownCheck");
+            while (PreviewWorkTicks.ActiveWorkers > 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.AreEqual(0, PreviewWorkTicks.ActiveWorkers, "The worker is over, and its answer was taken or dropped.");
+            yield return null;
+            Assert.IsEmpty(Shapes, "What was at work is dropped with the row.");
+        }
+
         [Test]
         public void ChangingWeldModeClearsOnlyTheWeldRowAndItsHighlight()
         {
@@ -208,6 +289,34 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual("Checked", State("Weld"));
             Assert.AreEqual("Weld", ShownRow);
             Assert.AreSame(shape, Shape(), "An unchanged mode must not invalidate the checked result.");
+        }
+
+        // A job walks the meshes the mode found: a change under it would take them away.
+        [Test]
+        public void TheWeldModeStandsWhileAMeshJobRuns()
+        {
+            AddEntry(WeldMesh());
+            Run("Weld", false);
+            var found = (IList)Field(Field(tool, "meshReport"), "weldCandidates");
+            Assert.IsNotEmpty(found);
+            var job = new UiJob("Cleanup test").InSlices("Waiting", () => Enumerable.Repeat(0f, 10).GetEnumerator());
+            Call("RunMeshJob", job, "Test");
+            try
+            {
+                Assert.IsTrue(tool.Busy);
+                Call("SetWeldMode", WeldMode.ByPosition);
+                Assert.AreEqual(WeldMode.Strict, WeldSettings.Mode);
+                Assert.IsNotEmpty(found);
+                Assert.AreEqual("Checked", State("Weld"));
+            }
+            finally
+            {
+                job.Cancel();
+                job.Advance();
+            }
+            Assert.IsFalse(tool.Busy);
+            Call("SetWeldMode", WeldMode.ByPosition);
+            Assert.AreEqual(WeldMode.ByPosition, WeldSettings.Mode);
         }
 
         [TestCase(true, 0, "GroupA", "GroupA", true)]

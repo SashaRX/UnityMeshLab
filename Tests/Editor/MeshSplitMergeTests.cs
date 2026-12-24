@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -31,11 +32,19 @@ namespace SashaRX.MeshLab.Tests
             return m;
         }
 
+        static int Width(Mesh mesh, VertexAttribute channel) => mesh.GetVertexAttributeDimension(channel);
+
         [Test]
         public void ExtractSubmeshes_CompactsVerticesAndKeepsEveryAttribute()
         {
             var source = Quad(0, 2); created.Add(source);
+            source.SetUVs(2, new[] { Vector3.right, Vector3.up, Vector3.forward, Vector3.one });
+            source.SetUVs(3, new[] { Vector4.zero, Vector4.zero, Vector4.zero, Vector4.one });
             var part = MeshSplitMerge.ExtractSubmeshes(source, new[] { 1 }); created.Add(part);
+            Assert.AreEqual((2, 3, 4), (Width(part, VertexAttribute.TexCoord1), Width(part, VertexAttribute.TexCoord2), Width(part, VertexAttribute.TexCoord3)));
+            var wide = new List<Vector4>();
+            part.GetUVs(3, wide);
+            CollectionAssert.AreEqual(new[] { Vector4.zero, Vector4.zero, Vector4.one }, wide);
             Assert.AreEqual(3, part.vertexCount);
             Assert.AreEqual(3, part.normals.Length); Assert.AreEqual(3, part.tangents.Length); Assert.AreEqual(3, part.colors.Length);
             Assert.AreEqual(3, part.uv.Length); Assert.AreEqual(3, part.uv2.Length);
@@ -70,6 +79,8 @@ namespace SashaRX.MeshLab.Tests
             var mesh = Quad(0, 2); created.Add(mesh);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterials = new[] { mat, mat };
+            go.layer = 5;
+            go.tag = "Finish";
             lodGroup.SetLODs(new[] { new LOD(0.1f, new Renderer[] { mr }) });
             var attachment = new GameObject("Attachment"); created.Add(attachment);
             attachment.transform.SetParent(go.transform, false);
@@ -85,6 +96,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2, lodGroup.GetLODs()[0].renderers.Length, "both children took the source's LOD slot");
             Assert.IsTrue(go != null && go.GetComponent<MeshRenderer>() == null, "a source with children stays as a bare container");
             Assert.AreSame(go.transform, attachment.transform.parent, "its child is kept");
+            foreach (var r in lodGroup.GetLODs()[0].renderers)
+                Assert.AreEqual((5, "Finish"), (r.gameObject.layer, r.gameObject.tag), "a part is found and drawn where its source was");
             Object.DestroyImmediate(go);
             foreach (var r in lodGroup.GetLODs()[0].renderers) { created.Add(r.gameObject); created.Add(r.GetComponent<MeshFilter>().sharedMesh); Assert.That(r.name, Does.EndWith("_LOD0")); }
 
@@ -107,6 +120,75 @@ namespace SashaRX.MeshLab.Tests
             UnityEditor.Undo.PerformUndo();
             Assert.AreEqual(2, lodGroup.GetLODs()[0].renderers.Length);
             Assert.IsTrue(merged == null, "Undo also removes the generated merge mesh");
+        }
+
+        // A crate whose LODGroup is on the object that draws LOD0, a layout of its own: its mesh, and a child in LOD0 or LOD1.
+        UvToolContext CrateThatDrawsLod0(int submeshes, string child, out LODGroup group)
+        {
+            var root = new GameObject("Crate"); created.Add(root);
+            var mat = new Material(Shader.Find("Standard")) { name = "Surface" }; created.Add(mat);
+            Renderer Draw(GameObject go, float x, int parts)
+            {
+                var mesh = Quad(x, parts); created.Add(mesh);
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = go.AddComponent<MeshRenderer>();
+                renderer.sharedMaterials = parts == 1 ? new[] { mat } : new[] { mat, mat };
+                return renderer;
+            }
+            var own = Draw(root, 0, submeshes);
+            var go = new GameObject(child);
+            go.transform.SetParent(root.transform, false);
+            var other = Draw(go, 2, 1);
+            group = root.AddComponent<LODGroup>();
+            group.SetLODs(MeshNaming.LodIndex(child) == 0
+                ? new[] { new LOD(0.1f, new[] { own, other }) }
+                : new[] { new LOD(0.5f, new[] { own }), new LOD(0.1f, new[] { other }) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            return ctx;
+        }
+
+        [Test]
+        public void SplitOfTheLodGroupsOwnMeshKeepsItsPartsInsideTheModel()
+        {
+            var ctx = CrateThatDrawsLod0(2, "Crate_LOD1", out var group);
+            group.transform.position = new Vector3(3, 0, 0);
+
+            Assert.AreEqual(1, MeshSplitMerge.SplitByMaterial(ctx, MeshSplitMerge.Scan(ctx).split, "test split"));
+
+            Assert.AreSame(group, ctx.LodGroup, "the model is still shown by its LODGroup");
+            Assert.IsNull(group.GetComponent<MeshRenderer>());
+            var parts = group.GetLODs()[0].renderers;
+            Assert.AreEqual(2, parts.Length);
+            foreach (var part in parts)
+            {
+                created.Add(part.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(group.transform, part.transform.parent, "a part outside the model stays behind when it is moved");
+                Assert.AreEqual(new Vector3(3, 0, 0), part.transform.position);
+            }
+            Assert.AreEqual(3, ctx.MeshEntries.Count, "the two parts and LOD1");
+            var issues = new List<CleanupScene.Issue>();
+            CleanupScene.Scan(group.transform, group, issues);
+            Assert.IsEmpty(issues.ConvertAll(i => CleanupFindings.Line(i)), "the parts are named for their level, and the split makes no fault for Scene to find");
+        }
+
+        [Test]
+        public void MergeIntoTheLodGroupsOwnObjectKeepsTheModelsName()
+        {
+            var ctx = CrateThatDrawsLod0(1, "Lid_LOD0", out var group);
+            var report = MeshSplitMerge.Scan(ctx);
+            Assert.AreSame(group.transform, report.merge[0].entries[0].renderer.transform, "the LODGroup's own object is the one kept");
+            Assert.AreEqual(("Crate", "Crate_LOD0"), MeshSplitMerge.MergedNames(ctx, report.merge[0]));
+
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            var merged = group.GetComponent<MeshFilter>().sharedMesh; created.Add(merged);
+            Assert.AreEqual(8, merged.vertexCount);
+            Assert.AreEqual("Crate", group.name, "the root's name is the whole model's");
+            Assert.AreEqual("Crate_LOD0", merged.name);
+            var issues = new List<CleanupScene.Issue>();
+            CleanupScene.Scan(group.transform, group, issues);
+            Assert.IsFalse(issues.Exists(i => i.kind == CleanupScene.Issue.Kind.InvalidRootName), "the merge makes no fault for Scene to find");
         }
     }
 }

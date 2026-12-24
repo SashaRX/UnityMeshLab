@@ -93,6 +93,37 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0, MeshDefects.NormalFindings(positions, new[] { 0, 1, 2 }, normals, null).Count);
         }
 
+        // Screws and watch parts: the cross product of such a face is under every length a direction is tested against.
+        [TestCase(.0004f)]
+        [TestCase(.00001f)]
+        public void ZeroNormalsOfADenseTinyModelAreAllFixable(float side)
+        {
+            const int cells = 4, across = cells + 1;
+            var positions = new Vector3[across * across];
+            for (int i = 0; i < positions.Length; i++) positions[i] = new Vector3(i % across * side, i / across * side, 0f);
+            var faces = Enumerable.Range(0, cells * cells).Select(i => i / cells * across + i % cells)
+                .SelectMany(v => new[] { v, v + 1, v + across + 1, v, v + across + 1, v + across }).ToArray();
+            var normals = new Vector3[positions.Length];
+
+            Assert.AreEqual(positions.Length, MeshDefects.NormalFindings(positions, faces, normals, null).fixable);
+            Assert.AreEqual(positions.Length, MeshDefects.FixNormals(positions, faces, normals, null));
+
+            foreach (var n in normals) Assert.That(Vector3.Distance(n, Vector3.forward), Is.LessThan(1e-5f));
+        }
+
+        [Test]
+        public void FacesThatGiveNoDirectionLeaveAZeroNormal()
+        {
+            // Three points on a line up to rounding, metres apart: what their cross product holds is noise.
+            var line = new[] { new Vector3(.1f, .1f, .1f), new Vector3(1.1f, 1.1f, 1.1f), new Vector3(2.3f, 2.3f, 2.3000002f) };
+            Assert.AreEqual(0, MeshDefects.NormalFindings(line, new[] { 0, 1, 2 }, new Vector3[3], null).fixable);
+            Assert.AreEqual(0, MeshDefects.FixNormals(line, new[] { 0, 1, 2 }, new Vector3[3], null));
+
+            // One face on both sides of the same three vertices.
+            var card = new[] { Vector3.zero, new Vector3(.3f, .1f, 0f), new Vector3(.1f, .7f, .2f) };
+            Assert.AreEqual(0, MeshDefects.NormalFindings(card, new[] { 0, 1, 2, 0, 2, 1 }, new Vector3[3], null).fixable);
+        }
+
         [Test]
         public void StripHasOpenEdgesAndNoOtherDefect()
         {

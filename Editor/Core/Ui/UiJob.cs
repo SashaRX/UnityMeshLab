@@ -463,6 +463,21 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
+        /// <see cref="Wait"/> for steps that run in a job (<paramref name="sliced"/>) or in one call, as in batch mode: there the
+        /// work is done at once, on the thread that goes through the steps.
+        /// </summary>
+        internal static IEnumerator<float> WaitIf<T>(bool sliced, string phase, Func<CancellationToken, T> work, Action<T> take, float progress)
+        {
+            if (!sliced)
+            {
+                take(work(CancellationToken.None));
+                yield break;
+            }
+            using var waiting = Wait(phase, work, take, progress);
+            while (waiting.MoveNext()) yield return waiting.Current;
+        }
+
+        /// <summary>
         /// How many frames' slices of sliced stages have run (counted at the start of each): steps that share a count ran in
         /// one stretch, the editor held all along.
         /// </summary>

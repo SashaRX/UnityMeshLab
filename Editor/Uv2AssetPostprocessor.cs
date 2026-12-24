@@ -119,8 +119,11 @@ namespace SashaRX.MeshLab
         /// scale for the Setup → Repack → Transfer → Export round-trip. These are OFF by
         /// default because they would silently rewrite intentional user settings in
         /// non-overwrite callers (managed UV2 apply, CleanupTool scoped fixers).
+        /// Without <paramref name="import"/> the settings are only written into the .meta, for a caller that imports several
+        /// models in one pass (<see cref="ModelReimport"/>).
         /// </summary>
-        internal static bool PrepareImportSettings(string assetPath, bool force = false, bool peek = false, bool lockForFbxOverwrite = false)
+        internal static bool PrepareImportSettings(string assetPath, bool force = false, bool peek = false, bool lockForFbxOverwrite = false,
+            bool import = true)
         {
             if (bypassPaths.Contains(assetPath)) return false;
 
@@ -206,7 +209,8 @@ namespace SashaRX.MeshLab
             }
             if (changed && !peek)
             {
-                modelImporter.SaveAndReimport();
+                if (import) modelImporter.SaveAndReimport();
+                else AssetDatabase.WriteImportSettingsIfDirty(assetPath);
                 return true;
             }
 

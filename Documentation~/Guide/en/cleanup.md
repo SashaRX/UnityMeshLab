@@ -166,7 +166,8 @@ Read the yellow line "Apply removes …" first: what a channel holds is gone. UV
 | **Show** | Draws the faults in the canvas, on the model and in its UVs. In a row: of all its meshes. Beside a mesh: of that one, and points at it in the **Hierarchy**. When the views turn to another level for it, the Scene view is held on that level until you press **Auto** over the 3D view. Press it again in the row to hide them. |
 | **Ping** | Points at the object in the **Hierarchy**, where a fault has no place to draw. |
 | **Show All N Meshes** | A row lists its first five meshes. This lists all of them. |
-| **Show Fewer** | Back to the first five. |
+| **Show All N Lines** | A list with ticks shows its first twenty lines. This lists all of them. **Fix**, **Split Selected** and **Merge Selected** take every ticked line, also one that is not listed. |
+| **Show Fewer** | Back to the first ones. |
 | **Tick** | The tick before a line. With it **Fix** repairs the line, without it the line is left alone. A line that has no place for a tick has no repair. |
 
 Keys in a list with ticks: Up and Down move, Space sets the tick.
@@ -208,7 +209,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 |---|---|
 | **Mesh Data** | Checks of the meshes themselves. |
 | **Weld** | How equal points are joined. Strict (at first) joins only points that agree in everything, and nothing changes to the eye. By Position joins points in one place with one normal even if their UVs differ: it destroys UV seams, so the texture may slide. Leave it on Strict unless you know why. A save uses it too. |
-| **False seams** | Points split for no reason. The fix joins them: fewer vertices, the same look. |
+| **False seams** | Points split for no reason. The fix joins them: fewer vertices, the same look. The border between two materials is not counted: Unity keeps points of its own for each material there. |
 | **Weld by position** | The same row while **Weld** is set to By Position. |
 | **Empty channels** | UV sets that hold only zeros. The fix takes them off. Vertex colours of only zeros are reported and kept: they may be a mask. |
 | **Degenerate tris** | Triangles without area. They are not seen, and they spoil normals and bakes. The fix removes them. |
@@ -221,7 +222,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 | **Open, non-manifold** | Edges shared by three or more faces: a fault, repaired in the 3D program. Open edges are counted too. They are no fault on a card or a plane; on a closed body they show a hole. |
 | **Flipped winding** | Faces turned the other way than their neighbours: they are seen from behind and bake dark. Flip them in the 3D program. |
 | **Zero UV area** | Faces that are a point or a line in the lightmap UV: baked light smears on them. In the texture UV (UV0) it is no fault, palettes are made so. |
-| **Empty submeshes** | Parts of a mesh with no triangle: their material costs a draw call and draws nothing. The fix removes them with their slots. |
+| **Empty submeshes** | Parts of a mesh with no triangle: their material costs a draw call and draws nothing. The fix removes them with their slots. On a mesh of an FBX there is no fix: the file keeps its slots. Take that material off the object in the 3D program. |
 | **Bone weights** | Vertices whose bone weights do not add up to one, or with more than four bones. Only for a mesh with weights on a plain Mesh Renderer: a character is not read. Repair in the 3D program. |
 | **Scale, size** | A mirrored scale, or an object larger than 1,000 m or smaller than 1 mm. Most often the units of the export are wrong. |
 | **Vertices and triangles** | After a check: the size of every level and every mesh, and the difference to LOD0. |
@@ -256,7 +257,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 | **Recalculate Normals** | Makes the normals anew from the faces: hand-made normals are lost, and an edge with split points, at a UV seam too, becomes hard. One Undo step. |
 | **Recalculate Tangents** | Makes the tangents anew from the normals and UV0. Use it when a normal map looks wrong. One Undo step. |
 | **Recalculate Bounds** | Fits the box around each mesh to its points. Use it when a model vanishes at the edge of the screen. One Undo step. |
-| **Optimize Mesh** | Joins equal points and puts triangles into the order a graphics card reads fastest. The save may not keep it: the FBX has an order of its own. |
+| **Optimize Mesh** | Joins equal points and puts triangles into the order a graphics card reads fastest. A mesh with bones or blend shapes stays as it is. The save may not keep the new order: the FBX has an order of its own. One Undo step. |
 
 ### Import Settings
 
@@ -279,6 +280,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 
 - "Not checked yet: press Check Model or Check All.", "Nothing found to fix." and "No ticked line below has a fix.": why **Fix All** is off.
 - **Fix** of the row **Scene**, **Fix All**, **Fix and Reimport…**, **Add LODGroup** or **Check These 5 Meshes** is off, and its tooltip begins with "Not saved yet": another tab holds a result that would be lost. The tooltip names it. Save it, or drop it in its tab.
+- **Fix** of a row under **Mesh Data**, **Split Selected**, **Merge Selected**, **Apply** or a button of **Recalculate / Optimize** is off, and its tooltip says "The model has new UV2 that is not saved": a save writes that UV2 with the meshes it was made on, and the repair would be missing. In [UV2 Transfer](uv2-transfer.md) save it, or press **Discard New UV2**. The checks work meanwhile.
 - "2 lines stay after the fix: it could not mend what the object has. The Console may say why.": repair these by hand.
 - "1 line stays after the fix: the copy in the scene has a value of its own over Crate.prefab's.": the prefab is repaired, this copy keeps its own value. Set **Fix Scene to** to Instance and press **Fix** again.
 - All copies of the prefab changed, and you wanted one: **Fix Scene to** stood on the prefab. Undo does not help. Press **Show Backup** under that setting: the folder holds the prefab as it was, and its README.txt says how to put it back.
@@ -288,7 +290,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 - Edges look sharper after **Recalculate Normals**: its fresh normals split at UV seams. Press Ctrl+Z.
 - "There is nothing to draw: these problems have no place on the model.": read the line instead.
 - "2 mesh(es) could not be read and were not checked": select the FBX in the **Project** window, tick Read/Write in the Inspector, press Apply.
-- "unused vertex(es) on Body stay" and similar lines: a mesh with bones or blend shapes keeps its faces, and one with blend shapes its points too. Repair it in the 3D program.
+- "unused vertex(es) on Body stay" and similar lines: a mesh with bones or blend shapes keeps its faces, and one with blend shapes its points and seams too. Repair it in the 3D program.
 - "This FBX imports no materials (its import settings)": the new material stays in the scene. To write it into the FBX, turn on the import of materials in the Inspector first.
 - All rows say "not checked" again: you selected another model, pressed Ctrl+Z, or a save imported the file.
 - The save buttons are off, or a press writes nothing: read the line under them and the Console. A model without an FBX file cannot be saved into one.

@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -237,6 +241,27 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
+        /// Any thread: <paramref name="work"/> for each number of <paramref name="order"/>, begun in that order and up to
+        /// <paramref name="most"/> at once, but never on every core: the editor keeps one. Each writes what is its own alone.
+        /// What one throws comes out as it was thrown, a cancel before a failure.
+        /// </summary>
+        internal static void SideBySide(IReadOnlyList<int> order, int most, CancellationToken cancel, Action<int> work)
+        {
+            if (order.Count == 1) { cancel.ThrowIfCancellationRequested(); work(order[0]); return; }
+            var options = new ParallelOptions
+            {
+                CancellationToken = cancel,
+                MaxDegreeOfParallelism = Math.Max(1, Math.Min(most, Environment.ProcessorCount - 1))
+            };
+            try { Parallel.ForEach(Partitioner.Create(order, EnumerablePartitionerOptions.NoBuffering), options, work); }
+            catch (AggregateException failed)
+            {
+                var causes = failed.Flatten().InnerExceptions;
+                ExceptionDispatchInfo.Capture(causes.FirstOrDefault(cause => cause is OperationCanceledException) ?? causes[0]).Throw();
+            }
+        }
+
+        /// <summary>
         /// The level made from the source without the edge loops the error can do without, where that is lighter than
         /// <paramref name="level"/> and stays within the error, or within the one that level made past it; else null.
         /// The loops go by an estimate, the distance of the points they take along to the edges in their place: what is
@@ -460,14 +485,10 @@ namespace SashaRX.MeshLab
                 {
                     int best = level.triangles;
                     int[] holder = null;
-                    foreach (var set in stage)
-                    {
-                        var release = freed;
-                        foreach (int k in set) release |= kinds[k].hold;
-                        bool corners = pass.lockCorners && (release & LodFeatures.Holds.ShapeEdge) == 0;
-                        int triangles = reducer.Run(trial, features.VertexFlags(corners, release), cancel).triangles;
-                        if (triangles < best) { best = triangles; holder = set; }
-                    }
+                    var without = Without(trial, freed, kinds, stage);
+                    // The first of the lightest, in the order they stand in.
+                    for (int t = 0; t < without.Length; t++)
+                        if (without[t] < best) { best = without[t]; holder = stage[t]; }
                     if (holder == null) continue;
                     if (!Holds(level.triangles, best, level.ceiling)) { littleGained = true; continue; }
                     var held = LodFeatures.Holds.None;
@@ -486,6 +507,23 @@ namespace SashaRX.MeshLab
                 }
                 // The same where nothing let go takes a triangle away and the level was tried without its seams already.
                 if (littleGained || level.refused != LodFeatures.Holds.None) level.limit = LodLimit.Tolerance;
+            }
+
+            /// <summary>Trial runs at once at most: each works on a copy of the whole source.</summary>
+            const int Trials = 4;
+
+            // How many triangles a run leaves without each of the sets, on top of what is let go already.
+            int[] Without(LodReducer.Pass trial, LodFeatures.Holds freed, List<(LodLimit limit, LodFeatures.Holds hold)> kinds, List<int[]> sets)
+            {
+                var triangles = new int[sets.Count];
+                SideBySide(Enumerable.Range(0, sets.Count).ToArray(), Trials, cancel, t =>
+                {
+                    var release = freed;
+                    foreach (int k in sets[t]) release |= kinds[k].hold;
+                    bool corners = trial.lockCorners && (release & LodFeatures.Holds.ShapeEdge) == 0;
+                    triangles[t] = reducer.Run(trial, features.VertexFlags(corners, release), cancel).triangles;
+                });
+                return triangles;
             }
 
             LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, LodFeatures.Holds released, int budget)
@@ -512,11 +550,13 @@ namespace SashaRX.MeshLab
 
             /// <summary>
             /// The first level within <paramref name="allowed"/> as measured: runs at a quarter of
-            /// the error and less until one is; the source itself when none is.
+            /// the error and less until one is; the source itself when none is. The runs go as light as
+            /// their error lets them; the level is told by the ceiling it was asked for.
             /// </summary>
             internal LodLevel Verified(LodReducer.Pass pass, float allowed)
             {
                 var flags = features.VertexFlags(pass.lockCorners);
+                int ceiling = pass.ceiling;
                 pass.ceiling = 1;
                 float error = pass.error;
                 for (int attempt = 0; attempt < Attempts; attempt++)
@@ -525,10 +565,10 @@ namespace SashaRX.MeshLab
                     pass.error = error;
                     var run = new Try { outcome = reducer.Run(pass, flags, cancel) };
                     run.measured = Measure(run.outcome, pass.prune);
-                    if (run.measured <= allowed) return Finish(run, pass.ceiling, Holding(features, run.outcome.indices), allowed);
+                    if (run.measured <= allowed) return Finish(run, ceiling, Holding(features, run.outcome.indices), allowed);
                 }
                 var source = new Try { outcome = new LodReducer.Outcome { indices = features.workIndices, triangles = features.workIndices.Length / 3 } };
-                var level = Finish(source, pass.ceiling, LodLimit.Tolerance, allowed);
+                var level = Finish(source, ceiling, LodLimit.Tolerance, allowed);
                 level.unreduced = true;
                 return level;
             }
