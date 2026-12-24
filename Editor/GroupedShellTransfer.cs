@@ -4781,7 +4781,8 @@ namespace SashaRX.MeshLab
             var overlaps = UvAtlasDiagnostics.Measure(
                 new RemeshNative.Geometry { uv = corners.ToArray(), indices = indices, charts = charts },
                 System.Threading.CancellationToken.None,
-                comparisonBudget: comparisonBudget < 0 ? OverlapScanBudget(corners.Count / 3) : comparisonBudget, crossChartOnly: true);
+                comparisonBudget: comparisonBudget < 0 ? OverlapScanBudget(corners.Count / 3) : comparisonBudget,
+                crossChartOnly: true, chargeSameChart: false);
             if (overlaps.crossChartPairs > 0) return ShellUvOverlap.Confirmed;
             return overlaps.complete ? ShellUvOverlap.None : ShellUvOverlap.Incomplete;
         }

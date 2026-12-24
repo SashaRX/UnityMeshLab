@@ -333,6 +333,25 @@ namespace SashaRX.MeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        [Test]
+        public void PrescribedCutsStopWhenTheyAreCancelled()
+        {
+            var mesh = ManyIslands();
+            try
+            {
+                var source = Object.Instantiate(mesh);
+                SymmetrySplitShells.Split(source, Shells(source), out var cuts);
+                Object.DestroyImmediate(source);
+                Assert.IsNotEmpty(cuts);
+                var shells = Shells(mesh);
+                int before = shells.Count;
+                Assert.Throws<System.OperationCanceledException>(() => SymmetrySplitShells.SplitWithParams(SymmetrySplitMesh.Read(mesh), shells,
+                    cuts, .1f, new CancellationToken(true)));
+                Assert.AreEqual(before, shells.Count);
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
         [TestCase(SymmetrySplitShells.ThresholdMode.LegacyFixed, true)]
         [TestCase(SymmetrySplitShells.ThresholdMode.Adaptive, true)]
         [TestCase(SymmetrySplitShells.ThresholdMode.LegacyFixed, false)]

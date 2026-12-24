@@ -660,6 +660,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
 - Reverse UV with Fill the square keeps the atlas it has already packed when a denser try fails its check; the run ended without lightmap UVs for any LOD.
 - Reverse UV: faces a few millionths of a pixel thick no longer end the run without lightmap UVs for any LOD.
+- Reverse UV: a submesh of lines or points is left out of the result with a warning; it ended the run without lightmap UVs for any LOD.
 - Reverse UV with Details may overlap: a tighter atlas is no longer dropped because of a face too thin for the lightmap's coordinates, and a repaired piece is no longer laid mirrored when its healthy faces are only a sliver.
 - Reverse UV: the editor goes on while a run with Details may overlap is prepared, while the meshes are made and while the finished layout is checked, and Cancel is heard there.
 - Reverse UV: dense meshes with many thin faces, and charts in many loose pieces, take a fraction of the time; the results are the same.

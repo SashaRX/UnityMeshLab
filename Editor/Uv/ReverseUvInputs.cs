@@ -82,7 +82,11 @@ namespace SashaRX.MeshLab
             {
                 var topology = mesh.GetTopology(sub);
                 if (!MeshFaces.Is(topology))
-                    throw new InvalidOperationException($"Reverse UV input '{source.key ?? mesh.name}' LOD{lod}: submesh {sub} is {topology}, which has no faces to unwrap.");
+                {
+                    UvtLog.Warn($"[ReverseUV] '{source.key ?? mesh.name}' LOD{lod}: submesh {sub} is {topology}, which has no faces to unwrap. It is left out.");
+                    parts[sub] = Array.Empty<int>();
+                    continue;
+                }
                 // Two per quad on a model imported with Keep Quads.
                 var indices = mesh.GetTriangles(sub);
                 var kept = new List<int>(indices.Length);

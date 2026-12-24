@@ -396,7 +396,8 @@ namespace SashaRX.MeshLab
             // Shells that only touch share no area: a chart cut by a hard edge, whose vertices are
             // doubled there, is two of them with one edge in the same place.
             var scan = UvAtlasDiagnostics.Measure(new RemeshNative.Geometry { uv = uv2, indices = tris, charts = shellOf }, token,
-                comparisonBudget: GroupedShellTransfer.OverlapScanBudget(tris.Length / 3), collectConflicts: true, crossChartOnly: true);
+                comparisonBudget: GroupedShellTransfer.OverlapScanBudget(tris.Length / 3), collectConflicts: true,
+                crossChartOnly: true, chargeSameChart: false);
             report.overlapScanUnfinished = !scan.complete;
 
             int overlapPairsDiffSrc = 0;

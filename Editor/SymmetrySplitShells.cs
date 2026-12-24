@@ -295,7 +295,7 @@ namespace SashaRX.MeshLab
                 return 0;
             var cut = SymmetrySplitMesh.Read(mesh);
             if (cut == null) return 0;
-            int totalSplit = ApplyPrescribed(cut, shells, prescribed, new HashSet<int>());
+            int totalSplit = ApplyPrescribed(cut, shells, prescribed, new HashSet<int>(), CancellationToken.None);
             cut.Write(mesh);
             LastTotalSplitCount += totalSplit;
             return totalSplit;
@@ -322,7 +322,7 @@ namespace SashaRX.MeshLab
             var left = new HashSet<int>();
             for (int si = 0; si < shells.Count; si++) left.Add(si);
             var cut = new HashSet<int>();
-            int coordinated = ApplyPrescribed(mesh, shells, prescribed, cut);
+            int coordinated = ApplyPrescribed(mesh, shells, prescribed, cut, token);
             left.ExceptWith(cut);
             int independent = SplitInHalves(mesh, shells, left, separationThreshold, token);
             if (independent > 0)
@@ -332,7 +332,8 @@ namespace SashaRX.MeshLab
         }
 
         // Adds the shells it cut to cutShells.
-        static int ApplyPrescribed(SymmetrySplitMesh mesh, List<UvShell> shells, List<SplitParams> prescribed, HashSet<int> cutShells)
+        static int ApplyPrescribed(SymmetrySplitMesh mesh, List<UvShell> shells, List<SplitParams> prescribed, HashSet<int> cutShells,
+            CancellationToken token)
         {
             int totalSplit = 0;
             int shellCountBefore = shells.Count;
@@ -344,6 +345,7 @@ namespace SashaRX.MeshLab
 
             foreach (var p in prescribed)
             {
+                token.ThrowIfCancellationRequested();
                 if (p.foldCount < 2) continue;
 
                 // 1) Exact signature match first. 2) Fallback: nearest descriptor distance.

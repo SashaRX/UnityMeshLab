@@ -95,7 +95,7 @@ What the bars mean for the bake:
 - Not placed: part of the LOD found no island of LOD0. It gets wrong light. Usually its texture UVs are cut differently.
 - Collapsed: a face has only one pixel or none. A dark or flat spot.
 - Outside the square: its light is cut off or comes from elsewhere.
-- Overlapping: two places show each other's light. "Not every overlap looked for" means that so many faces lie on one another that the check stopped before the end: there may be more.
+- Overlapping: two places show each other's light. "Not every overlap looked for" means that the check reached its limit of comparisons and stopped before the end, so there may be more. It happens where thousands of faces lie on one another or close together.
 - Stretched: a face is far larger or smaller in the lightmap than its neighbours. Shadows look blurred or blocky there.
 - Other density: a face gets far more or fewer pixels for its size than the rest of the mesh.
 - Mirrored: no harm to a bake.

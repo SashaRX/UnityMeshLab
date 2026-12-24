@@ -400,8 +400,11 @@ marked:
 | 50,000 cards of 2 faces, none on another | 0 / 0, 17 s | 0 / 0, 0.6 s |
 | 600 random layouts of up to 40 charts under the old limit | | 590 the same; in 10 a sliver at an edge is one or two faces fewer |
 
-The scan may compare `GroupedShellTransfer.OverlapScanBudget` pairs. A heap of faces past
-that is reported as `overlapScanUnfinished`: the counts are the least there is, and the
+The scan may compare `GroupedShellTransfer.OverlapScanBudget` pairs of faces of different
+shells; pairs inside a shell are not counted (`chargeSameChart: false`, here and in
+`CompareShellUvOverlap`), or a fan of 3,000 faces round one corner used the budget up with
+itself, and the transfer took a clear neighbour for an overlap. A heap of faces past that
+is reported as `overlapScanUnfinished`: the counts are the least there is, and the
 verdict on Check & Save says so instead of "Good".
 
 What changes: reports only, no UV. The benchmark's `overlapShellPairs` (a penalty in the

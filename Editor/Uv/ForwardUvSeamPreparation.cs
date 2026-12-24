@@ -533,7 +533,10 @@ namespace SashaRX.MeshLab
                 // Await worker completion before releasing any owned mesh data.
                 await Task.WhenAny(worker,Task.Delay(25,CancellationToken.None));
             }
-            return await worker;
+            var result=await worker;
+            // Work that ended without another look at its token: a cancelled run makes nothing of it.
+            cancellation.Token.ThrowIfCancellationRequested();
+            return result;
         }
 
         internal static void KeepForwardContinuity(Vector3[] positions,Vector2[] legacy,

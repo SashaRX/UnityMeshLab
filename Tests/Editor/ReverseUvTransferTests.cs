@@ -589,7 +589,7 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void CleanupReadsAQuadAsItsTwoTrianglesAndRefusesLines()
+        public void CleanupReadsAQuadAsItsTwoTrianglesAndLeavesLinesOut()
         {
             var source = new Mesh { name = "Quads and triangles" }; owned.Add(source);
             source.vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up, new Vector3(2, 0), new Vector3(2, 1) };
@@ -609,7 +609,16 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(MeshTopology.Quads, source.GetTopology(0));
             CollectionAssert.AreEqual(before, source.triangles);
             source.SetIndices(new[] { 0, 1 }, MeshTopology.Lines, 1);
-            Assert.Throws<InvalidOperationException>(() => ReverseUvInputs.Prepare(new[] { Level(1, source) }));
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("submesh 1 is Lines"));
+            using (var prepared = ReverseUvInputs.Prepare(new[] { Level(1, source) }))
+            {
+                var input = prepared.levels[0].inputs[0];
+                CollectionAssert.AreEqual(new[] { 0, 1 }, input.sourceFaces);
+                CollectionAssert.AreEqual(before.Take(6), input.mesh.triangles);
+                Assert.AreEqual(2, input.mesh.subMeshCount, "the material slots stay");
+                Assert.AreEqual(MeshTopology.Triangles, input.mesh.GetTopology(1));
+            }
+            Assert.AreEqual(MeshTopology.Lines, source.GetTopology(1));
         }
 
         [Test]

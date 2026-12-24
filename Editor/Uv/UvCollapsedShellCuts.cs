@@ -55,13 +55,13 @@ namespace SashaRX.MeshLab
                 token.ThrowIfCancellationRequested();
                 int first = next;
                 if (shell.faceIndices.Count > 1 && XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat))
-                    next = Grow(shell.faceIndices, triangles, positions, sides, plan.regions, next);
+                    next = Grow(shell.faceIndices, triangles, positions, sides, plan.regions, next, token);
                 // A shell mostly collapsed that faces one way keeps its UV area: its strips are cut as any shell's.
                 else if (!(shell.faceIndices.Count > 1 && MostlyCollapsed(shell.faceIndices, uv, triangles, positions, sides)
-                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, sides, plan.regions, ref next)))
+                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, sides, plan.regions, ref next, token)))
                 {
                     foreach (int f in shell.faceIndices) plan.regions[f] = next;
-                    next = CutStrips(shell.faceIndices, uv, triangles, positions, sides, plan, next + 1);
+                    next = CutStrips(shell.faceIndices, uv, triangles, positions, sides, plan, next + 1, token);
                 }
                 if (next - first > 1) { plan.cuts += next - first - 1; ++plan.shells; }
             }
@@ -137,9 +137,10 @@ namespace SashaRX.MeshLab
         }
 
         // Grows a shell's pieces and keeps them when there is more than one; otherwise leaves next as it was.
-        static bool FacesMoreThanOneWay(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, ref int next)
+        static bool FacesMoreThanOneWay(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, ref int next,
+            CancellationToken token)
         {
-            int grown = Grow(faces, triangles, positions, sides, regions, next);
+            int grown = Grow(faces, triangles, positions, sides, regions, next, token);
             if (grown - next < 2) return false;
             next = grown;
             return true;
@@ -147,12 +148,13 @@ namespace SashaRX.MeshLab
 
         // Grows pieces across shared edges from the largest unassigned face, each keeping the
         // faces within the angle of that face's normal; returns the next free piece id.
-        static int Grow(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, int next)
+        static int Grow(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, int next, CancellationToken token)
         {
             var byEdge = FacesByEdge(faces, triangles);
             var assigned = new HashSet<int>();
             foreach (int seed in faces.OrderByDescending(f => FaceArea(f, triangles, positions)).ThenBy(f => f))
             {
+                token.ThrowIfCancellationRequested();
                 if (assigned.Contains(seed)) continue;
                 GrowPiece(seed, next++, triangles, sides, byEdge, assigned, regions);
             }
@@ -187,7 +189,8 @@ namespace SashaRX.MeshLab
 
         // Cuts the collapsed strips off a shell that has UV area into pieces of their own;
         // returns the next free piece id.
-        static int CutStrips(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Sides sides, Plan plan, int next)
+        static int CutStrips(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Sides sides, Plan plan, int next,
+            CancellationToken token)
         {
             var collapsed = new List<int>();
             var healthy = new HashSet<int>();
@@ -197,7 +200,7 @@ namespace SashaRX.MeshLab
             {
                 if (component.TrueForAll(f => OnHealthyFaces(f, triangles, healthy))) continue;
                 int before = next;
-                next = Grow(component, triangles, positions, sides, plan.regions, next);
+                next = Grow(component, triangles, positions, sides, plan.regions, next, token);
                 ++plan.strips;
                 plan.stripPieces += next - before;
             }
