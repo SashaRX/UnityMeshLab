@@ -47,6 +47,12 @@ jobs:
       - name: Every top-level entry shipped or kept on main
         run: bash "Tools~/upm_package.sh" > /dev/null
 
+      # The same package made for the Unity Asset Store: every library in the notices, under a licence the store takes.
+      - name: Package for the Asset Store
+        run: |
+          python3 "Tools~/store_package.py" --self-test
+          python3 "Tools~/store_package.py" --check
+
   publish:
     name: Publish to upm
     if: github.event_name != 'pull_request'
