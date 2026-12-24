@@ -258,6 +258,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prepare: Cancel in the first seconds of the step UV2 stops the making of the lightmap UV too. Before, it went on out of sight and kept the next operation from starting.
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.
+- Light Probes: less light from behind walls in rooms by a street. Many places each lit a little through a wall by one and the same probe now get one probe among them; before, each was looked at alone and left as it was.
 - Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.
 - xatlas-unity, a library of the editor, was copied into players' builds.
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.
