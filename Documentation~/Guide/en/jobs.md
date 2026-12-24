@@ -133,6 +133,6 @@ Some things are kept on your computer only, in the folder Library. Others do not
 - the layers and the variants of Baking
 - the draft of Light Probes
 - the list of what Visibility turned off, and its last result
-- the backups of reStruct
+- the backups of reStruct, and of the prefabs Cleanup and LOD Setup changed
 - the settings of Collision for a model without a `_uv2data` file
 - the note by which Prepare sees that a new export took its LODs or its collision away
