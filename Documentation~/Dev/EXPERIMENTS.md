@@ -1,5 +1,42 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Hierarchical UV2: islands the deepest LOD lacks, islands past their chart, tubes away from the origin — 2026-12-25
+
+A review of the two entries below, with the same kind of harness (stages C to E3 run outside Unity
+with the native packer). Three cases they did not cover:
+
+- **The tolerance at the angle limit held only near the origin of the scene.** Shells are made in
+  world space, and the rounding of a face normal grows with the distance of its corners from the
+  origin over their size. The share of twelve-sided tubes (200 per cell, random places) that stayed
+  one shell with the 0.0001° of that entry, and with 0.01°:
+
+  | Radius | at the origin | 2 m away | 10 m away | 50 m away |
+  |---|---:|---:|---:|---:|
+  | 2 cm | 100 → 100% | 14 → 100% | 3 → 100% | 0 → 56% |
+  | 10 cm | 100 → 100% | 70 → 100% | 10 → 100% | 2 → 100% |
+  | 50 cm | 100 → 100% | 100 → 100% | 65 → 100% | 11 → 100% |
+
+  Without a tolerance it was 0 to 8% everywhere. The tolerance is 0.01° now, and normals and areas
+  come from positions turned and scaled but not moved, so only the distance from the model's own
+  pivot counts: the column "at the origin" holds wherever the model stands.
+- **A finer face without a corner of the canonical mesh took the nearest chart by itself.** An island
+  whose border bulges past its simplified chart, closer to a neighbour's, lost its outer faces to that
+  neighbour (6 corners of 1728 torn off in a two-island board). A face now follows its own UV0 island;
+  only an island that lies in several charts is divided. This also keeps both halves of a quad together.
+- **An island that only finer LODs have had no chart.** It was placed by another island's transform:
+  outside the atlas for all its 216 corners in a one-island board, before this work as well. Such an
+  island is packed as a chart of its own now, taken from the deepest level that has it; one within
+  Stage D's limits for tiny shells is not. The atlas holds more for it: density went from 129 to 105
+  texels per unit in the two-island board. Its texels count as not contained in the cross-LOD metric,
+  since the canonical level has nothing there.
+
+The lookup of a packed corner goes by the UV0 value the meshes hold. The scaled value was worked out
+by two expressions, which the editor's Mono may round differently.
+
+One limit stays, and it is an old one: mirrored halves of one shell that share the same UV0 are one
+chart to xatlas, so they lie on each other in UV2. Stage E3 takes them for neighbours and reports no
+overlap.
+
 ## Hierarchical UV2 and rounding at the shell angle limit — 2026-12-24
 
 A two-strip control used a regular twelve-sided tube on the canonical level and sixteen
@@ -8,8 +45,8 @@ the twelve sides into three shells. Stage D assigned the whole fine shell to jus
 them. The chart placement was accurate within each domain but could not align the part
 of the fine mesh outside its parent.
 
-Stage C now allows 0.0001° at the inclusive threshold, with the original endpoints.
-`ARegularTubeAtTheShellAngleLimitKeepsOneDomainAcrossLods` also checks that a 29.99°
+Stage C allowed 0.0001° at the inclusive threshold, with the original endpoints (0.01° since the
+entry above). `ARegularTubeAtTheShellAngleLimitKeepsOneDomainAcrossLods` also checks that a 29.9°
 limit still yields twelve separate shells on the coarse level.
 
 The same standalone harness as the per-island experiment below, side 128, padding 4.
@@ -27,8 +64,9 @@ away from the native layout. Both levels could then agree perfectly on the wrong
 
 Stage E1 now fits the two axes per native chart, using `xref` for the input corner and
 ignoring the no-chart sentinel. The canonical shell still sets one area scale. In a split
-domain E2 reuses the packed corners exactly. A fine face with no shared UV0 corner finds its
-chart by the nearest canonical UV0 triangle to its centre. All three corners use one chart.
+domain E2 reuses the packed corners exactly. A fine face with no shared UV0 corner found its
+chart by the nearest canonical UV0 triangle to its centre (by its UV0 island since the entry
+above). All three corners use one chart.
 As before, the LODs must share the UV0 layout. Changing seams or stacking unrelated islands
 at the same UV0 coordinates is outside that assumption.
 

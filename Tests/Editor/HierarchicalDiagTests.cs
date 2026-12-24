@@ -15,7 +15,7 @@ namespace SashaRX.MeshLab.Tests
     public class HierarchicalDiagTests
     {
         static HierarchicalRepack.SourceLod Lod(Vector3[] vertices, params int[] triangles)
-            => new HierarchicalRepack.SourceLod { worldVerts = vertices, tris = triangles, uv0 = new Vector2[0] };
+            => new HierarchicalRepack.SourceLod { worldVerts = vertices, shapeVerts = vertices, tris = triangles, uv0 = new Vector2[0] };
 
         [Test]
         public void AFaceWithoutAreaIsNoParentAndIsNotCounted()

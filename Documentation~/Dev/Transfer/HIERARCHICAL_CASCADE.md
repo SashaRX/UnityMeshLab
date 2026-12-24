@@ -5,7 +5,8 @@ Status: carried out. Stages A–E2 were in by 2026-06-03 and the metrics (E3) on
 is kept for the architecture, the data model and the non-goals; its stage marks are those of its day. Stage E was built differently: projecting the
 members onto the canonical shell's geometry folded curved shells, so each shell keeps its own UV0. Since 2026-12-24
 `BuildCascadedUv2` uses the placement of each UV0 island within the group. The domain shares one area scale across its
-islands and LODs. A finer triangle with new vertices selects its chart in the canonical UV0 layout.
+islands and LODs. A finer triangle with new vertices goes with its own UV0 island; an island the canonical shell
+lacks is packed as a chart of its own.
 [How to judge a run](#how-to-judge-a-run) is current.
 
 Architecture (оператор, уточнённая): каскад deeper→finer LOD
