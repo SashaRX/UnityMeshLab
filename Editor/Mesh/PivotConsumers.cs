@@ -336,16 +336,16 @@ namespace SashaRX.UnityMeshLab
             var modelRoot = model.transform;
             var edits = new List<Edit>();
             var node = InstanceNode(instanceRoot, part);
-            var pivot = part == modelRoot ? OwnShift(instanceRoot) : this.pivot;
+            var shift = part == modelRoot ? OwnShift(instanceRoot) : pivot;
             if (node != contents)
-                edits.Add(new Edit { target = node, value = PivotMove.MovedPosition(node.localPosition, node.localRotation, node.localScale, pivot), root = true });
-            KeepAddedOnPart(node, pivot, modelRoot, edits);
+                edits.Add(new Edit { target = node, value = PivotMove.MovedPosition(node.localPosition, node.localRotation, node.localScale, shift), root = true });
+            KeepAddedOnPart(node, shift, modelRoot, edits);
             for (int i = 0; i < node.childCount; i++)
             {
                 var child = node.GetChild(i);
                 if (!FromModel(child, modelRoot)) continue;
-                if (OnPart(child)) KeepAddedOnPart(child, pivot, modelRoot, edits);
-                else edits.Add(new Edit { target = child, value = child.localPosition - pivot, root = true });
+                if (OnPart(child)) KeepAddedOnPart(child, shift, modelRoot, edits);
+                else edits.Add(new Edit { target = child, value = child.localPosition - shift, root = true });
             }
             return edits;
         }
