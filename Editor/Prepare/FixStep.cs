@@ -151,7 +151,7 @@ namespace SashaRX.UnityMeshLab
             var changes = new List<(string subject, string check, string message, string mesh)>();
             FbxScenePlan cleanup = null;
             bool over = false, cleaned = false, converted = false;
-            string Above() => cleaned && converted ? "the changes above" : cleaned ? "the scene cleanup above" : "the conversion above";
+            string Above(string one, string several) => cleaned && converted ? $"the changes above {several}" : $"the {(cleaned ? "scene cleanup" : "conversion")} above {one}";
             try
             {
                 if (metres && AssetImporter.GetAtPath(model) is ModelImporter importer && FbxUnits.Differ(importer))
@@ -238,14 +238,14 @@ namespace SashaRX.UnityMeshLab
                 if (outcome == FbxWriteOutcome.NotWritten)
                 {
                     report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", cleaned || converted
-                        ? $"the mesh fixes were not written (see the Console); what is in the FBX: {Above()}"
+                        ? $"the mesh fixes were not written (see the Console); {Above("is", "are")} in the FBX"
                         : "the FBX was not written (see the Console); the model is as it was");
                     yield break;
                 }
                 if (outcome == FbxWriteOutcome.Unchanged)
                 {
                     report.Add(PrepareLevel.Unchanged, $"'{model}'", "Fix", cleaned || converted
-                        ? $"the FBX already holds the mesh fixes; only {Above()} went into it"
+                        ? $"the FBX already holds the mesh fixes; only {Above("was", "were")} written"
                         : "the FBX already holds the fixes; it is left as it is");
                     yield break;
                 }
@@ -258,7 +258,7 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 if (!over) report.Add(PrepareLevel.Warning, $"'{model}'", "Fix", cleaned || converted
-                    ? $"the fix stopped before its end (Cancel, or an error in the Console): what is in the FBX: {Above()}; the other fixes are not unless the Console says so"
+                    ? $"the fix stopped before its end (Cancel, or an error in the Console): {Above("is", "are")} in the FBX, the other fixes are not unless the Console says so"
                     : "the fix stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
                 foreach (var copy in copies) if (copy != null) Object.DestroyImmediate(copy);
             }
