@@ -196,6 +196,14 @@ namespace SashaRX.UnityMeshLab
 
         internal bool Any { get { lock (kept) return kept.Count > 0; } }
 
+        /// <summary>Whether the file at <paramref name="path"/> itself was copied, not only its .meta.</summary>
+        internal bool HasCopyOf(string path)
+        {
+            lock (kept) return kept.TryGetValue(FullOf(path), out var file) && file.copy != null;
+        }
+
+        string FullOf(string path) => Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(projectRoot, path));
+
         /// <summary>
         /// Copies the file as it is now, once: a second call for the same file keeps the first copy, the file as it was
         /// before the write. Its .meta goes with it. A file that does not exist yet is noted (a restore deletes it). A copy
@@ -204,7 +212,7 @@ namespace SashaRX.UnityMeshLab
         internal void Add(string path)
         {
             if (string.IsNullOrEmpty(path)) return;
-            string full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(projectRoot, path));
+            string full = FullOf(path);
             bool isNew = AddOne(full);
             if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) isNew |= AddOne(full + ".meta");
             var all = collecting;

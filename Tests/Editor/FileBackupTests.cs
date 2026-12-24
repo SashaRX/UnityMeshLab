@@ -250,6 +250,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACopiedMetaIsNoCopyOfItsPrefab()
+        {
+            Write("Assets/Crate.prefab", "before");
+            Write("Assets/Crate.prefab.meta", "guid");
+            using (var copied = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project))
+                Assert.IsTrue(copied.HasCopyOf("Assets/Crate.prefab"));
+            using (File.Open(Path.Combine(project, "Assets/Crate.prefab"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var held = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project);
+                Assert.IsTrue(held.Any, "its .meta is kept");
+                Assert.IsFalse(held.HasCopyOf("Assets/Crate.prefab"), "another program holds the prefab");
+                held.Discard();
+            }
+        }
+
+        [Test]
         public void ACarriedBackupIsNotTakenByAnotherModelsWrite()
         {
             Write("Assets/Level.unity", "scene");
