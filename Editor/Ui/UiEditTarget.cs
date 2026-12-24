@@ -1,7 +1,8 @@
 // UiEditTarget.cs — the levels of the selected object (EditTargetChain) as every tab shows them:
 // a fold above the tab whose closed header is the chain on one line, and open, a row per level
 // (the scene object, each variant, the base prefab, the model) with its icon, its kind, its name
-// (a click pings it) and, on the level an operation will change, that operation's name.
+// (a click pings it) and, on the level an operation will change, that operation's name. For a tab that works on one model
+// file at a time (IUvToolModelPick) the Model rows are its choice: a click picks one, the picked one is on the band.
 using UnityEditor;
 using UnityEngine;
 
@@ -21,15 +22,16 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The chain under its fold. <paramref name="changed"/>, when given, is the level the tab's
         /// operation <paramref name="operation"/> writes to: its row is bold and names the operation.
-        /// Nothing is drawn for an empty chain.
+        /// <paramref name="pick"/>, when given, is the tab that works on one of the models: a click on a Model row picks
+        /// it, the picked one stands on the selection's band. Nothing is drawn for an empty chain.
         /// </summary>
-        internal static void Draw(EditTargetChain chain, EditTargetLink changed = null, string operation = null)
+        internal static void Draw(EditTargetChain chain, EditTargetLink changed = null, string operation = null, IUvToolModelPick pick = null)
         {
             if (chain == null || chain.IsEmpty) return;
             if (!UiSection.Fold(FoldKey, Title, false, chain.Names)) return;
             using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
             {
-                foreach (var link in chain.Links) Row(link, link == changed, operation);
+                foreach (var link in chain.Links) Row(link, link == changed, operation, pick);
             }
         }
 
@@ -102,19 +104,32 @@ namespace SashaRX.UnityMeshLab
             return link.Kind + " " + link.Name;
         }
 
-        static void Row(EditTargetLink link, bool changed, string operation)
+        static void Row(EditTargetLink link, bool changed, string operation, IUvToolModelPick pick)
         {
-            using (new EditorGUILayout.HorizontalScope())
+            bool model = pick != null && link.Level == EditLevel.Model;
+            bool picked = model && IsPicked(link, pick);
+            using (UiList.Row(picked, EditorWindow.focusedWindow is UvToolHub))
             {
                 GUILayout.Label(Icon(link), GUILayout.Width(UiTheme.StateIconWidth), GUILayout.Height(EditorGUIUtility.singleLineHeight));
                 GUILayout.Label(new GUIContent(link.Kind, KindTooltip(link)), EditorStyles.miniLabel, GUILayout.ExpandWidth(false));
-                var name = new GUIContent(Name(link), (link.AssetPath ?? ScenePath(link.Root)) + "\nClick to ping it.");
-                if (GUILayout.Button(name, changed ? ChangedStyle : NameStyle) && link.Root != null)
-                    EditorGUIUtility.PingObject(link.Root);
+                var name = new GUIContent(Name(link), Where(link) + "\n" + (model && !picked ? pick.PickTooltip(link.AssetPath) : "Click to ping it."));
+                if (GUILayout.Button(name, changed ? ChangedStyle : NameStyle)) Clicked(link, model && !picked ? pick : null);
             }
             if (changed && !string.IsNullOrEmpty(operation))
                 UiStatus.Line(UiState.Warning, $"{operation} changes this level.");
         }
+
+        static bool IsPicked(EditTargetLink link, IUvToolModelPick pick)
+            => string.Equals(link.AssetPath, pick.PickedModel, System.StringComparison.OrdinalIgnoreCase);
+
+        // A model not worked on yet is picked; every other row is shown where it stands.
+        static void Clicked(EditTargetLink link, IUvToolModelPick pick)
+        {
+            if (pick != null) pick.PickModel(link.AssetPath);
+            else if (link.Root != null) EditorGUIUtility.PingObject(link.Root);
+        }
+
+        static string Where(EditTargetLink link) => link.AssetPath ?? ScenePath(link.Root);
 
         /// <summary>The row's name: the instance's name with its overrides, an asset's file name.</summary>
         internal static string Name(EditTargetLink link)

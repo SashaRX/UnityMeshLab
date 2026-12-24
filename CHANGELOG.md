@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Cleanup: after a fix the row is checked again by itself, and a line says what stayed and why.
 - Cleanup: the meshes with a problem stand under each Mesh Data row with their LOD; **Show** turns the previews to that LOD and points at the object.
 - Cleanup: a line on top counts the meshes changed and not saved yet: only Overwrite FBX keeps them, saving the scene does not.
+- reStruct: an object made of several models (a car: its body, doors, wheels) no longer leaves the tab empty. Its models stand in the **Target** fold, a click on one works on it, the list stays while you go from one to the next, and an object with one model needs no choice.
+- reStruct: **Find in Open Scenes** for an FBX or a prefab picked in the Project window: its copy in the open scenes is found and selected.
 - reStruct: edits of a model's tree are kept while you select other objects, until Unity is closed; a line names each model whose edits are not written yet, with Select It and Drop.
 - reStruct: Undo Edit takes back the last edit of the tree, and every deleted node is listed with Restore until the tree is written.
 - reStruct: Ctrl / Cmd and Shift + click pick several rows of the tree; dragging, Delete and Merge Meshes take them together.
