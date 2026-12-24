@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  ADVISORY_RULES,
   annotationLines,
   buildFixPrompt,
   escapeData,
@@ -167,6 +168,14 @@ test('reportMarkdown: totals, triaged counts, rule names and hotspots; cells esc
   assert.match(md, /\| ts:S1 \| Name &lt;one&gt; \| 1 \| 0 \|/);
   assert.match(md, /use a \\\| b/);
   assert.match(md, /\| ts:S5332 \| encrypt-data \| LOW \| tools\/x\.mjs \| http \|/);
+});
+
+test('the analysis of main leaves out exactly the advisory rules: the workflow list equals ADVISORY_RULES', () => {
+  const workflow = readFileSync(new URL('../.github/workflows/sonar-static-analysis.yml', import.meta.url), 'utf8');
+  const list = workflow.match(/if \[ -z "\$PR" \]; then\s+for id in ([a-z0-9 ]+); do\s+IGNORE_IDS="\$IGNORE_IDS,\$id"/);
+  assert.ok(list, 'the begin step has no list of rules left out on main');
+  const onMain = list[1].trim().split(/\s+/).map((id) => `csharpsquid:${id.toUpperCase()}`).sort();
+  assert.deepEqual(onMain, [...ADVISORY_RULES].sort());
 });
 
 test('advisory rules are reported but never gate: sorted last, counted apart, kept out of the error annotations', () => {
