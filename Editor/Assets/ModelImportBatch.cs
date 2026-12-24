@@ -111,16 +111,23 @@ namespace SashaRX.UnityMeshLab
             if (File.Exists(full))
             {
                 kept.file = Path.Combine(folder, name + ".file");
-                File.Copy(full, kept.file, true);
+                CopyWritable(full, kept.file);
             }
             string meta = full + MetaSuffix;
             if (File.Exists(meta))
             {
                 kept.meta = Path.Combine(folder, name + MetaSuffix);
-                File.Copy(meta, kept.meta, true);
+                CopyWritable(meta, kept.meta);
                 kept.hadMeta = true;
             }
             return kept;
+        }
+
+        // The copy of a read-only file is read-only too, and Windows would neither copy over it nor delete it with the folder.
+        static void CopyWritable(string file, string copy)
+        {
+            File.Copy(file, copy, true);
+            File.SetAttributes(copy, FileAttributes.Normal);
         }
 
         /// <summary>

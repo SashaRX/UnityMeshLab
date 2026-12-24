@@ -599,6 +599,39 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ABatchKeepsReadOnlyFilesInCopiesItCanReplaceAndDelete()
+        {
+            // Windows neither copies over a read-only file nor deletes it.
+            string dir = Path.Combine(Path.GetTempPath(), "meshlab-kept-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, "model.fbx");
+            var files = new[] { target, target + ".meta" };
+            try
+            {
+                foreach (string file in files)
+                {
+                    File.WriteAllText(file, "original");
+                    File.SetAttributes(file, FileAttributes.ReadOnly);
+                }
+                string[] copies;
+                using (var batch = new ModelImportBatch())
+                {
+                    batch.Keep(target);
+                    var kept = batch.Keep(target);
+                    copies = new[] { kept.file, kept.meta };
+                    foreach (string copy in copies) Assert.AreEqual(0, (int)(File.GetAttributes(copy) & FileAttributes.ReadOnly), copy);
+                }
+                foreach (string copy in copies) Assert.IsFalse(File.Exists(copy), copy);
+                foreach (string file in files) Assert.AreNotEqual(0, (int)(File.GetAttributes(file) & FileAttributes.ReadOnly), "the files stay as they were");
+            }
+            finally
+            {
+                foreach (string file in files) if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
         public void RelinkLeavesAMissingRendererAloneRatherThanGuessingBySubstring()
         {
             // A renderer whose mesh went Missing takes the file's mesh of its own name, never a
