@@ -219,7 +219,13 @@ namespace SashaRX.UnityMeshLab
         /// (duplicate position+UV0+normal). Used by LOD Setup's problem preview.
         /// Returns null if no false seams found or mesh has no UV0.
         /// </summary>
-        internal static HashSet<int> GetFalseSeamVertices(Mesh mesh)
+        internal static HashSet<int> GetFalseSeamVertices(Mesh mesh) => ReadFalseSeams(mesh)?.Invoke();
+
+        /// <summary>
+        /// <see cref="GetFalseSeamVertices"/> in two parts: the mesh is read here, and the search handed back touches
+        /// no Unity object, so a worker may run it. Null when the mesh cannot be read or has no UV0.
+        /// </summary>
+        internal static Func<HashSet<int>> ReadFalseSeams(Mesh mesh)
         {
             if (mesh == null || !mesh.isReadable) return null;
             var verts = mesh.vertices;
@@ -227,7 +233,12 @@ namespace SashaRX.UnityMeshLab
             var uv0 = mesh.uv;
             if (uv0 == null || uv0.Length == 0) return null;
             bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
-            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh));
+            var channels = new WeldChannels(mesh);
+            return () => FalseSeams(BuildWeldMap(verts, uv0, normals, hasNormals, channels));
+        }
+
+        static HashSet<int> FalseSeams(Dictionary<int, int> weldMap)
+        {
             if (weldMap.Count == 0) return null;
             // Both keys (source) and values (target) are seam vertices
             var result = new HashSet<int>();

@@ -1,15 +1,18 @@
 // LodGenerationTool.Preview.cs — the LOD Gen tab's live preview: each change of the levels'
-// settings makes the levels again in the background (PreviewWork: a quarter second of quiet
-// first, a run superseded by a newer change cancelled), the sources read once and their
-// features and measures kept (LodSourceCache). The levels show in the tab's 3D view and as a
+// settings makes the levels again in the background (the sources read a mesh a step, then
+// PreviewWork: a quarter second of quiet first, a run superseded by a newer change cancelled),
+// the sources read once and their features and measures kept (LodSourceCache). The levels show in the tab's 3D view and as a
 // line under each level's settings; Generate writes the levels already made when the settings
 // are those they were made with, without making them again. Nothing touches the scene before that.
 
+using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Text;
 using UnityEngine;
+using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab
 {
@@ -21,24 +24,37 @@ namespace SashaRX.UnityMeshLab
         bool livePreview = true;
         /// <summary>The quiet spell before a run, in milliseconds: a test sets none.</summary>
         internal int PreviewQuiet { get; set; } = PreviewQuietMilliseconds;
-        readonly LodSourceCache previewCache = new LodSourceCache();
+        /// <summary>How long one repaint builds the shown level's meshes, in seconds: a test sets none, and each builds one.</summary>
+        internal double PreviewBuildSeconds { get; set; } = UiPreviewScheduler.StepSeconds;
+        LodSourceCache previewCache = new LodSourceCache();
+        // The sources of a run asked for being read, on the editor's update; the levels made of them on a worker.
+        UiPreviewScheduler.Work previewReading;
         PreviewWork<LodPipelineOps.Run> previewWork;
         LodPipelineOps.Run previewRun;
         string previewRunKey, previewRequestedKey, previewError;
         bool previewStale = true;
         /// <summary>The settings whose preview the user stopped: it is not made for them again until Make Again; null while none is.</summary>
         string previewStoppedKey;
+        /// <summary>The settings' key as of the last layout event, for the drawing: a key asks after every source, and one is enough for an event.</summary>
+        string drawnPreviewKey;
         int groupVersion;
+        // What the runs are made of, as the tab last read the group: the group, its source level and each source's entry
+        // (a run writes into the entries it was planned with), renderer and mesh.
+        (int group, int lod) previewGroup;
+        List<(MeshEntry entry, int renderer, int mesh)> previewSources = new List<(MeshEntry entry, int renderer, int mesh)>();
         /// <summary>The level the 3D view shows: -1 the source, else an index into the levels made.</summary>
         int previewShown = -1;
-        readonly Dictionary<(int source, int level), Mesh> previewMeshes = new Dictionary<(int, int), Mesh>();
+        readonly Dictionary<(LodPipelineOps.CoreChain chain, int level), Mesh> previewMeshes = new Dictionary<(LodPipelineOps.CoreChain, int), Mesh>();
 
         /// <summary>The levels made for the settings as they are now: their run, else null.</summary>
-        internal LodPipelineOps.Run CurrentPreview =>
-            previewRun != null && previewRun.Reduced && previewRunKey != null && previewRunKey == CurrentPreviewKey() ? previewRun : null;
+        internal LodPipelineOps.Run CurrentPreview => PreviewMade && previewRunKey == CurrentPreviewKey() ? previewRun : null;
+
+        // The same as the drawing asks for it, once a level and once for the 3D view.
+        LodPipelineOps.Run DrawnPreview => PreviewMade && previewRunKey == DrawnPreviewKey() ? previewRun : null;
+        bool PreviewMade => previewRun != null && previewRunKey != null && previewRun.Reduced;
 
         /// <summary>A run for the settings is in flight.</summary>
-        internal bool PreviewPending => previewWork != null && previewWork.IsPending;
+        internal bool PreviewPending => previewReading != null && previewReading.IsScheduled || previewWork != null && previewWork.IsPending;
 
         /// <summary>The cache the preview reads through: a test sees the sources read once.</summary>
         internal LodSourceCache PreviewCache => previewCache;
@@ -63,8 +79,30 @@ namespace SashaRX.UnityMeshLab
         void PreviewGroupChanged()
         {
             groupVersion++;
+            drawnPreviewKey = null;
             previewCache.Clear();
             MarkPreviewStale();
+        }
+
+        /// <summary>
+        /// The tab read the group again, as it does after a change of any hierarchy, an object made elsewhere in the scene
+        /// too. The preview goes only when it would be made of another group, source or mesh: a height, a size or the
+        /// contents of a mesh changed show in the key.
+        /// </summary>
+        void PreviewGroupRead()
+        {
+            var group = (Context.LodGroup.GetInstanceID(), Context.SourceLodIndex);
+            var sources = new List<(MeshEntry entry, int renderer, int mesh)>();
+            foreach (var entry in Context.ForLod(Context.SourceLodIndex))
+            {
+                var mesh = LodPipelineOps.Run.SourceMesh(entry);
+                sources.Add((entry, entry.renderer ? entry.renderer.GetInstanceID() : 0, mesh ? mesh.GetInstanceID() : 0));
+            }
+            // A preview that could not be made is tried again: what stood in its way may be what changed.
+            if (previewError == null && group == previewGroup && sources.SequenceEqual(previewSources)) return;
+            previewGroup = group;
+            previewSources = sources;
+            PreviewGroupChanged();
         }
 
         /// <summary>Called from the sidebar on a layout event: asks for the levels when the settings changed since the last ask.</summary>
@@ -72,7 +110,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (Event.current == null || Event.current.type != EventType.Layout) return;
             // A change outside the tab's settings (the group's heights in the Inspector) shows as another key.
-            if (!previewStale && livePreview && previewRequestedKey != null && previewRequestedKey != CurrentPreviewKey())
+            if (!previewStale && livePreview && previewRequestedKey != null && previewRequestedKey != DrawnPreviewKey())
                 previewStale = true;
             if (!previewStale) return;
             previewStale = false;
@@ -80,9 +118,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Plans a run for the settings as they are and queues it: the sources read on the editor's
-        /// update (once, through the cache), the levels made on a worker after a quiet spell. A
-        /// newer request cancels it; the finished run replaces what the 3D view shows.
+        /// Plans a run for the settings as they are: its sources read on the editor's update, a mesh a
+        /// step (once, through the cache), then its levels made on a worker after a quiet spell. A
+        /// newer request drops it, whichever it is at; the finished run replaces what the 3D view shows.
         /// </summary>
         internal void RequestPreview()
         {
@@ -92,6 +130,7 @@ namespace SashaRX.UnityMeshLab
             previewRequestedKey = key;
             previewError = null;
             previewStoppedKey = null;
+            CancelPreviewRun();
             var run = LodPipelineOps.Run.Plan(Context, baselineStartLod, BuildGenerationOptions(baselineStartLod), replaceGenerated: true, out string error);
             if (run == null)
             {
@@ -102,21 +141,49 @@ namespace SashaRX.UnityMeshLab
             }
             run.Cache = previewCache;
             run.Quiet = true;
+            var read = run.Read();
+            previewReading = new UiPreviewScheduler.Work(until => ReadPreview(run, read, key, until));
+            previewReading.Schedule();
+            Repaint();
+        }
+
+        /// <summary>
+        /// The next sources of the run, as many as fit until <paramref name="until"/> and at least one (one read before
+        /// costs nothing); the levels are asked for when all are read.
+        /// </summary>
+        internal UiPreviewScheduler.Result ReadPreview(LodPipelineOps.Run run, IEnumerator<float> read, string key, long until)
+        {
+            try
+            {
+                while (read.MoveNext())
+                    if (Stopwatch.GetTimestamp() >= until) return UiPreviewScheduler.Result.Continue;
+            }
+            catch (Exception failed)
+            {
+                previewError = "The sources could not be read: " + failed.Message;
+                UvtLog.Error("[LOD Gen] Preview: " + previewError);
+                DropPreview();
+                Repaint();
+                return UiPreviewScheduler.Result.Done;
+            }
             int quiet = PreviewQuiet;
             previewWork = previewWork ?? new PreviewWork<LodPipelineOps.Run>("[LOD Gen] Preview");
-            previewWork.Enqueue(() =>
+            previewWork.Enqueue(() => token =>
             {
-                // On the editor's update: the sources as read before, a mesh read only when it is new.
-                using (var read = run.Read()) while (read.MoveNext()) _ = read.Current;
-                return token =>
-                {
-                    // A quiet spell: a slider still moving cancels this run before it starts.
-                    if (token.WaitHandle.WaitOne(quiet)) token.ThrowIfCancellationRequested();
-                    run.Reduce(token, null);
-                    return run;
-                };
+                // A quiet spell: a slider still moving cancels this run before it starts.
+                if (token.WaitHandle.WaitOne(quiet)) token.ThrowIfCancellationRequested();
+                run.Reduce(token, null);
+                return run;
             }, done => ShowPreview(done, key));
-            Repaint();
+            return UiPreviewScheduler.Result.Done;
+        }
+
+        // The run asked for before is not wanted any more: sources it read stay in the cache.
+        void CancelPreviewRun()
+        {
+            previewReading?.Cancel();
+            previewReading = null;
+            previewWork?.Cancel();
         }
 
         void ShowPreview(LodPipelineOps.Run run, string key)
@@ -128,13 +195,25 @@ namespace SashaRX.UnityMeshLab
             Repaint();
         }
 
-        /// <summary>The strip's Cancel, the tab left, another model: the run in flight stops, what it showed goes.</summary>
+        /// <summary>The strip's Cancel, another model: the run in flight stops, what it showed goes.</summary>
         void StopPreview()
         {
+            CancelPreviewRun();
             previewWork?.Dispose();
             previewWork = null;
             previewRequestedKey = null;
             DropPreview();
+        }
+
+        /// <summary>
+        /// No preview is wanted for now (the tab left, Live preview off): what was read and built of the sources goes with
+        /// it, hundreds of megabytes on a heavy model. Another cache, not this one cleared: a worker still ending puts what
+        /// it builds into the one its run was given.
+        /// </summary>
+        void EndPreview()
+        {
+            StopPreview();
+            previewCache = new LodSourceCache();
         }
 
         void DropPreview()
@@ -151,9 +230,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The settings a run is made with, as a key: two equal keys make the same levels. The group's
-        /// state comes in through <see cref="groupVersion"/>, raised whenever the tab reads it again, and
-        /// its transition heights and its sources' sizes, read each time.
+        /// The settings a run is made with, as a key: two equal keys make the same levels. Which group,
+        /// sources and meshes come in through <see cref="groupVersion"/>, raised when they are others,
+        /// and the transition heights, the sources' sizes and their contents are read each time.
         /// </summary>
         internal string CurrentPreviewKey()
         {
@@ -180,13 +259,21 @@ namespace SashaRX.UnityMeshLab
             return key.ToString();
         }
 
+        string DrawnPreviewKey()
+        {
+            // Outside a GUI event nothing is laid out, and a caller there wants what stands now.
+            if (Event.current == null) return CurrentPreviewKey();
+            drawnPreviewKey ??= CurrentPreviewKey();
+            return drawnPreviewKey;
+        }
+
         // ── What the preview shows ──
 
         /// <summary>The line under a level's settings: what the preview made of it, or that it is being made.</summary>
         void DrawPreviewLine(int level)
         {
             if (!livePreview) return;
-            var run = CurrentPreview;
+            var run = DrawnPreview;
             if (run == null || level >= run.Count || (level < 0 && !run.ReducesSource))
             {
                 UiStatus.Line(UiState.NotRun, PreviewPending ? "making the level…" : previewStoppedKey != null ? "preview stopped" : "not made yet",
@@ -244,7 +331,7 @@ namespace SashaRX.UnityMeshLab
             {
                 livePreview = live;
                 previewStoppedKey = null;
-                if (!live) StopPreview();
+                if (!live) EndPreview();
                 MarkPreviewStale();
             }
             if (!livePreview) return;
@@ -286,7 +373,7 @@ namespace SashaRX.UnityMeshLab
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
             if (!livePreview || Context == null) return false;
-            var run = CurrentPreview;
+            var run = DrawnPreview;
             // The reduced source level, when the preview made one.
             int shownLod = Context.PreviewLod;
             if (previewShown < 0 && run != null && run.ReducesSource && shownLod == Context.SourceLodIndex) return AddPreviewLevel(items, run, -1);
@@ -306,31 +393,42 @@ namespace SashaRX.UnityMeshLab
             return AddPreviewLevel(items, run, previewShown);
         }
 
-        // A level of every source, where its renderer stands; -1 the reduced source level.
+        // A level of every source, where its renderer stands; -1 the reduced source level. The level's meshes are built as
+        // they are first shown, a few milliseconds of them a repaint and at least one: a source whose mesh is not there
+        // yet shows itself until the next, so the model stands whole in the view.
         bool AddPreviewLevel(List<MeshViewport3D.Item> items, LodPipelineOps.Run run, int level)
         {
+            long until = Stopwatch.GetTimestamp() + (long)(PreviewBuildSeconds * Stopwatch.Frequency);
+            bool built = false, waiting = false;
             for (int s = 0; s < run.SourceCount; s++)
             {
                 var entry = run.SourceEntry(s);
-                var mesh = PreviewMesh(run, s, level);
-                if (mesh == null || entry.renderer == null) continue;
+                if (entry.renderer == null) continue;
+                var chain = run.ChainOf(s);
+                if (!previewMeshes.TryGetValue((chain, level), out var mesh) || !mesh)
+                {
+                    if (built && Stopwatch.GetTimestamp() >= until) { mesh = chain.mesh; waiting = true; }
+                    else { mesh = BuildPreviewMesh(run, s, level); built = true; }
+                }
+                if (mesh == null) continue;
                 items.Add(new MeshViewport3D.Item(mesh, Context.PreviewMatrix(entry.renderer.transform), entry.renderer.sharedMaterials));
             }
+            if (waiting) Repaint();
             return items.Count > 0;
         }
 
         public void OnDraw3D(MeshViewport3D view) { }
 
-        // A level's mesh, built from the run the first time it is shown; the tab owns it and destroys it with the run.
-        Mesh PreviewMesh(LodPipelineOps.Run run, int source, int level)
+        // A level's mesh, built from the run: one for all renderers that share its source. The tab owns it and destroys it
+        // with the run.
+        Mesh BuildPreviewMesh(LodPipelineOps.Run run, int source, int level)
         {
-            if (previewMeshes.TryGetValue((source, level), out var mesh) && mesh) return mesh;
             var chain = run.ChainOf(source);
             var made = chain.source != null ? run.LevelOf(source, level) : null;
             if (made == null) return null;
-            mesh = chain.source.Build(made.mesh, $"{chain.mesh.name} LOD{run.StartLod + level} preview");
+            var mesh = chain.source.Build(made.mesh, $"{chain.mesh.name} LOD{run.StartLod + level} preview");
             mesh.hideFlags = HideFlags.HideAndDontSave;
-            previewMeshes[(source, level)] = mesh;
+            previewMeshes[(chain, level)] = mesh;
             return mesh;
         }
 

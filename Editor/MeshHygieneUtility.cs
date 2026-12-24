@@ -171,13 +171,10 @@ namespace SashaRX.UnityMeshLab
         // ── Mesh stats ──
 
         /// <summary>
-        /// Returns the total triangle count across all submeshes, a quad as two. Safe to call on
+        /// Returns the total triangle count across all submeshes, a quad as two and lines and points as none. Safe to call on
         /// non-readable meshes.
         /// </summary>
-        public static int GetTriangleCount(Mesh mesh)
-        {
-            return mesh == null ? 0 : (int)Math.Min(int.MaxValue, MeshFaces.TriangleCount(mesh));
-        }
+        public static int GetTriangleCount(Mesh mesh) => mesh == null ? 0 : (int)Math.Min(int.MaxValue, MeshFaces.TriangleCount(mesh));
 
         /// <summary>
         /// Whether two meshes are the same shape: every position within a ten-thousandth of the mesh's size of its

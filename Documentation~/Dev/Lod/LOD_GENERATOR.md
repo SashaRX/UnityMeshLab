@@ -100,8 +100,11 @@ level's triangles pair into quads. The run takes about twice as long where the l
 
 1. **Plan** (main thread). The settings are checked, and the heights the group will end with are worked out from the LODGroup as
    it is, without the levels an earlier run made. Nothing changes.
-2. **Read** (main thread, a mesh a step). Each source mesh once, through a readable copy when its Read/Write is off.
-3. **Reduce** (worker). The levels of every source. Cancel stops at the next run of the reducer.
+2. **Read** (main thread, a mesh a step). Each source mesh once, through a readable copy when its Read/Write is off. Only what
+   Unity must be asked for: the arrays the generator works on are made of it by the worker (`LodMeshSource.Surface`).
+3. **Reduce** (workers). The levels of every source, the sources side by side and the heaviest first, one core left to the
+   editor. A source's levels follow from it and the settings alone, so they are those it gets alone. The same holds for the trial
+   runs that find what holds a level above its ceiling. Cancel stops at the next run of the reducer.
 4. **Build** (main thread, a mesh a step). The meshes of the levels.
 5. **Commit** (main thread, one Undo step). The objects and the LODGroup. A group that changed since Plan is refused; when anything
    fails here, all of it is undone and every new mesh destroyed.
@@ -109,9 +112,11 @@ level's triangles pair into quads. The run takes about twice as long where the l
 Nothing is made in the scene before the last stage.
 
 - **Live preview** (`LodGenerationTool.Preview.cs`) runs Plan, Read and Reduce in the background a quarter of a second after
-  the last change, and is dropped when the tab is left. `LodSourceCache` keeps the read meshes, their features and their
-  measures, so a changed slider costs only the reduction. Generate writes the levels the preview has when the settings are
-  still those.
+  the last change. A newer change drops it, and leaving the tab drops it with all it kept. Read goes a mesh a step on the
+  editor's update, within the budget all previews share (`UiPreviewScheduler`). `LodSourceCache` keeps the read meshes, their
+  features and their measures, so a changed slider costs only the reduction. The 3D view builds the shown level's meshes the
+  same way, a few a repaint. A change elsewhere in the scene leaves the preview alone. Generate writes the levels the preview
+  has when the settings are still those.
 - **Reduce LOD0** makes LOD0 lighter too. The renderers take the reduced mesh as a scene edit, and `LodSourceReductions`
   remembers the full mesh: the other levels are made from that one, also in the next run. Turned off, it puts the full mesh
   back at the next run, until the FBX is overwritten, which replaces the full mesh in the file, or Unity restarts. It works

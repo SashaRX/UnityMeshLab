@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Reflection;
@@ -35,7 +34,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var selected = CreateChild(name);
 
-            Assert.That(FindLodSiblings(selected), Is.Null);
+            Assert.That(LodGroupUtility.FindLodSiblings(selected), Is.Null);
         }
 
         [Test]
@@ -62,7 +61,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CreateChild("Asset_LOD999999999999999999999");
             CreateChild("Asset_LOD100000000");
 
-            var siblings = FindLodSiblings(selected);
+            var siblings = LodGroupUtility.FindLodSiblings(selected);
 
             Assert.That(siblings, Has.Count.EqualTo(2));
             Assert.That(siblings[0].lodIndex, Is.EqualTo(0));
@@ -120,7 +119,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var lods = new List<LOD> { new LOD(0.01f, new Renderer[0]) };
 
-            NormalizeSingleLodTransitionForGeneration(lods, 1);
+            LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, 1);
 
             Assert.AreEqual(0.5f, lods[0].screenRelativeTransitionHeight);
         }
@@ -152,7 +151,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var lods = new List<LOD> { new LOD(0.25f, new Renderer[0]) };
 
-            NormalizeSingleLodTransitionForGeneration(lods, 1);
+            LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, 1);
 
             Assert.AreEqual(0.25f, lods[0].screenRelativeTransitionHeight);
         }
@@ -162,7 +161,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var lods = new List<LOD> { new LOD(0.01f, new Renderer[0]) };
 
-            NormalizeSingleLodTransitionForGeneration(lods, 2);
+            LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, 2);
 
             Assert.AreEqual(0.01f, lods[0].screenRelativeTransitionHeight);
         }
@@ -415,6 +414,22 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.ReadGroup();
 
             Assert.That(tool.StartLod, Is.EqualTo(2), "it is not made again unasked");
+        }
+
+        [Test]
+        public void AQuadIsReadAndCountedAsTwoTriangles()
+        {
+            var mesh = new Mesh { vertices = new Vector3[8], subMeshCount = 3 };
+            meshes.Add(mesh);
+            mesh.SetIndices(new[] { 0, 1, 2, 3, 4, 5, 6, 7 }, MeshTopology.Quads, 0);
+            mesh.SetIndices(new[] { 2, 1, 0, 7, 6, 5, 5, 4, 7 }, MeshTopology.Triangles, 1);
+            mesh.SetIndices(new[] { 0, 1, 1, 2, 2, 3 }, MeshTopology.Lines, 2);
+
+            Assert.That(LodMeshData.Triangles(mesh, 0), Is.EqualTo(new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 }));
+            Assert.That(LodMeshData.Triangles(mesh, 1), Is.EqualTo(new[] { 2, 1, 0, 7, 6, 5, 5, 4, 7 }));
+            Assert.That(LodMeshData.TriangleCount(mesh), Is.EqualTo(4 + 3), "the lines are no faces");
+            Assert.That(MeshHygieneUtility.GetTriangleCount(mesh), Is.EqualTo(4 + 3), "every tab counts alike");
+            Assert.That(LodMeshData.TriangleCount(null), Is.Zero);
         }
 
         [Test]
@@ -984,39 +999,6 @@ namespace SashaRX.UnityMeshLab.Tests
             var child = new GameObject(name);
             child.transform.SetParent(root.transform);
             return child;
-        }
-
-        // The helpers below are internal to the editor assembly, so the test
-        // assembly reaches them through reflection like the other suites here.
-        static void NormalizeSingleLodTransitionForGeneration(List<LOD> lods, int startLod)
-        {
-            var method = typeof(LodGenerationTool).GetMethod(
-                "NormalizeSingleLodTransitionForGeneration",
-                BindingFlags.NonPublic | BindingFlags.Static);
-            Assert.IsNotNull(method,
-                "LodGenerationTool should expose the LOD0 transition normalization as a static helper");
-
-            method.Invoke(null, new object[] { lods, startLod });
-        }
-
-        static List<(GameObject go, int lodIndex)> FindLodSiblings(GameObject go)
-        {
-            var method = typeof(LodGenerationTool).GetMethod(
-                "FindLodSiblings", BindingFlags.NonPublic | BindingFlags.Static);
-            Assert.IsNotNull(method, "LodGenerationTool should expose FindLodSiblings as a static helper");
-
-            object result = method.Invoke(null, new object[] { go });
-            if (result == null) return null;
-
-            var siblings = new List<(GameObject go, int lodIndex)>();
-            foreach (object item in (IEnumerable)result)
-            {
-                var type = item.GetType();
-                siblings.Add((
-                    (GameObject)type.GetField("Item1").GetValue(item),
-                    (int)type.GetField("Item2").GetValue(item)));
-            }
-            return siblings;
         }
     }
 }

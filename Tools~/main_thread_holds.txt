@@ -81,7 +81,6 @@ Editor/Framework/EditTargetWrite.cs | import | 2 | A prefab opened and saved onc
 Editor/Framework/PreviewMaterials.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
 Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, for the count in the question of Delete All Sidecars.
 Editor/LodGroupUtility.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users to relink them after a rebuild: grows with the loaded objects.
-Editor/LodPipelineOps.cs | save-assets | 1 | After the generated LOD meshes are written as assets.
 Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved once each.
 Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | DependentPrefabs: FindAssets of the prefabs once, then the dependency graph a prefab a step.
 Editor/Mesh/CollisionRootPlacement.cs | import | 1 | The model's import after its collision placement changed: Unity's import cannot be split.

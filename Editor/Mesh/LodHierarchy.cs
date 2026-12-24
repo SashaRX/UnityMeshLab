@@ -206,6 +206,7 @@ namespace SashaRX.UnityMeshLab
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
+            RecordInstanceOverride(lodGroup);
             return lods.Length;
         }
 
@@ -220,30 +221,6 @@ namespace SashaRX.UnityMeshLab
             var anywhere = new HashSet<(Transform owner, string name)>(drawn.SelectMany(parts => parts), SamePart);
             return lods.SelectMany((lod, i) => lod.renderers.Where(r => !inGroup.Contains(r) && !IsOn(r, root)
                 && anywhere.Contains(PartOf(r.transform, root)) && !drawn[i].Contains(PartOf(r.transform, root)))).ToList();
-        }
-
-        /// <summary>
-        /// Gives <paramref name="root"/> a LODGroup (a LODGroup it already has is reused,
-        /// since a GameObject holds at most one) with every renderer below it as LOD0 at
-        /// <paramref name="transition"/>. With <paramref name="requireRenderers"/> nothing is
-        /// added and null returned when there is no renderer; otherwise the group is added
-        /// empty. <paramref name="rendererCount"/> tells how many went in.
-        /// </summary>
-        internal static LODGroup CreateFromRenderers(GameObject root, float transition, bool requireRenderers, out int rendererCount)
-        {
-            rendererCount = 0;
-            if (root == null) return null;
-            var renderers = root.GetComponentsInChildren<Renderer>();
-            rendererCount = renderers.Length;
-            if (requireRenderers && renderers.Length == 0) return null;
-
-            var lodGroup = GroupOn(root);
-            if (renderers.Length > 0)
-            {
-                lodGroup.SetLODs(new[] { new LOD(transition, renderers) });
-                lodGroup.RecalculateBounds();
-            }
-            return lodGroup;
         }
 
         /// <summary>
@@ -333,6 +310,7 @@ namespace SashaRX.UnityMeshLab
             lodGroup.animateCrossFading = false;
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
+            RecordInstanceOverride(lodGroup);
             Undo.CollapseUndoOperations(undoGroup);
             levels = lods.Length;
             return lodGroup;
@@ -557,6 +535,7 @@ namespace SashaRX.UnityMeshLab
             var lodGroup = GroupOn(lodRoot);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
+            RecordInstanceOverride(lodGroup);
             Undo.CollapseUndoOperations(undoGroup);
             return lodGroup;
         }
@@ -594,17 +573,13 @@ namespace SashaRX.UnityMeshLab
                 var renderers = lod.renderers ?? Array.Empty<Renderer>();
                 var valid = renderers.Where(r => r != null).ToArray();
                 if (valid.Length != renderers.Length) changed = true;
-                if (valid.Length == 0)
-                {
-                    if (removeEmptySlots) { changed = true; continue; }
-                    compacted.Add(new LOD(lod.screenRelativeTransitionHeight, Array.Empty<Renderer>()));
-                    continue;
-                }
-                compacted.Add(new LOD(lod.screenRelativeTransitionHeight, valid));
+                if (valid.Length == 0 && removeEmptySlots) { changed = true; continue; }
+                compacted.Add(new LOD(lod.screenRelativeTransitionHeight, valid) { fadeTransitionWidth = lod.fadeTransitionWidth });
             }
             if (!changed) return false;
             Undo.RecordObject(lodGroup, "Compact LOD Array");
             lodGroup.SetLODs(compacted.ToArray());
+            RecordInstanceOverride(lodGroup);
             UvtLog.Info($"[Context] Compacted LOD array: {lods.Length} → {compacted.Count} slots.");
             return true;
         }
@@ -636,11 +611,13 @@ namespace SashaRX.UnityMeshLab
             foreach (var renderers in holding) renderers[Array.IndexOf(renderers, from)] = to;
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
+            RecordInstanceOverride(lodGroup);
         }
 
         /// <summary>
         /// Moves the root's MeshFilter/MeshRenderer into a new child (materials, renderer
-        /// settings and static flags carried over; a MeshCollider stays on the root, where
+        /// settings, layer and static flags carried over, not the tag: the root keeps it, and a
+        /// search by tag finds one object; a MeshCollider stays on the root, where
         /// the Node(Collider) → LOD children convention wants it), named after the root with
         /// _LOD0; a LODGroup on the root shows it at LOD0 from then on. The other children keep
         /// their names: which of them are levels and which are parts, their triangles do not say
@@ -657,6 +634,7 @@ namespace SashaRX.UnityMeshLab
             var lod0Child = new GameObject(FreeLod0Name(root.transform));
             Undo.RegisterCreatedObjectUndo(lod0Child, "Move Root Mesh");
             lod0Child.transform.SetParent(root.transform, false);
+            lod0Child.layer = root.layer;
             lod0Child.AddComponent<MeshFilter>().sharedMesh = rootMf.sharedMesh;
             if (rootMr != null)
             {
@@ -704,6 +682,7 @@ namespace SashaRX.UnityMeshLab
             else lods[0].renderers = (lods[0].renderers ?? Array.Empty<Renderer>()).Append(moved).ToArray();
             Undo.RecordObject(lodGroup, "Move Root Mesh");
             lodGroup.SetLODs(lods);
+            RecordInstanceOverride(lodGroup);
         }
 
         /// <summary>The group key of a node name, sanitized; "Unnamed" when nothing is left.</summary>
@@ -809,6 +788,7 @@ namespace SashaRX.UnityMeshLab
             {
                 Undo.RecordObject(mr, "Disable COL Renderer");
                 mr.enabled = false;
+                RecordInstanceOverride(mr);
             }
             return collider;
         }
@@ -833,8 +813,11 @@ namespace SashaRX.UnityMeshLab
             return true;
         }
 
-        // A change to an object of a prefab instance is kept as an override of that instance.
-        static void RecordInstanceOverride(UnityEngine.Object target)
+        /// <summary>
+        /// Called right after a change to <paramref name="target"/>: on a prefab instance the change is kept as an override of
+        /// that instance (without this the scene, loaded again, has the prefab's value). Nothing on any other object.
+        /// </summary>
+        internal static void RecordInstanceOverride(UnityEngine.Object target)
         {
             if (PrefabUtility.IsPartOfPrefabInstance(target)) PrefabUtility.RecordPrefabInstancePropertyModifications(target);
         }
@@ -868,6 +851,7 @@ namespace SashaRX.UnityMeshLab
             }
             mc.sharedMesh = mesh;
             if (from != null && MeshNaming.ParseTags(from.name).Hull >= 0) mc.convex = true;
+            RecordInstanceOverride(mc);
             return mc;
         }
     }

@@ -40,6 +40,36 @@ namespace SashaRX.UnityMeshLab.Tests
             return context;
         }
 
+        // Several sources in LOD0: the barrier at two sizes, one mesh, and two more of their own.
+        UvToolContext CreateSet()
+        {
+            root = new GameObject("Set");
+            Mesh Owned(LodSurface surface, string name)
+            {
+                var mesh = LodCoreGenerateTests.ToMesh(surface);
+                mesh.name = name;
+                owned.Add(mesh);
+                return mesh;
+            }
+            var barrier = Owned(LodTestShapes.Barrier(), "Barrier");
+            var parts = new[] { Owned(LodTestShapes.Box(6), "Box"), barrier, Owned(LodTestShapes.Cylinder(), "Cylinder"), barrier };
+            var renderers = new Renderer[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+            {
+                var child = new GameObject($"Part{i}_LOD0");
+                child.transform.SetParent(root.transform, false);
+                if (i == 3) child.transform.localScale = Vector3.one * .5f;
+                child.AddComponent<MeshFilter>().sharedMesh = parts[i];
+                renderers[i] = child.AddComponent<MeshRenderer>();
+            }
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, renderers) });
+            group.RecalculateBounds();
+            var context = new UvToolContext();
+            context.Refresh(group);
+            return context;
+        }
+
         static void RequireNative()
         {
             if (!LodReducer.NativeReady(out string reason)) Assert.Ignore(reason);
@@ -108,6 +138,59 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(cache.Reads, Is.EqualTo(2));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SourcesReducedSideBySideGetTheLevelsEachGetsAlone(bool kept)
+        {
+            RequireNative();
+            var context = CreateSet();
+            var opts = new LodPipelineOps.Options { count = 2, ratios = new[] { 1f / 3, 1f / 9 }, core = LodPipelineOps.CoreOptions.Default };
+            LodPipelineOps.Run Reduced(System.Action<float, string> report)
+            {
+                var planned = LodPipelineOps.Run.Plan(context, 1, opts, true, out string error);
+                Assert.That(planned, Is.Not.Null, error);
+                if (kept) planned.Cache = new LodSourceCache();
+                planned.Quiet = true;
+                using (var read = planned.Read()) while (read.MoveNext()) _ = read.Current;
+                planned.Reduce(default, report);
+                return planned;
+            }
+            var told = new List<float>();
+            var run = Reduced((fraction, _) => told.Add(fraction));
+            Assert.That(told, Has.Count.EqualTo(6), "the start, each source done, the end");
+            Assert.That(told, Is.Ordered);
+            Assert.That(told[5], Is.EqualTo(1));
+            for (int i = 0; i < 4; i++)
+            {
+                for (int e = 0; e < 4; e++) context.MeshEntries[e].include = e == i;
+                var alone = Reduced(null).ChainOf(0).levels;
+                var together = run.ChainOf(i).levels;
+                for (int level = 0; level < 2; level++)
+                {
+                    Assert.That(together[level].mesh.vertexSource, Is.EqualTo(alone[level].mesh.vertexSource), $"part {i}, LOD{level + 1}");
+                    Assert.That(together[level].mesh.submeshes, Is.EqualTo(alone[level].mesh.submeshes), $"part {i}, LOD{level + 1}");
+                    Assert.That(together[level].error, Is.EqualTo(alone[level].error), $"part {i}, LOD{level + 1}");
+                }
+            }
+            Assert.That(run.ChainOf(3), Is.Not.SameAs(run.ChainOf(1)), "one mesh at two sizes is two sources");
+        }
+
+        [Test]
+        public void WhatStopsWorkSideBySideComesOutAsItWasThrown()
+        {
+            var order = new[] { 3, 2, 1, 0 };
+            Assert.Throws<System.InvalidOperationException>(() => LodChain.SideBySide(order, 4, default, i =>
+            {
+                if (i == 2) throw new System.InvalidOperationException("refused");
+            }));
+            using (var stop = new System.Threading.CancellationTokenSource())
+                Assert.Throws<System.OperationCanceledException>(() => LodChain.SideBySide(order, 4, stop.Token, i =>
+                {
+                    stop.Cancel();
+                    stop.Token.ThrowIfCancellationRequested();
+                }));
+        }
+
         [Test]
         public void ARunWithAHigherPixelErrorIsNoHeavier()
         {
@@ -151,6 +234,159 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.OnDeactivate();
         }
 
+        // The editor runs on until the preview of what was asked for last stands.
+        static IEnumerator Previewed(LodGenerationTool tool)
+        {
+            for (int frame = 0; frame < 2000 && (tool.PreviewPending || tool.CurrentPreview == null); frame++) yield return null;
+            Assert.That(tool.CurrentPreview, Is.Not.Null, "the preview made the levels");
+        }
+
+        [Test]
+        public void ThePreviewReadsItsSourcesOneAStep()
+        {
+            RequireNative();
+            var context = CreateSet();
+            var tool = new LodGenerationTool { PreviewQuiet = 0 };
+            tool.OnActivate(context, null);
+            tool.ReadGroup();
+            var opts = new LodPipelineOps.Options { count = 1, ratios = new[] { .5f }, core = LodPipelineOps.CoreOptions.Default };
+            var run = LodPipelineOps.Run.Plan(context, 1, opts, true, out string error);
+            Assert.That(run, Is.Not.Null, error);
+            run.Cache = tool.PreviewCache;
+            var read = run.Read();
+            // Its time is over at once: a step takes one source, then the editor goes on.
+            for (int step = 1; step <= 3; step++)
+            {
+                Assert.That(tool.ReadPreview(run, read, "key", 0), Is.EqualTo(UiPreviewScheduler.Result.Continue));
+                Assert.That(tool.PreviewCache.Reads, Is.EqualTo(step));
+                Assert.That(run.Reduced, Is.False);
+            }
+            Assert.That(tool.ReadPreview(run, read, "key", 0), Is.EqualTo(UiPreviewScheduler.Result.Continue), "the barrier at its other size");
+            Assert.That(tool.PreviewPending, Is.False);
+            Assert.That(tool.ReadPreview(run, read, "key", 0), Is.EqualTo(UiPreviewScheduler.Result.Done));
+            Assert.That(tool.PreviewCache.Reads, Is.EqualTo(3), "one mesh is read once");
+            Assert.That(tool.PreviewPending, Is.True, "all read, the levels are being made");
+            tool.OnDeactivate();
+            Assert.That(tool.PreviewPending, Is.False);
+        }
+
+        [UnityTest]
+        public IEnumerator ANewerRequestDropsTheOneBeingRead()
+        {
+            RequireNative();
+            var context = CreateSet();
+            var tool = new LodGenerationTool { PreviewQuiet = 0 };
+            tool.OnActivate(context, null);
+            tool.ReadGroup();
+            tool.RequestPreview();
+            Assert.That(tool.PreviewPending, Is.True, "reading is part of the preview's work");
+            Assert.That(tool.PreviewCache.Reads, Is.Zero, "nothing is read in the call that asks");
+            var lods = context.LodGroup.GetLODs();
+            lods[0].screenRelativeTransitionHeight = .3f;
+            context.LodGroup.SetLODs(lods);
+            string key = tool.CurrentPreviewKey();
+            tool.RequestPreview();
+            yield return Previewed(tool);
+            Assert.That(tool.CurrentPreviewKey(), Is.EqualTo(key), "what stands is the run asked for last");
+            Assert.That(tool.PreviewCache.Reads, Is.EqualTo(3));
+
+            tool.RequestPreview();
+            Assert.That(tool.PreviewPending, Is.False, "asked for already");
+            lods[0].screenRelativeTransitionHeight = .4f;
+            context.LodGroup.SetLODs(lods);
+            tool.RequestPreview();
+            Assert.That(tool.PreviewPending, Is.True);
+            tool.OnDeactivate();
+            Assert.That(tool.PreviewPending, Is.False, "the tab left, nothing is read any more");
+        }
+
+        [UnityTest]
+        public IEnumerator AnObjectMadeElsewhereLeavesThePreviewAlone()
+        {
+            RequireNative();
+            var context = CreateSet();
+            var tool = new LodGenerationTool { PreviewQuiet = 0 };
+            tool.OnActivate(context, null);
+            tool.ReadGroup();
+            tool.RequestPreview();
+            yield return Previewed(tool);
+            var run = tool.CurrentPreview;
+
+            // The tab reads the group again after a change of any hierarchy.
+            owned.Add(new GameObject("Elsewhere"));
+            tool.ReadGroup();
+            Assert.That(tool.CurrentPreview, Is.SameAs(run), "the same group, sources and meshes: the same levels");
+            tool.RequestPreview();
+            Assert.That(tool.PreviewPending, Is.False);
+            Assert.That(tool.PreviewCache.Reads, Is.EqualTo(3), "nothing is read again");
+
+            // Another mesh with the same counts and bounds: only which mesh it is tells them apart.
+            var entry = context.MeshEntries[0];
+            entry.originalMesh = Object.Instantiate(entry.originalMesh);
+            owned.Add(entry.originalMesh);
+            tool.ReadGroup();
+            Assert.That(tool.CurrentPreview, Is.Null, "a source shows another mesh");
+            tool.RequestPreview();
+            yield return Previewed(tool);
+            context.MeshEntries[1].include = false;
+            tool.ReadGroup();
+            Assert.That(tool.CurrentPreview, Is.Null, "a source left out");
+            tool.RequestPreview();
+            yield return Previewed(tool);
+            context.Refresh(context.LodGroup);
+            tool.ReadGroup();
+            Assert.That(tool.CurrentPreview, Is.Null, "a run writes into the entries it was planned with, and these are new ones");
+            tool.OnDeactivate();
+        }
+
+        [UnityTest]
+        public IEnumerator AShownLevelComesAFewMeshesARepaintAndOnceForASource()
+        {
+            RequireNative();
+            var context = CreateSet();
+            // Two more parts of the first one's mesh at its size: one source of three renderers.
+            var lods = context.LodGroup.GetLODs();
+            var renderers = new List<Renderer>(lods[0].renderers);
+            for (int i = 4; i < 6; i++)
+            {
+                var copy = Object.Instantiate(renderers[0].gameObject, root.transform);
+                copy.name = $"Part{i}_LOD0";
+                renderers.Add(copy.GetComponent<Renderer>());
+            }
+            lods[0].renderers = renderers.ToArray();
+            context.LodGroup.SetLODs(lods);
+            context.Refresh(context.LodGroup);
+            var tool = new LodGenerationTool { PreviewQuiet = 0, PreviewBuildSeconds = 0 };
+            tool.OnActivate(context, null);
+            tool.ReadGroup();
+            tool.RequestPreview();
+            yield return Previewed(tool);
+            var run = tool.CurrentPreview;
+            typeof(LodGenerationTool).GetField("previewShown", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).SetValue(tool, 0);
+
+            var items = new List<MeshViewport3D.Item>();
+            int Built()
+            {
+                items.Clear();
+                Assert.That(tool.Get3DContent(items), Is.True);
+                Assert.That(items, Has.Count.EqualTo(6), "the model stands whole while its level is built");
+                var made = new HashSet<Mesh>();
+                for (int s = 0; s < 6; s++)
+                    if (items[s].mesh != run.ChainOf(s).mesh) made.Add(items[s].mesh);
+                return made.Count;
+            }
+            for (int repaint = 1; repaint <= 4; repaint++) Assert.That(Built(), Is.EqualTo(repaint), "one mesh a repaint, one for each source");
+            Assert.That(items[4].mesh, Is.SameAs(items[0].mesh), "renderers of one source share its level");
+            Assert.That(items[5].mesh, Is.SameAs(items[0].mesh));
+            var last = items[5].mesh;
+            Assert.That(Built(), Is.EqualTo(4));
+            Assert.That(items[5].mesh, Is.SameAs(last), "a mesh built is kept while its run is");
+            tool.OnDeactivate();
+            Assert.That(last == null, Is.True, "the preview's meshes go with it");
+            Assert.That(tool.PreviewCache, Is.Not.SameAs(run.Cache), "and what was read of the sources, also what a worker still ending adds");
+            Assert.That(tool.PreviewCache.Reads, Is.Zero);
+        }
+
         [UnityTest]
         public IEnumerator ThePreviewShowsTheLevelsAndGenerateWritesThemWithoutMakingThemAgain()
         {
@@ -160,9 +396,8 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.OnActivate(context, null);
             tool.ReadGroup();
             tool.RequestPreview();
-            for (int frame = 0; frame < 2000 && (tool.PreviewPending || tool.CurrentPreview == null); frame++) yield return null;
+            yield return Previewed(tool);
             var run = tool.CurrentPreview;
-            Assert.That(run, Is.Not.Null, "the preview made the levels");
             Assert.That(context.LodGroup.GetLODs(), Has.Length.EqualTo(1), "a preview writes nothing into the group");
             int lod1 = run.ChainOf(0).levels[0].triangles;
 
