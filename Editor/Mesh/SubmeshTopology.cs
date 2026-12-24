@@ -48,6 +48,14 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Triangles or quads: what a UV layout has faces of.</summary>
         internal static bool IsFaces(MeshTopology topology) => topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
 
+        /// <summary>Whether any submesh has a face at all: a mesh of lines or points alone has no charts to pack.</summary>
+        internal static bool HasFaces(Mesh mesh)
+        {
+            for (int s = 0; s < mesh.subMeshCount; ++s)
+                if (IsFaces(mesh.GetTopology(s)) && mesh.GetIndexCount(s) > 0) return true;
+            return false;
+        }
+
         /// <summary>Null when a submesh is neither triangles nor quads (<see cref="OnlyFaces"/>).</summary>
         internal static SubmeshTopology Capture(Mesh mesh)
         {
@@ -62,6 +70,19 @@ namespace SashaRX.UnityMeshLab
                 split[s] = mesh.GetTriangles(s);
             }
             return new SubmeshTopology(topologies, native, split);
+        }
+
+        /// <summary>
+        /// Per triangle of <see cref="Triangles"/>, whether it is the first half of a quad and the next
+        /// one the second: the edge the two share is the quad's diagonal, no edge of the model.
+        /// </summary>
+        internal bool[] FirstHalves()
+        {
+            var halves = new bool[Triangles.Length / 3];
+            for (int s = 0, face = 0; s < split.Length; face += split[s].Length / 3, ++s)
+                if (topologies[s] == MeshTopology.Quads)
+                    for (int f = 0; f + 1 < split[s].Length / 3; f += 2) halves[face + f] = true;
+            return halves;
         }
 
         /// <summary>

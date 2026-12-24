@@ -80,10 +80,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The target with the faces of its collapsed shells placed on the LOD0 surface,
         /// and each new vertex's source shell (the source's UV0 shell, as the transfer
-        /// records it); default when no face was placed.
+        /// records it); default when no face was placed, or when the target has a submesh of
+        /// lines or points, which the placed copy would lose.
         /// </summary>
         internal static (Mesh mesh, int[] sources) Apply(Mesh source, Mesh target, Vector2[] uv2, int[] vertexSources, Report report)
         {
+            if (!SubmeshTopology.OnlyFaces(target)) return default;
             var positions = target.vertices; var triangles = target.triangles;
             if (uv2 == null || uv2.Length != positions.Length || vertexSources == null || vertexSources.Length != positions.Length) return default;
             var faces = CollapsedShellFaces(triangles, positions, uv2, report);

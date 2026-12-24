@@ -582,7 +582,7 @@ namespace SashaRX.UnityMeshLab
                         mesh.bindposes = welded.bindposes;
                         mesh.subMeshCount = welded.subMeshCount;
                         for (int s = 0; s < welded.subMeshCount; s++)
-                            mesh.SetTriangles(welded.GetTriangles(s), s);
+                            mesh.SetIndices(welded.GetIndices(s), welded.GetTopology(s), s);
                         mesh.RecalculateBounds();
                     }
                     finally
