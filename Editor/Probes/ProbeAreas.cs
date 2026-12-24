@@ -142,8 +142,6 @@ namespace SashaRX.UnityMeshLab
         // What is this computer's own; until 1.2.633 the areas themselves were kept here.
         public static string LocalFolder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeAreas"));
 
-        public static ProbeAreaSet Load(string scenePath) => Load(Folder, LocalFolder, scenePath);
-
         // The rooms the structure reads and the rules do not name (a stall, a garage, a cafe) are calculated as rooms by default:
         // with no Rooms area reading the structure yet, one is added, once. An area already there is left as it is, on or off,
         // and one the user deleted is not put back. True when the set changed (the flag at least): save it.
@@ -164,10 +162,9 @@ namespace SashaRX.UnityMeshLab
         public bool StructureByDefaultPending =>
             !structureByDefault && !areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure);
 
-        internal static ProbeAreaSet Load(string folder, string scenePath) => Load(folder, LocalBeside(folder), scenePath);
+        public static ProbeAreaSet Load(string scenePath) => Load(Folder, LocalFolder, scenePath);
 
-        // One folder given for both: this computer's own part stands in a folder of its own in it.
-        private static string LocalBeside(string folder) => Path.Combine(folder, "Local");
+        internal static ProbeAreaSet Load(string folder, string scenePath) => Load(folder, LocalBeside(folder), scenePath);
 
         internal static ProbeAreaSet Load(string folder, string localFolder, string scenePath)
         {
@@ -191,6 +188,9 @@ namespace SashaRX.UnityMeshLab
                 KeepOldBeside(old, path);
             return set;
         }
+
+        // One folder given for both: this computer's own part stands in a folder of its own in it.
+        private static string LocalBeside(string folder) => Path.Combine(folder, "Local");
 
         // What a file from before the project kept the areas holds beside them.
         [Serializable]
