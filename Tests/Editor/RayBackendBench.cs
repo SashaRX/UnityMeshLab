@@ -103,13 +103,14 @@ namespace SashaRX.UnityMeshLab.Tests
         public void Measure(string scene)
         {
             using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
-            VisibilityBurstRaysTests.RequireCompiledBurst();
-            Assert.IsNotNull(WideRayHook.Build, "the four-wide kernel is not there");
+            // Without com.unity.burst in the project (the CI's template has none) only Embree and the C# tree are measured.
+            bool burst = WideRayHook.Build != null;
+            if (burst) VisibilityBurstRaysTests.RequireCompiledBurst();
             Assert.IsTrue(TriangleRays.NativeAvailable, "meshlab-rays does not load");
             var report = new StringBuilder();
             void Line(string text) { report.AppendLine("RAYBENCH " + text); }
             int cores = Environment.ProcessorCount;
-            Line($"{scene} | {SystemInfo.processorType} | {cores} threads | Unity {Application.unityVersion} | {N} queries of a kind, best of {Rounds} rounds");
+            Line($"{scene} | {SystemInfo.processorType} | {cores} threads | Unity {Application.unityVersion} | {N} queries of a kind, best of {Rounds} rounds | Burst {(burst ? "on" : "not in the project")}");
 
             var (v, t) = RayBenchScenes.Make(scene);
             bool level = scene != "model";
@@ -126,12 +127,13 @@ namespace SashaRX.UnityMeshLab.Tests
                     treeMs = Math.Min(treeMs, Ms(() => tree = new TriangleBvh(v, t)));
                     embree?.Dispose();
                     embreeMs = Math.Min(embreeMs, Ms(() => embree = TriangleRays.Build(v, t)));
+                    if (!burst) continue;
                     wide?.Dispose();
                     wideMs = Math.Min(wideMs, Ms(() => wide = WideRayHook.Build(tree)));
                 }
                 Assert.IsTrue(embree.Native, "Embree asked, the tree is managed");
-                Assert.IsTrue(wide.Compiled, "the four-wide kernel ran its managed copy");
-                Line($"{t.Length / 3} triangles | build: Embree {embreeMs:F0} ms, C# tree {treeMs:F0} ms, four-wide on top of it {wideMs:F0} ms");
+                if (burst) Assert.IsTrue(wide.Compiled, "the four-wide kernel ran its managed copy");
+                Line($"{t.Length / 3} triangles | build: Embree {embreeMs:F0} ms, C# tree {treeMs:F0} ms, four-wide on top of it {(burst ? wideMs : 0):F0} ms");
                 Compare(Line, v, t, level, cores, tree, embree, wide);
             }
             finally
@@ -212,6 +214,7 @@ namespace SashaRX.UnityMeshLab.Tests
                         }
                     }),
                     ("C# (Mono)", (s, c) => { for (int i = s; i < s + c; i++) bits[i] = tree.Occluded(rays.o[i], rays.d[i], rays.reach[i]) ? (byte)1 : (byte)0; }));
+                if (wide == null) continue;
                 wide.Occluded(rays.o, rays.d, rays.reach, 0, N, bits);
                 unlike = 0;
                 for (int i = 0; i < N; i++) if (bits[i] != truth[i]) unlike++;
@@ -234,11 +237,14 @@ namespace SashaRX.UnityMeshLab.Tests
                     }
                 }),
                 ("C# (Mono)", (s, c) => { for (int i = s; i < s + c; i++) { var h = tree.Raycast(free.o[i], free.d[i], free.reach[i]); face[i] = h.triangleIndex; at[i] = h.t; } }));
-            wide.Closest(free.o, free.d, free.reach, 0, N, face, at);
-            unlike = 0;
-            for (int i = 0; i < N; i++)
-                if (face[i] < 0 != truthFace[i] < 0 || face[i] >= 0 && Math.Abs(at[i] - truthAt[i]) > 1e-3f * Math.Max(1e-3f, truthAt[i])) unlike++;
-            line($"closest hit | four-wide Burst: {unlike} of {N} answers unlike Embree's");
+            if (wide != null)
+            {
+                wide.Closest(free.o, free.d, free.reach, 0, N, face, at);
+                unlike = 0;
+                for (int i = 0; i < N; i++)
+                    if (face[i] < 0 != truthFace[i] < 0 || face[i] >= 0 && Math.Abs(at[i] - truthAt[i]) > 1e-3f * Math.Max(1e-3f, truthAt[i])) unlike++;
+                line($"closest hit | four-wide Burst: {unlike} of {N} answers unlike Embree's");
+            }
 
             Blocks(cores, (s, c) => { for (int i = s; i < s + c; i++) { var h = embree.FindNearest(near.o[i], near.reach[i]); truthFace[i] = h.triangleIndex; truthAt[i] = h.distSq; } });
             Table(line, "nearest point", cores,
@@ -256,6 +262,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     }
                 }),
                 ("C# (Mono)", (s, c) => { for (int i = s; i < s + c; i++) { var h = tree.FindNearest(near.o[i], near.reach[i]); face[i] = h.triangleIndex; at[i] = h.distSq; } }));
+            if (wide == null) return;
             wide.Nearest(near.o, near.reach, 0, N, face, at);
             unlike = 0;
             for (int i = 0; i < N; i++)
@@ -265,6 +272,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static void Table(Action<string> line, string kind, int cores, params (string name, Action<int, int> run)[] paths)
         {
+            if (WideRayHook.Build == null) paths = Array.FindAll(paths, p => !p.name.Contains("Burst"));
             foreach (int threads in new[] { 1, cores })
             {
                 var best = new double[paths.Length];

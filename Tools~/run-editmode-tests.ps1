@@ -198,6 +198,8 @@ try {
     catch { throw "Unity exited with code $exitCode and tests.xml is not valid XML (cut short?): $($_.Exception.Message)" }
     $summary = $run.DocumentElement
     if ($summary.LocalName -ne 'test-run') { throw "Unity exited with code $exitCode and tests.xml has no NUnit test-run root" }
+    # This branch only: the measurement's lines into the job's log (Tools~/RayCompare).
+    foreach ($node in $run.SelectNodes('//test-case/output')) { ($node.InnerText -split "`n") | Where-Object { $_ -match '^RAYBENCH' } | Select-Object -Unique | ForEach-Object { Write-Output $_.Trim() } }
     $passed = 0
     [void][int]::TryParse($summary.GetAttribute('passed'), [ref]$passed)
     $failed = @($run.SelectNodes("//test-case[@result='Failed']"))
