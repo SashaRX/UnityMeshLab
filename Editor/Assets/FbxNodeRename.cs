@@ -545,7 +545,7 @@ namespace SashaRX.UnityMeshLab
                 .OnWorker(what + ": reading the project's files", worker => staged.ReadFiles(worker.Token, (f, line) => worker.Report(f, line)))
                 // What the binary files depend on, from the asset database a few files a step (once per project: kept in
                 // Library/ until a file changes): the checks ask the index instead of every binary file in one step.
-                .InSlices(what + ": reading the binary files' dependencies", staged.BinaryNames)
+                .InSlices(what + ": reading the binary files' dependencies", () => staged.BinaryNames(true))
                 .InSlices(what + ": checking the open scenes", staged.CheckScenes)
                 // What the change reads ahead of its plan (BakeModelScale: the holder's file a few ms a step, then what the
                 // files using the model say of it on a worker): the plan takes it instead of reading it in one step.
@@ -577,7 +577,7 @@ namespace SashaRX.UnityMeshLab
                         if (sliced) yield return .05f;
                 using (var files = OnWorkerIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, null), .1f))
                     while (files.MoveNext()) yield return files.Current;
-                using (var binary = staged.BinaryNames())
+                using (var binary = staged.BinaryNames(sliced))
                     while (binary.MoveNext())
                         if (sliced) yield return .1f;
                 using (var scenes = staged.CheckScenes())
@@ -672,8 +672,17 @@ namespace SashaRX.UnityMeshLab
             internal IEnumerator<float> CheckScenes()
                 => skipped ? Enumerable.Empty<float>().GetEnumerator() : project.CheckScenes();
 
-            internal IEnumerator<float> BinaryNames()
-                => project.files == null ? Enumerable.Repeat(1f, 1).GetEnumerator() : FileIdRebind.ReadBinaryNames(project.files, WalkStepSeconds);
+            internal IEnumerator<float> BinaryNames(bool sliced)
+            {
+                if (project.files == null) yield break;
+                bool added = false;
+                using (var names = FileIdRebind.ReadBinaryNames(WalkStepSeconds, () => added = true))
+                    while (names.MoveNext()) yield return .9f * names.Current;
+                if (!added) yield break;
+                // The index written to Library/ and the model's users taken from it again: file work, not the editor's.
+                using var kept = OnWorkerIf(sliced, "keeping what the binary files depend on", _ => project.files.KeepNames(), .95f);
+                while (kept.MoveNext()) yield return kept.Current;
+            }
 
             internal IEnumerator<float> Reading()
             {
@@ -1348,11 +1357,17 @@ namespace SashaRX.UnityMeshLab
         // the commit, which plans the change again before it writes, brings the whole index up to date.
         static void SaveAssets()
         {
+            // One call of Unity's: it writes what is unsaved and asks every asset for it, a second on a large project.
+            UiJob.UnityCall("AssetDatabase.SaveAssets");
             AssetDatabase.SaveAssets();
+            UiJob.Doing("looking again at the files that use the model");
             var files = current?.files;
-            if (files == null) return;
-            if (current.whole) files.Refresh();
-            else files.RefreshUsers();
+            if (files != null)
+            {
+                if (current.whole) files.Refresh();
+                else files.RefreshUsers();
+            }
+            UiJob.Doing("the change's own checks");
         }
 
         // One change of the file in its three parts: Read (main thread, in steps), Edit (any thread, no Unity object)
@@ -1592,6 +1607,7 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (changed.Count > 0) Timed("scenes changed meanwhile saved");
 
+                UiJob.Doing("rebinding the scenes and prefabs");
                 var moved = MovedIds(modelPath, oldIds, outcome.warnings);
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
                     plan.dropped, outcome.warnings));
@@ -2519,17 +2535,25 @@ namespace SashaRX.UnityMeshLab
         // import cannot be split), and a loaded scene among them opened again from its file.
         static void ImportRewritten(List<string> rewritten)
         {
+            if (rewritten.Count == 0) return;
             // Imported together (one pass with their dependents), then the scenes opened again outside the batch.
+            UiJob.UnityCall("importing the rebound files");
             using (new AssetDatabase.AssetEditingScope())
                 foreach (string file in rewritten) ImportOne(file);
             foreach (var _ in ReloadingScenes(rewritten)) { }
+            UiJob.Doing("the write's end");
         }
 
         // One rewritten file imported now. The model's own imports and these are the write's only imports: each its own step.
         static void ImportOne(string file)
             => AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
 
-        static void Reimport(ModelImporter importer) => importer.SaveAndReimport();
+        static void Reimport(ModelImporter importer)
+        {
+            UiJob.UnityCall("importing the model");
+            importer.SaveAndReimport();
+            UiJob.Doing("reading what the import made");
+        }
 
         // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes): one scene a
         // step, since each opening holds the editor while it loads.
@@ -2543,6 +2567,7 @@ namespace SashaRX.UnityMeshLab
                 if (!scene.isLoaded || !files.Contains(scene.path)) continue;
                 string path = scene.path;
                 bool active = SceneManager.GetActiveScene() == scene;
+                UiJob.UnityCall($"opening the scene '{scene.name}' again");
                 if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); yield return i; continue; }
                 EditorSceneManager.CloseScene(scene, true);
                 var opened = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);

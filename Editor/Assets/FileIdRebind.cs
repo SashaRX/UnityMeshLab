@@ -177,7 +177,7 @@ namespace SashaRX.UnityMeshLab
             string text = path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? File.ReadAllText(path) : null;
             if (text != null && IsText(text))
             {
-                var lines = new List<string>(text.Split('\n'));
+                var lines = new YamlLines(text);
                 var inString = StringLines(lines);
                 foreach (var doc in ReadDocs(lines, inString))
                 {
@@ -257,14 +257,17 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static string Rewrite(string text, string source, IReadOnlyDictionary<long, long> moved, out Dictionary<long, long> inner)
         {
-            var lines = new List<string>(text.Split('\n'));
+            var lines = new YamlLines(text);
             var inString = StringLines(lines);
             inner = InstanceIds(lines, inString, source, moved);
             var local = inner;
+            Func<long, bool> movedHere = local.ContainsKey, movedThere = moved.ContainsKey;
             for (int i = 0; i < lines.Count; i++)
             {
                 // The drop and the subsequent rebind must agree about strings: a kept override's text is never an ID.
                 if (inString[i]) continue;
+                bool header = local.Count > 0 && HeaderAt(lines.At(i), out _, out long own) && local.ContainsKey(own);
+                if (!header && !(lines.HoldsBrace(i) && MayName(lines.At(i), source, movedHere, movedThere))) continue;
                 string line = Referenced.Replace(lines[i], m =>
                     IsValue(m) && m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && moved.TryGetValue(id, out long now)
                         ? $"{{fileID: {now}, guid: {source}, type: {m.Groups[3].Value}}}" : m.Value);
@@ -277,17 +280,17 @@ namespace SashaRX.UnityMeshLab
                 }
                 lines[i] = line;
             }
-            return string.Join("\n", lines);
+            return lines.Text();
         }
 
         // The IDs this file gives the moved objects of each instance of source it holds, old to new.
         static Dictionary<long, long> InstanceIds(string text, string source, IReadOnlyDictionary<long, long> moved)
         {
-            var lines = new List<string>(text.Split('\n'));
+            var lines = new YamlLines(text);
             return InstanceIds(lines, StringLines(lines), source, moved);
         }
 
-        static Dictionary<long, long> InstanceIds(List<string> lines, bool[] inString, string source, IReadOnlyDictionary<long, long> moved)
+        static Dictionary<long, long> InstanceIds(YamlLines lines, bool[] inString, string source, IReadOnlyDictionary<long, long> moved)
         {
             var inner = new Dictionary<long, long>();
             long instance = 0;
@@ -295,14 +298,13 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < lines.Count; i++)
             {
                 if (inString[i]) continue;
-                var header = Header.Match(lines[i]);
-                if (header.Success)
+                if (HeaderAt(lines.At(i), out int type, out long id))
                 {
-                    prefab = int.TryParse(header.Groups[1].Value, out int type) && type == PrefabInstanceClass
-                        && long.TryParse(header.Groups[2].Value, out instance);
+                    prefab = type == PrefabInstanceClass;
+                    instance = id;
                     continue;
                 }
-                if (!prefab) continue;
+                if (!prefab || !lines.HoldsBrace(i) || !lines.At(i).Has(0, SourcePrefabField)) continue;
                 var asset = SourcePrefab.Match(lines[i]);
                 if (!asset.Success || asset.Groups[1].Value != source) continue;
                 foreach (var pair in moved)
