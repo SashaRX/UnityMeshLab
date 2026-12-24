@@ -72,6 +72,8 @@ namespace SashaRX.UnityMeshLab
                     catch (IOException) when (attempt < SwapRetries && File.Exists(temporary) && !(giveUp?.Invoke() ?? false))
                     {
                         System.Threading.Thread.Sleep(SwapDelayMs << attempt);
+                        // Asked again after the wait: what it asks about may have come true in it.
+                        if (giveUp?.Invoke() ?? false) throw;
                         attempt++;
                     }
                 }

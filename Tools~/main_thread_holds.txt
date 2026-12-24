@@ -48,6 +48,7 @@ Editor/XatlasRepack.cs | sleep | 1 | DEBT: the sync wrappers' wait for the nativ
 Editor/Assets/FbxChannelWrite.cs | fbx-load | 3 | One on a worker (WriteSteps' load in a job); the drain's load on the caller's thread; the tagged copy's (WriteTagCopy) on a worker in a job's steps, on the caller's thread for a save outside one.
 Editor/Assets/FbxChannelWrite.cs | import | 2 | A compressed model's corner-tag copy reimported uncompressed (its own step) and the written file's import; Unity's import cannot be split.
 Editor/Assets/FbxTempImport.cs | import | 2 | A temporary copy's one import (settings in its .meta first), again only when those could not be written; each its own step in a job; Unity's import cannot be split.
+Editor/Assets/FbxUnits.cs | import | 1 | The import of the FBX converted to metres, WriteSteps' last step: Unity's import cannot be split. The conversion and the check of the bytes run on a worker.
 Editor/Assets/FbxChannelWrite.cs | project-scan | 1 | FindAssets limited to the temporary folder, when it is dropped.
 Editor/Assets/FbxExport.cs | fbx-load | 1 | The seam pass over a file the FBX Exporter wrote (SeamsKeptApart): read, edited and written on a worker in a save job's steps (WriteAtomicSteps: the hub's Rebuild FBX after a refused edit); also the Remesh save job; DEBT: inline in the sync writes (the legacy hierarchy loop).
 Editor/Assets/FbxExport.cs | import | 2 | The import of a written FBX (material remap cleanup) and the rebuild's ModelExporter call: Unity's import and the exporter cannot be split.

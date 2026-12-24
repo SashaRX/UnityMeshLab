@@ -47,7 +47,7 @@ namespace SashaRX.UnityMeshLab
         // once (MigrateRecipes); 1 added Validate and its requirements, 2 Fix and its clamp limit,
         // 3 the Prefab step's Static, 4 its LOD group components, 5 the scene cleanup, 6 the level of a
         // missing lightmap UV and a name for the recipe that took every model by naming none.
-        const int RecipesVersion = 6;
+        const int RecipesVersion = 7;
         [SerializeField] int recipesVersion;
         // The importer preset before recipes (1.2.112): read once, moved into a recipe (MoveLegacyPreset).
         [SerializeField] internal UnityEditor.Presets.Preset importerPreset;
@@ -118,7 +118,7 @@ namespace SashaRX.UnityMeshLab
         /// Brings recipes saved in an older format up to date, once: each recipe from before
         /// Validate has it on with the default requirements (fields its file lacked, which load
         /// unset), each from before Fix has it on with the default clamp limit, and each from before
-        /// the scene cleanup takes what a new recipe does. A missing lightmap UV is held to the level the recipe gave
+        /// the scene cleanup or the conversion to metres takes what a new recipe does. A missing lightmap UV is held to the level the recipe gave
         /// a missing channel, which it was one of; a recipe that named neither a name nor a folder, and so
         /// took every model, names '*'. Whether anything changed; a recipe's later choice is kept.
         /// </summary>
@@ -141,6 +141,7 @@ namespace SashaRX.UnityMeshLab
                 // As a new recipe has it: nobody asked an old one to take hidden objects and animation out of the FBX.
                 if (recipesVersion < 5) recipe.fixScene = PrepareRecipe.DefaultCleanup;
                 if (recipesVersion < 4) recipe.prefabLodComponents = true;
+                if (recipesVersion < 7) recipe.fixUnits = true;
                 if (recipesVersion < 6)
                 {
                     if (recipesVersion >= 1 && recipe.requirements != null) recipe.requirements.missingLightmapUv = recipe.requirements.channels;

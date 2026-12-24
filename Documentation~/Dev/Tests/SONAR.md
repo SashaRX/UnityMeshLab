@@ -19,7 +19,10 @@ scan replaces the whole project. Everything below follows from that.
   changes fails the check, except for the advisory rules.
 - **Advisory rules** are reported and do not block a pull request: S3776 (cognitive complexity), S3267 (use LINQ),
   S3358 (nested ternary), S1075 (path delimiter), S4036 (command without an absolute path), S1133 (deprecated code to
-  remove). The reasons stand at the top of `sonar-pr-check.mjs`. They can still fail main's own gate.
+  remove). The reasons stand at the top of `sonar-pr-check.mjs`. The analysis of main leaves these rules out (the
+  second list in the scanner's begin step, kept equal to `ADVISORY_RULES` by a test), so main's gate does not fail on
+  a finding that no pull request was asked to fix, and main's project on the server does not show them. A pull
+  request's check is where they are seen.
 - **Rules switched off** for the whole package are in the scanner's begin step of the workflow, each with its reason:
   S125, S1104, S107, S1168, and S1215 in `Editor/Bench` only.
 
