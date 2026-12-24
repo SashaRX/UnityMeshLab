@@ -591,7 +591,7 @@ namespace SashaRX.UnityMeshLab
         internal static string MovesAlong(int parts, int empties, bool keep = false)
         {
             if (parts + empties <= 0) return null;
-            if (keep) return "Its parts and empty nodes keep their pivots; only the model's own moves.";
+            if (keep) return $"Its {(parts == 0 ? "empty nodes" : empties == 0 ? "parts" : "parts and empty nodes")} keep their pivots; only the model's own moves.";
             string part = MeshValidation.Plural(parts, "part", "parts"), empty = MeshValidation.Plural(empties, "empty node", "empty nodes");
             string what = parts > 0 && empties > 0 ? $"The pivots of its {part} and {empty} move"
                 : parts > 0 ? parts == 1 ? $"The pivot of its {part} moves" : $"The pivots of its {part} move"

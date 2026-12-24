@@ -90,7 +90,9 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.StartsWith("Its 1 empty node moves by the same distance.", empty);
             StringAssert.DoesNotContain("door", empty, "there is no part that could turn");
             Assert.IsNull(PivotMove.MovesAlong(0, 0, true));
-            StringAssert.Contains("keep their pivots", PivotMove.MovesAlong(3, 1, true));
+            StringAssert.StartsWith("Its parts and empty nodes keep their pivots", PivotMove.MovesAlong(3, 1, true));
+            StringAssert.StartsWith("Its parts keep their pivots", PivotMove.MovesAlong(3, 0, true));
+            StringAssert.StartsWith("Its empty nodes keep their pivots", PivotMove.MovesAlong(0, 2, true));
         }
 
         [Test]
