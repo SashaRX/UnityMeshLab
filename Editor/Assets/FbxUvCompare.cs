@@ -52,6 +52,9 @@ namespace SashaRX.UnityMeshLab
             return HasFarValue(mesh, file) ? Answer.Edited : Answer.Unsure;
         }
 
+        /// <summary>Whether every face holds the file's values, for a caller that has nothing better to ask: not kept is an edit.</summary>
+        internal static bool Keeps(Side mesh, Side file) => SameFaces(mesh, file) && !TwinsDiffer(file);
+
         /// <summary>
         /// Whether <paramref name="file"/>, read from an import, has the values that stand in the file (<paramref name="own"/>,
         /// two per corner, NaN for none), not ones that a postprocessor of the project put in their place.

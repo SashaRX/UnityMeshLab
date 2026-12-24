@@ -133,6 +133,25 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(FbxUvCompare.Answer.Unsure, FbxUvCompare.Compare(Quad(3, 2, 1, 0), Quad(0, 1, 2, 3)), "Turned over, it is another face.");
         }
 
+        // Kept or not, asked of the faces alone: other vertices and another UV0 are no edit of the lightmap UV, one value is, and
+        // so are faces on one another that only UV0 could tell apart.
+        [Test]
+        public void TheFacesAloneTellAValueThatIsNotTheFiles()
+        {
+            FbxUvCompare.Side mesh = Mesh(), file = File();
+            mesh.uv0 = file.uv0 = null;
+            Assert.IsTrue(FbxUvCompare.Keeps(mesh, file));
+            mesh.values[1].x += 1e-6f;
+            Assert.IsFalse(FbxUvCompare.Keeps(mesh, file));
+            mesh = Mesh();
+            mesh.uv0 = null;
+            mesh.faces = mesh.faces.Take(3).ToArray();
+            mesh.faceSizes = new[] { 3 };
+            Assert.IsFalse(FbxUvCompare.Keeps(mesh, file), "A face is gone.");
+            file.positions = Positions((0, 0), (1, 0), (1, 1), (0, 0), (1, 0), (1, 1));
+            Assert.IsFalse(FbxUvCompare.Keeps(file, file), "The two may have changed places.");
+        }
+
         // What an import shows of the file's values: a postprocessor's own in their place are told from them, a corner that has
         // none in the file, and one in no face, are not asked.
         [Test]

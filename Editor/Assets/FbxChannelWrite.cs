@@ -289,7 +289,7 @@ namespace SashaRX.UnityMeshLab
             bool compressed = importer != null && importer.meshCompression != ModelImporterMeshCompression.Off;
             bool againstTags = againstImport && !generatedUv1 && !compressed && donors != null;
             if (donors == null || (againstImport && !againstTags))
-                using (var read = CaptureAgainstImportSteps(sourceFbxPath, entryList, capture, skip, againstImport, 0.1f, d => donors = d))
+                using (var read = CaptureAgainstImportSteps(sourceFbxPath, entryList, capture, skip, againstImport, 0.1f, sliced, d => donors = d))
                     while (read.MoveNext()) if (sliced) yield return read.Current;
             // Writing UV1 switches 'Generate Lightmap UVs' off for the whole model, so every
             // mesh's generated UV1 goes into the file with it, edited or not.
@@ -305,7 +305,8 @@ namespace SashaRX.UnityMeshLab
                 unloaded.UnionWith(captured.Select(d => d.name));
                 donors.AddRange(captured);
             }
-            if (donors.Count == 0 && !hasStructure)
+            // A variant had UVs to write until they were found to be the file's own: it is asked for all the same.
+            if (donors.Count == 0 && !hasStructure && !isVariant)
             {
                 LogNothingToWrite(sourceFbxPath, entries, intent);
                 run.outcome = FbxWriteOutcome.NotWritten;
@@ -527,7 +528,7 @@ namespace SashaRX.UnityMeshLab
             if (validationOnly) { run.outcome = FbxWriteOutcome.Written; run.over = true; yield break; }
             // A variant has its source's UV1 whether or not it is an edit: a sidecar left beside an earlier file of that
             // name holds other values.
-            bool holdSidecar = uv1Changed || (isVariant && intent.IncludesUv(1) && SidecarMeshesHaveUv1(document, targetFbxPath, generatedUv1, FbxUvSet(1, swapUv)));
+            bool holdSidecar = uv1Changed || (isVariant && intent.IncludesUv(1) && ShowsItsOwnUv1(document, targetFbxPath, generatedUv1, FbxUvSet(1, swapUv)));
             // A variant written over one already imported has an importer to set up before the
             // file's one import; a new file has one only once imported, and is imported again.
             bool variantImporter = isVariant && inProject && AssetImporter.GetAtPath(targetFbxPath) is ModelImporter;
@@ -1071,14 +1072,18 @@ namespace SashaRX.UnityMeshLab
             return new HashSet<string>(sidecar.entries.Where(e => e != null && e.meshName != null).Select(e => e.meshName), StringComparer.Ordinal);
         }
 
-        // Whether the document has lightmap UVs for every mesh of it that the sidecar beside the file gives some to. One without
-        // a set of its own keeps the sidecar's, as on every import.
-        static bool SidecarMeshesHaveUv1(FbxSourceDocument document, string fbxPath, bool generatedUv1, int uvSet)
+        // Whether the file's import has lightmap UVs of its own to show before those of the sidecar left beside it. Not when a
+        // mesh without any gets them from the sidecar: it keeps them, as on every import, and so do the others.
+        static bool ShowsItsOwnUv1(FbxSourceDocument document, string fbxPath, bool generatedUv1, int uvSet)
         {
-            var replayed = ReplayedNames(fbxPath);
-            if (replayed == null) return false;
-            var meshes = document.Meshes.Where(m => Enumerable.Range(0, m.GetNodeCount()).Any(i => replayed.Contains(m.GetNode(i).GetName()))).ToList();
-            return meshes.Count > 0 && (generatedUv1 || meshes.All(m => FbxLayerChannels.UvElements(m).Count > uvSet));
+            var entries = SidecarStore.Load(fbxPath)?.entries;
+            if (entries == null) return false;
+            if (generatedUv1) return true;
+            var given = entries.Where(e => e?.uv2 != null && (e.targetUvChannel == 1 || (e.auxiliaryUv != null && e.auxiliaryTargetUvChannel == 1)))
+                .Select(e => e.meshName).ToHashSet(StringComparer.Ordinal);
+            var without = document.Meshes.Where(m => FbxLayerChannels.UvElements(m).Count <= uvSet).ToList();
+            return without.Count < document.Meshes.Count
+                && !without.Any(m => Enumerable.Range(0, m.GetNodeCount()).Any(i => given.Contains(m.GetNode(i).GetName())));
         }
 
         sealed class Uv1Baseline
@@ -1109,26 +1114,21 @@ namespace SashaRX.UnityMeshLab
                 return KeepsImportedUvs(mesh.vertices, uv0, values, positions, channels[0], channels[channel], faces);
             }
 
-            /// <summary>
-            /// Whether a mesh whose vertex count differs from this import has its faces with its lightmap UVs: a Weld or a seam
-            /// split gave them other vertices, whatever it made of UV0.
-            /// </summary>
-            public bool KeepsFaces(Mesh mesh, List<Vector2> values)
-            {
-                if (mesh.vertexCount == positions.Length || uvs.Length != positions.Length) return false;
-                ReadFaces(mesh, out var otherFaces, out var otherSizes);
-                var uv0 = mesh.uv;
-                var here = new FbxUvCompare.Side { positions = Components(positions), values = uvs, faces = faces, faceSizes = faceSizes };
-                var there = new FbxUvCompare.Side { positions = Components(mesh.vertices), values = values.ToArray(), faces = otherFaces, faceSizes = otherSizes };
-                if (FbxUvCompare.Compare(there, here) == FbxUvCompare.Answer.Kept) return true;
-                // Faces on one another with other lightmap UVs: only UV0 tells which is which.
-                if (channels[0] == null || uv0.Length != mesh.vertexCount) return false;
-                here.uv0 = channels[0];
-                there.uv0 = uv0;
-                return FbxUvCompare.Compare(there, here) == FbxUvCompare.Answer.Kept;
-            }
+            /// <summary>Whether the donor's vertices are not this import's one for one (a Weld, a seam split), so that only its faces can be compared.</summary>
+            public bool HasOtherVertices(Donor donor) => uvs.Length == positions.Length && donor.positions.Length != positions.Length * 3;
 
-            static float[] Components(Vector3[] points) => points.SelectMany(p => new[] { p.x, p.y, p.z }).ToArray();
+            /// <summary>Whether the donor has this import's faces with its lightmap UVs, on whatever vertices. Safe on a worker.</summary>
+            public bool KeepsFaces(Donor donor)
+            {
+                var points = new float[positions.Length * 3];
+                for (int i = 0; i < positions.Length; i++)
+                {
+                    points[i * 3] = positions[i].x; points[i * 3 + 1] = positions[i].y; points[i * 3 + 2] = positions[i].z;
+                }
+                return FbxUvCompare.Keeps(
+                    new FbxUvCompare.Side { positions = donor.positions, values = donor.uvs[1], faces = donor.faces, faceSizes = donor.faceSizes },
+                    new FbxUvCompare.Side { positions = points, values = uvs, faces = faces, faceSizes = faceSizes });
+            }
 
             public bool Matches(Mesh mesh, List<Vector2> values)
             {
@@ -1183,7 +1183,7 @@ namespace SashaRX.UnityMeshLab
         // The donors read again, against an import of the untouched file when asked for (againstImport); the import is a
         // step of its own, so the reading is not added to it. progress: what the steps yield.
         static IEnumerator<float> CaptureAgainstImportSteps(string sourceFbxPath, IList<MeshEntry> entries, Capture capture, ICollection<string> skip,
-            bool againstImport, float progress, Action<List<Donor>> take)
+            bool againstImport, float progress, bool sliced, Action<List<Donor>> take)
         {
             if (againstImport)
             {
@@ -1195,6 +1195,21 @@ namespace SashaRX.UnityMeshLab
             var donors = new List<Donor>();
             using (var read = CaptureDonorsSteps(entries, capture, skip, donors))
                 while (read.MoveNext()) yield return progress;
+            // Lightmap UVs that came through a Weld or a seam split are no edit either. Those that Unity generates are baked then.
+            var moved = !againstImport || capture.generatedUv1 ? new List<Donor>() : donors.Where(d => d.uvs[1] != null && !d.written.IncludesUv(1)
+                && capture.uv1Baseline.TryGetValue(d.name, out var import) && import != null && import.HasOtherVertices(d)).ToList();
+            if (moved.Count > 0)
+            {
+                List<Donor> Kept() => moved.Where(d => capture.uv1Baseline[d.name].KeepsFaces(d)).ToList();
+                List<Donor> kept = null;
+                if (sliced)
+                {
+                    using var compare = UiJob.Wait("Comparing the UVs with " + Path.GetFileName(sourceFbxPath), _ => Kept(), k => kept = k, progress);
+                    while (compare.MoveNext()) yield return compare.Current;
+                }
+                else kept = Kept();
+                LeaveOut(donors, kept.Select(d => (d, 1)));
+            }
             FbxSavePhases.Mark("read meshes");
             take(donors);
         }
@@ -1218,7 +1233,7 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             UvtLog.Verbose($"[FBX Export] {unsure}: the FBX is imported once more to tell whether it is an edit.");
-            using var read = CaptureAgainstImportSteps(sourceFbxPath, entries, capture, skip, true, 0.49f, take);
+            using var read = CaptureAgainstImportSteps(sourceFbxPath, entries, capture, skip, true, 0.49f, sliced, take);
             while (read.MoveNext()) yield return read.Current;
         }
 
@@ -1237,13 +1252,19 @@ namespace SashaRX.UnityMeshLab
                     if (answer == FbxUvCompare.Answer.Kept) kept.Add((donor, ch));
                 }
             }
+            LeaveOut(donors, kept);
+            return null;
+        }
+
+        // Takes the UVs named out of what is written, and the donors that have nothing left; they still tell corners apart.
+        static void LeaveOut(List<Donor> donors, IEnumerable<(Donor donor, int channel)> kept)
+        {
             foreach (var (donor, ch) in kept)
             {
                 donor.signatureUvs[ch] = donor.uvs[ch];
                 donor.uvs[ch] = null;
             }
             donors.RemoveAll(d => Channels(d) == FbxExportIntent.None);
-            return null;
         }
 
         static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv, ICollection<string> replayed)
@@ -1554,7 +1575,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     if (!capture.bakeUv1 && capture.uv1Baseline != null
                         && capture.uv1Baseline.TryGetValue(donor.name, out var baseline)
-                        && baseline != null && (baseline.Matches(mesh, list) || (!generatedUv1 && baseline.KeepsFaces(mesh, list))))
+                        && baseline != null && baseline.Matches(mesh, list))
                     {
                         if (!generatedUv1) donor.signatureUvs[ch] = list.ToArray();
                         continue;

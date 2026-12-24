@@ -1869,9 +1869,9 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // The sidecar of an FBX written earlier under the new file's name holds lightmap UVs of then: a file that has its own
-        // shows those, one that has none shows the sidecar's, as on every import.
-        [TestCase(true)] [TestCase(false)]
-        public void ChannelWrite_ANewFileShowsItsOwnLightmapUvsBeforeAnOldSidecars(bool ownUvs)
+        // shows those, one that has none shows the sidecar's, as on every import. A mesh renamed since is found by its geometry.
+        [TestCase(true, false)] [TestCase(true, true)] [TestCase(false, false)]
+        public void ChannelWrite_ANewFileShowsItsOwnLightmapUvsBeforeAnOldSidecars(bool ownUvs, bool renamed)
         {
             using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
             if (ownUvs) Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
@@ -1894,6 +1894,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 old.uv2 = old.vertices.Select(TransferredUv).ToArray();
                 Assert.IsTrue(SidecarStore.TryBuildEntry(new MeshEntry { fbxMesh = Exported(), originalMesh = Exported(), transferredMesh = old },
                     old, false, default, out var entry));
+                if (renamed) entry.meshName = "Another name";
                 SidecarStore.SaveEntries(asset.Output, new[] { entry });
                 AssetDatabase.ImportAsset(asset.Output, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
                 var replayed = Exported().uv2;
@@ -2224,13 +2225,22 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         // UVs that are all the file's own leave the source as it is, and a file asked for beside it is made all the same.
-        [TestCase(false)] [TestCase(true)]
-        public void ChannelWrite_TheFilesOwnUvsAreNoEditAndStillMakeANewFile(bool newFile)
+        // Of a model with Mesh Compression too, whose UVs are held against an import of the file, not against the corner tags.
+        [TestCase(false, false)] [TestCase(true, false)] [TestCase(true, true)]
+        public void ChannelWrite_TheFilesOwnUvsAreNoEditAndStillMakeANewFile(bool newFile, bool compressed)
         {
             using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
             Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
             // A file never saved in this session, whose lightmap UVs are those of its working mesh.
             using var asset = new PreviewMaterialAsset(first.Path);
+            if (compressed)
+            {
+                var importer = (ModelImporter)AssetImporter.GetAtPath(asset.Path);
+                importer.meshCompression = ModelImporterMeshCompression.High;
+                importer.SaveAndReimport();
+                asset.entry.fbxMesh = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+                asset.entry.originalMesh = asset.Own(UnityEngine.Object.Instantiate(asset.entry.fbxMesh));
+            }
             var before = File.ReadAllBytes(asset.Path);
             Assert.AreEqual(newFile ? FbxWriteOutcome.Written : FbxWriteOutcome.Unchanged, FbxChannelWrite.WriteOutcome(asset.Path,
                 new[] { asset.entry }, FbxExportIntent.UV1, newFile ? asset.Output : null, null));
