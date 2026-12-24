@@ -241,7 +241,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Write("Assets/Crate.prefab", "after");
             }
             Assert.AreEqual("before", File.ReadAllText(Copy(kept, "Assets/Crate.prefab")));
-            StringAssert.StartsWith(Path.GetFullPath(Path.Combine(project, FileBackup.PrefabFolderName)), kept.Folder);
+            StringAssert.StartsWith(Path.GetFullPath(Path.Combine(project, FileBackup.PrefabFolderName)), Path.GetFullPath(kept.Folder));
             Assert.IsFalse(Directory.Exists(Path.Combine(project, FileBackup.FolderName)), "it takes the place of no FBX's backup");
 
             var refused = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project);
