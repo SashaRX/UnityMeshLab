@@ -8,7 +8,7 @@ the others listed in `Third-Party Notices.txt`. So this leaves out the READMEs, 
 page on GitHub with how to install from there (the guide is in the package, and the window shows
 it), writes the notices under the store's name, and holds the rest to the rules: every library with
 somebody else's code is in the notices and the other way round, each licence there is one the
-store takes, there is no program, no path is too long.
+store takes, there is no program, no path is too long, no namespace has "Unity" in it.
 A rule that is broken ends it with an error. What only a person can settle before a submission
 is listed at the end and is no error.
 
@@ -83,6 +83,9 @@ def broken_rules(files):
     found += [f'{STORE_NOTICES}: names {library}, which is not in the package' for library in sorted(named - there)]
     found += [f'{path}: a program' for path in sorted(files)
               if any(part.endswith(PROGRAMS) for part in path.lower().split('/'))]
+    spaces = {m for path, data in files.items() if path.endswith('.cs')
+              for m in re.findall(r'^\s*namespace\s+([\w.]+)', data.decode('utf-8-sig'), re.M)}
+    found += [f'the namespace {space} has "Unity" in it (guideline 2.5.a)' for space in sorted(spaces) if 'unity' in space.lower()]
     package = json.loads(files['package.json'])['name']
     for path in sorted(files):
         length = len(f'Packages/{package}/{path}')
@@ -98,11 +101,6 @@ def still_open(files):
     missing = [field for field in MANIFEST if field not in manifest]
     if missing:
         found.append(f'package.json has no {", ".join(missing)} (guideline 5.2.e)')
-    spaces = {m for path, data in files.items() if path.endswith('.cs')
-              for m in re.findall(r'^namespace\s+([\w.]+)', data.decode('utf-8-sig'), re.M)}
-    named = sorted(space for space in spaces if 'unity' in space.lower())
-    if named:
-        found.append(f'the namespace {", ".join(named)} has "Unity" in it (guideline 2.5.a)')
     return found
 
 
@@ -129,14 +127,14 @@ def self_test():
     files.update({path + '.meta': b'' for path in LEFT_OUT})
     files.update({
         NOTICES: notices.encode(), NOTICES + '.meta': b'guid', 'Plugins/x86_64/kept.dll': b'', 'Plugins/x86_64/libkept.so': b'',
-        'package.json': b'{"name": "a.b", "unity": "6000.0"}', 'Editor/A.cs': b'namespace My.UnityThing\n{\n}\n'})
+        'package.json': b'{"name": "a.b", "unity": "6000.0"}', 'Editor/A.cs': b'namespace My.Thing\n{\n}\n'})
     made = make(files)
     assert not [path for path in made if path.startswith('README') or path.startswith(NOTICES)], made
     assert made[STORE_NOTICES + '.meta'] == b'guid'
     text = made[STORE_NOTICES].decode()
     assert text == notices, text
     assert broken_rules(made) == [], broken_rules(made)
-    assert any('My.UnityThing' in line for line in still_open(made)) and any('unityRelease' in line for line in still_open(made))
+    assert any('unityRelease' in line for line in still_open(made))
 
     def broken(change, word):
         case = dict(made)
@@ -150,6 +148,7 @@ def self_test():
     broken(lambda f: f.update({STORE_NOTICES: text.replace('| MIT |', '| GPL-3.0 |').encode()}), 'GPL-3.0')
     broken(lambda f: f.update({STORE_NOTICES: (text + 'Apache License').encode()}), 'still has')
     broken(lambda f: f.update({STORE_NOTICES: b''}), 'no table')
+    broken(lambda f: f.update({'Editor/B.cs': b'namespace My.UnityThing\n{\n}\n'}), 'My.UnityThing')
     broken(lambda f: f.update({'Editor/run.exe': b''}), 'a program')
     broken(lambda f: f.update({'Plugins/Tool.app/Contents/MacOS/Tool': b''}), 'a program')
     broken(lambda f: f.update({'Editor/' + 'x' * 150 + '.cs': b''}), 'characters')
