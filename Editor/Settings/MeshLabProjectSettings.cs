@@ -61,6 +61,13 @@ namespace SashaRX.UnityMeshLab
         [InitializeOnLoadMethod]
         static void ShareProbeSceneRules() => ProbeSceneRules.ProjectSource = () => Instance.probeScene;
 
+        // ── Visibility ──
+        // The player whose eyes the Visibility tab looks through.
+        [SerializeField] internal VisibilityPlayer visibilityPlayer = new VisibilityPlayer();
+
+        [InitializeOnLoadMethod]
+        static void ShareVisibilityPlayer() => VisibilityPlayer.ProjectSource = () => Instance.visibilityPlayer;
+
         // ── Developer UI ──
         // When true, the UV2 Transfer tool exposes diagnostic / benchmarking
         // sections (Parameter Sweep, Log Filters, UV0 Analysis & Fix, the
@@ -243,6 +250,7 @@ namespace SashaRX.UnityMeshLab
                 inst.lodGroupComponents = fresh.lodGroupComponents;
                 inst.recipes         = fresh.recipes;
                 inst.probeScene      = fresh.probeScene;
+                inst.visibilityPlayer = fresh.visibilityPlayer;
                 SaveModules();
                 Changed?.Invoke();
             }
