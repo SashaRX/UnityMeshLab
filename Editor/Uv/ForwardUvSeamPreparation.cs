@@ -535,6 +535,7 @@ namespace SashaRX.MeshLab
             }
             var result=await worker;
             // Work that ended without another look at its token: a cancelled run makes nothing of it.
+            if(UvProgress.CancelRequested) cancellation.Cancel();
             cancellation.Token.ThrowIfCancellationRequested();
             return result;
         }

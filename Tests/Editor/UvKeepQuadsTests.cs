@@ -349,9 +349,9 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(UvCollapsedShellCuts.CopyForRepack(frame));
             Assert.IsNull(UvJunctionCuts.CopyForRepack(frame, Vector2.one));
             Assert.IsNull(UvMirrorUnfold.CopyForRepack(wall, Vector2.one, EveryJoin, true, false).GetAwaiter().GetResult());
-            var error = Assert.Throws<InvalidOperationException>(() => ReverseUvInputs.Prepare(new[] { Level(1, frame) }));
-            StringAssert.Contains("Curtain_LOD0", error.Message);
-            StringAssert.Contains("submesh 1 is Lines", error.Message);
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Curtain_LOD0.*submesh 1 is Lines"));
+            using var prepared = ReverseUvInputs.Prepare(new[] { Level(1, frame) });
+            CollectionAssert.AreEqual(frame.GetTriangles(0), prepared.levels[0].inputs[0].mesh.triangles, "the faces stay, the lines are left out");
         }
 
         [Test]
