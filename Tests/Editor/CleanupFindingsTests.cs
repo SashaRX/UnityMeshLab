@@ -93,6 +93,24 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ATickSetOnADeletionStaysAndALineWithoutARepairGivesNone()
+        {
+            var ticked = New("Copy");
+            var bare = New("Slat");
+            var before = new List<CleanupScene.Issue> { Finding(ticked, "Copy", "deletes it"), Finding(bare, "Slat", null) };
+            // The check gives a deletion no tick of its own.
+            var deletion = Finding(ticked, "Copy", "deletes it");
+            var newDeletion = Finding(bare, "Slat", "deletes it");
+            deletion.LeftOut = newDeletion.LeftOut = true;
+            var after = new List<CleanupScene.Issue> { deletion, newDeletion };
+
+            CleanupFindings.KeepLeftOut(before, after);
+
+            Assert.IsFalse(after[0].LeftOut, "the user ticked it");
+            Assert.IsTrue(after[1].LeftOut, "it had no tick to set before");
+        }
+
+        [Test]
         public void AFixThatMendedEverythingSaysNothing()
         {
             Assert.IsNull(CleanupTool.StayedWords(0));

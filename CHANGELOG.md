@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Setup: typed names stay with their object while another one is looked at; a line counts the names not applied yet, and **Discard Names** puts the real ones back.
 - Cleanup: **Check Model**, the first button of the tab, runs every check at once, opens the folds with something found and says in one line what the model came to.
 - Cleanup: every line under Scene, Colliders and Material slots says what Fix does about it and has a tick to leave it out.
+- Cleanup: a line under Scene whose fix deletes an object starts without its tick, so Fix All deletes no object of the scene check unless you say so.
+- Cleanup and LOD Setup: before a fix or a rename is saved into a prefab, the prefab is copied to `Library/MeshLab/PrefabBackups`, and **Show Backup** under the choice of the prefab opens the copy. The newest 30 are kept. Without a copy nothing is saved.
 - Cleanup: after a fix the row is checked again by itself, and a line says what stayed and why.
 - Cleanup: the meshes with a problem stand under each Mesh Data row with their LOD; **Show** turns the previews to that LOD and points at the object.
 - Cleanup: a line on top counts the meshes changed and not saved yet: only Overwrite FBX keeps them, saving the scene does not.

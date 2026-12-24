@@ -28,6 +28,9 @@ namespace SashaRX.UnityMeshLab
     internal sealed class FileBackup : IDisposable
     {
         internal const string FolderName = "Library/MeshLab/Backups";
+        // The prefabs an edit of Cleanup or LOD Setup saves, apart: each rename there is a save, and many of them would push
+        // the backups of an FBX out.
+        internal const string PrefabFolderName = "Library/MeshLab/PrefabBackups";
         internal const int KeepCount = 30;
 
         [ThreadStatic] static FileBackup current;
@@ -41,6 +44,8 @@ namespace SashaRX.UnityMeshLab
         internal static string Last { get; private set; }
 
         readonly string projectRoot, folder, what, model;
+        // The folder it stands in beside the others of its kind.
+        readonly string among;
         // A folder of its owner's, not one among the backups.
         readonly bool apart;
         readonly DateTime started;
@@ -54,8 +59,9 @@ namespace SashaRX.UnityMeshLab
         readonly List<string> failures = new List<string>();
         bool disposed;
 
-        FileBackup(string what, string model, string projectRoot, string at = null)
+        FileBackup(string what, string model, string projectRoot, string at = null, string among = FolderName)
         {
+            this.among = among;
             this.what = what;
             this.model = model;
             this.projectRoot = Path.GetFullPath(projectRoot ?? Path.Combine(Application.dataPath, ".."));
@@ -68,7 +74,7 @@ namespace SashaRX.UnityMeshLab
             }
             string name = Safe(Path.GetFileNameWithoutExtension(model ?? "") ?? "");
             string stamp = started.ToString("yyyyMMdd-HHmmss-fff");
-            string root = Path.Combine(this.projectRoot, FolderName);
+            string root = Path.Combine(this.projectRoot, among);
             folder = FreeFolder(root, string.IsNullOrEmpty(name) ? stamp : stamp + "-" + name);
         }
 
@@ -133,6 +139,17 @@ namespace SashaRX.UnityMeshLab
             => new FileBackup(what, modelPath, projectRoot, at);
 
         /// <summary>
+        /// A backup of the prefab at <paramref name="prefabPath"/>, copied now, before an edit saves it: never the current
+        /// one, among the prefabs' own backups. Dispose keeps it, Discard drops it when nothing was saved.
+        /// </summary>
+        internal static FileBackup OfPrefab(string what, string prefabPath, string projectRoot = null)
+        {
+            var backup = new FileBackup(what, prefabPath, projectRoot, among: PrefabFolderName);
+            backup.Add(prefabPath);
+            return backup;
+        }
+
+        /// <summary>
         /// Hands <paramref name="backup"/> to the next <see cref="Begin"/> for its model on this thread, so a write in two
         /// stages (scenes saved, then the FBX and the rebind) keeps one backup with every file as it was before the first.
         /// </summary>
@@ -179,6 +196,14 @@ namespace SashaRX.UnityMeshLab
 
         internal bool Any { get { lock (kept) return kept.Count > 0; } }
 
+        /// <summary>Whether the file at <paramref name="path"/> itself was copied, not only its .meta.</summary>
+        internal bool HasCopyOf(string path)
+        {
+            lock (kept) return kept.TryGetValue(FullOf(path), out var file) && file.copy != null;
+        }
+
+        string FullOf(string path) => Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(projectRoot, path));
+
         /// <summary>
         /// Copies the file as it is now, once: a second call for the same file keeps the first copy, the file as it was
         /// before the write. Its .meta goes with it. A file that does not exist yet is noted (a restore deletes it). A copy
@@ -187,7 +212,7 @@ namespace SashaRX.UnityMeshLab
         internal void Add(string path)
         {
             if (string.IsNullOrEmpty(path)) return;
-            string full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(projectRoot, path));
+            string full = FullOf(path);
             bool isNew = AddOne(full);
             if (!full.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) isNew |= AddOne(full + ".meta");
             var all = collecting;
@@ -334,7 +359,7 @@ namespace SashaRX.UnityMeshLab
             if (apart) return;
             // The oldest backups go on a worker: a backup can hold a scene of many megabytes, and deleting folders
             // is file work alone, which the editor need not wait for. The newest are kept by name, this one among them.
-            string root = Path.Combine(projectRoot, FolderName);
+            string root = Path.Combine(projectRoot, among);
             System.Threading.Tasks.Task.Run(() => Prune(root, KeepCount));
         }
 

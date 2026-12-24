@@ -80,11 +80,16 @@ namespace SashaRX.UnityMeshLab.Tests
             group.SetLODs(new[] { new LOD(0.5f, new[] { lod0 }), new LOD(0.1f, new[] { lod1 }) });
             var issues = new List<CleanupScene.Issue>();
             CleanupScene.Scan(root.transform, group, issues);
-            Assert.AreEqual("deletes it", issues.Single(i => i.gameObject == copy).repair, "a copy starts with its tick");
+            int extra = issues.FindIndex(i => i.gameObject == copy);
+            Assert.AreEqual("deletes it only with a tick here", issues[extra].repair);
+            Assert.IsTrue(issues[extra].LeftOut, "nothing is deleted without the user's tick");
+            var ticked = issues[extra];
+            ticked.LeftOut = false;
+            issues[extra] = ticked;
 
             CleanupScene.Fix(CleanupFindings.Taken(issues), go => go, group);
 
-            Assert.IsTrue(added != null, "with the ticks as the check set them the new level is not deleted");
+            Assert.IsTrue(added != null, "the new level had no tick and is not deleted");
             Assert.IsTrue(copy == null, "the group shows a Crate_LOD1 already");
             Assert.AreEqual(3, group.lodCount);
             CollectionAssert.AreEqual(new[] { added }, group.GetLODs()[2].renderers);
