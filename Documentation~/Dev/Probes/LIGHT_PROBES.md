@@ -36,7 +36,7 @@ main thread only. Everything else is plain data in and out and runs on a worker.
 | Part | Code | |
 |---|---|---|
 | One calculation, from the scene to a result | `ProbeRun`, `ProbeRunSettings`, `ProbeRunResult` | main (`Advance`) |
-| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, per scene), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
+| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, a file of the project per scene), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
 | Reading geometry | `ProbeSceneCapture`, `ProbeGeometrySnapshot`, `ProbeColliderCapture`, `ProbeMeshReader`, `ProbeHierarchyWalk`, `ProbeBakeryLights`, `ProbeMovingCentres` | main |
 | Where the player walks | `ProbeNavMeshCapture`, `ProbeNavMeshBuild`, `ProbeAstarCache` | main; the A* cache's bytes on a worker |
 | A room's space | `ProbeVoxelGrid`, `ProbeSpaceAnalysis` (free and reachable air, openings, leaks), `ProbeAssembly` (rooms run one by one, put together) | |
@@ -204,6 +204,12 @@ are taken too, since the street's probes can spoil a room through its wall (Leve
 the Market with the rooms' probes, 253 with the street's added). `TakeBackHarm` takes back a referee's probe that
 did more harm than good to the places whose blend reads it, each counted by the probe's weight there; a pair through
 a wall (`ProbeWallPairs`) must have done some good.
+
+**Groups** (`ProbeStructurePlacement.LeakGroups`): places each lit a little through a wall, too little for the referee, by
+one and the same probe. The set is measured with the referee's probes in it (one of them is often the probe that lights
+the group); where a group takes `GroupLeak` (1.0, a whole place's light) or more within the referee's spacing, one probe
+goes to the place that sees the most of it, and stays only if the places' light got better with it. On a real level: 14
+probes, 649 places lit from behind a wall down to 579.
 
 **Clearing from colliders** is one query, the same in the run, in the measure and in the refinement after a bake:
 `Physics.CheckSphere` of 0.05 m in the scene's physics world, on the default raycast layers. A volume on Ignore

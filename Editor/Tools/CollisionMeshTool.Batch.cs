@@ -3,7 +3,7 @@
 //
 // It is the tab's own making and the tab's own save, not a second generator: an instance of the model in a
 // preview scene of its own (no scene of the user's is touched), a tool over it that no window shows, then
-// PartSources → ReadParts → BuildParts → MakeParts as Generate's job runs them, and the sidecars staged and
+// PartSources → ReadParts → BuildParts → MakeParts as Generate's job runs them (or One Surface, where the plan says so), and the sidecars staged and
 // written as Overwrite FBX writes them, with no question asked (the caller chose the file). The parts go
 // through the same cache as the tab's (CollisionPartCache), so a model the tab or a preview already built
 // is not built again.
@@ -65,31 +65,53 @@ namespace SashaRX.UnityMeshLab
                 context.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
                 tool = new CollisionMeshTool { ctx = context, mode = CollisionMode.Parts, plan = plan, livePreview = false };
 
-                var sources = tool.PartSources(out float modelSize);
-                var target = plan.target;
                 string planned = JsonUtility.ToJson(plan);
-                // The worker reads the plan for the elements it finds: a copy, as in Generate's job.
-                var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
-                bool wrap = WrapAvailable;
-                using (var reading = ReadParts(sources))
+                bool surface = CollisionPlan.IsSurface(plan);
+                float modelSize = 0f;
+                List<Source> sources;
+                if (surface)
+                {
+                    tool.TakeSurface();
+                    sources = tool.SourceMeshes();
+                    tool.MakeEachItsPart(sources);
+                }
+                else sources = tool.PartSources(out modelSize);
+                using (var reading = surface ? ReadSources(sources) : ReadParts(sources))
                     while (reading.MoveNext())
                         if (sliced) yield return .1f * reading.Current;
 
-                CollisionBudget.Result budget = null;
-                using (var building = OnWorkerIf(sliced, "Building the collision of " + file,
-                    token => BuildParts(sources, plannedCopy, target, modelSize, wrap, new UiJobWorker(token)), built => budget = built, .1f))
+                var target = plan.target;
+                // The worker reads the plan for the elements it finds: a copy, as in Generate's job.
+                var plannedCopy = JsonUtility.FromJson<CollisionPlan.Model>(planned);
+                var simplified = tool.SimplifiedSettings();
+                bool wrap = WrapAvailable;
+                CollisionBudget.Result Build(CancellationToken token)
+                {
+                    if (!surface) return BuildParts(sources, plannedCopy, target, modelSize, wrap, new UiJobWorker(token));
+                    SimplifyAll(sources, simplified, new UiJobWorker(token));
+                    return null;
+                }
+                using (var building = OnWorkerIf(sliced, "Building the collision of " + file, Build, built => result.budget = built, .1f))
                     while (building.MoveNext()) yield return building.Current;
 
                 var infos = new List<GeneratedCollisionInfo>();
-                using (var making = MakeParts(sources, made, infos, new List<Shown>()))
+                using (var making = surface ? MakeSimplified(sources, made, infos) : MakeParts(sources, made, infos, new List<Shown>()))
                     while (making.MoveNext())
                         if (sliced) yield return .7f + .1f * making.Current;
                 tool.Finish(UiJobOutcome.Done, null, CollisionMode.Simplified, made, infos, sources);
                 taken = true;
-                tool.RememberParts(sources, planned, modelSize);
-                tool.modelBudget = budget;
+                if (surface)
+                {
+                    tool.RememberHandMade(sources);
+                    tool.RememberOtherLevels(sources);
+                    tool.madeWay = planned;
+                }
+                else
+                {
+                    tool.RememberParts(sources, planned, modelSize);
+                    tool.modelBudget = result.budget;
+                }
                 result.parts.AddRange(sources.Select(source => source.node));
-                result.budget = budget;
                 result.colliders = tool.generatedMeshes.Count;
                 result.triangles = tool.lastResults.Sum(info => info.resultTriCount);
                 if (tool.generatedMeshes.Count == 0)
@@ -190,7 +212,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (groups.Length > 1)
             {
-                refusal = $"the model has {groups.Length} LOD groups; a batch makes the collision of a model with one or none";
+                refusal = ModelCollision.SeveralGroups(groups.Length);
                 return null;
             }
             var own = groups[0];

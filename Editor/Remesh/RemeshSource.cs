@@ -254,9 +254,7 @@ namespace SashaRX.UnityMeshLab
                         else continue;
                         // KeepQuads FBX imports still contain surfaces. Convert only this
                         // detached readable copy; imported meshes and settings stay intact.
-                        int quadSubmeshes = TriangulateCaptureQuads(mesh);
-                        if (quadSubmeshes > 0)
-                            reader.warnings.Add(renderer.name + ": " + quadSubmeshes + " quad submesh(es) triangulated on the capture copy.");
+                        TriangulateCaptureQuads(mesh);
                         // Lines/points carry no surface area and remain excluded.
                         int triangleSubmeshes = 0;
                         for (int sub = 0; sub < mesh.subMeshCount; ++sub)
@@ -418,22 +416,11 @@ namespace SashaRX.UnityMeshLab
             return owners;
         }
 
-        static int TriangulateCaptureQuads(Mesh mesh)
+        static void TriangulateCaptureQuads(Mesh mesh)
         {
-            int converted = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub) {
-                if (mesh.GetTopology(sub) != MeshTopology.Quads) continue;
-                var quads = mesh.GetIndices(sub);
-                if (quads.Length % 4 != 0) throw new InvalidOperationException("Quad submesh has incomplete faces.");
-                var triangles = new int[checked(quads.Length / 4 * 6)];
-                for (int q = 0, t = 0; q < quads.Length; q += 4, t += 6) {
-                    triangles[t] = quads[q]; triangles[t + 1] = quads[q + 1]; triangles[t + 2] = quads[q + 2];
-                    triangles[t + 3] = quads[q]; triangles[t + 4] = quads[q + 2]; triangles[t + 5] = quads[q + 3];
-                }
-                mesh.SetIndices(triangles, MeshTopology.Triangles, sub, false);
-                ++converted;
-            }
-            return converted;
+            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
+                if (mesh.GetTopology(sub) == MeshTopology.Quads)
+                    mesh.SetIndices(MeshFaces.Triangles(mesh, sub), MeshTopology.Triangles, sub, false);
         }
 
         /// <summary>

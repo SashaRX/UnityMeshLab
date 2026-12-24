@@ -1803,6 +1803,13 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn("[Repack] " + e.renderer.name + ": no UV0");
                     continue;
                 }
+                // Handed to the shared pack, a mesh with no face at all fails it for every other mesh, or crashes it.
+                if (!SubmeshTopology.HasFaces(e.originalMesh))
+                {
+                    ProblemOf(e, NoFaces);
+                    UvtLog.Warn($"[Repack] {e.renderer.name}: {NoFaces}. It is left out of the lightmap.");
+                    continue;
+                }
                 var cp = UnityEngine.Object.Instantiate(e.originalMesh);
                 cp.name = e.originalMesh.name + "_repack";
                 validEntries.Add(e);
@@ -2326,9 +2333,12 @@ namespace SashaRX.UnityMeshLab
             OnWorker(() => SharedLightmapFallback.CollapsedFaceCount(target.triangles, target.positions, uv2), useAsync && target.Large);
 
         static Task<SharedLightmapFallback.Placement> FindLod0Places(SharedLightmapFallback.Lod0 source, TargetArrays target,
-            GroupedShellTransfer.TransferResult tr, SharedLightmapFallback.Report report, bool useAsync) =>
-            OnWorker(() => SharedLightmapFallback.Find(source, target.positions, target.triangles, tr.uv2, tr.vertexToSourceShell, report),
-                useAsync && (target.Large || source.Faces >= WorkerFaces));
+            GroupedShellTransfer.TransferResult tr, SharedLightmapFallback.Report report, bool useAsync)
+        {
+            var halves = SubmeshTopology.OtherHalves(target.mesh);
+            return OnWorker(() => SharedLightmapFallback.Find(source, target.positions, target.triangles, halves, tr.uv2, tr.vertexToSourceShell,
+                report), useAsync && (target.Large || source.Faces >= WorkerFaces));
+        }
 
         // Work on arrays alone, with no Unity object in it: a worker's where the editor is to stay free, else done in the call.
         static Task<T> OnWorker<T>(Func<T> work, bool worker) => worker ? Task.Run(work) : Task.FromResult(work());
@@ -2564,9 +2574,12 @@ namespace SashaRX.UnityMeshLab
                 var fallback=new SharedLightmapFallback.Report();
                 SharedLightmapFallback.Placement placement;
                 (Mesh mesh,int[] sources) placed;
+                bool onlyFaces=SubmeshTopology.OnlyFaces(tgtMesh);
+                if (!onlyFaces)
+                    UvtLog.Warn($"[Transfer] '{tgt.renderer.name}' has a submesh of lines or points: faces without lightmap area stay as they were transferred.");
                 using (ForwardPerformance?.Accumulated("Forward shared-lightmap fallback"))
                 {
-                    placement=await FindLod0Places(Lod0Surface(srcMesh),target,tr,fallback,useAsync);
+                    placement=onlyFaces ? await FindLod0Places(Lod0Surface(srcMesh),target,tr,fallback,useAsync) : null;
                     ThrowIfDropped(new[] { tgt, srcEntry });
                     placed=placement?.ToMesh(tgtMesh) ?? default;
                 }

@@ -35,8 +35,9 @@ namespace SashaRX.UnityMeshLab
         bool listens;
         UiJob job;
 
-        internal CommandRun(string id, string command, MeshLabCommand declared, CommandArguments arguments)
+        internal CommandRun(string id, string command, MeshLabCommand declared, CommandArguments arguments, CommandWay way = null)
         {
+            Way = way ?? CommandWay.Agent;
             Id = id;
             CommandId = command;
             Command = declared;
@@ -44,10 +45,12 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal string Id { get; }
-        /// <summary>The command as it was asked for: also one there is not.</summary>
+        /// <summary>The command's id; of one there is not, the name it was asked for by.</summary>
         internal string CommandId { get; }
         internal MeshLabCommand Command { get; }
         internal CommandArguments Arguments { get; }
+        /// <summary>How its caller calls: what the answer says to do next is in those words.</summary>
+        internal CommandWay Way { get; }
 
         internal CommandState State { get; private set; } = CommandState.Running;
         /// <summary>Whether it is over and did all it was asked for: a run that is done may still have left a model out.</summary>
@@ -123,7 +126,14 @@ namespace SashaRX.UnityMeshLab
             End(CommandState.Failed);
         }
 
-        internal void Cancel() => job?.Cancel();
+        // Whether it was asked to stop: it goes on to its next safe point.
+        bool stopping;
+
+        internal void Cancel()
+        {
+            stopping = job != null && !Over;
+            job?.Cancel();
+        }
 
         /// <summary>One frame's share of the run's job, given in the call itself.</summary>
         internal void Advance() => job?.Advance();
@@ -229,7 +239,8 @@ namespace SashaRX.UnityMeshLab
             // Before all that can be long: whatever cuts an answer off leaves these.
             if (file != null) answer["file"] = file;
             if (Next != null) answer["next"] = Next;
-            else if (!Over) answer["next"] = $"It goes on in the editor. Ask again with MeshLabAgent.Status(\"{Id}\"); MeshLabAgent.Cancel(\"{Id}\") stops it.";
+            else if (!Over && stopping) answer["next"] = $"It was asked to stop and does so at its next safe point. Ask again with {Way.Status(Id)}.";
+            else if (!Over) answer["next"] = $"It goes on in the editor. Ask again with {Way.Status(Id)}; {Way.Cancel(Id)} stops it.";
             lock (gate)
             {
                 if (questions.Count > 0) answer["questions"] = questions.Distinct().ToList();

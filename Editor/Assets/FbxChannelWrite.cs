@@ -471,6 +471,7 @@ namespace SashaRX.UnityMeshLab
                 editableUvSets = EditableUvSets(intent, swapUv, generatedUv1 && !bakeUv1),
                 uv1Regenerated = generatedUv1 && !bakeUv1,
                 writeColors = (intent & FbxExportIntent.VertexColors) != 0,
+                keepsQuads = importer != null && importer.keepQuads,
                 existingRemaps = MaterialRemaps(importer),
                 fbxPath = targetFbxPath,
                 sourceFbxPath = sourceFbxPath,

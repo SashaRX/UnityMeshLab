@@ -49,6 +49,21 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("branched", data.rims[0].Reason);
         }
 
+        [Test]
+        public void AQuadsDiagonalIsNoDefectOfATwoSidedQuadAndTheBorderWhereItsOtherHalfHasNoArea()
+        {
+            var positions = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up };
+            var halves = new[] { true, false, true, false };
+            var both = ViewportTopology.Build(positions, new[] { 0,1,2, 0,2,3, 0,3,2, 0,2,1 }, CancellationToken.None, halves);
+            Assert.AreEqual(0, both.nonmanifoldEdges, "the diagonals of the two sides lie on each other");
+            Assert.AreEqual(4, both.edges.Count(e => e.uses == 2 && !e.diagonal), "the sides of the quad");
+            // The second half is flat: the first one ends at the diagonal.
+            positions[3] = new Vector3(.5f, .5f);
+            var flat = ViewportTopology.Build(positions, new[] { 0,1,2, 0,2,3 }, CancellationToken.None, halves.Take(2).ToArray());
+            Assert.AreEqual(1, flat.degenerateFaces);
+            Assert.AreEqual(3, flat.edges.Count(e => e.uses == 1 && !e.diagonal), "all three can be picked");
+        }
+
         [UnityTest]
         public IEnumerator HoleSearchReadsUploadedMeshWithoutChangingReadWrite()
         {

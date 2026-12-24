@@ -612,7 +612,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var mesh = Counted(entry);
                     if (!mesh) continue;
-                    for (int sub = 0; sub < mesh.subMeshCount; sub++) tris += mesh.GetIndexCount(sub) / 3;
+                    tris += MeshFaces.TriangleCount(mesh);
                 }
                 return tris;
             }

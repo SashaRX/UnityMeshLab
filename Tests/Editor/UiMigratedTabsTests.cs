@@ -68,6 +68,7 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Tools/PivotTool.Elements.cs",
             "Editor/Tools/PivotTool.Meshes.cs",
             "Editor/Tools/PivotTool.Models.cs",
+            "Editor/Tools/PivotTool.Picked.cs",
             "Editor/Tools/PivotTool.Tree.cs",
             "Editor/Tools/FoliageNormalsTool.cs",
             "Editor/Tools/FoliageNormalsTool.Sidebar.cs",

@@ -22,9 +22,21 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal readonly long[] extra;
         internal readonly int[][] submeshes;
+        /// <summary>
+        /// Per submesh, the first submesh of the same material. A Keep Quads import stores the quads and the
+        /// triangles of one material as two submeshes (<see cref="SubmeshTopology.MaterialParts"/>): their border is no
+        /// border between materials, and a level has the faces of both in the first.
+        /// </summary>
+        internal readonly int[] materialOf;
+        /// <summary>
+        /// Per submesh, whether its triangles are quads, two and two: the edge the halves of one share is no
+        /// edge of the model.
+        /// </summary>
+        internal readonly bool[] quads;
 
         internal LodSurface(Vector3[] positions, int[][] submeshes, Vector3[] normals = null,
-            Vector2[] uv0 = null, Vector2[] uv2 = null, Color[] colors = null, long[] extra = null)
+            Vector2[] uv0 = null, Vector2[] uv2 = null, Color[] colors = null, long[] extra = null,
+            int[] materialOf = null, bool[] quads = null)
         {
             this.positions = positions ?? throw new ArgumentNullException(nameof(positions));
             this.submeshes = submeshes ?? throw new ArgumentNullException(nameof(submeshes));
@@ -33,10 +45,22 @@ namespace SashaRX.UnityMeshLab
             this.uv2 = Channel(uv2, positions.Length);
             this.colors = Channel(colors, positions.Length);
             this.extra = Channel(extra, positions.Length);
-            foreach (var triangles in submeshes)
+            this.materialOf = Channel(materialOf, submeshes.Length);
+            if (this.materialOf == null)
             {
+                this.materialOf = new int[submeshes.Length];
+                for (int s = 0; s < submeshes.Length; s++) this.materialOf[s] = s;
+            }
+            this.quads = Channel(quads, submeshes.Length) ?? new bool[submeshes.Length];
+            for (int s = 0; s < submeshes.Length; s++)
+            {
+                var triangles = submeshes[s];
                 if (triangles == null || triangles.Length % 3 != 0)
                     throw new ArgumentException("Each submesh needs whole triangles.", nameof(submeshes));
+                if (this.quads[s] && triangles.Length % 6 != 0)
+                    throw new ArgumentException("A submesh of quads needs two triangles each.", nameof(submeshes));
+                if (this.materialOf[s] < 0 || this.materialOf[s] > s || this.materialOf[this.materialOf[s]] != this.materialOf[s])
+                    throw new ArgumentException("A submesh names the first submesh of its material.", nameof(materialOf));
                 foreach (int index in triangles)
                     if ((uint)index >= (uint)positions.Length)
                         throw new ArgumentException("A triangle names a vertex the surface does not have.", nameof(submeshes));

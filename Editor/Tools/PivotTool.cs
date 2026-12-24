@@ -38,6 +38,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The tab's parts: what stands under the tree, each with its own write.</summary>
         internal enum Part { Pivot, Tree, Meshes }
 
+        // What a line of the tab in the Console starts with.
+        const string LogTag = "[reStruct] ";
         const string TreePart = "Names & Tree", MeshesPart = "Meshes", PivotPart = "Pivot";
 
         static readonly string[] PartNotes =
@@ -86,6 +88,8 @@ namespace SashaRX.UnityMeshLab
 
         Snap snap = Snap.Bounds;
         Part part = Part.Pivot;
+        // With the model's own pivot: the nodes below its root keep theirs.
+        bool keepParts;
 
         // ── What the tab works on, read on an event ──
         PivotTarget target;
@@ -399,6 +403,7 @@ namespace SashaRX.UnityMeshLab
             public bool saved;
             public Snap snap;
             public Part part;
+            public bool keepParts;
         }
 
         void RestorePreferences()
@@ -409,11 +414,12 @@ namespace SashaRX.UnityMeshLab
             if (!saved.saved) return;
             snap = MeshLabWindowPreferences.ValidEnum(saved.snap, Snap.Bounds);
             part = MeshLabWindowPreferences.ValidEnum(saved.part, Part.Pivot);
+            keepParts = saved.keepParts;
         }
 
         public void SaveWindowPreferences()
         {
-            if (preferencesRestored) SavePreferences(new SavedSettings { saved = true, snap = snap, part = part });
+            if (preferencesRestored) SavePreferences(new SavedSettings { saved = true, snap = snap, part = part, keepParts = keepParts });
         }
 
         // ── Reading the target ──
@@ -875,9 +881,13 @@ namespace SashaRX.UnityMeshLab
 
         void DrawPivotFields()
         {
+            if (edited == 0 && target.nodes.Count > 1)
+                keepParts = UiFields.Check("Parts keep their pivots", "On: only the model's own pivot moves. A door in it still turns on its hinge afterwards. " +
+                    "Off: the pivots of the parts and the empty nodes move by the same distance as the model's. " +
+                    "The meshes stay where they are either way. A collision node (_COL) right under the model goes with the model.", keepParts);
             // Whose pivot stays and whose goes along, before anything is placed.
             string also = edited == 0
-                ? PivotMove.MovesAlong(target.nodes.Skip(1).Count(n => n.hasMesh), target.nodes.Skip(1).Count(n => !n.hasMesh))
+                ? PivotMove.MovesAlong(target.nodes.Skip(1).Count(n => n.hasMesh), target.nodes.Skip(1).Count(n => !n.hasMesh), keepParts)
                 : OtherLevels(target.nodes, edited);
             if (also != null) UiStatus.Note((edited == 0 ? "The meshes stay where they are. " : "") + also);
             if (canvasInUv)
@@ -1067,8 +1077,8 @@ namespace SashaRX.UnityMeshLab
             // few a frame (with progress and Cancel), the FBX is edited on a worker; its save, its import and the few
             // prefabs and scene objects that follow it are one step, with nothing in between that could change the instances.
             var node = edited == 0 ? null : Node.model;
-            var writing = new PivotWriting(target, pivot, node) { ClosedUnread = !PivotClosedScenes.CanLook };
-            var closed = PivotClosedScenes.For(target.model, modelPath, node);
+            var writing = new PivotWriting(target, pivot, node, keepParts) { ClosedUnread = !PivotClosedScenes.CanLook };
+            var closed = PivotClosedScenes.For(target.model, modelPath, PivotWriting.Moving(target.model, node, keepParts));
             string file = writing.File, whose = edited == 0 ? "the model's pivot" : $"the pivot of '{Node.name}'";
             closedScenes = null;
             Run(new UiJob("reStruct")
@@ -1181,6 +1191,7 @@ namespace SashaRX.UnityMeshLab
         {
             CanvasShows(false);
             if (!Shown) return;
+            DrawPickedIn3D(view);
             DrawElementsIn3D(view);
             var identity = Matrix4x4.identity;
             var frame = Frame;

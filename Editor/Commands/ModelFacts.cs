@@ -30,7 +30,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 path = CommandTargets.ProjectPath(name);
-                if (path == null) throw new CommandRefusedException($"There is no asset at '{name}': models.find lists the models.");
+                if (path == null) throw new CommandRefusedException(CommandTargets.NoAsset(name, run.Way));
                 root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 if (root == null) throw new CommandRefusedException($"'{path}' is neither a model nor a prefab.");
             }
@@ -168,7 +168,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ["node"] = Under(root, node),
                 ["mesh"] = mesh.name,
-                ["triangles"] = MeshValidation.TriangleCount(mesh),
+                ["triangles"] = MeshFaces.TriangleCount(mesh),
                 ["vertices"] = mesh.vertexCount,
                 ["submeshes"] = mesh.subMeshCount,
                 ["uv_channels"] = Enumerable.Range(0, 8).Where(c => mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + c)).ToList(),

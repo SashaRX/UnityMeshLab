@@ -110,7 +110,7 @@ namespace SashaRX.UnityMeshLab
                         Say(at, UiState.Error, written
                             ? $"The FBX is written, but bringing it back into Unity failed: {error.Message}. See the Console"
                             : $"{failed}: {error.Message}", true);
-                        UvtLog.Error("[reStruct] " + error);
+                        UvtLog.Error(LogTag + error);
                     }
                     else if (!outcome.Done) Say(at, UiState.Error, $"{failed}: {outcome.refusal}", true);
                     else Say(at, outcome.warnings.Count > 0 ? UiState.Warning : UiState.Ok, done(outcome) + Updated(outcome) + Warned(outcome), true);

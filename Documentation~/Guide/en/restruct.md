@@ -73,6 +73,8 @@ Under them stands the model's tree: every node of the FBX. All buttons work on t
 
 **Of the whole model.** Pick the top row. The meshes stay in place. The pivots of the parts and the empty nodes move along with the main one. So place the pivot of the model first, and the pivots of its parts after it.
 
+Do the parts have their pivots already, a door on its hinge for example? Tick **Parts keep their pivots**. Then only the model's own pivot moves. A collision node (`_COL`) right under the model still goes with it.
+
 **Of one part**, for example a door leaf that should turn on its hinge:
 
 1. Click the part in the tree, or its purple dot on the model.
@@ -105,6 +107,7 @@ The message says how many scenes and prefabs were changed to fit. Moved nodes st
 - Keep the endings `_LOD0`, `_LOD1` and `_COL` in the names. Unity finds LOD levels by `_LOD0`, Mesh Lab finds collision by `_COL`.
 - The top row takes its name from the file. To change it, rename the file in the Project window. If a file with the same name and `_uv2data` at the end lies beside it, rename that one the same way.
 - With a deleted node goes what your scenes and prefabs added to it: components, children, changed values.
+- You deleted a LOD level of a part, and a LODGroup in a scene or a prefab showed it? The part's nearest level that is left is shown in its place. A level of the group with nothing of its own left is removed.
 
 You can select another model while edits wait. They are kept until Unity is closed, and a line at the top says which model they are for.
 
@@ -180,7 +183,7 @@ On the top row it takes the scale that the prefab or the scene gives the model. 
 
 The mouse in the tree:
 
-- Click: picks the node and selects its object in the scene.
+- Click: picks the node and selects its object in the scene. Its mesh, or all the meshes under it, is lit in the 3D view, also when other meshes cover it. Nothing is lit when that is the whole model.
 - Ctrl or Cmd + click: adds a row, or takes it out. Shift + click picks all rows between.
 - Drag onto another row: puts the node under it, as the last one.
 - Double click, or F: shows the object close up in the Scene view.

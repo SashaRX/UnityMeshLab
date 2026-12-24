@@ -92,23 +92,21 @@ namespace SashaRX.UnityMeshLab
                 cache.work.Enqueue(() => {
                     var readable=MeshAccess.Readable(mesh,out bool owned,preserveVertexLayout:true);
                     try {
-                        var positions = readable.vertices; var triangles = new List<int>();
+                        var positions = readable.vertices; var triangles = new List<int>(); var firstHalves = new List<bool>();
                         for (int sub = 0; sub < readable.subMeshCount; ++sub) {
-                            var topology = readable.GetTopology(sub);
-                            if (topology == MeshTopology.Triangles) triangles.AddRange(readable.GetIndices(sub));
-                            else if (topology == MeshTopology.Quads) {
-                                var indices = readable.GetIndices(sub);
-                                for (int j = 0; j < indices.Length; j += 4) triangles.AddRange(new[] { indices[j], indices[j+1], indices[j+2], indices[j], indices[j+2], indices[j+3] });
-                            }
+                            var faces = MeshFaces.Triangles(readable, sub);
+                            bool quads = readable.GetTopology(sub) == MeshTopology.Quads;
+                            triangles.AddRange(faces);
+                            for (int f = 0; f < faces.Length / 3; ++f) firstHalves.Add(quads && f % 2 == 0);
                         }
-                        var snapshot = triangles.ToArray();
-                        return token => ViewportTopology.Build(positions, snapshot, token);
+                        var snapshot = triangles.ToArray(); var halves = firstHalves.Contains(true) ? firstHalves.ToArray() : null;
+                        return token => ViewportTopology.Build(positions, snapshot, token, halves);
                     }
                     finally {if(owned && readable) Object.DestroyImmediate(readable);}
                 }, data => {
                     cache.data = data;
                     cache.boundaries = Lines(data, e => e.uses == 1);
-                    cache.defects = Lines(data, e => e.uses > 2);
+                    cache.defects = Lines(data, e => e.uses > 2 && !e.diagonal);
                     Repaint?.Invoke();
                 });
             }
@@ -197,7 +195,7 @@ namespace SashaRX.UnityMeshLab
                 var ray = cache.data.bvh.Raycast(localOrigin, localDirection, float.MaxValue);
                 if (ray.triangleIndex >= 0) {
                     float distance = Vector3.Distance(origin, item.matrix.MultiplyPoint3x4(localOrigin + localDirection * ray.t));
-                    if (distance < nearest) { nearest = distance; if (Mode == Element.Polygon) hit = new Hit { mesh = item.mesh, index = ray.triangleIndex, item = itemIndex, matrix = item.matrix }; }
+                    if (distance < nearest) { nearest = distance; if (Mode == Element.Polygon) hit = new Hit { mesh = item.mesh, index = cache.data.FaceOf(ray.triangleIndex), item = itemIndex, matrix = item.matrix }; }
                 }
             }
             if (Mode == Element.Polygon) return hit;
@@ -216,7 +214,7 @@ namespace SashaRX.UnityMeshLab
                 else {
                     for (int i = 0; i < data.edges.Length; ++i) {
                         var edge = data.edges[i];
-                        if ((Mode == Element.Border || Mode == Element.Off) && edge.uses != 1) continue;
+                        if (edge.diagonal || (Mode == Element.Border || Mode == Element.Off) && edge.uses != 1) continue;
                         var a = item.matrix.MultiplyPoint3x4(data.positions[edge.a]); var b = item.matrix.MultiplyPoint3x4(data.positions[edge.b]);
                         if (!viewport.TryProject(a, out var sa, out _) || !viewport.TryProject(b, out var sb, out _)) continue;
                         var ab = sb - sa; float t = Mathf.Clamp01(Vector2.Dot(pointer - sa, ab) / Mathf.Max(ab.sqrMagnitude, 1e-12f));
@@ -288,11 +286,12 @@ namespace SashaRX.UnityMeshLab
             if (!hit.Matches(item,itemIndex)) return;
             if (Mode == Element.Vertex) viewport.DrawPoints(new[] { data.positions[hit.index] }, item.matrix, color, ViewportHighlight.VertexSize);
             else if (Mode == Element.Polygon) {
-                var p = new[] { data.positions[data.triangles[hit.index*3]], data.positions[data.triangles[hit.index*3+1]], data.positions[data.triangles[hit.index*3+2]] };
+                var p = data.FaceCorners(hit.index);
                 if (!face) face = new Mesh { name = "Viewport polygon highlight", hideFlags = HideFlags.HideAndDontSave };
-                face.vertices = p; face.triangles = new[] { 0,1,2 };
+                face.Clear();
+                face.vertices = p; face.triangles = p.Length == 4 ? new[] { 0,1,2,0,2,3 } : new[] { 0,1,2 };
                 viewport.DrawHighlightMesh(face, item.matrix, ViewportHighlight.Fill(color));
-                viewport.DrawLines(new[] { p[0],p[1],p[1],p[2],p[2],p[0] }, item.matrix, color, ViewportHighlight.ActiveWidth);
+                viewport.DrawLines(p.SelectMany((corner, k) => new[] { corner, p[(k + 1) % p.Length] }).ToArray(), item.matrix, color, ViewportHighlight.ActiveWidth);
             }
             else if (Mode == Element.Off) DrawRim(viewport, item.matrix, data, hit.index, color);
             else {

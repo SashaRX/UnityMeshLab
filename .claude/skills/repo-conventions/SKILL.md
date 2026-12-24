@@ -29,6 +29,7 @@ The package ID, the namespace and the asmdef names have been final since 1.0.0: 
 | `Editor/Visibility/` | `SashaRX.UnityMeshLab.Visibility` | Core, Probes | `Editor` |
 | the rest of `Editor/` | `SashaRX.UnityMeshLab.Editor` | Core, Probes, Visibility, the FBX Exporter | `Editor` |
 | `Editor/Burst/` | `SashaRX.UnityMeshLab.Burst.Editor` | the four above, Burst, Collections; compiled only with com.unity.burst 1.8 and com.unity.collections 2.1 or newer | `Editor` |
+| `Editor/UnityCli/` | `SashaRX.UnityMeshLab.UnityCli.Editor` | Editor, Core, Unity's Pipeline; compiled only with com.unity.pipeline 1.0.0 or newer | `Editor` |
 | `Tests/Editor/` | `SashaRX.UnityMeshLab.Tests.Editor` | Core, Probes, Visibility, Editor, Tests.Fixtures, Autodesk.Fbx | `Editor` |
 | `Tests/Fixtures/` | `SashaRX.UnityMeshLab.Tests.Fixtures` | nothing of ours; components that tests put on scene objects | all, with `UNITY_INCLUDE_TESTS` |
 
@@ -57,6 +58,7 @@ The Sonar runbook is `docs/sonar-autofix.md` of SashaRX/Space; here the tools ar
 - A pull request does not touch `version`: the workflow bumps the patch after the merge.
 - A change a user notices gets a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release sets its version by hand: `_checklists/package-release.md`.
+- A public member marked `[Obsolete]` stays until 2.0, where all of them go at once: none is removed in a 1.x version.
 
 ## Where documents go
 

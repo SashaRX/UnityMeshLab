@@ -82,7 +82,7 @@ namespace SashaRX.UnityMeshLab
         // hurts.
         public float climbHeight = 2.1f, jumpGap = 4f, dropHeight = 4f;
 
-        /// <summary>The boxes of the tab's settings, each with its own way back to the defaults.</summary>
+        /// <summary>The boxes of the tab's settings, each with its own way back to the defaults; the Player's are the project's (VisibilityPlayer).</summary>
         internal enum Part { Player, Places, Objects, Blockers }
 
         internal bool IsDefault(Part part)
@@ -91,8 +91,7 @@ namespace SashaRX.UnityMeshLab
             switch (part)
             {
                 case Part.Player:
-                    return parkour == d.parkour && (eyeHeight, crouchEyeHeight, jumpHeight, playerRadius, maxDistance, climbHeight, jumpGap, dropHeight)
-                        .Equals((d.eyeHeight, d.crouchEyeHeight, d.jumpHeight, d.playerRadius, d.maxDistance, d.climbHeight, d.jumpGap, d.dropHeight));
+                    return VisibilityPlayer.Project.Is(this);
                 case Part.Places:
                     return denserAtEdges == d.denserAtEdges && walkIntoRooms == d.walkIntoRooms
                         && Mathf.Approximately(edgeSpacing, d.edgeSpacing) && Mathf.Approximately(viewpointSpacing, d.viewpointSpacing);
@@ -110,9 +109,7 @@ namespace SashaRX.UnityMeshLab
             switch (part)
             {
                 case Part.Player:
-                    (eyeHeight, crouchEyeHeight, jumpHeight) = (d.eyeHeight, d.crouchEyeHeight, d.jumpHeight);
-                    (playerRadius, maxDistance, parkour) = (d.playerRadius, d.maxDistance, d.parkour);
-                    (climbHeight, jumpGap, dropHeight) = (d.climbHeight, d.jumpGap, d.dropHeight);
+                    VisibilityPlayer.Project.PutInto(this);
                     break;
                 case Part.Places:
                     (denserAtEdges, walkIntoRooms) = (d.denserAtEdges, d.walkIntoRooms);
@@ -148,17 +145,23 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>Sets the crouch, the jump and the parkour reach for the movement; Own leaves them. The eye height stays.</summary>
+        /// <summary>
+        /// Sets the crouch, the jump and the parkour reach for the movement; Own leaves them. The eye height stays. The numbers are
+        /// those of the project's player, the usual ones for what that player does not do.
+        /// </summary>
         internal void Move(Movement movement)
         {
             if (movement == Movement.Own) return;
-            var d = new VisibilitySettings();
+            var usual = new VisibilityPlayer();
+            var d = VisibilityPlayer.Project;
+            var reach = d.climbHeight > 0f || d.jumpGap > 0f || d.dropHeight > 0f ? d : usual;
+            if (d.crouchEyeHeight <= 0f && d.jumpHeight <= 0f) d = usual;
             bool low = movement != Movement.Walks;
             crouchEyeHeight = low ? d.crouchEyeHeight : 0f;
             jumpHeight = low ? d.jumpHeight : 0f;
             parkour = movement == Movement.ClimbsAndDrops;
             // The reach plays no part without parkour, and stays as the user set it.
-            if (parkour) (climbHeight, jumpGap, dropHeight) = (d.climbHeight, d.jumpGap, d.dropHeight);
+            if (parkour) (climbHeight, jumpGap, dropHeight) = (reach.climbHeight, reach.jumpGap, reach.dropHeight);
         }
 
         public VisibilitySettings Clone()
@@ -1097,7 +1100,7 @@ namespace SashaRX.UnityMeshLab
             SkinnedMeshPose.Bake(skinned, baked);
             var submeshes = new int[baked.subMeshCount][];
             for (int s = 0; s < submeshes.Length; s++)
-                submeshes[s] = baked.GetTopology(s) == MeshTopology.Triangles ? baked.GetTriangles(s) : Array.Empty<int>();
+                submeshes[s] = MeshFaces.Triangles(baked, s);
             return (baked.vertices, submeshes);
         }
 

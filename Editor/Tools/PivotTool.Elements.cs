@@ -150,7 +150,7 @@ namespace SashaRX.UnityMeshLab
                     if (error != null)
                     {
                         elementsProblem = "The pieces were not found: " + error.Message;
-                        UvtLog.Error("[reStruct] " + error);
+                        UvtLog.Error(LogTag + error);
                     }
                     else if (outcome == UiJobOutcome.Done && found != null && found.Ready)
                     {

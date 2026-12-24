@@ -17,6 +17,7 @@ namespace SashaRX.UnityMeshLab
             string note = level.triangles > level.ceiling
                 ? $"{UiNumber.Count(level.triangles)} tris, {UiNumber.Of((float)level.triangles / level.ceiling, "0.#")}× its limit of {UiNumber.Count(level.ceiling)}, {error}."
                 : $"{UiNumber.Count(level.triangles)} tris (limit {UiNumber.Count(level.ceiling)}), {error}.";
+            if (level.quadLoops > 0) note += $" {UiNumber.Count(level.quadLoops)} edge {(level.quadLoops == 1 ? "loop" : "loops")} of its quads taken out whole.";
             string letGo = LetGo(level);
             if (letGo != null) note += $" To come near its limit it let go {letGo}; keeping them it had {UiNumber.Count(level.trianglesKeepingAll)} tris.";
             if (level.triangles > level.ceiling || level.noLighter)

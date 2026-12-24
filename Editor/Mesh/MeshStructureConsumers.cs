@@ -41,7 +41,8 @@ namespace SashaRX.UnityMeshLab
             public string sourceMesh;
             /// <summary>The node taken apart: another node showing its mesh keeps the mesh in the file.</summary>
             public string sourceNode;
-            public readonly List<(string name, int submesh)> parts = new List<(string, int)>();
+            /// <summary>Each part's name and the source's submeshes it holds, in its own submeshes' order (<see cref="MeshSplitRecords.Record.Submeshes"/>).</summary>
+            public readonly List<(string name, int[] submeshes)> parts = new List<(string, int[])>();
         }
 
         // A mesh's role in the save.
@@ -606,7 +607,7 @@ namespace SashaRX.UnityMeshLab
             node.TryGetComponent<MeshRenderer>(out var source);
             var materials = source != null ? source.sharedMaterials : new Material[0];
             var flags = GameObjectUtility.GetStaticEditorFlags(node.gameObject);
-            foreach (var (name, submesh) in split.parts)
+            foreach (var (name, submeshes) in split.parts)
             {
                 var mesh = FileMesh(meshes, name);
                 if (mesh == null) continue;
@@ -621,13 +622,17 @@ namespace SashaRX.UnityMeshLab
                 }
                 // An object without a renderer drew nothing: its parts do not either.
                 else renderer.enabled = false;
-                // The object's own slot, an empty one too; the model's material only where it has none.
-                renderer.sharedMaterial = submesh < materials.Length ? materials[submesh] : ModelMaterial(model, name);
+                // The object's own slots, an empty one too; the model's material only where it has none.
+                renderer.sharedMaterials = Enumerable.Range(0, Math.Max(1, mesh.subMeshCount)).Select(slot => SourceSubmesh(submeshes, slot))
+                    .Select(submesh => submesh < materials.Length ? materials[submesh] : ModelMaterial(model, name)).ToArray();
                 created.Add(renderer);
             }
             if (created.Count > 0) RemoveRendering(node.gameObject, undo, keepObject: true);
             return created;
         }
+
+        // The source's submesh whose material a part's slot takes.
+        static int SourceSubmesh(int[] submeshes, int slot) => submeshes[Math.Min(slot, submeshes.Length - 1)];
 
         // The parts the import gave an instance's split object take the materials and settings its
         // renderer had: each part its submesh's material.
@@ -639,19 +644,29 @@ namespace SashaRX.UnityMeshLab
             {
                 int part = split.parts.FindIndex(p => p.name == renderer.name);
                 if (part < 0) continue;
-                CarryOnto(renderer, use, split.parts[part].submesh, root, undo);
+                CarryOnto(renderer, use, split.parts[part].submeshes, root, undo);
                 changed = true;
             }
             return changed;
         }
 
-        static void CarryOnto(Renderer renderer, Use use, int submesh, Transform root, bool undo)
+        static void CarryOnto(Renderer renderer, Use use, int[] submeshes, Transform root, bool undo)
         {
             if (undo) Undo.RecordObject(renderer, UndoLabel);
             use.rendererSettings(renderer);
             if (use.anchorPath != null) renderer.probeAnchor = CollisionHierarchyAnalyzer.Find(root, use.anchorPath);
             renderer.enabled = use.rendererEnabled;
-            if (CarriesSlot(use, submesh)) renderer.sharedMaterial = use.materials[submesh];
+            var materials = renderer.sharedMaterials;
+            if (materials.Length == 0) materials = new Material[1];
+            bool carried = false;
+            for (int slot = 0; slot < materials.Length; slot++)
+            {
+                int submesh = SourceSubmesh(submeshes, slot);
+                if (!CarriesSlot(use, submesh)) continue;
+                materials[slot] = use.materials[submesh];
+                carried = true;
+            }
+            if (carried) renderer.sharedMaterials = materials;
             if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
             if (use.objectSettings) CarryObjectSettings(renderer.gameObject, use, undo);
             if (!use.active) SwitchOff(renderer.gameObject, undo);

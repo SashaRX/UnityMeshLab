@@ -89,6 +89,10 @@ namespace SashaRX.UnityMeshLab.Tests
             string empty = PivotMove.MovesAlong(0, 1);
             StringAssert.StartsWith("Its 1 empty node moves by the same distance.", empty);
             StringAssert.DoesNotContain("door", empty, "there is no part that could turn");
+            Assert.IsNull(PivotMove.MovesAlong(0, 0, true));
+            StringAssert.StartsWith("Its parts and empty nodes keep their pivots", PivotMove.MovesAlong(3, 1, true));
+            StringAssert.StartsWith("Its parts keep their pivots", PivotMove.MovesAlong(3, 0, true));
+            StringAssert.StartsWith("Its empty nodes keep their pivots", PivotMove.MovesAlong(0, 2, true));
         }
 
         [Test]
@@ -299,6 +303,54 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNull(PivotMove.NodePlacement(root, plan.nodeMoves), "the moved model passes the trial import's check");
                 handle.localPosition += Vector3.up * .01f;
                 StringAssert.Contains("'Handle' imports", PivotMove.NodePlacement(root, plan.nodeMoves));
+            }
+            finally { DestroyModel(root); }
+        }
+
+        [Test]
+        public void PlanPart_OfTheRootKeepsEveryNodeWithItsPivotWhereItWas()
+        {
+            var root = PartModel(out var part, out var collision, out var handle, out var scaled);
+            var hull = Node("Root_COL", root.transform, new Vector3(0, 1, 0), Quaternion.identity, Vector3.one);
+            using var plan = new FbxStructurePlan();
+            try
+            {
+                var pivot = new Vector3(.5f, -.25f, .1f);
+                var stay = new[] { part, collision, handle, scaled };
+                var placed = System.Array.ConvertAll(stay, node => node.localToWorldMatrix);
+                Vector3 inHull = new Vector3(.3f, .7f, -.2f), hullPoint = hull.TransformPoint(inHull);
+                Assert.IsNull(PivotMove.PlanPart(TargetOf(root), root.transform, pivot, plan));
+
+                var move = plan.nodeMoves[0];
+                Assert.IsTrue(move.ofRoot);
+                CollectionAssert.AreEqual(new[] { "Part[0]" }, move.kept.ConvertAll(k => k.path), "what hangs under a part follows it");
+                CollectionAssert.AreEqual(new[] { "Root_COL[0]" }, move.carried);
+                CollectionAssert.AreEqual(new[] { "Root_COLMesh" }, plan.pointShifts.ConvertAll(s => s.name), "no part's points move");
+
+                // As the instances have it afterwards: the root at the pivot, the nodes where the file puts them.
+                foreach (var (path, expected) in move.kept) CollisionHierarchyAnalyzer.Find(root.transform, path).localPosition = expected;
+                Assert.IsNull(PivotMove.NodePlacement(root, plan.nodeMoves));
+                root.transform.position = pivot;
+                for (int n = 0; n < stay.Length; n++)
+                {
+                    Assert.That(Vector3.Distance(placed[n].GetColumn(3), stay[n].position), Is.LessThan(1e-4f), stay[n].name + "'s pivot");
+                    Assert.That(Vector3.Distance(placed[n].MultiplyPoint3x4(inHull), stay[n].TransformPoint(inHull)), Is.LessThan(1e-4f), stay[n].name + "'s mesh");
+                }
+                Assert.That(Vector3.Distance(hullPoint, hull.TransformPoint(inHull - pivot)), Is.LessThan(1e-4f), "the root's collision stays with its points shifted");
+            }
+            finally { DestroyModel(root); }
+        }
+
+        [Test]
+        public void TheModelsPivotMovesTheNodesPointsUnlessItsPartsKeepTheirs()
+        {
+            var root = PartModel(out var part, out _, out _, out _);
+            try
+            {
+                Assert.IsNull(PivotWriting.Moving(root, null, false), "the points move, the parts' pivots along");
+                Assert.AreSame(root.transform, PivotWriting.Moving(root, null, true));
+                Assert.AreSame(part, PivotWriting.Moving(root, part, true), "a part's own pivot is moved as ever");
+                Assert.IsNull(PivotWriting.Moving(part.GetChild(0).gameObject, null, true), "no parts to keep");
             }
             finally { DestroyModel(root); }
         }

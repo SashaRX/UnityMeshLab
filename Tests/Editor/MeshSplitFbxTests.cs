@@ -35,7 +35,9 @@ namespace SashaRX.UnityMeshLab.Tests
         // Crate: a quad of material Wood and a pentagon of Metal beside it, with a UV set named
         // "map1" whose values are the points' (x / 250, y / 100). Other: a quad of its own further
         // away, so the model has a root with two children.
-        static void WriteModel(string path)
+        static void WriteModel(string path) => WriteModel(path, CrateCorners, new[] { 4, 5 }, new[] { 0, 1 });
+
+        static void WriteModel(string path, int[] corners, int[] sizes, int[] materials)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -44,12 +46,12 @@ namespace SashaRX.UnityMeshLab.Tests
             var crateData = new FbxMeshData
             {
                 controlPoints = CratePoints,
-                polygonSizes = new[] { 4, 5 }, polygonVertices = CrateCorners,
-                polygonMaterials = new[] { 0, 1 },
-                normals = Enumerable.Repeat(new double[] { 0, 0, 1 }, 9).SelectMany(n => n).ToArray(),
+                polygonSizes = sizes, polygonVertices = corners,
+                polygonMaterials = materials,
+                normals = Enumerable.Repeat(new double[] { 0, 0, 1 }, corners.Length).SelectMany(n => n).ToArray(),
             };
             crateData.uvNames.Add("map1");
-            crateData.uvs.Add(CrateCorners.SelectMany(c => new[] { CratePoints[c * 3] / 250, CratePoints[c * 3 + 1] / 100 }).ToArray());
+            crateData.uvs.Add(corners.SelectMany(c => new[] { CratePoints[c * 3] / 250, CratePoints[c * 3 + 1] / 100 }).ToArray());
             var crateMesh = FbxStructureEdit.CreateMesh(scene, "Crate", crateData);
             var otherMesh = FbxStructureEdit.CreateMesh(scene, "Other", new FbxMeshData
             {
@@ -98,13 +100,37 @@ namespace SashaRX.UnityMeshLab.Tests
                 }
         }
 
-        (string path, GameObject instance) Model()
+        // The crate as a quad and a triangle of Wood and a quad of Metal, imported with Keep Quads: three submeshes, two
+        // of them on the file's one Wood slot.
+        (string path, GameObject instance) MixedModel()
+        {
+            var (path, instance) = Model(new[] { 0, 1, 2, 3, 4, 6, 5, 1, 4, 5, 2 }, new[] { 4, 3, 4 }, new[] { 0, 0, 1 }, keepQuads: true);
+            CollectionAssert.AreEquivalent(new[] { (MeshTopology.Quads, "Wood"), (MeshTopology.Triangles, "Wood"), (MeshTopology.Quads, "Metal") },
+                Slots(Renderer(instance, "Crate")), "the fixture's submeshes");
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            return (path, instance);
+        }
+
+        // Each submesh's topology with the material drawn on it.
+        static List<(MeshTopology topology, string material)> Slots(MeshRenderer renderer)
+        {
+            var mesh = renderer.GetComponent<MeshFilter>().sharedMesh;
+            var materials = renderer.sharedMaterials;
+            Assert.AreEqual(mesh.subMeshCount, materials.Length, $"{renderer.name}: a material for each submesh, and none over");
+            return materials.Select((m, s) => (mesh.GetTopology(s), m != null ? m.name : "none")).ToList();
+        }
+
+        (string path, GameObject instance) Model() => Model(CrateCorners, new[] { 4, 5 }, new[] { 0, 1 }, keepQuads: false);
+
+        (string path, GameObject instance) Model(int[] corners, int[] sizes, int[] materials, bool keepQuads)
         {
             string path = folder + "/model.fbx";
-            WriteModel(Path.GetFullPath(path));
+            WriteModel(Path.GetFullPath(path), corners, sizes, materials);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
+            importer.keepQuads = keepQuads;
             importer.materialImportMode = ModelImporterMaterialImportMode.ImportViaMaterialDescription;
             importer.SaveAndReimport();
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
@@ -438,6 +464,117 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APartOfQuadsAndTrianglesIsDrawnWholeByEveryObjectOfTheModel()
+        {
+            var (path, instance) = MixedModel();
+            var steel = new Material(Shader.Find("Standard")) { name = "Steel" };
+            AssetDatabase.CreateAsset(steel, folder + "/Steel.mat");
+            string variant = PrefabOf(path, false, "Variant"), copy = PrefabOf(path, true, "Copy");
+            // Both show Steel on the triangle of Wood alone.
+            foreach (string prefab in new[] { variant, copy })
+            {
+                var contents = PrefabUtility.LoadPrefabContents(prefab);
+                var crate = Renderer(contents, "Crate");
+                var own = crate.sharedMaterials;
+                own[Slots(crate).IndexOf((MeshTopology.Triangles, "Wood"))] = steel;
+                crate.sharedMaterials = own;
+                PrefabUtility.SaveAsPrefabAsset(contents, prefab);
+                PrefabUtility.UnloadPrefabContents(contents);
+            }
+            var ctx = new UvToolContext();
+            ctx.Refresh(instance.GetComponent<LODGroup>());
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+            {
+                var node = FbxStructureEdit.FindNodes(saved.Scene, "Crate_Wood").Single();
+                var mesh = node.GetMesh();
+                CollectionAssert.AreEquivalent(new[] { 4, 3 }, Enumerable.Range(0, mesh.GetPolygonCount()).Select(mesh.GetPolygonSize), "one node holds the quad and the triangle");
+                Assert.AreEqual(1, node.GetMaterialCount());
+            }
+            CollectionAssert.AreEquivalent(new[] { (MeshTopology.Quads, "Wood"), (MeshTopology.Triangles, "Wood") }, Slots(Renderer(instance, "Crate_Wood")));
+            foreach (string prefab in new[] { variant, copy })
+                InPrefab(prefab, root =>
+                {
+                    CollectionAssert.AreEquivalent(new[] { (MeshTopology.Quads, "Wood"), (MeshTopology.Triangles, "Steel") }, Slots(Renderer(root, "Crate_Wood")), prefab);
+                    CollectionAssert.AreEquivalent(new[] { (MeshTopology.Quads, "Metal") }, Slots(Renderer(root, "Crate_Metal")), prefab);
+                });
+        }
+
+        [Test]
+        public void TheQuadsAndTheTrianglesOfOneSlotSplitApartAreWrittenOnceEach()
+        {
+            // Two quads and between them a triangle whose corners are all theirs, on the file's one Wood slot; the
+            // renderer shows Steel on the triangle.
+            var (path, instance) = Model(new[] { 0, 1, 2, 3, 4, 6, 5, 2, 1, 4, 2 }, new[] { 4, 4, 3 }, new[] { 0, 0, 0 }, keepQuads: true);
+            var steel = new Material(Shader.Find("Standard")) { name = "Steel" };
+            AssetDatabase.CreateAsset(steel, folder + "/Steel.mat");
+            var crate = Renderer(instance, "Crate");
+            var own = crate.sharedMaterials;
+            own[Slots(crate).IndexOf((MeshTopology.Triangles, "Wood"))] = steel;
+            crate.sharedMaterials = own;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(crate);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+                foreach (var (name, sizes) in new[] { ("Crate_Wood", new[] { 4, 4 }), ("Crate_Steel", new[] { 3 }) })
+                {
+                    var mesh = FbxStructureEdit.FindNodes(saved.Scene, name).Single().GetMesh();
+                    CollectionAssert.AreEqual(sizes, Enumerable.Range(0, mesh.GetPolygonCount()).Select(mesh.GetPolygonSize), $"{name}: its own polygons, as the file had them");
+                }
+            CollectionAssert.AreEqual(new[] { (MeshTopology.Quads, "Wood") }, Slots(Renderer(instance, "Crate_Wood")));
+            CollectionAssert.AreEqual(new[] { (MeshTopology.Triangles, "Steel") }, Slots(Renderer(instance, "Crate_Steel")));
+        }
+
+        [Test]
+        public void APartEditedIntoTrianglesTakesOneMaterialFromTheSave()
+        {
+            var (path, instance) = MixedModel();
+            var ctx = new UvToolContext();
+            ctx.Refresh(instance.GetComponent<LODGroup>());
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+            // As a UV2 seam along the quad's diagonal leaves it: written from Unity's triangles, one submesh again.
+            var part = Renderer(instance, "Crate_Wood").GetComponent<MeshFilter>().sharedMesh;
+            for (int s = 0; s < part.subMeshCount; s++) part.SetTriangles(part.GetTriangles(s), s);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            var written = Renderer(instance, "Crate_Wood");
+            Assert.AreEqual(path, AssetDatabase.GetAssetPath(written.GetComponent<MeshFilter>().sharedMesh));
+            CollectionAssert.AreEqual(new[] { (MeshTopology.Triangles, "Wood") }, Slots(written), "drawn once");
+        }
+
+        [Test]
+        public void APartWithAMaterialOnItsQuadsAndAnotherOnItsTrianglesIsRefused()
+        {
+            var (path, instance) = MixedModel();
+            var ctx = new UvToolContext();
+            ctx.Refresh(instance.GetComponent<LODGroup>());
+            SplitCrate(ctx);
+            var steel = new Material(Shader.Find("Standard")) { name = "Steel" };
+            created.Add(steel);
+            var part = Renderer(instance, "Crate_Wood");
+            part.sharedMaterials = new[] { part.sharedMaterial, steel };
+            var all = ctx.MeshEntries.Where(e => e.renderer != null)
+                .Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
+
+            using var plan = FbxStructureWrite.Plan(path, all, 0);
+
+            Assert.That(plan.refusals, Has.Some.Contains("'Crate_Wood': its quads and its triangles share one material slot"), "the file would keep Wood on both");
+        }
+
+        [Test]
         public void AVariantsLayerForTheSplitNodeGoesToItsParts()
         {
             var (path, instance) = Model();
@@ -639,7 +776,7 @@ namespace SashaRX.UnityMeshLab.Tests
             }
             var plan = new FbxStructurePlan();
             var split = new FbxStructurePlan.Split { source = source, splitId = id };
-            split.parts.Add(new FbxStructurePlan.SplitPart { name = "Crate_Wood", submesh = 0 });
+            split.parts.Add(new FbxStructurePlan.SplitPart { name = "Crate_Wood", submeshes = new[] { 0 } });
             typeof(FbxStructureWrite).GetMethod("RequireEveryPart", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
                 .Invoke(null, new object[] { plan, split });
             StringAssert.Contains("are not in this save", plan.refusals.Single());
@@ -687,9 +824,9 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             // Node A with material B_C and node A_B with material C both make a part A_B_C.
             var first = new FbxStructurePlan.Split { source = new MeshMergeRecords.Part { meshName = "A", nodeName = "A" } };
-            first.parts.Add(new FbxStructurePlan.SplitPart { name = "A_B_C", submesh = 0 });
+            first.parts.Add(new FbxStructurePlan.SplitPart { name = "A_B_C", submeshes = new[] { 0 } });
             var second = new FbxStructurePlan.Split { source = new MeshMergeRecords.Part { meshName = "A_B", nodeName = "A_B" } };
-            second.parts.Add(new FbxStructurePlan.SplitPart { name = "A_B_C", submesh = 1 });
+            second.parts.Add(new FbxStructurePlan.SplitPart { name = "A_B_C", submeshes = new[] { 1 } });
             var method = typeof(FbxStructureWrite).GetMethod("RequireDistinctPartNames", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
 
             var thrown = Assert.Throws<System.Reflection.TargetInvocationException>(

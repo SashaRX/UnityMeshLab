@@ -15,19 +15,23 @@ The package is editor only (`com.sasharx.unitymeshlab`). Everything is in the na
 | `SashaRX.UnityMeshLab.Visibility` | `Editor/Visibility/` | Core, Probes |
 | `SashaRX.UnityMeshLab.Editor` | the rest of `Editor/` | Core, Probes, Visibility, Unity's FBX Exporter |
 | `SashaRX.UnityMeshLab.Burst.Editor` | `Editor/Burst/` | all four, Burst, Collections |
+| `SashaRX.UnityMeshLab.UnityCli.Editor` | `Editor/UnityCli/` | Editor, Core, Unity's Pipeline |
 
 - A file in Core, Probes or Visibility never names a type of the main assembly. What it needs from there comes through a
   hook that the main assembly sets on load: `MeshLabProjectSettings` sets `ProbeSceneRules.ProjectSource`.
 - `Burst.Editor` compiles only in a project with `com.unity.burst` 1.8.0 and `com.unity.collections` 2.1.0 or later. Its
   classes put their kernels into hooks (`TriangleBvhAcceleration`, `ProbeRayAcceleration`, `VisibilityRayAcceleration`,
   `ReverseUvRasterAcceleration`). Without them the C# path runs and gives the same answers.
+- `UnityCli.Editor` compiles only in a project with `com.unity.pipeline` 1.0.0 or later: the commands for AI agents and
+  scripts in the list of the Unity CLI ([COMMANDS.md](Agents/COMMANDS.md)).
 - FBX code of the main assembly stands under `#if LIGHTMAP_UV_TOOL_FBX_EXPORTER`, defined when `com.unity.formats.fbx` is
   in the project.
 - Internals are opened to the assemblies that use them and to the tests: `CoreAssemblyInfo.cs`, `ProbesAssemblyInfo.cs`
   and `VisibilityAssemblyInfo.cs`, and for the main assembly `Editor/Remesh/RemeshAssemblyInfo.cs`.
 - Tests: `Tests/Editor/` (EditMode) and `Tests.Fixtures`, the components the tests need.
 - `python3 Tools~/compile_check.py` builds each asmdef but Burst's as its own project, so a reach across a boundary fails
-  there as it fails in Unity. The Burst assembly is compiled only by Unity.
+  there as it fails in Unity. The Burst assembly is compiled only by Unity;
+  `UnityCli` is built against a stub of Unity's package.
 
 ## Folders under Editor/
 
@@ -56,6 +60,7 @@ The package is editor only (`com.sasharx.unitymeshlab`). Everything is in the na
 | `Probes/`, `Visibility/` | The calculations behind the Light Probes and Visibility tabs ([LIGHT_PROBES](Probes/LIGHT_PROBES.md), [VISIBILITY](Visibility/VISIBILITY.md)) |
 | `Diagnostics/`, `Bench/` | Debug reports, captures and replays, the smoke run, the sweep and the benchmark; the order of **Tools ▸ Mesh Lab ▸ Diagnostics** (`DiagnosticsMenu`), whose items need Show Debug UI |
 | `Burst/` | The Burst kernels behind the hooks |
+| `UnityCli/` | The commands in the Unity CLI's list |
 | `Editor/*.cs` | The transfer core (`GroupedShellTransfer`, `HierarchicalRepack`, `XatlasRepack`, `Uv0Analyzer`, `UvShellExtractor` and others), the native wrappers, `LodPipelineOps`, `Uv2DataAsset`, `Uv2AssetPostprocessor` |
 
 Outside `Editor/`: `Shaders/` (compute and preview shaders), `Native~/` (C++ and Rust sources), `Plugins/` (their builds),

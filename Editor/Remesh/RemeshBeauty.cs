@@ -519,11 +519,7 @@ namespace SashaRX.UnityMeshLab
             Mesh mesh = null;
             if (renderer is SkinnedMeshRenderer skin) mesh = skin.sharedMesh;
             else if (renderer.TryGetComponent<MeshFilter>(out var filter)) mesh = filter.sharedMesh;
-            if (!mesh) return -1;
-            long count = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                if (mesh.GetTopology(sub) == MeshTopology.Triangles) count += (long)mesh.GetIndexCount(sub) / 3;
-            return count;
+            return mesh ? MeshFaces.TriangleCount(mesh) : -1;
         }
 
         static Vector2 EquirectUV(Vector3 dir)

@@ -584,10 +584,14 @@ namespace SashaRX.UnityMeshLab
             var meshPanel = ActiveTool as IUvToolMeshPanel;
             bool toolMeshPanel;
             using (UiHoldMeter.Part("mesh list")) toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
-            bool showGroupPanel = toolMeshPanel || (ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1);
-            // A mesh picked in a list no longer shown stops hiding the others (the canvas and 3D view show one
+            bool atlasPerMesh = ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1;
+            // Over a tab's own meshes (reStruct's) the picker picks nothing, in the 3D view or in a flat one, and its lit mesh
+            // would read as the part picked in the tab. Said by the layout, for both passes.
+            if (layoutPass) pickerHidden = toolOwns3DContent;
+            bool showGroupPanel = toolMeshPanel || (atlasPerMesh && !pickerHidden);
+            // A mesh picked in a list the model no longer has stops hiding the others (the canvas and 3D view show one
             // mesh whenever one is picked).
-            if (!showGroupPanel && (ctx.IsolatedMeshGroup >= 0 || ctx.IsolatedMeshGroupKey != null))
+            if (!toolMeshPanel && !atlasPerMesh && (ctx.IsolatedMeshGroup >= 0 || ctx.IsolatedMeshGroupKey != null))
             {
                 ctx.IsolatedMeshGroup = -1;
                 ctx.IsolatedMeshGroupKey = null;
@@ -1149,8 +1153,40 @@ namespace SashaRX.UnityMeshLab
 
         // With no mesh shown (every mesh unticked) the canvas stays the UV canvas: its toolbars keep their rows, so the
         // window does not jump as meshes are ticked and unticked.
-        bool UseGeometry2D => planarProjection > 0 || viewportItems.Count > 0 && (!canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel) ||
-            viewportItems.Any(item => item.mesh && !inspection.OnlyTriangles(item.mesh)));
+        bool UseGeometry2D => planarProjection > 0 || LayoutBlockedBy() != null;
+
+        internal const string LayoutNoChannel = "no UVs in this channel";
+        internal const string LayoutNoFaces = "lines or points in the model";
+
+        string LayoutBlockedBy() => viewportItems.Count == 0 ? null
+            : LayoutBlockedBy(viewportItems, canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel), inspection, out _);
+
+        /// <summary>
+        /// Why the canvas draws the model from the front in place of its UV layout, null while the layout can be shown:
+        /// nothing shown has the channel, or <paramref name="mesh"/> has a submesh of lines or points. The quads of a
+        /// model imported with Keep Quads are faces and have a layout.
+        /// </summary>
+        internal static string LayoutBlockedBy(IReadOnlyList<MeshViewport3D.Item> shown, bool hasChannel, MeshInspection inspection, out Mesh mesh)
+        {
+            mesh = null;
+            if (shown.Count == 0) return null;
+            if (!hasChannel) return LayoutNoChannel;
+            foreach (var item in shown) {
+                if (!item.mesh || inspection.OnlyFaces(item.mesh)) continue;
+                mesh = item.mesh;
+                return LayoutNoFaces;
+            }
+            return null;
+        }
+
+        // The model drawn in place of its layout says why, or it reads as a layout that went missing.
+        void DrawLayoutBlockedBy()
+        {
+            string reason = LayoutBlockedBy(viewportItems, canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel), inspection, out var mesh);
+            string tooltip = mesh ? $"'{mesh.name}' has a submesh of lines or points, which have no UV layout. The model is shown from the front. Untick the mesh to see the layout of the others."
+                : $"Nothing shown has UV{ctx.PreviewUvChannel}. The model is shown from the front. Choose another UV channel above the canvas.";
+            GUILayout.Label(new GUIContent($"No UV layout: {reason} · XY view", tooltip), EditorStyles.miniLabel);
+        }
 
         static readonly string[] PlanarViews = { "UV layout", "XY", "XZ", "YZ" };
 
@@ -1200,7 +1236,7 @@ namespace SashaRX.UnityMeshLab
                 "The UV layout, or the model seen straight from the front, the top or the side.", 85f);
             inspectionRows.Next();
             if (UseGeometry2D && !canvas3D && planarProjection == 0)
-                GUILayout.Label("UV layout unavailable · XY geometry", EditorStyles.miniLabel);
+                DrawLayoutBlockedBy();
             else if (!canvas3D && planarProjection == 0) {
                 int mapped = presentOf[(int)MeshViewport3D.Shading.UV0 + Mathf.Clamp(ctx.PreviewUvChannel, 0, 7)];
                 if (mapped < viewportItems.Count) GUILayout.Label($"UV{ctx.PreviewUvChannel}: {mapped}/{viewportItems.Count} meshes", EditorStyles.miniLabel);
@@ -1273,7 +1309,13 @@ namespace SashaRX.UnityMeshLab
             viewportItems.Clear(); viewportEntries.Clear();
             canvas.DisplayMeshes.Clear();
             canvas.DisplayMaterials.Clear();
-            if (ActiveTool is IUvTool3D tool3D && tool3D.Get3DContent(viewportItems))
+            bool ownContent = ActiveTool is IUvTool3D tool3D && tool3D.Get3DContent(viewportItems);
+            if (ownContent != toolOwns3DContent)
+            {
+                toolOwns3DContent = ownContent;
+                Repaint();
+            }
+            if (ownContent)
             {
                 viewportItems.RemoveAll(item => !item.mesh);
                 // A tool item showing the same mesh as one of the tool's UV entries gets
@@ -1327,6 +1369,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         bool toolOwnsUvContent;
+        // The tab shown draws meshes of its own in the 3D view, as the last collection found; whether the atlas picker is left out for it.
+        bool toolOwns3DContent, pickerHidden;
 
         // The canvas entries for this frame: a tool's own UV canvas content (the Remesh &
         // Bake result) or the preview LOD's renderers; resolved every frame so it follows
@@ -2118,7 +2162,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var e in canvas.Entries(ctx)) {
                 if (e == null || !e.include || e.renderer == null) continue;
                 var mesh = canvas.DisplayMesh(ctx, e);
-                if (!mesh || !UvTopology.HasUv(mesh, ctx.PreviewUvChannel) || !MeshInspection.HasOnlyTriangles(mesh)) continue;
+                if (!mesh || !UvTopology.HasUv(mesh, ctx.PreviewUvChannel) || !SubmeshTopology.OnlyFaces(mesh)) continue;
                 var colors = canvas.FaceColorKeys(ctx, mesh, e);
                 if (colors == null) pendingShellPreview = true;
                 else shellEntries.Add((e.renderer, mesh, colors));

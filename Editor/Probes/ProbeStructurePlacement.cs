@@ -16,6 +16,9 @@ namespace SashaRX.UnityMeshLab
         // The referee: a player's place of the open ground outside the probes, or taking more than HeavyLeak of its light
         // from behind a wall, gets a probe at its place, none closer than RefereeSpacing to another the referee put.
         public float RefereeSpacing = 4f;
+        // Places none of which is heavy, all lit through a wall by one and the same probe: where within RefereeSpacing they
+        // take this much of a place's light from it together, one probe is put among them (LeakGroups). 0: none.
+        public float GroupLeak = 1f;
         // A probe by a wall with the player's air behind it gets its pair on the far side (ProbeWallPairs).
         public bool WallPairs = true;
         // How far the outline may stray from the cells it straightens, metres.
@@ -1482,7 +1485,7 @@ namespace SashaRX.UnityMeshLab
         // the place, however near it stands: without it the place's tetrahedron is the same. A probe with more against it than for it is rejected (a probe that keeps a
         // street's places from a room's light may light a place in that room: both count). A place missing from a measure
         // stood inside with no more than the threshold from behind a wall.
-        // `mustHelp`: the probes among them put for no place of the measure (a pair through a wall, ProbeWallPairs), which
+        // `mustHelp`: the probes among them put for no place of the measure (a pair through a wall, ProbeWallPairs) or for a group (LeakGroups), which
         // stay only where a place counts for them: one that changed no place's light is a probe nobody would see the
         // difference of. `reads`: the probes a place's blend takes in the set of `after`, with their weights
         // (ProbeQuality.Prepared.Reads). The count.

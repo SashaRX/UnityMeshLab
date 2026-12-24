@@ -408,8 +408,9 @@ namespace SashaRX.UnityMeshLab.Tests
         /// texels where LOD0 bakes nothing. It takes no atlas space and reads the LOD0 surface under
         /// it instead, also when that surface faces away.
         /// </summary>
-        [TestCase(false,false)] [TestCase(true,false)] [TestCase(true,true)]
-        public void AnIslandContinuedOnNoLod0FaceReadsTheLod0SurfaceUnderIt(bool share,bool flipped)
+        [TestCase(false,false,false)] [TestCase(true,false,false)] [TestCase(true,true,false)]
+        [TestCase(true,false,true)] [TestCase(true,true,true)]
+        public void AnIslandContinuedOnNoLod0FaceReadsTheLod0SurfaceUnderIt(bool share,bool flipped,bool quads)
         {
             // LOD1: a floor and a lid half a unit above it, beyond the projection reach; LOD0: the floor alone.
             var lid=new[] {new Vector3(.25f,.25f,.5f),new Vector3(.75f,.25f,.5f),new Vector3(.75f,.75f,.5f),new Vector3(.25f,.75f,.5f)};
@@ -418,6 +419,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 triangles=new[] {0,1,2,0,2,3}.Concat(flipped?new[] {4,6,5,4,7,6}:new[] {4,5,6,4,6,7}).ToArray(),
                 uv2=unit.Select(p=>p*.25f).Concat(unit.Select(p=>new Vector2(.5f,.5f)+p*.125f)).ToArray()};
             owned.Add(coarse);
+            if(quads) coarse.SetIndices(new[] {0,1,2,3}.Concat(flipped?new[] {4,7,6,5}:new[] {4,5,6,7}).ToArray(),MeshTopology.Quads,0);
             var levels=new[] {Level(1,coarse),Level(0,Quad())};
             using var result=ReverseUvTransfer.Build(levels,new ReverseUvTransfer.Options {seedResolution=128,seedDensity=32,
                 projectionReach=.1f,regroupPreparedAtlas=true,frozenShellCascade=true,repackFinalAtlas=true,
@@ -426,6 +428,7 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(share?2:0,result.report.readsLod0Faces);
             var output=result.meshes[0][0];var floor=result.meshes[1][0];
             var uv=output.uv2;var positions=output.vertices;var triangles=output.triangles;
+            Assert.AreEqual(quads?MeshTopology.Quads:MeshTopology.Triangles,output.GetTopology(0),"No seam parts a quad placed whole.");
             if(share)
                 for(int c=6;c<12;++c)
                 {

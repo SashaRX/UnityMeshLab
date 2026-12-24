@@ -43,8 +43,12 @@ namespace SashaRX.UnityMeshLab
             /// <summary>The files saved as binary whose use of the model the index cannot answer: dependencies not read yet (<see cref="ReadBinaryNames"/>), or one on a file it does not list.</summary>
             internal IReadOnlyCollection<string> BinaryUnread => binaryUnread;
 
-            /// <summary>Takes the users from the index again (after <see cref="ReadBinaryNames"/> added to it). Main thread or worker.</summary>
-            internal void Retake() => Take(CancellationToken.None);
+            /// <summary>Writes the index with what <see cref="ReadBinaryNames"/> added to it, and takes the users from it again. Main thread or worker.</summary>
+            internal void KeepNames()
+            {
+                ReferenceIndex.SaveIfChanged();
+                Take(CancellationToken.None);
+            }
 
             /// <summary>The text files that name the model or an asset in its chain of users, in path order.</summary>
             internal List<string> Users => texts.Keys.OrderBy(f => f, StringComparer.Ordinal).ToList();

@@ -13,10 +13,11 @@ namespace SashaRX.UnityMeshLab
     {
         /// <summary>
         /// Reads into the reference index what each binary file it has not read yet depends on directly, as the asset
-        /// database says, a file per call and <paramref name="stepSeconds"/> per step, then takes <paramref name="files"/>'
-        /// users again. Main thread. A file read once stays read in Library/ until it changes, so a project pays this once.
+        /// database says, a file per call and <paramref name="stepSeconds"/> per step. Main thread. When anything was read,
+        /// <paramref name="added"/> is called at the end: the caller then keeps it (<see cref="ProjectFiles.KeepNames"/>). A
+        /// file read once stays read in Library/ until it changes, so a project pays this once.
         /// </summary>
-        internal static IEnumerator<float> ReadBinaryNames(ProjectFiles files, double stepSeconds)
+        internal static IEnumerator<float> ReadBinaryNames(double stepSeconds, Action added)
         {
             var unread = ReferenceIndex.With(index => index.BinaryUnread());
             if (unread.Count == 0)
@@ -25,14 +26,17 @@ namespace SashaRX.UnityMeshLab
                 yield break;
             }
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            bool added = false;
+            bool any = false;
             for (int i = 0; i < unread.Count; i++)
             {
                 var (file, stamp) = unread[i];
                 // One asset's direct dependencies, from the asset database (nothing loaded): a step per few files. A
                 // chain through indexed files follows their names as they stand at each check; one through a scene,
                 // prefab or asset the index does not list (in a package) is marked, and the file asked about each time.
-                var direct = AssetDatabase.GetDependencies(file, false)
+                UiJob.UnityCall("AssetDatabase.GetDependencies");
+                string[] named = AssetDatabase.GetDependencies(file, false);
+                UiJob.Doing("the binary files' dependencies noted");
+                var direct = named
                     .Where(d => !string.Equals(d, file, StringComparison.OrdinalIgnoreCase))
                     .ToList();
                 bool outside = direct.Any(d => !d.StartsWith("Assets/", StringComparison.Ordinal) && IsTextAssetPath(d));
@@ -42,18 +46,14 @@ namespace SashaRX.UnityMeshLab
                     .Distinct(StringComparer.Ordinal)
                     .Select(string.Intern)
                     .ToArray();
-                if (ReferenceIndex.With(index => index.SetBinaryNames(file, stamp, guids, outside))) added = true;
+                if (ReferenceIndex.With(index => index.SetBinaryNames(file, stamp, guids, outside))) any = true;
                 if (clock.Elapsed.TotalSeconds > stepSeconds)
                 {
                     yield return (i + 1f) / unread.Count;
                     clock.Restart();
                 }
             }
-            if (added)
-            {
-                ReferenceIndex.SaveIfChanged();
-                files?.Retake();
-            }
+            if (any) added();
             yield return 1f;
         }
 

@@ -9,7 +9,7 @@ namespace SashaRX.UnityMeshLab
 {
     /// <summary>
     /// What a Split by Material of an FBX-backed renderer made, by each part's mesh: the file, the
-    /// node it took apart, the submesh the part holds and that submesh's material at the split, the
+    /// node it took apart, the submeshes the part holds and their material at the split, the
     /// part's name, and whether the parts went under the node (it stays as their container) or
     /// beside it (it leaves the file). The FBX save writes each part as a node of its own and
     /// takes the source node's mesh out of the file, or says why it cannot (a node it cannot tell,
@@ -25,8 +25,10 @@ namespace SashaRX.UnityMeshLab
             public string fbxPath;
             /// <summary>The node taken apart and the FBX mesh it showed.</summary>
             public MeshMergeRecords.Part source;
-            /// <summary>The submesh of the source the part holds.</summary>
+            /// <summary>The submesh of the source the part holds, the first of them when it holds two.</summary>
             public int submesh;
+            /// <summary>Every submesh the part holds, in its own submeshes' order, where it holds the quads and the triangles of one material (Keep Quads).</summary>
+            public int[] submeshes;
             /// <summary>The part's object and node name.</summary>
             public string name;
             /// <summary>The submesh's material at the split: what the part's node takes unless its renderer was given another since.</summary>
@@ -42,6 +44,8 @@ namespace SashaRX.UnityMeshLab
             public string made;
             /// <summary>The split this part is one of: every part of it carries the same id.</summary>
             public string splitId;
+
+            internal int[] Submeshes => submeshes != null && submeshes.Length > 0 ? submeshes : new[] { submesh };
 
             internal bool Refused => !string.IsNullOrEmpty(refusal);
 
@@ -80,9 +84,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The record of every part of a split of <paramref name="entry"/>'s renderer into the FBX its
         /// mesh is imported from; empty when the mesh is not an FBX's. <paramref name="parts"/> are the
-        /// created parts with their submesh and the submesh's material.
+        /// created parts with their submeshes and the submeshes' material.
         /// </summary>
-        internal static List<Record> ForSplit(MeshEntry entry, IReadOnlyList<(Mesh mesh, int submesh, Material material)> parts, bool underSource)
+        internal static List<Record> ForSplit(MeshEntry entry, IReadOnlyList<(Mesh mesh, List<int> submeshes, Material material)> parts, bool underSource)
         {
             var records = new List<Record>();
             string fbxPath = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
@@ -92,10 +96,10 @@ namespace SashaRX.UnityMeshLab
             source ??= new MeshMergeRecords.Part { meshName = entry.fbxMesh.name, nodeName = entry.renderer.name };
             bool untouched = MeshMergeRecords.FileInputUntouched(entry);
             string splitId = Guid.NewGuid().ToString("N");
-            foreach (var (mesh, submesh, material) in parts)
+            foreach (var (mesh, submeshes, material) in parts)
                 records.Add(new Record
                 {
-                    part = mesh, fbxPath = fbxPath, source = source, submesh = submesh, name = mesh.name,
+                    part = mesh, fbxPath = fbxPath, source = source, submesh = submeshes[0], submeshes = submeshes.ToArray(), name = mesh.name,
                     material = material, underSource = underSource, refusal = refusal,
                     made = untouched ? MeshMergeRecords.Content(mesh) : "", splitId = splitId,
                 });

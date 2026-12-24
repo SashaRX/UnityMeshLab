@@ -52,6 +52,10 @@ Code in `Editor/Burst` (`SashaRX.UnityMeshLab.Burst.Editor`) gets no coverage fr
 **A new suite does not count until it is added to the script's lists.** This is separate from the Unity Tests workflow,
 which runs everything without coverage.
 
+Of Light Probes sixteen suites are measured (`$probeSuites`): the light ones and those that the changes to the placement
+touch. `ProbeCandidatesTests`, `ProbeFillAndLampTests`, `ProbeCornerTests` and `ProbeDiagonalStairTests` are left out
+for the run's time limit (35 minutes in the script, 40 for the job). Code that only they reach counts as not covered.
+
 | Repository variable | What it holds |
 |---|---|
 | `UNITY_COVERAGE_EDITOR_PATH` | Windows path of an activated Unity |
@@ -69,6 +73,9 @@ python3 Tools~/sonar-unity-coverage.py --root . --bundle <that folder> --output 
 ```
 
 ## When main fails
+
+The job `main` of the run ends with the gate's verdict per condition, in its summary and in its log (the step
+*Summarize the main analysis*): which condition failed, its threshold and the value.
 
 1. Run *Sonar Backlog Report* by hand. Its artifact has `*.quality-gate.json`, `*.new-issues.json` and
    `*.new-coverage.json` beside the full backlog, so new code is told from old.
