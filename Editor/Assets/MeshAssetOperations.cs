@@ -1375,7 +1375,7 @@ namespace SashaRX.UnityMeshLab
             var splits = plan.splits.Select(split =>
             {
                 var s = new MeshStructureConsumers.Split { sourceMesh = split.source.meshName, sourceNode = split.source.nodeName };
-                foreach (var part in split.parts) s.parts.Add((part.name, part.submesh));
+                foreach (var part in split.parts) s.parts.Add((part.name, part.submeshes));
                 return s;
             }).ToList();
             return MeshStructureConsumers.Scan(fbxPath, splits,
@@ -1520,7 +1520,7 @@ namespace SashaRX.UnityMeshLab
                 // A scene edit the save did not write stays the renderer's mesh, as does a working copy of one.
                 if (fresh == null || filter.sharedMesh == fresh || SceneEditRegistry.KeepsRenderer(filter, filter.sharedMesh)) continue;
                 Undo.RecordObject(filter, "Relink Saved Mesh");
-                filter.sharedMesh = fresh;
+                FbxExport.ShowImported(filter, fresh, fbxPath);
             }
             standaloneRelinks.Clear();
         }

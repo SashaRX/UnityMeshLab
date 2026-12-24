@@ -171,17 +171,7 @@ namespace SashaRX.UnityMeshLab
             return reports[id] = text.ToString();
         }
 
-        internal static long TriangleCount(Mesh mesh)
-        {
-            long triangles = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-            {
-                var topology = mesh.GetTopology(sub);
-                if (topology == MeshTopology.Triangles) triangles += (long)mesh.GetIndexCount(sub) / 3;
-                else if (topology == MeshTopology.Quads) triangles += (long)mesh.GetIndexCount(sub) / 4 * 2;
-            }
-            return triangles;
-        }
+        internal static long TriangleCount(Mesh mesh) => MeshFaces.TriangleCount(mesh);
 
         static string ChannelLine(Mesh mesh, VertexAttributeDescriptor attribute)
         {

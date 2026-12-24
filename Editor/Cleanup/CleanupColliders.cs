@@ -230,10 +230,13 @@ namespace SashaRX.UnityMeshLab
                         {
                             Undo.RecordObject(issue.mesh, "Strip Collider Attributes");
                             var pos = issue.mesh.vertices;
+                            var faces = SubmeshTopology.Capture(issue.mesh);
                             var tris = issue.mesh.triangles;
-                            issue.mesh.Clear();
+                            // Without the layout: Clear() alone keeps the channels, and the next check finds them again.
+                            issue.mesh.Clear(false);
                             issue.mesh.SetVertices(pos);
-                            issue.mesh.SetTriangles(tris, 0);
+                            if (faces != null) faces.Apply(issue.mesh, faces.Triangles);
+                            else issue.mesh.SetTriangles(tris, 0);
                             issue.mesh.RecalculateBounds();
                             UvtLog.Info($"Stripped extra attributes from {issue.gameObject.name}");
                         }
@@ -242,7 +245,7 @@ namespace SashaRX.UnityMeshLab
                             var mf = issue.gameObject.GetComponent<MeshFilter>();
                             var mc = issue.gameObject.GetComponent<MeshCollider>();
 
-                            // Positions and triangles only, read through MeshData whatever the
+                            // Positions and faces only, a quad as a quad, read through MeshData whatever the
                             // import's Read/Write flag says: no importer flip, no reimport.
                             Mesh fresh = issue.mesh;
                             if (mf != null && mf.sharedMesh != fresh) mf = null;
@@ -252,7 +255,9 @@ namespace SashaRX.UnityMeshLab
                                 var readable = MeshAccess.ReadableCopy(fresh);
                                 var clone = new Mesh { name = fresh.name, indexFormat = readable.indexFormat };
                                 clone.SetVertices(readable.vertices);
-                                clone.SetTriangles(readable.triangles, 0);
+                                var faces = SubmeshTopology.Capture(readable);
+                                if (faces != null) faces.Apply(clone, faces.Triangles);
+                                else clone.SetTriangles(readable.triangles, 0);
                                 clone.RecalculateBounds();
                                 UnityEngine.Object.DestroyImmediate(readable);
                                 if (mf != null)

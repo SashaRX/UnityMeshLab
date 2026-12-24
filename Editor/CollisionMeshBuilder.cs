@@ -381,8 +381,8 @@ namespace SashaRX.UnityMeshLab
             int count = 0;
             for (int s = 0; s < mesh.subMeshCount; ++s)
             {
-                if (mesh.GetTopology(s) != MeshTopology.Triangles)
-                { error = "Collision generation requires triangle submeshes"; return false; }
+                if (!MeshFaces.Is(mesh.GetTopology(s)))
+                { error = "Collision generation requires submeshes of triangles or quads"; return false; }
                 var indices = mesh.GetTriangles(s);
                 if (indices.Length % 3 != 0) { error = "Invalid triangle count"; return false; }
                 foreach (int index in indices)

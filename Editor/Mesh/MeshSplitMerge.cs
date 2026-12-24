@@ -18,11 +18,13 @@ namespace SashaRX.UnityMeshLab
     /// </summary>
     internal static class MeshSplitMerge
     {
-        /// <summary>A renderer whose mesh has several submeshes: one child per material after the split.</summary>
+        /// <summary>A renderer whose mesh has several parts (<see cref="SubmeshTopology.MaterialParts"/>): one child per material after the split.</summary>
         public sealed class SplitCandidate
         {
             public MeshEntry entry;
             public bool include = true;
+            /// <summary>The names of the objects the split makes, one per material; a part without faces makes none.</summary>
+            internal List<string> parts;
         }
 
         /// <summary>Single-material renderers of one LOD level sharing a material: one mesh after the merge.</summary>
@@ -50,9 +52,11 @@ namespace SashaRX.UnityMeshLab
                 {
                     var mesh = e.originalMesh ?? e.fbxMesh;
                     if (mesh == null || e.renderer == null) continue;
-                    if (mesh.subMeshCount > 1) report.split.Add(new SplitCandidate { entry = e });
-                    var mats = e.renderer.sharedMaterials;
-                    if (mesh.subMeshCount == 1 && mats.Length == 1 && mats[0] != null)
+                    // The object's own materials, also while a preview shows its own on it.
+                    var mats = PreviewMaterials.Original(e.renderer, forAssetWrite: true);
+                    int parts = SubmeshTopology.MaterialParts(mesh, mats).Count;
+                    if (parts > 1) report.split.Add(new SplitCandidate { entry = e, parts = PartNames(e.renderer.name, mesh, mats) });
+                    if (parts == 1 && mats.Length == mesh.subMeshCount && mats[0] != null)
                     {
                         var key = (li, mats[0].GetInstanceID());
                         if (!mergeMap.TryGetValue(key, out var group))
@@ -75,8 +79,20 @@ namespace SashaRX.UnityMeshLab
             public void Dispose() { foreach (var mesh in meshes) if (mesh != null) Object.DestroyImmediate(mesh); }
         }
 
+        static List<string> PartNames(string name, Mesh mesh, Material[] mats)
+        {
+            string baseName = MeshNaming.SplitLodSuffix(name, out string lodSuffix);
+            return SubmeshTopology.MaterialParts(mesh, mats).Where(piece => !NoFaces(mesh, piece))
+                .Select(piece => PartName(baseName, lodSuffix, mats, piece[0])).ToList();
+        }
+
+        static bool NoFaces(Mesh mesh, List<int> submeshes) => submeshes.TrueForAll(s => MeshFaces.TriangleCount(mesh, s) == 0);
+
+        static string PartName(string baseName, string lodSuffix, Material[] materials, int submesh)
+            => $"{baseName}_{(submesh < materials.Length && materials[submesh] != null ? materials[submesh].name : $"mat{submesh}")}{lodSuffix}";
+
         /// <summary>
-        /// Replaces every included candidate by one child per submesh, named
+        /// Replaces every included candidate by one child per part under one material, named
         /// <c>{base}_{material}{lodSuffix}</c> (the LOD suffix stays last so the group
         /// key still pairs them), with the source renderer's settings and static flags,
         /// slotted into the LODGroup where the source was. In a model without a LODGroup shown alone
@@ -100,9 +116,10 @@ namespace SashaRX.UnityMeshLab
                 srcMesh = MeshAccess.Readable(srcMesh, out bool srcIsCopy);
                 using var _srcCopy = new ReadableCopies(srcIsCopy ? srcMesh : null);
                 int subCount = srcMesh.subMeshCount;
-                if (subCount <= 1) continue;
-
                 var mats = e.renderer.sharedMaterials;
+                var pieces = SubmeshTopology.MaterialParts(srcMesh, mats);
+                if (pieces.Count <= 1) continue;
+
                 if (mats.Length != subCount)
                     UvtLog.Warn($"Split '{e.renderer.name}': material count ({mats.Length}) != submesh count ({subCount}) — " +
                                 (mats.Length < subCount ? "some submeshes will have no material." : "extra material slots will be dropped."));
@@ -111,16 +128,15 @@ namespace SashaRX.UnityMeshLab
                 var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
                 var container = StandaloneContainer(ctx, source);
                 var created = new List<Renderer>();
-                var parts = new List<(Mesh mesh, int submesh, Material material)>();
-                for (int s = 0; s < subCount; s++)
+                var parts = new List<(Mesh mesh, List<int> submeshes, Material material)>();
+                foreach (var piece in pieces)
                 {
-                    var tris = srcMesh.GetTriangles(s);
-                    if (tris.Length == 0) continue;
-                    string matName = s < mats.Length && mats[s] != null ? mats[s].name : $"mat{s}";
+                    int s = piece[0];
+                    if (NoFaces(srcMesh, piece)) continue;
                     if (s < mats.Length && mats[s] == null)
                         UvtLog.Warn($"Split '{e.renderer.name}': material slot [{s}] is null — child '{baseName}_mat{s}{lodSuffix}' will have no material.");
-                    string childName = $"{baseName}_{matName}{lodSuffix}";
-                    var mesh = ExtractSubmesh(srcMesh, tris);
+                    string childName = PartName(baseName, lodSuffix, mats, s);
+                    var mesh = ExtractSubmeshes(srcMesh, piece);
                     mesh.name = childName;
 
                     var go = new GameObject(childName);
@@ -129,10 +145,10 @@ namespace SashaRX.UnityMeshLab
                     GameObjectUtility.SetStaticEditorFlags(go, staticFlags);
                     go.AddComponent<MeshFilter>().sharedMesh = mesh;
                     var mr = go.AddComponent<MeshRenderer>();
-                    mr.sharedMaterial = s < mats.Length ? mats[s] : null;
+                    mr.sharedMaterials = Enumerable.Repeat(s < mats.Length ? mats[s] : null, piece.Count).ToArray();
                     RendererSettings.Copy(e.renderer, mr, includeMaterials: false);
                     created.Add(mr);
-                    parts.Add((mesh, s, mr.sharedMaterial));
+                    parts.Add((mesh, piece, mr.sharedMaterial));
                 }
                 if (created.Count == 0)
                 {
@@ -142,7 +158,7 @@ namespace SashaRX.UnityMeshLab
                 // Read before the source goes: the node of its FBX that the save takes apart.
                 foreach (var record in MeshSplitRecords.ForSplit(e, parts, container != null)) MeshSplitRecords.Add(record);
                 ReplaceInLodGroup(ctx.LodGroup, e.renderer, created, undoLabel);
-                UvtLog.Info($"Split {e.renderer.name}: {subCount} submeshes → {created.Count} objects");
+                UvtLog.Info($"Split {e.renderer.name}: {pieces.Count} materials → {created.Count} objects");
                 if (container != null) { RemoveRendering(source.gameObject); shownContainer = source.gameObject; }
                 else RemoveSource(e.renderer.gameObject);
                 split++;
@@ -206,7 +222,7 @@ namespace SashaRX.UnityMeshLab
                 Undo.RecordObject(first.renderer, undoLabel);
                 Undo.RecordObject(first.renderer.gameObject, undoLabel);
                 first.meshFilter.sharedMesh = mergedMesh;
-                first.renderer.sharedMaterials = new[] { group.material };
+                first.renderer.sharedMaterials = Enumerable.Repeat(group.material, mergedMesh.subMeshCount).ToArray();
                 first.renderer.gameObject.name = name;
                 // Refresh restores the context before rebuilding entries. The merge is
                 // the new scene baseline, so restoration must keep it alive; a scene edit it
@@ -331,18 +347,20 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The triangles <paramref name="tris"/> of <paramref name="source"/> as a mesh
+        /// The faces of <paramref name="submeshes"/> of <paramref name="source"/> as a mesh
         /// of their own: vertices compacted, every attribute the source has copied
         /// (normals, tangents, colours, bone weights, all eight UV channels at their
-        /// stored width), one submesh. Readable source required.
+        /// stored width), a submesh for each at its own topology. Readable source required.
         /// </summary>
-        public static Mesh ExtractSubmesh(Mesh source, int[] tris)
+        public static Mesh ExtractSubmeshes(Mesh source, IReadOnlyList<int> submeshes)
         {
-            if (source == null || tris == null || tris.Length == 0) return null;
-            var remap = new Dictionary<int, int>();
-            var used = new List<int>();
-            foreach (int v in tris) if (!remap.ContainsKey(v)) { remap[v] = used.Count; used.Add(v); }
+            if (source == null) return null;
+            var faces = submeshes.Select(s => source.GetIndices(s)).ToList();
+            if (faces.TrueForAll(f => f.Length == 0)) return null;
+            var used = faces.SelectMany(f => f).Distinct().ToList();
             int n = used.Count;
+            var remap = new Dictionary<int, int>(n);
+            for (int i = 0; i < n; i++) remap.Add(used[i], i);
             var mesh = new Mesh { name = source.name, indexFormat = n > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
             var positions = source.vertices;
             var pos = new Vector3[n];
@@ -368,9 +386,9 @@ namespace SashaRX.UnityMeshLab
                 else if (dim == 3) mesh.SetUVs(ch, a.Select(v => (Vector3)v).ToList());
                 else mesh.SetUVs(ch, a);
             }
-            var newTris = new int[tris.Length];
-            for (int i = 0; i < tris.Length; i++) newTris[i] = remap[tris[i]];
-            mesh.SetTriangles(newTris, 0);
+            mesh.subMeshCount = faces.Count;
+            for (int s = 0; s < faces.Count; s++)
+                mesh.SetIndices(System.Array.ConvertAll(faces[s], v => remap[v]), source.GetTopology(submeshes[s]), s);
             mesh.RecalculateBounds();
             return mesh;
         }
@@ -378,7 +396,8 @@ namespace SashaRX.UnityMeshLab
         // Every part's vertices and directions carried into the first part's space
         // (normals by the inverse transpose; a mirroring matrix flips the part's winding
         // and tangent handedness); attributes a part lacks are filled with neutral values
-        // so the channel survives.
+        // so the channel survives. Quads stay quads: parts of quads and parts of triangles
+        // make one submesh of each, as a Keep Quads import has them.
         internal static Mesh Combine(List<(Mesh mesh, Matrix4x4 toFirst)> parts, string name)
         {
             bool hasNormals = false, hasTangents = false, hasColors = false;
@@ -406,7 +425,7 @@ namespace SashaRX.UnityMeshLab
             var colors = hasColors ? new List<Color>(totalVerts) : null;
             var uvs = new List<Vector4>[8];
             for (int ch = 0; ch < 8; ch++) uvs[ch] = hasUv[ch] ? new List<Vector4>(totalVerts) : null;
-            var tris = new List<int>();
+            var faces = new List<(MeshTopology topology, List<int> indices)>();
             foreach (var (mesh, toFirst) in parts)
             {
                 int offset = pos.Count, count = mesh.vertexCount;
@@ -444,11 +463,18 @@ namespace SashaRX.UnityMeshLab
                     bool own = probe.Count == count;
                     for (int i = 0; i < count; i++) uvs[ch].Add(own ? probe[i] : Vector4.zero);
                 }
-                var t3 = mesh.triangles;
-                if (mirrored)
-                    for (int i = 0; i + 2 < t3.Length; i += 3) { tris.Add(t3[i] + offset); tris.Add(t3[i + 2] + offset); tris.Add(t3[i + 1] + offset); }
-                else
-                    for (int i = 0; i < t3.Length; i++) tris.Add(t3[i] + offset);
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    var topology = mesh.GetTopology(s);
+                    if (!MeshFaces.Is(topology) || mesh.GetIndexCount(s) == 0) continue;
+                    int at = faces.FindIndex(f => f.topology == topology);
+                    if (at < 0) { at = faces.Count; faces.Add((topology, new List<int>())); }
+                    int corners = topology == MeshTopology.Quads ? 4 : 3;
+                    var own = mesh.GetIndices(s);
+                    // Mirrored, the corners after the first in reverse: a c b, a d c b.
+                    for (int i = 0; i + corners <= own.Length; i += corners)
+                        for (int k = 0; k < corners; k++) faces[at].indices.Add(own[i + (mirrored ? (corners - k) % corners : k)] + offset);
+                }
             }
             var merged = new Mesh { name = name, indexFormat = pos.Count > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
             merged.SetVertices(pos);
@@ -462,7 +488,8 @@ namespace SashaRX.UnityMeshLab
                 else if (uvDim[ch] == 3) merged.SetUVs(ch, uvs[ch].Select(v => (Vector3)v).ToList());
                 else merged.SetUVs(ch, uvs[ch]);
             }
-            merged.SetTriangles(tris, 0);
+            merged.subMeshCount = Mathf.Max(1, faces.Count);
+            for (int s = 0; s < faces.Count; s++) merged.SetIndices(faces[s].indices.ToArray(), faces[s].topology, s);
             merged.RecalculateBounds();
             return merged;
         }
@@ -646,7 +673,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     ReplaceInLodGroup(ctx.LodGroup, part, new List<Renderer> { imported }, undoLabel);
                     // The imported node takes what the part had: its materials and renderer settings.
-                    var materials = PreviewMaterials.Original(part, forAssetWrite: true);
+                    var materials = OnSubmeshesOf(imported.GetComponent<MeshFilter>().sharedMesh, record.part, PreviewMaterials.Original(part, forAssetWrite: true));
                     Undo.RecordObject(imported, undoLabel);
                     RendererSettings.Copy(part, imported, includeMaterials: false);
                     if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;
@@ -660,8 +687,15 @@ namespace SashaRX.UnityMeshLab
                 if (named.Count != 1 || filter == null) continue;
                 if (filter.sharedMesh != named[0])
                 {
+                    var own = part.sharedMaterials;
+                    var fitted = OnSubmeshesOf(named[0], record.part, own);
                     Undo.RecordObject(filter, undoLabel);
                     filter.sharedMesh = named[0];
+                    if (fitted.Length != own.Length)
+                    {
+                        Undo.RecordObject(part, undoLabel);
+                        part.sharedMaterials = fitted;
+                    }
                 }
                 adopted++;
             }
@@ -670,6 +704,17 @@ namespace SashaRX.UnityMeshLab
             foreach (var part in map.Keys.OfType<GameObject>().ToList()) Undo.DestroyObjectImmediate(part);
             if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");
             return adopted;
+        }
+
+        // A part's materials on the mesh the file gave back for it. The file has one slot for the part's quads and
+        // triangles, and an edit since the split can bring them back as one submesh, where a material too many draws it
+        // twice, or as two, where one too few leaves the second out.
+        static Material[] OnSubmeshesOf(Mesh written, Mesh part, Material[] materials)
+        {
+            if (written.subMeshCount == part.subMeshCount || materials.Length == 0) return materials;
+            int last = Mathf.Clamp(part.subMeshCount, 1, materials.Length) - 1;
+            return Enumerable.Range(0, written.subMeshCount).Select(s => materials[Mathf.Min(s, last)])
+                .Concat(materials.Skip(part.subMeshCount)).ToArray();
         }
 
         // The one renderer of the model's instance named <paramref name="name"/> next to the part,

@@ -607,7 +607,7 @@ namespace SashaRX.UnityMeshLab
             for (int submesh = 0; submesh < current.subMeshCount; ++submesh) {
                 int count = entry.submeshTriangleCounts[submesh];
                 if (count < 0 || count % 3 != 0 || count > entry.optimizedTriangles.Length - offset
-                    || !SubmeshTopology.IsFaces(current.GetTopology(submesh))) return false;
+                    || !MeshFaces.Is(current.GetTopology(submesh))) return false;
                 var actual = current.GetTriangles(submesh);
                 if (actual.Length != count) return false;
                 var expected = new Dictionary<(int,int,int), int>();

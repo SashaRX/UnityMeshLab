@@ -96,7 +96,7 @@ namespace SashaRX.UnityMeshLab
                     if(!unique.TryGetValue(key,out int vertex)) {vertex=points.Count;unique.Add(key,vertex);points.Add(key.Item2);}
                     indices[c]=vertex;
                 }
-                var plan=UvJunctionCuts.Find(points.ToArray(),indices,token);cuts+=plan.cuts;
+                var plan=UvJunctionCuts.Find(points.ToArray(),indices,token,surface.firstHalves);cuts+=plan.cuts;
                 foreach(var region in Enumerable.Range(0,surface.faces.Length).GroupBy(f=>plan.regions[f]))
                 {
                     int chart=nextChart++;

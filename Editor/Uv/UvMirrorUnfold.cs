@@ -411,22 +411,23 @@ namespace SashaRX.UnityMeshLab
             if (MeshAccess.IsDeformed(source) || source.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord0) < 2)
                 return null;
             // Lines and points have no faces, and no copy carries them. Quads (Keep Quads) are joined as their triangles.
-            if (!SubmeshTopology.OnlyFaces(source))
+            var topology = SubmeshTopology.Capture(source);
+            if (topology == null)
                 return null;
             // A shell folded over itself has its halves on one set of vertices along the fold: they are taken apart
             // there first, each half a shell of its own, and the mirror join below makes them one vertex again.
             Mesh split = null;
             int folded = 0;
-            var triangles = source.triangles;
+            var triangles = topology.Triangles;
             var parts = (joins & Joins.Mirrored) != 0 && source.uv.Length == source.vertexCount ? FoldParts(source.uv, triangles, out folded) : null;
             if (parts != null)
             {
-                split = ReverseUvMesh.Copy(source, triangles, triangles.Select((_, i) => new Vector2(parts[i / 3], 0)).ToArray());
+                split = ReverseUvMesh.Copy(source, triangles, triangles.Select((_, i) => new Vector2(parts[i / 3], 0)).ToArray(), topology);
                 split.name = source.name;
             }
             try
             {
-                return Joined(split ? split : source, metric, joins, cutJunctions, folded, token);
+                return Joined(split ? split : source, topology, metric, joins, cutJunctions, folded, token);
             }
             finally
             {
@@ -479,7 +480,9 @@ namespace SashaRX.UnityMeshLab
             return folded == 0 ? null : result;
         }
 
-        static Unfolded Joined(Mesh source, Vector2 metric, Joins joins, bool cutJunctions, int folded, CancellationToken token)
+        // topology: the submeshes before the fold split. A quad folded along its diagonal is two triangles in the
+        // split mesh, and a quad again once the join gives both halves the same corners.
+        static Unfolded Joined(Mesh source, SubmeshTopology topology, Vector2 metric, Joins joins, bool cutJunctions, int folded, CancellationToken token)
         {
             var uv = source.uv.Select(p => Vector2.Scale(p, metric)).ToArray();
             if (uv.Length != source.vertexCount)
@@ -497,7 +500,7 @@ namespace SashaRX.UnityMeshLab
                 return null;
             }
             var welded = triangles.Select(v => plan.vertex[v]).ToArray();
-            var copy = ReverseUvMesh.Copy(source, welded, new Vector2[welded.Length]);
+            var copy = ReverseUvMesh.Copy(source, welded, new Vector2[welded.Length], topology);
             copy.name = source.name;
             var corners = copy.triangles;
             var unfolded = new Vector2[copy.vertexCount];
@@ -512,16 +515,16 @@ namespace SashaRX.UnityMeshLab
             {
                 if (standsIn && plan.kept.Where((v, i) => v != i).Any())
                 {
-                    kept = ReverseUvMesh.Copy(source, triangles.Select(v => plan.kept[v]).ToArray(), new Vector2[triangles.Length]);
+                    kept = ReverseUvMesh.Copy(source, triangles.Select(v => plan.kept[v]).ToArray(), new Vector2[triangles.Length], topology);
                     kept.name = source.name;
                 }
-                var junctions = cutJunctions ? UvJunctionCuts.Find(unfolded, corners, token) : null;
+                var junctions = cutJunctions ? UvJunctionCuts.Find(unfolded, corners, token, topology.FirstHalves()) : null;
                 if (junctions != null && junctions.cuts > 0)
                 {
                     var tags = new Vector2[corners.Length];
                     for (int i = 0; i < tags.Length; ++i)
                         tags[i] = new Vector2(junctions.regions[i / 3], 0);
-                    var cut = ReverseUvMesh.Copy(copy, corners, tags);
+                    var cut = ReverseUvMesh.Copy(copy, corners, tags, topology);
                     cut.name = source.name;
                     var cutCorners = cut.triangles;
                     var layout = new Vector2[cut.vertexCount];

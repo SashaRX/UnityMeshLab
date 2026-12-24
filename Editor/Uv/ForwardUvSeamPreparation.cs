@@ -295,7 +295,7 @@ namespace SashaRX.UnityMeshLab
                     sourcePositions=Copy(s.sourcePositions),projectionOrigin=s.projectionOrigin,sourceIndices=Copy(s.sourceIndices),sourceUvCorners=Copy(s.sourceUvCorners),
                     preparedRegions=Copy(s.preparedRegions),pixels=Copy(s.pixels),packingCoordinates=Copy(s.packingCoordinates),
                     faces=faces,lod=s.lod,node=s.node,orientation=s.orientation,sourceFaces=Copy(s.sourceFaces),
-                    sourceBarycentrics=Copy(s.sourceBarycentrics),splitSourceFaces=s.splitSourceFaces,
+                    sourceBarycentrics=Copy(s.sourceBarycentrics),firstHalves=s.firstHalves,splitSourceFaces=s.splitSourceFaces,
                     packingFrames=Copy(s.packingFrames),metricFrames=Copy(s.metricFrames)};
             }
 

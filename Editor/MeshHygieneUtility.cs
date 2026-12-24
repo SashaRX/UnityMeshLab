@@ -171,17 +171,12 @@ namespace SashaRX.UnityMeshLab
         // ── Mesh stats ──
 
         /// <summary>
-        /// Returns the total triangle count across all submeshes. Safe to call on
+        /// Returns the total triangle count across all submeshes, a quad as two. Safe to call on
         /// non-readable meshes.
         /// </summary>
         public static int GetTriangleCount(Mesh mesh)
         {
-            if (mesh == null) return 0;
-            long count = 0;
-            int subCount = mesh.subMeshCount;
-            for (int i = 0; i < subCount; i++)
-                count += mesh.GetIndexCount(i);
-            return (int)(count / 3L);
+            return mesh == null ? 0 : (int)Math.Min(int.MaxValue, MeshFaces.TriangleCount(mesh));
         }
 
         /// <summary>
@@ -442,8 +437,9 @@ namespace SashaRX.UnityMeshLab
         // ── Duplicate face detection / removal ──
 
         /// <summary>
-        /// Counts the triangles that repeat another one of the same submesh: the same three
-        /// positions in the same winding (<see cref="MeshValidation.DuplicateFaceMask"/>).
+        /// Counts the triangles that repeat another one of the same submesh: the same
+        /// positions in the same winding (<see cref="MeshValidation.DuplicateFaceMask"/>). A quad
+        /// that repeats another quad counts by its two triangles.
         /// Requires a readable mesh; returns 0 when unreadable.
         /// </summary>
         public static int CountDuplicateFaces(Mesh mesh)
@@ -452,15 +448,28 @@ namespace SashaRX.UnityMeshLab
             var verts = mesh.vertices;
             int count = 0;
             for (int s = 0; s < mesh.subMeshCount; s++)
-                if (mesh.GetTopology(s) == MeshTopology.Triangles)
-                    count += MeshValidation.DuplicateFaceMask(verts, mesh.GetTriangles(s)).Count(copy => copy);
+                count += DuplicateTriangles(mesh, s, verts).Count(copy => copy);
             return count;
         }
 
         /// <summary>
+        /// Per triangle of <see cref="MeshFaces.Triangles(Mesh, int)"/>, whether it repeats an earlier face of its
+        /// submesh. A quad is compared whole, by its four corners, so both its triangles are copies or neither is.
+        /// </summary>
+        internal static bool[] DuplicateTriangles(Mesh mesh, int submesh, Vector3[] positions)
+        {
+            if (mesh.GetTopology(submesh) != MeshTopology.Quads)
+                return MeshValidation.DuplicateFaceMask(positions, MeshFaces.Triangles(mesh, submesh));
+            var copies = MeshValidation.DuplicateQuadMask(positions, mesh.GetIndices(submesh));
+            var halves = new bool[copies.Length * 2];
+            for (int f = 0; f < halves.Length; f++) halves[f] = copies[f / 2];
+            return halves;
+        }
+
+        /// <summary>
         /// Removes the triangles <see cref="CountDuplicateFaces"/> counts (the first of each
-        /// set stays) and returns how many are gone. Caller is responsible for cloning
-        /// asset-backed meshes and wrapping in an Undo group.
+        /// set stays, quads stay quads) and returns how many are gone. Caller is responsible for
+        /// cloning asset-backed meshes and wrapping in an Undo group.
         /// </summary>
         public static int RemoveDuplicateFaces(Mesh mesh)
         {
@@ -469,25 +478,26 @@ namespace SashaRX.UnityMeshLab
             int removed = 0;
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
-                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                var tris = mesh.GetTriangles(s);
-                var kept = WithoutFaces(tris, MeshValidation.DuplicateFaceMask(verts, tris));
-                if (kept.Count == tris.Length) continue;
-                mesh.SetTriangles(kept, s);
-                removed += (tris.Length - kept.Count) / 3;
+                var topology = mesh.GetTopology(s);
+                if (!MeshFaces.Is(topology)) continue;
+                bool quads = topology == MeshTopology.Quads;
+                var faces = mesh.GetIndices(s);
+                int corners = quads ? 4 : 3;
+                var kept = WithoutFaces(faces, corners, quads
+                    ? MeshValidation.DuplicateQuadMask(verts, faces) : MeshValidation.DuplicateFaceMask(verts, faces));
+                if (kept.Count == faces.Length) continue;
+                mesh.SetIndices(kept.ToArray(), topology, s);
+                removed += (faces.Length - kept.Count) / corners * (corners - 2);
             }
             if (removed > 0) VertexChannels.RaiseChanged(mesh);
             return removed;
         }
 
-        static List<int> WithoutFaces(int[] tris, bool[] drop)
+        static List<int> WithoutFaces(int[] indices, int corners, bool[] drop)
         {
-            var kept = new List<int>(tris.Length);
+            var kept = new List<int>(indices.Length);
             for (int f = 0; f < drop.Length; f++)
-            {
-                if (drop[f]) continue;
-                kept.Add(tris[f * 3]); kept.Add(tris[f * 3 + 1]); kept.Add(tris[f * 3 + 2]);
-            }
+                for (int k = 0; k < corners && !drop[f]; k++) kept.Add(indices[f * corners + k]);
             return kept;
         }
 
@@ -575,8 +585,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Removes unreferenced vertices and remaps submesh indices. Skips meshes
-        /// with blend shapes (remap can corrupt deltas) and returns 0. Caller owns
+        /// Removes unreferenced vertices and remaps submesh indices; quads stay quads. Skips meshes
+        /// with blend shapes (remap can corrupt deltas), or with lines or points, and returns 0. Caller owns
         /// cloning and Undo. Returns the number of vertices removed.
         /// </summary>
         public static int CompactVertices(Mesh mesh)
@@ -588,25 +598,25 @@ namespace SashaRX.UnityMeshLab
                 return 0;
             }
 
-            int subCount = mesh.subMeshCount;
-            var subTris = new int[subCount][];
-            for (int s = 0; s < subCount; s++)
-                subTris[s] = mesh.GetTriangles(s);
+            var topology = SubmeshTopology.Capture(mesh);
+            if (topology == null)
+            {
+                UvtLog.Warn($"[Cleanup] Skipped CompactVertices on '{mesh.name}': a submesh of lines or points.");
+                return 0;
+            }
 
+            var remapped = (int[])topology.Triangles.Clone();
             var oldToNew = new Dictionary<int, int>();
             var order = new List<int>(mesh.vertexCount);
-            for (int s = 0; s < subCount; s++)
+            for (int t = 0; t < remapped.Length; t++)
             {
-                var tris = subTris[s];
-                for (int t = 0; t < tris.Length; t++)
+                int oi = remapped[t];
+                if (!oldToNew.TryGetValue(oi, out int ni))
                 {
-                    int oi = tris[t];
-                    if (!oldToNew.ContainsKey(oi))
-                    {
-                        oldToNew[oi] = order.Count;
-                        order.Add(oi);
-                    }
+                    oldToNew[oi] = ni = order.Count;
+                    order.Add(oi);
                 }
+                remapped[t] = ni;
             }
 
             int srcVertCount = mesh.vertexCount;
@@ -672,15 +682,7 @@ namespace SashaRX.UnityMeshLab
                 if (newUvs[ch] != null)
                     mesh.SetUVs(ch, newUvs[ch]);
 
-            mesh.subMeshCount = subCount;
-            for (int s = 0; s < subCount; s++)
-            {
-                var old = subTris[s];
-                var remapped = new int[old.Length];
-                for (int t = 0; t < old.Length; t++)
-                    remapped[t] = oldToNew[old[t]];
-                mesh.SetTriangles(remapped, s);
-            }
+            topology.Apply(mesh, remapped);
             mesh.RecalculateBounds();
             // The compacted mesh keeps its instance ID — cached views (inspection
             // reports) must drop their pre-compaction copies.

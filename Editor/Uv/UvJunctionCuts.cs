@@ -32,7 +32,9 @@ namespace SashaRX.UnityMeshLab
         static long Key(int a, int b) => ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
         static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
 
-        internal static Plan Find(Vector2[] uv, int[] triangles, CancellationToken token = default)
+        /// <param name="firstHalves">Per triangle, whether it and the next one are a quad (<see cref="SubmeshTopology.FirstHalves"/>):
+        /// no cut runs along a quad's diagonal, which would make the whole submesh triangles. Null: no quads.</param>
+        internal static Plan Find(Vector2[] uv, int[] triangles, CancellationToken token = default, bool[] firstHalves = null)
         {
             var plan = new Plan { regions = new int[triangles.Length / 3] };
             var edges = new Dictionary<long, Edge>(PackedKeyComparer.Instance);
@@ -63,7 +65,7 @@ namespace SashaRX.UnityMeshLab
                 var partEdges = byComponent[group.Key];
                 // Bounds on the optional search, not a refusal of the input mesh.
                 // Large or nonmanifold charts retain their original placement.
-                var selected = faces.Length <= 8192 ? Propose(uv, triangles, faces, partEdges, token) : new HashSet<long>(PackedKeyComparer.Instance);
+                var selected = faces.Length <= 8192 ? Propose(uv, triangles, faces, partEdges, firstHalves, token) : new HashSet<long>(PackedKeyComparer.Instance);
                 var slots = faces.Select((f, i) => (f, i)).ToDictionary(p => p.f, p => p.i);
                 var split = new DisjointSet(faces.Length);
                 foreach (var edge in partEdges)
@@ -89,7 +91,7 @@ namespace SashaRX.UnityMeshLab
             return plan;
         }
 
-        static HashSet<long> Propose(Vector2[] uv, int[] triangles, int[] faces, List<Edge> edges, CancellationToken token)
+        static HashSet<long> Propose(Vector2[] uv, int[] triangles, int[] faces, List<Edge> edges, bool[] firstHalves, CancellationToken token)
         {
             var selected = new HashSet<long>(PackedKeyComparer.Instance);
             int sign = 0;
@@ -112,7 +114,8 @@ namespace SashaRX.UnityMeshLab
                     if (next.ContainsKey(edge.a) || previous.ContainsKey(edge.b)) return selected;
                     next.Add(edge.a, edge.b); previous.Add(edge.b, edge.a);
                 }
-                else
+                // A quad's diagonal is no edge of the model: no path runs along it.
+                else if (firstHalves == null || !firstHalves[edge.faces[0]] || edge.faces[1] != edge.faces[0] + 1)
                 {
                     foreach (int v in new[] { edge.a, edge.b })
                     {
@@ -250,15 +253,16 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static Mesh CopyForRepack(Mesh source, Vector2 metric, CancellationToken token = default)
         {
-            if (!SubmeshTopology.OnlyFaces(source)) return null;
+            var topology = SubmeshTopology.Capture(source);
+            if (topology == null) return null;
             var uv = source.uv.Select(p => Vector2.Scale(p, metric)).ToArray();
             if (uv.Length != source.vertexCount) return null;
-            var triangles = source.triangles;
-            var plan = Find(uv, triangles, token);
+            var triangles = topology.Triangles;
+            var plan = Find(uv, triangles, token, topology.FirstHalves());
             if (plan.cuts == 0) return null;
             var tags = new Vector2[triangles.Length];
             for (int i = 0; i < tags.Length; ++i) tags[i] = new Vector2(plan.regions[i / 3], 0);
-            var copy = ReverseUvMesh.Copy(source, triangles, tags);
+            var copy = ReverseUvMesh.Copy(source, triangles, tags, topology);
             copy.name = source.name;
             UvtLog.Info(UvtLog.Category.Repack, $"[JunctionCuts] '{source.name}': {plan.originalCharts} → {plan.charts} charts; {plan.cuts} existing-edge cuts; UV0 and donor corners preserved.");
             return copy;

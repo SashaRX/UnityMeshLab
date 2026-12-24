@@ -15,9 +15,11 @@ namespace SashaRX.UnityMeshLab
         /// every quad keep its corners, and becomes triangles where they do not (<see cref="SubmeshTopology"/>).
         /// </summary>
         /// <param name="triangles">Every submesh's <see cref="Mesh.GetTriangles(int)"/>, concatenated, with vertices remapped.</param>
-        internal static Mesh Copy(Mesh source, int[] triangles, Vector2[] cornerUv)
+        /// <param name="topology">The submeshes to write back to, of the mesh <paramref name="source"/> was split from,
+        /// when a split already made triangles of its quads: joined corners give the quads back. Null: those of <paramref name="source"/>.</param>
+        internal static Mesh Copy(Mesh source, int[] triangles, Vector2[] cornerUv, SubmeshTopology topology = null)
         {
-            var topology = SubmeshTopology.Capture(source)
+            topology ??= SubmeshTopology.Capture(source)
                 ?? throw new InvalidOperationException($"'{source.name}' has a submesh of lines or points, which has no faces to unwrap.");
             var remap = new Dictionary<(int, Vector2), int>();
             var vertices = new List<int>(); var uv = new List<Vector2>();

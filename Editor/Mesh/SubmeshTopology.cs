@@ -2,6 +2,7 @@
 // submeshes at each submesh's own topology.
 
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -41,12 +42,37 @@ namespace SashaRX.UnityMeshLab
         internal static bool OnlyFaces(Mesh mesh)
         {
             for (int s = 0; s < mesh.subMeshCount; ++s)
-                if (!IsFaces(mesh.GetTopology(s))) return false;
+                if (!MeshFaces.Is(mesh.GetTopology(s))) return false;
             return true;
         }
 
-        /// <summary>Triangles or quads: what a UV layout has faces of.</summary>
-        internal static bool IsFaces(MeshTopology topology) => topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
+        /// <summary>Whether any submesh has a face at all: a mesh of lines or points alone has no charts to pack.</summary>
+        internal static bool HasFaces(Mesh mesh)
+        {
+            for (int s = 0; s < mesh.subMeshCount; ++s)
+                if (MeshFaces.Is(mesh.GetTopology(s)) && mesh.GetIndexCount(s) > 0) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// The submeshes of <paramref name="mesh"/> as the parts of a model under one material each, in the
+        /// order of their first submesh. A model imported with Keep Quads has the quads and the triangles of
+        /// one material in two submeshes, one slot of the file: these are one part. Two submeshes of one
+        /// topology are two parts, whatever their material, and so is one without a material.
+        /// </summary>
+        internal static List<List<int>> MaterialParts(Mesh mesh, IReadOnlyList<Material> materials)
+        {
+            var parts = new List<List<int>>();
+            for (int s = 0; s < mesh.subMeshCount; ++s)
+            {
+                var topology = mesh.GetTopology(s);
+                var material = s < materials.Count ? materials[s] : null;
+                var part = material == null || !MeshFaces.Is(topology) ? null : parts.Find(p => materials[p[0]] == material
+                    && p.TrueForAll(other => MeshFaces.Is(mesh.GetTopology(other)) && mesh.GetTopology(other) != topology));
+                if (part != null) part.Add(s); else parts.Add(new List<int> { s });
+            }
+            return parts;
+        }
 
         /// <summary>Null when a submesh is neither triangles nor quads (<see cref="OnlyFaces"/>).</summary>
         internal static SubmeshTopology Capture(Mesh mesh)
@@ -57,11 +83,65 @@ namespace SashaRX.UnityMeshLab
             for (int s = 0; s < count; ++s)
             {
                 topologies[s] = mesh.GetTopology(s);
-                if (!IsFaces(topologies[s])) return null;
+                if (!MeshFaces.Is(topologies[s])) return null;
                 native[s] = mesh.GetIndices(s);
                 split[s] = mesh.GetTriangles(s);
             }
             return new SubmeshTopology(topologies, native, split);
+        }
+
+        /// <summary>Whether the submeshes have as many triangle indices each as <paramref name="counts"/>.</summary>
+        internal bool HasLayout(int[] counts)
+        {
+            if (counts.Length != split.Length) return false;
+            for (int s = 0; s < counts.Length; ++s) if (counts[s] != split[s].Length) return false;
+            return true;
+        }
+
+        /// <summary>
+        /// Per triangle of <see cref="Triangles"/>, whether it is the first half of a quad and the next
+        /// one the second: the edge the two share is the quad's diagonal, no edge of the model.
+        /// </summary>
+        internal bool[] FirstHalves()
+        {
+            var halves = new bool[Triangles.Length / 3];
+            for (int s = 0, face = 0; s < split.Length; face += split[s].Length / 3, ++s)
+                if (topologies[s] == MeshTopology.Quads)
+                    for (int f = 0; f + 1 < split[s].Length / 3; f += 2) halves[face + f] = true;
+            return halves;
+        }
+
+        /// <summary>The same for the triangles of <paramref name="mesh"/>; null when it has no quads.</summary>
+        internal static bool[] FirstHalves(Mesh mesh)
+        {
+            bool[] halves = null;
+            for (int s = 0, face = 0; s < mesh.subMeshCount; ++s)
+            {
+                int count = (int)MeshFaces.TriangleCount(mesh, s);
+                if (mesh.GetTopology(s) == MeshTopology.Quads)
+                {
+                    halves ??= new bool[MeshFaces.TriangleCount(mesh)];
+                    for (int f = 0; f + 1 < count; f += 2) halves[face + f] = true;
+                }
+                face += count;
+            }
+            return halves;
+        }
+
+        /// <summary>
+        /// Per triangle of <paramref name="mesh"/>, the other half of its quad, -1 for a triangle of its own; null when
+        /// the mesh has no quads. What decides over faces one by one takes both halves the same way: a quad whose
+        /// halves part cannot stay one, and its whole submesh becomes triangles.
+        /// </summary>
+        internal static int[] OtherHalves(Mesh mesh)
+        {
+            var first = FirstHalves(mesh);
+            if (first == null) return null;
+            var other = new int[first.Length];
+            System.Array.Fill(other, -1);
+            for (int f = 0; f + 1 < other.Length; ++f)
+                if (first[f]) (other[f], other[f + 1]) = (f + 1, f);
+            return other;
         }
 
         /// <summary>

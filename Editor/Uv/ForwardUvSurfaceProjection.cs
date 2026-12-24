@@ -105,6 +105,9 @@ namespace SashaRX.UnityMeshLab
             if (!pass.prepared) pass.Prepare(source, target, resolution, renderedFrame, token);
             if (pass.unusable) return Refuse("the donor has no UV2 face within 4:1");
             var donorShells = pass.SourceFaceShells(source);
+            // A quad is replaced, reverted and sewn whole: with its halves apart it stays no quad.
+            var halves = SubmeshTopology.OtherHalves(target);
+            int Mate(int f) => halves == null ? -1 : halves[f];
             var projectedFaces = new HashSet<int>();
             // Without kept faces a healthy face may be replaced too; the report counts defective ones.
             var defectiveFaces = new HashSet<int>();
@@ -131,10 +134,12 @@ namespace SashaRX.UnityMeshLab
                 for (int p = 0; p < origins.Length; ++p) projectionOf[origins[p]] = p;
                 uv = new Vector2[indices.Length];
                 cornerSources = new int[indices.Length];
+                // Per face: whether its projection may stand, whether it has a defect to be rid of, and whether the
+                // projection is no worse than what a healthy face has.
+                bool[] fits = new bool[faceCount], needed = new bool[faceCount], better = new bool[faceCount];
                 for (int f = 0; f < faceCount; ++f) {
                     cancellation.ThrowIfCancellationRequested();
                     int start = f * 3, p = projectionOf[f];
-                    bool replace = false;
                     double oldMetric = ForwardAnisotropy(positions[indices[start]], positions[indices[start + 1]],
                         positions[indices[start + 2]], legacyUv[indices[start]], legacyUv[indices[start + 1]], legacyUv[indices[start + 2]], renderedFrame);
                     // Overlapped, collapsed or stretched past the bound; cleanup's
@@ -146,11 +151,16 @@ namespace SashaRX.UnityMeshLab
                             positions[indices[start + 2]], projected.pixels[p * 3], projected.pixels[p * 3 + 1], projected.pixels[p * 3 + 2], renderedFrame);
                         // A kept face is replaced only when defective: overlapped,
                         // collapsed or stretched past the bound.
-                        replace = newMetric <= options.maxAnisotropy && (conflicts.Contains(f)
-                            || (keepFaces ? oldMetric > options.maxAnisotropy : UvTransferTolerance.MetricFits(newMetric, oldMetric)));
+                        fits[f] = newMetric <= options.maxAnisotropy;
+                        needed[f] = conflicts.Contains(f) || keepFaces && oldMetric > options.maxAnisotropy;
+                        better[f] = !keepFaces && UvTransferTolerance.MetricFits(newMetric, oldMetric);
                         if (report != null && defective && newMetric > options.maxAnisotropy) ++report.overStretched;
                     }
                     else if (report != null && defective) report.Unprojected(projected.faces[p].rejection ?? "not inherited");
+                }
+                for (int f = 0; f < faceCount; ++f) {
+                    int start = f * 3, p = projectionOf[f];
+                    bool replace = Replaced(f);
                     if (replace) projectedFaces.Add(f);
                     for (int k = 0; k < 3; ++k) {
                         int corner = start + k;
@@ -193,12 +203,13 @@ namespace SashaRX.UnityMeshLab
                             int rescuedFace = ra ? a : b, neighbour = ra ? b : a;
                             if (sewTried.Add((rescuedFace, neighbour)) && SewNeighbour(rescuedFace, neighbour)) {
                                 settled.Add(rescuedFace); settled.Add(neighbour);
+                                if (Mate(neighbour) >= 0) settled.Add(Mate(neighbour));
                                 continue;
                             }
                         }
                         settled.Add(a); settled.Add(b);
-                        if (ra) revert.Add(a);
-                        if (rb) revert.Add(b);
+                        if (ra) Revert(a, revert, settled);
+                        if (rb) Revert(b, revert, settled);
                         // A sewn face that touches a third face is unsewn; its
                         // rescue then meets the neighbour again and is reverted.
                         if (!ra && sewnFaces.Contains(a)) unsew.Add(a);
@@ -219,10 +230,33 @@ namespace SashaRX.UnityMeshLab
                     // is unsewn whole when it no longer holds.
                     foreach (int f in partlyUnsewn)
                         if (sewnFaces.Contains(f) && !SewnFaceHolds(f)) unsew.Add(f);
+                    foreach (int f in unsew.ToArray()) if (Mate(f) >= 0) unsew.Add(Mate(f));
                     foreach (int f in unsew)
                         for (int corner = f * 3; corner < f * 3 + 3; ++corner) Unsew(corner);
                 }
                 if (report != null) report.sewn = sewnFaces.Count;
+
+                // A half goes without the other only where it has a defect and the quad cannot go whole.
+                bool Replaced(int f) {
+                    int mate = Mate(f);
+                    if (mate < 0 || projectionOf[mate] < 0) return fits[f] && (needed[f] || better[f]);
+                    if (!fits[f] || !fits[mate] || !Meet(System.Math.Min(f, mate))) return fits[f] && needed[f];
+                    return needed[f] || needed[mate] || better[f] && better[mate];
+                }
+
+                // Whether the projections of a quad's halves a b c and a c d agree at a and at c.
+                bool Meet(int first) {
+                    int p = projectionOf[first] * 3, q = projectionOf[first + 1] * 3;
+                    return ReverseUvRefinedMesh.SameUv(projected.pixels[p] / resolution, projected.pixels[q] / resolution)
+                        && ReverseUvRefinedMesh.SameUv(projected.pixels[p + 2] / resolution, projected.pixels[q + 1] / resolution);
+                }
+
+                // The other half goes back too, unless it has a defect of its own to be rid of.
+                void Revert(int f, HashSet<int> revert, HashSet<int> settled) {
+                    revert.Add(f);
+                    int mate = Mate(f);
+                    if (mate >= 0 && !needed[mate] && projectedFaces.Contains(mate)) { revert.Add(mate); settled.Add(mate); }
+                }
 
                 bool Changed(int f) => projectedFaces.Contains(f) || sewnFaces.Contains(f);
 
@@ -255,24 +289,24 @@ namespace SashaRX.UnityMeshLab
 
                 // Puts the legacy neighbour's corners at the vertices it shares
                 // with the rescue on the rescue's corners, so the two meet edge to
-                // edge. Kept only when the neighbour still holds (SewnFaceHolds).
+                // edge. Kept only when the neighbour still holds (SewnFaceHolds), a quad with both its halves.
                 bool SewNeighbour(int rescuedFace, int neighbour) {
-                    int start = neighbour * 3;
-                    var before = new[] {uv[start], uv[start + 1], uv[start + 2]};
+                    int mate = Mate(neighbour);
+                    var sewn = mate >= 0 && !projectedFaces.Contains(mate) ? new[] {neighbour, mate} : new[] {neighbour};
+                    var corners = sewn.SelectMany(f => Enumerable.Range(f * 3, 3)).ToArray();
+                    var before = System.Array.ConvertAll(corners, corner => uv[corner]);
                     var moved = new List<int>();
-                    for (int k = 0; k < 3; ++k) {
-                        int corner = start + k;
+                    foreach (int corner in corners) {
                         if (sewnCorners.ContainsKey(corner)) continue;
                         for (int r = rescuedFace * 3; r < rescuedFace * 3 + 3; ++r)
                             if (indices[r] == indices[corner] && uv[r] != uv[corner]) { uv[corner] = uv[r]; moved.Add(corner); break; }
                     }
                     if (moved.Count == 0) return false;
-                    if (!SewnFaceHolds(neighbour)) {
-                        for (int k = 0; k < 3; ++k) uv[start + k] = before[k];
+                    if (!sewn.All(SewnFaceHolds)) {
+                        for (int k = 0; k < corners.Length; ++k) uv[corners[k]] = before[k];
                         return false;
                     }
-                    foreach (int corner in moved) sewnCorners[corner] = rescuedFace;
-                    sewnFaces.Add(neighbour);
+                    foreach (int corner in moved) { sewnCorners[corner] = rescuedFace; sewnFaces.Add(corner / 3); }
                     return true;
                 }
 

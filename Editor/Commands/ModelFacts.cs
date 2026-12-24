@@ -168,7 +168,7 @@ namespace SashaRX.UnityMeshLab
             {
                 ["node"] = Under(root, node),
                 ["mesh"] = mesh.name,
-                ["triangles"] = MeshValidation.TriangleCount(mesh),
+                ["triangles"] = MeshFaces.TriangleCount(mesh),
                 ["vertices"] = mesh.vertexCount,
                 ["submeshes"] = mesh.subMeshCount,
                 ["uv_channels"] = Enumerable.Range(0, 8).Where(c => mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + c)).ToList(),
