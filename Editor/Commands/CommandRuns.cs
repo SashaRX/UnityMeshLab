@@ -50,21 +50,23 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Runs the command named with the arguments of <paramref name="json"/>: a JSON object, nothing for none, or the path
-        /// of a file that holds one. The run given back is over, or goes on by itself.
+        /// of a file that holds one. The run given back is over, or goes on by itself. <paramref name="way"/>: how the caller
+        /// calls, through <see cref="MeshLabAgent"/> when left out.
         /// </summary>
-        internal static CommandRun Start(string command, string json)
+        internal static CommandRun Start(string command, string json, CommandWay way = null)
         {
             command = (command ?? "").Trim();
             if (command.Length == 0) command = CommandCatalogue.HelpId;
-            return Start(command, CommandCatalogue.Find(command), json);
+            return Start(command, CommandCatalogue.Find(command), json, way);
         }
 
         /// <summary>As above, of the command as it is <paramref name="declared"/>; null: there is none of the name.</summary>
-        internal static CommandRun Start(string command, MeshLabCommand declared, string json)
+        internal static CommandRun Start(string command, MeshLabCommand declared, string json, CommandWay way = null)
         {
+            way ??= CommandWay.Agent;
             CommandArguments arguments = null;
             var problems = new List<string>();
-            if (declared == null) problems.Add(CommandCatalogue.NoSuch(command));
+            if (declared == null) problems.Add(CommandCatalogue.NoSuch(command, way));
             else
                 try { arguments = CommandArguments.Take(declared, ArgumentsIn(json), problems); }
                 catch (Exception error) when (error is FormatException || error is IOException || error is UnauthorizedAccessException)
@@ -72,14 +74,14 @@ namespace SashaRX.UnityMeshLab
                     problems.Add($"The arguments could not be read: {error.Message}");
                 }
 
-            var run = new CommandRun(NewId(), command, declared, arguments);
+            var run = new CommandRun(NewId(), command, declared, arguments, way);
             run.Ended += Over;
             if (problems.Count > 0)
             {
-                run.Refuse(string.Join(" ", problems.Select(Sentence)) + (declared == null ? "" : $" {CommandCatalogue.HelpId} {{\"command\": \"{declared.Id}\"}} tells what it takes."));
+                run.Refuse(string.Join(" ", problems.Select(Sentence)) + (declared == null ? "" : $" {way.Help(declared.Id)} tells what it takes."));
                 return run;
             }
-            string busy = NotNow(declared);
+            string busy = NotNow(declared, way);
             if (busy != null)
             {
                 run.Refuse(busy);
@@ -130,13 +132,13 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Why the command cannot run now, or null.</summary>
-        static string NotNow(MeshLabCommand command)
+        static string NotNow(MeshLabCommand command, CommandWay way)
         {
             if (!command.NeedsIdleEditor && !command.TakesTime) return null;
             if (command.NeedsIdleEditor && EditorApplication.isPlayingOrWillChangePlaymode) return "The editor is in Play mode: stop it, then ask again.";
             if (command.NeedsIdleEditor && (EditorApplication.isCompiling || EditorApplication.isUpdating)) return "The editor compiles scripts or imports assets: ask again once it is done.";
             string busy = UiJob.BusyReason;
-            return busy == null || Current == null ? busy : $"{busy} It is the run {Current.Id} ({Current.CommandId}): MeshLabAgent.Status(\"{Current.Id}\"), MeshLabAgent.Cancel(\"{Current.Id}\").";
+            return busy == null || Current == null ? busy : $"{busy} It is the run {Current.Id} ({Current.CommandId}): {way.Status(Current.Id)} asks after it, {way.Cancel(Current.Id)} stops it.";
         }
 
         static string NewId()
@@ -217,11 +219,18 @@ namespace SashaRX.UnityMeshLab
             return run.Answered(false, shorten, kept || shorten ? FileOf(run.Id) : null);
         }
 
+        /// <summary>The run with this id while it is in memory, with none the one in flight or the last; null for one that only its record tells of.</summary>
+        internal static CommandRun Held(string id)
+        {
+            id = (id ?? "").Trim();
+            return id.Length == 0 ? Current ?? Last : known.TryGetValue(id, out var found) ? found : null;
+        }
+
         /// <summary>The answer of the run with this id, from memory or from its record; of the one in flight, or the last, for none.</summary>
         internal static Dictionary<string, object> Status(string id)
         {
             id = (id ?? "").Trim();
-            var run = id.Length == 0 ? Current ?? Last : known.TryGetValue(id, out var found) ? found : null;
+            var run = Held(id);
             if (run != null) return Answer(run);
             if (id.Length == 0) return Unknown($"No command that takes time has run since the scripts were loaded: give the run's id. The last {RecordsKept} runs are in {Folder}, a .json file each, named by date and time.");
             var record = Record(id);

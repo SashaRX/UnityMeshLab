@@ -415,8 +415,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Warning, "'B'", "it is read-only")), "one of two is not all");
             CollectionAssert.AreEqual(new[] { "'A': ", "'B': " }, NotKept(promises, false), "a change of the model's file nothing is said of was not made");
             CollectionAssert.IsEmpty(NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B_LOD0'")), "renamed by a step before it");
-            CollectionAssert.AreEqual(new[] { "'A': the file is locked", "'B': the file is locked" },
-                NotKept(promises, false, Line(PrepareLevel.Warning, "'Model'", "the file is locked", "Fix")), "the step's own reason, whatever it is about");
+            CollectionAssert.AreEqual(new[] { "'A': 'Model': the file is locked", "'B': 'Model': the file is locked" },
+                NotKept(promises, false, Line(PrepareLevel.Warning, "'Model'", "the file is locked", "Fix")), "the step's own reason, with what it is about");
             CollectionAssert.AreEqual(new[] { "'B': left in the file: a scene uses it" },
                 NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Unchanged, "'B'", "left in the file: a scene uses it")), "what stayed is no warning to every step");
         }

@@ -154,6 +154,8 @@ try {
     $manifestPath = Join-Path $consumer 'Packages/manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
     $manifest.dependencies['com.sasharx.unitymeshlab'] = 'file:' + $packageRoot.Replace('\','/')
+    # The Unity CLI's package: with it Unity compiles Editor/UnityCli, and UnityCliCommandsTests reads it.
+    $manifest.dependencies['com.unity.pipeline'] = '1.2.0'
     $testables = @()
     if ($manifest.ContainsKey('testables')) { $testables = @($manifest.testables) }
     if ($testables -notcontains 'com.sasharx.unitymeshlab') { $testables += 'com.sasharx.unitymeshlab' }

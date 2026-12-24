@@ -27,7 +27,7 @@ The order of the work, for changes that cannot be judged from one file.
 - Lower assemblies do not name types of higher ones. What they need comes through a hook set on load; what several need moves down to Core. Find the reaches first: they are the real work of a split.
 - `internal` types stay reachable only through `InternalsVisibleTo`: one line for each assembly that uses them, and for the tests.
 - `versionDefines` do not carry over: a file with `#if MESHLAB_AI_MODULE` that moves into an assembly that does not declare the symbol compiles without its code and without an error.
-- `compile_check.py` builds each asmdef under `Editor/` by itself, but not `Editor/Burst`: check its references by hand.
+- `compile_check.py` builds each asmdef under `Editor/` by itself, but not `Editor/Burst`: check its references by hand. `Editor/UnityCli` it builds against a stub of `com.unity.pipeline`.
 - Steps for a new one: `unity-package-architect/SKILL.md`.
 
 ## Raising the Unity minimum

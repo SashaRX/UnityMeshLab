@@ -173,7 +173,7 @@ namespace SashaRX.UnityMeshLab
             string list = files.Count > PrepareAnswers.RowsInShort ? $"which files are written (all {files.Count} are in the run's file, under result, writes)" : "which files are written";
             run.Answer(Words(writes, outcome, notReached.Count), ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = PrepareAnswers.Of(results) }),
                 outcome.failed.Count == 0 && notReached.Count == 0,
-                writes.Any && ended == UiJobOutcome.Done ? $"To do it: tell the person {list}, get their consent, then {ApplyId} {{\"preview\": \"{run.Id}\"}}." : null,
+                writes.Any && ended == UiJobOutcome.Done ? $"To do it: tell the person {list}, get their consent, then {run.Way.Apply(run.Id)}." : null,
                 () => PrepareAnswers.InShort(told, results));
         }
 

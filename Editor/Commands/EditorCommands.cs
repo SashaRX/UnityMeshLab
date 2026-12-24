@@ -18,6 +18,8 @@ namespace SashaRX.UnityMeshLab
         // What is selected can be a whole level: the first of it says what it is.
         const int SelectionShown = 50;
 
+        internal const string GuideId = "guide.read";
+
         internal static string Version => UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(EditorCommands).Assembly)?.version ?? "";
 
         internal static IEnumerable<MeshLabCommand> All()
@@ -28,7 +30,7 @@ namespace SashaRX.UnityMeshLab
             {
                 Gives = "ready (whether a command can start now) and why not, the operation in flight, the scenes, the selection, the project's settings that matter to a run.",
             };
-            yield return new MeshLabCommand("guide.read",
+            yield return new MeshLabCommand(GuideId,
                 "A page of Mesh Lab's guide as Markdown: what a tab does, when to use it, what each of its controls does, what to do when something goes wrong. Without a page: the list of pages.",
                 CommandEffect.ReadOnly, ReadGuide,
                 CommandParameter.Text("page", $"The page's name as the list gives it, as prepare, jobs, words or {GuideLibrary.FirstLesson}."),
