@@ -6,6 +6,7 @@
 // So the answer is one of three: the same, an edit, or values so near that only an untagged import can tell.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -47,7 +48,7 @@ namespace SashaRX.UnityMeshLab
         internal static Answer Compare(Side mesh, Side file)
         {
             if (file.values == null || Array.IndexOf(file.faces, -1) >= 0) return Answer.Unsure;
-            if (SameFaces(mesh, file)) return Answer.Kept;
+            if (SameFaces(mesh, file)) return TwinsDiffer(file) ? Answer.Unsure : Answer.Kept;
             return HasFarValue(mesh, file) ? Answer.Edited : Answer.Unsure;
         }
 
@@ -81,6 +82,21 @@ namespace SashaRX.UnityMeshLab
                 count++;
             }
             return times;
+        }
+
+        // Whether two faces of the file lie on one another, alike in UV0 and not in the value: the same values may have changed
+        // places between them, and only what is not compared here (colours, other UVs) could show it.
+        static bool TwinsDiffer(Side file)
+        {
+            Dictionary<Corner, int> corners = new Dictionary<Corner, int>(), places = new Dictionary<Corner, int>();
+            var faceAt = new Dictionary<(int, int, int, int), (int, int, int, int)>();
+            var faces = Faces(file, v => IdOf(corners, new Corner(file, v)));
+            foreach (var (face, place) in faces.Zip(Faces(file, v => IdOf(places, new Corner(file, v, withValue: false))), (face, place) => (face, place)))
+            {
+                if (!faceAt.TryGetValue(place, out var other)) faceAt.Add(place, face);
+                else if (face != other) return true;
+            }
+            return false;
         }
 
         // The id of a corner of the mesh that the file does not have.
@@ -154,13 +170,13 @@ namespace SashaRX.UnityMeshLab
             readonly (int, int, int) point;
             readonly int u0, v0, u, v;
 
-            internal Corner(Side side, int vertex)
+            internal Corner(Side side, int vertex, bool withValue = true)
             {
                 point = side.Point(vertex);
                 u0 = side.uv0 == null ? 0 : Bits(side.uv0[vertex].x);
                 v0 = side.uv0 == null ? 0 : Bits(side.uv0[vertex].y);
-                u = Bits(side.values[vertex].x);
-                v = Bits(side.values[vertex].y);
+                u = withValue ? Bits(side.values[vertex].x) : 0;
+                v = withValue ? Bits(side.values[vertex].y) : 0;
             }
 
             public bool Equals(Corner other)

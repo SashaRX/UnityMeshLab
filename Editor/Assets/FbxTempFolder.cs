@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 
 namespace SashaRX.UnityMeshLab
@@ -36,7 +37,7 @@ namespace SashaRX.UnityMeshLab
             if (holds == 0)
             {
                 spent.Clear();
-                if (AssetDatabase.IsValidFolder(Folder)) AssetDatabase.DeleteAsset(Folder);
+                if (AssetDatabase.IsValidFolder(Folder)) DeleteFolder();
             }
             holds++;
             return new Held();
@@ -72,14 +73,10 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static void DeleteSpent()
         {
-            if (HoldsOnlySpent())
-            {
-                // Not known to the database when no copy was ever imported: a plain folder.
-                if (AssetDatabase.IsValidFolder(Folder)) AssetDatabase.DeleteAsset(Folder);
-                else DeleteFromDisk();
-            }
+            if (HoldsOnlySpent()) DeleteFolder();
             else foreach (string path in spent) Delete(path);
-            spent.Clear();
+            // One that could not be deleted is tried again with the next import.
+            spent.RemoveWhere(path => !File.Exists(Path.GetFullPath(path)));
         }
 
         // Nothing in the folder but copies already read and their .meta files; true for an empty one or none.
@@ -87,17 +84,21 @@ namespace SashaRX.UnityMeshLab
         {
             string full = Path.GetFullPath(Folder);
             if (!Directory.Exists(full)) return true;
-            foreach (string file in Directory.EnumerateFileSystemEntries(full))
+            // A folder that cannot be read is taken as one that holds more: no import waits for it.
+            bool only = false;
+            OnDisk(() => only = Directory.EnumerateFileSystemEntries(full).All(file =>
             {
                 string name = Path.GetFileName(file);
                 if (name.EndsWith(MetaSuffix, StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - MetaSuffix.Length);
-                if (!spent.Contains(Folder + "/" + name)) return false;
-            }
-            return true;
+                return spent.Contains(Folder + "/" + name);
+            }));
+            return only;
         }
 
-        static void DeleteFromDisk()
+        // Not known to the database when no copy was ever imported: a plain folder.
+        static void DeleteFolder()
         {
+            if (AssetDatabase.IsValidFolder(Folder) && AssetDatabase.DeleteAsset(Folder)) return;
             string full = Path.GetFullPath(Folder);
             OnDisk(() =>
             {
@@ -117,13 +118,13 @@ namespace SashaRX.UnityMeshLab
             });
         }
 
-        // A copy another program holds open stays; the next save removes it (Hold).
-        static void OnDisk(Action delete)
+        // A copy another program holds open stays, and never stops the import it was to go with; the next save removes it (Hold).
+        static void OnDisk(Action work)
         {
-            try { delete(); }
+            try { work(); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                UvtLog.Verbose($"[FBX Export] A temporary copy in '{Folder}' could not be deleted: {ex.Message}");
+                UvtLog.Verbose($"[FBX Export] The temporary copies in '{Folder}' could not be cleared: {ex.Message}");
             }
         }
     }

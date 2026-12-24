@@ -87,6 +87,20 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(FbxUvCompare.Answer.Unsure, FbxUvCompare.Compare(exchanged, file));
         }
 
+        // Alike in UV0 too, they differ in what is not compared here: values exchanged between them look the same as values kept.
+        [TestCase(.5f)] [TestCase(0f)]
+        public void CoincidentFacesAlikeInUv0AreLeftToAnImport(float apart)
+        {
+            FbxUvCompare.Side Doubled() => new FbxUvCompare.Side
+            {
+                positions = Positions((0, 0), (1, 0), (0, 1), (0, 0), (1, 0), (0, 1)),
+                uv0 = Uvs((0, 0), (1, 0), (0, 1), (0, 0), (1, 0), (0, 1)),
+                values = Uvs((.1f, .1f), (.2f, .1f), (.1f, .2f), (.1f + apart, .1f), (.2f + apart, .1f), (.1f + apart, .2f)),
+                faces = new[] { 0, 1, 2, 3, 4, 5 }, faceSizes = new[] { 3, 3 },
+            };
+            Assert.AreEqual(apart > 0f ? FbxUvCompare.Answer.Unsure : FbxUvCompare.Answer.Kept, FbxUvCompare.Compare(Doubled(), Doubled()));
+        }
+
         [Test]
         public void AFaceTheMeshLostIsNotKept()
         {

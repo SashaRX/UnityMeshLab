@@ -1165,9 +1165,11 @@ namespace SashaRX.UnityMeshLab
             ICollection<string> skip, Dictionary<string, Tagged> tagged, List<Donor> donors, bool sliced, Action<List<Donor>> take)
         {
             bool swapUv = AssetImporter.GetAtPath(sourceFbxPath) is ModelImporter { swapUVChannels: true };
+            // What the sidecar replays, while it does: with its mode off a UV1 the file lacks came from elsewhere.
+            var replayed = PostprocessorDefineManager.IsEnabled() ? capture.replayed : null;
             string unsure = null;
             using (var compare = document.Work("Comparing the UVs with " + Path.GetFileName(sourceFbxPath),
-                () => unsure = LeaveOutKeptUvs(document, donors, tagged, swapUv, capture.replayed), 0.49f, sliced))
+                () => unsure = LeaveOutKeptUvs(document, donors, tagged, swapUv, replayed), 0.49f, sliced))
                 while (compare.MoveNext()) yield return compare.Current;
             FbxSavePhases.Mark("comparing the UVs");
             if (unsure == null)
