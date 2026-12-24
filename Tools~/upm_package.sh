@@ -52,7 +52,6 @@ KEEP=(
   .vscode
   AGENTS.md
   CLAUDE.md
-  REVIEW.md
   .gitignore
   .gitattributes
   .npmignore
