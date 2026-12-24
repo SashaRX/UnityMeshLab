@@ -12,11 +12,12 @@ namespace SashaRX.UnityMeshLab
 {
     internal static class ModelCommands
     {
+        internal const string FindId = "models.find";
         const long FindLimit = 200;
 
         internal static IEnumerable<MeshLabCommand> All()
         {
-            yield return new MeshLabCommand("models.find",
+            yield return new MeshLabCommand(FindId,
                 "Lists the models of a folder and everything under it, each with the Prepare recipe that takes it.",
                 CommandEffect.ReadOnly, Find,
                 CommandParameter.Text("folder", "The folder to look in.").Otherwise("Assets"),
@@ -95,7 +96,7 @@ namespace SashaRX.UnityMeshLab
 
         static void Validate(CommandRun run)
         {
-            var targets = CommandTargets.Of(run.Arguments, toWrite: false);
+            var targets = CommandTargets.Of(run, toWrite: false);
             var chains = new List<(PrepareTarget target, PrepareChain chain)>();
             var results = new List<PrepareResult>();
             var failed = new List<object>();

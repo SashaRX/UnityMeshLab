@@ -271,6 +271,7 @@ try {
             $dependency = "$($seen.manifest.dependencies.'com.sasharx.unitymeshlab')"
             Check ($dependency.StartsWith('file:') -and $dependency.Substring(5).Replace('/', '\').StartsWith($workFull.Replace('/', '\'), [StringComparison]::OrdinalIgnoreCase)) "package dependency '$dependency' is not the copy under WorkRoot"
             Check ($seen.manifest.dependencies.'com.unity.test-framework' -eq '1.6.0') 'template dependency lost'
+            Check ("$($seen.manifest.dependencies.'com.unity.pipeline')" -match '^1\.') 'the package of the Unity CLI is not in the project'
             $testables = @($seen.manifest.testables)
             Check (($testables | Where-Object { $_ -eq 'com.sasharx.unitymeshlab' }).Count -eq 1) "testables: $($testables -join ', ')"
             Check ($testables -contains 'com.other.package') 'template testables lost'

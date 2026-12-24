@@ -163,7 +163,8 @@ LODGroup:
             StringAssert.Contains($"&{Inner(KeptGo)} stripped", text);
             StringAssert.Contains("&900", text, "a component added to a kept node stays");
             StringAssert.Contains("addedObject: {fileID: 900}", text);
-            StringAssert.Contains("- renderer: {fileID: 0}", text, "a LOD slot of a removed renderer names nothing");
+            StringAssert.Contains("  m_LODs:\n  - screenRelativeHeight: 0.5\n    renderers: []\n  m_Other", text,
+                "a LOD slot of a removed renderer with nothing in its place goes, the group's last level stays");
             StringAssert.Contains($"m_Bones:\n  - {{fileID: 0}}\n  - {{fileID: 1, guid: {Other}, type: 3}}", text,
                 "a bone of a deleted object keeps its slot, naming nothing, so the bind poses still pair up");
             StringAssert.Contains($"m_Other: {{fileID: 1, guid: {Other}, type: 2}}", text);

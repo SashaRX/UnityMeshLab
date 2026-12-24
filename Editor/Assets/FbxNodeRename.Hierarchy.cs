@@ -118,6 +118,7 @@ namespace SashaRX.UnityMeshLab
             outcome.refusal = HierarchyReferenceRefusal(plan, removed, placed, outcome.unsavedScenes, outcome.warnings, timings, out bool forUses);
             if (forUses) outcome.droppable.AddRange(plan.usersOfRemoved);
             if (!outcome.Done) return outcome;
+            StandIns(plan, removed, originalPaths, paths);
             PlanHierarchyNodes(plan, paths, originalPaths);
             plan.inputs = string.Join("\n", steps.Select(s => s.ToString())) + "\n" +
                 string.Join("\n", plan.nodes.Select(n => n.oldPath + " -> " + n.newPath));

@@ -87,8 +87,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 else Set(tool, "draft", null);
 
                 Assert.IsTrue(Directory.Exists(backup.Folder), "The worker's scene copy exists before its continuation.");
-                var saved = (bool)Call(tool, "SaveScenesAndWriteAgain", new List<string> { path }, Removal, ModelA, backup);
-                Assert.IsFalse(saved);
+                var saves = new PivotTool.SceneSaves();
+                using (var steps = Saving(tool, backup, saves, path))
+                    while (steps.MoveNext()) { }
+                NotWritten(tool, UiJobOutcome.Done, saves, backup);
+                CollectionAssert.IsEmpty(saves.saved);
+                if (change == "model") StringAssert.Contains("another object was selected", Get<string>(tool, "resultLine"), "What stopped it, not the scene.");
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(path), "the delayed save must not save the scene for other steps");
                 Assert.IsTrue(scene.isDirty, "the user's unsaved changes are still unsaved");
                 Assert.AreEqual("Unsaved", scene.GetRootGameObjects().Single().name);
@@ -105,8 +109,16 @@ namespace SashaRX.UnityMeshLab.Tests
             using var backup = BackedUpScene(path);
             try
             {
+                var saves = new PivotTool.SceneSaves();
+                using (var steps = Saving(tool, backup, saves, path))
+                    while (steps.MoveNext()) { }
+                CollectionAssert.AreEqual(new[] { path }, saves.saved);
                 // The initial stale read blocks the following FBX write; this test isolates the scene save.
-                Call(tool, "SaveScenesAndWriteAgain", new List<string> { path }, Removal, ModelA, backup);
+                Call(tool, "WriteAfterScenes", saves.saved, ModelA, backup);
+                string said = Get<string>(tool, "resultLine");
+                StringAssert.Contains("The model changed: reading it again", said, "What holds the write now.");
+                StringAssert.DoesNotContain("save it first", said, "The scene is saved: not what refused the write before.");
+                StringAssert.Contains(path, said, "The scene saved for it is named.");
                 Assert.IsFalse(scene.isDirty);
                 Assert.IsFalse(before.SequenceEqual(File.ReadAllBytes(path)));
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.Combine(backup.Folder, "files", path)),
@@ -119,6 +131,47 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { tool.OnWindowClosing(); }
         }
 
+        [TestCase("steps")]
+        [TestCase("cancel")]
+        public void AWriteStoppedBetweenTwoScenesSaysTheOneSavedAndKeepsItsFileAsItWas(string stop)
+        {
+            var tool = Drafted();
+            var (first, firstPath, firstBefore) = DirtySavedScene();
+            var (second, secondPath, secondBefore) = DirtySavedScene("Second");
+            using var backup = BackedUpScene(firstPath);
+            try
+            {
+                var saves = new PivotTool.SceneSaves();
+                using (var steps = Saving(tool, backup, saves, firstPath, secondPath))
+                {
+                    Assert.IsTrue(steps.MoveNext(), "One scene a step.");
+                    Assert.IsFalse(first.isDirty);
+                    Assert.IsTrue(second.isDirty);
+                    if (stop == "steps")
+                    {
+                        Assert.IsNull(Get<PivotHierarchyDraft>(tool, "draft").Rename(3, "Other"));
+                        Assert.IsFalse(steps.MoveNext(), "The other scene is not saved for steps no longer wanted.");
+                    }
+                }
+                NotWritten(tool, stop == "cancel" ? UiJobOutcome.Cancelled : UiJobOutcome.Done, saves, backup);
+                CollectionAssert.AreEqual(new[] { firstPath }, saves.saved);
+                Assert.IsTrue(second.isDirty);
+                CollectionAssert.AreEqual(secondBefore, File.ReadAllBytes(secondPath));
+                StringAssert.Contains(firstPath, Get<string>(tool, "resultLine"), "the scene saved already is named");
+                CollectionAssert.AreEqual(firstBefore, File.ReadAllBytes(Path.Combine(backup.Folder, "files", firstPath)));
+                Assert.IsTrue(File.Exists(Path.Combine(backup.Folder, "README.txt")), "a backup that is needed is closed with its README");
+            }
+            finally { tool.OnWindowClosing(); }
+        }
+
+        static IEnumerator<float> Saving(PivotTool tool, FileBackup backup, PivotTool.SceneSaves saves, params string[] paths)
+            => (IEnumerator<float>)Call(tool, "SavingScenes", paths.ToList(), Removal, ModelA, backup, saves);
+
+        static void NotWritten(PivotTool tool, UiJobOutcome how, PivotTool.SceneSaves saves, FileBackup backup)
+            => Call(tool, "NotWrittenAfterScenes", how, null, true, saves, ModelA, backup, Refused());
+
+        static FbxNodeRename.Outcome Refused() => new FbxNodeRename.Outcome { refusal = "the scene has unsaved changes" };
+
         FileBackup BackedUpScene(string path)
         {
             // Mirror this test's scene and .meta in a private project root. FileBackup's retention then cannot prune
@@ -129,12 +182,12 @@ namespace SashaRX.UnityMeshLab.Tests
             File.Copy(path, mirrored);
             File.Copy(path + ".meta", mirrored + ".meta");
             var backup = FileBackup.Detached("scene-save regression", ModelA, backupRoot);
-            backup.Add(path); // The worker has already copied the scene before it queues SaveScenesAndWriteAgain.
+            backup.Add(path); // The worker has already copied the scene before the scenes are saved.
             return backup;
         }
 #endif
 
-        (Scene scene, string path, byte[] before) DirtySavedScene()
+        (Scene scene, string path, byte[] before) DirtySavedScene(string name = "Saved")
         {
             if (folder == null)
             {
@@ -144,7 +197,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var previous = SceneManager.GetActiveScene();
             // The runner's own scene is untitled and changed, and the editor refuses a second untitled scene beside it:
             // the scene starts as an empty file and opens additively.
-            string path = folder + "/Saved.unity";
+            string path = folder + "/" + name + ".unity";
             File.WriteAllText(path, "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n");
             AssetDatabase.ImportAsset(path);
             var scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
