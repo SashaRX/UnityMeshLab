@@ -351,7 +351,7 @@ namespace SashaRX.UnityMeshLab
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             string failure = "it was stopped";
-            var notes = FbxUnitsNote.None;
+            var notes = FbxUnitsNotes.None;
             var steps = FbxUnits.WriteSteps(model, read.graph, f => failure = f, n => notes = n, sliced);
             try
             {
@@ -375,10 +375,10 @@ namespace SashaRX.UnityMeshLab
             }
             done();
             report.Add(PrepareLevel.Changed, subject, ModelRequirements.UnitsCheck, message);
-            if ((notes & FbxUnitsNote.Renumbered) != 0)
+            if ((notes & FbxUnitsNotes.Renumbered) != 0)
                 report.Add(PrepareLevel.Warning, subject, ModelRequirements.UnitsCheck,
                     "Unity numbers the vertices of a mesh anew; its look is the same, but what another tool keeps by vertex number (vertex colours painted on an object in a scene) no longer fits it");
-            if ((notes & FbxUnitsNote.LightmapUv) != 0)
+            if ((notes & FbxUnitsNotes.LightmapUv) != 0)
                 report.Add(PrepareLevel.Warning, subject, ModelRequirements.LightmapUvCheck,
                     "Unity laid out the lightmap UV it generates anew at the import: bake the lighting of the scenes that use the model again");
 #endif

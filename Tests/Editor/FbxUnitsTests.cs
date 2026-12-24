@@ -31,7 +31,7 @@ namespace SashaRX.UnityMeshLab.Tests
             return mesh;
         }
 
-        static string Difference(Action<Mesh> change, out FbxUnitsNote notes, bool generated = false, bool numbered = false)
+        static string Difference(Action<Mesh> change, out FbxUnitsNotes notes, bool generated = false, bool numbered = false)
         {
             Mesh was = Quad(), now = Quad(change);
             try { return FbxUnits.Difference(was, now, FbxUnits.PlaceTolerance, generated, numbered, out notes); }
@@ -73,7 +73,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void VerticesNumberedAnew_AreNoDifference_UnlessSomethingGoesByTheirNumbers()
         {
             Assert.IsNull(Difference(Renumber, out var notes));
-            Assert.AreEqual(FbxUnitsNote.Renumbered, notes);
+            Assert.AreEqual(FbxUnitsNotes.Renumbered, notes);
             Assert.IsNotNull(Difference(Renumber, out _, numbered: true));
             Assert.IsNotNull(Difference(m => { Renumber(m); m.uv = m.uv.Reverse().ToArray(); }, out _), "with other UVs it looks otherwise");
             Assert.IsNotNull(Difference(m => { Renumber(m); m.triangles = new[] { 0, 3, 1, 2, 3, 1 }; }, out _), "a face turned round");
@@ -97,9 +97,9 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ALightmapUvUnityGeneratesMayBeLaidOutAnew_OneOfTheFileMayNot()
         {
             StringAssert.Contains("UV1", Difference(m => m.uv2 = m.uv2.Select(uv => uv * .5f).ToArray(), out var notes));
-            Assert.AreEqual(FbxUnitsNote.None, notes);
+            Assert.AreEqual(FbxUnitsNotes.None, notes);
             Assert.IsNull(Difference(m => m.uv2 = m.uv2.Select(uv => uv * .5f).ToArray(), out notes, generated: true));
-            Assert.AreEqual(FbxUnitsNote.LightmapUv, notes);
+            Assert.AreEqual(FbxUnitsNotes.LightmapUv, notes);
         }
     }
 

@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab
 {
     /// <summary>What a conversion to metres changes in a model's import without it being seen.</summary>
     [Flags]
-    internal enum FbxUnitsNote
+    internal enum FbxUnitsNotes
     {
         None = 0,
         /// <summary>The lightmap UV Unity generates at the import is laid out anew: a baked light no longer fits it.</summary>
@@ -97,7 +97,7 @@ namespace SashaRX.UnityMeshLab
         /// is as it was. <paramref name="note"/> hears of what changes without being seen: a
         /// lightmap UV that Unity generates laid out anew, vertices numbered anew.
         /// </summary>
-        internal static IEnumerator<float> WriteSteps(string assetPath, FbxSceneGraph graph, Action<string> done, Action<FbxUnitsNote> note, bool sliced)
+        internal static IEnumerator<float> WriteSteps(string assetPath, FbxSceneGraph graph, Action<string> done, Action<FbxUnitsNotes> note, bool sliced)
         {
             string full = AssetFilePath.Physical(assetPath);
             string scratch = Path.Combine(Path.GetTempPath(), "meshlab-units-" + Guid.NewGuid().ToString("N"));
@@ -130,7 +130,7 @@ namespace SashaRX.UnityMeshLab
                 now = FbxChannelWrite.ImportTrial(second, assetPath, needs);
                 yield return .5f;
                 bool generated = (AssetImporter.GetAtPath(assetPath) as ModelImporter)?.generateSecondaryUV ?? false;
-                var notes = FbxUnitsNote.None;
+                var notes = FbxUnitsNotes.None;
                 // A sidecar keeps a lightmap UV by the vertices' numbers.
                 bool numbered = SidecarStore.Exists(assetPath);
                 string difference = null;
@@ -187,7 +187,7 @@ namespace SashaRX.UnityMeshLab
         /// the positions at each import: another layout is no refusal, <paramref name="note"/> hears of it, and of vertices numbered anew, unless
         /// something keeps data by their numbers (<paramref name="numbered"/>): then they are a difference.
         /// </summary>
-        internal static IEnumerator<float> CompareSteps(string was, string now, bool generated, bool numbered, Action<string> found, Action<FbxUnitsNote> note)
+        internal static IEnumerator<float> CompareSteps(string was, string now, bool generated, bool numbered, Action<string> found, Action<FbxUnitsNotes> note)
         {
             var before = ById(was);
             var after = ById(now);
@@ -215,7 +215,7 @@ namespace SashaRX.UnityMeshLab
                     found($"the mesh '{mesh.name}' {difference}");
                     yield break;
                 }
-                if (notes != FbxUnitsNote.None) note?.Invoke(notes);
+                if (notes != FbxUnitsNotes.None) note?.Invoke(notes);
             }
         }
 
@@ -248,14 +248,14 @@ namespace SashaRX.UnityMeshLab
         /// mesh. Its places may lie <paramref name="reach"/> apart. Vertices numbered anew are no difference where every face
         /// is found again, unless something keeps data by their numbers (<paramref name="numbered"/>). A normal counts only on a face with area: elsewhere it shows nothing.
         /// </summary>
-        internal static string Difference(Mesh was, Mesh now, float reach, bool generated, bool numbered, out FbxUnitsNote notes)
+        internal static string Difference(Mesh was, Mesh now, float reach, bool generated, bool numbered, out FbxUnitsNotes notes)
         {
             string difference = InOrder(was, now, reach, generated, out notes);
             // Bones and blend shapes go by the vertices' numbers as well.
             if (difference == null || numbered || was.subMeshCount != now.subMeshCount || was.bindposes.Length + now.bindposes.Length > 0
                 || was.blendShapeCount + now.blendShapeCount > 0) return difference;
             if (!SameFaces(was, now, reach, generated, out bool laidOut)) return difference;
-            notes = FbxUnitsNote.Renumbered | (laidOut ? FbxUnitsNote.LightmapUv : FbxUnitsNote.None);
+            notes = FbxUnitsNotes.Renumbered | (laidOut ? FbxUnitsNotes.LightmapUv : FbxUnitsNotes.None);
             return null;
         }
 
@@ -271,7 +271,11 @@ namespace SashaRX.UnityMeshLab
                 places = mesh.vertices;
                 normals = mesh.normals;
                 colours = mesh.colors32;
-                for (int channel = 0; channel < uvs.Length; channel++) mesh.GetUVs(channel, uvs[channel] = new List<Vector4>());
+                for (int channel = 0; channel < uvs.Length; channel++)
+                {
+                    uvs[channel] = new List<Vector4>();
+                    mesh.GetUVs(channel, uvs[channel]);
+                }
             }
 
             public bool HasWhat(Corners other) => normals.Length > 0 == other.normals.Length > 0 && colours.Length > 0 == other.colours.Length > 0
@@ -352,9 +356,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The vertices compared one by one, in their order.
-        static string InOrder(Mesh was, Mesh now, float reach, bool generated, out FbxUnitsNote notes)
+        static string InOrder(Mesh was, Mesh now, float reach, bool generated, out FbxUnitsNotes notes)
         {
-            notes = FbxUnitsNote.None;
+            notes = FbxUnitsNotes.None;
             if (was.vertexCount != now.vertexCount) return $"would have {now.vertexCount} vertices, not {was.vertexCount}";
             if (was.subMeshCount != now.subMeshCount) return "would have other materials";
             var places = was.vertices;
@@ -384,7 +388,7 @@ namespace SashaRX.UnityMeshLab
                 now.GetUVs(channel, uvNow);
                 if (uv.Count == uvNow.Count && !Enumerable.Range(0, uv.Count).Any(v => (uv[v] - uvNow[v]).sqrMagnitude > ValueTolerance * ValueTolerance)) continue;
                 if (channel != 1 || !generated) return $"would have another UV{channel}";
-                notes = FbxUnitsNote.LightmapUv;
+                notes = FbxUnitsNotes.LightmapUv;
             }
             var colours = was.colors32;
             var coloursNow = now.colors32;

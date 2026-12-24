@@ -87,7 +87,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static string ImportTrial(string file, string sourceFbxPath, FbxTempImport.Needs needs)
         {
-            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+            MakeTempFolder();
             string tempPath = $"{TempFolder}/trial_{Guid.NewGuid():N}.fbx";
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
             try
@@ -109,6 +109,11 @@ namespace SashaRX.UnityMeshLab
             if (tempPath == null) return;
             Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
             DeleteTemp(tempPath);
+        }
+
+        static void MakeTempFolder()
+        {
+            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder(Path.GetDirectoryName(TempFolder), Path.GetFileName(TempFolder));
         }
 
         static void DropTempFolderIfEmpty()
@@ -1766,7 +1771,7 @@ namespace SashaRX.UnityMeshLab
 
         static Dictionary<string, Uv1Baseline> ImportUv1BaselineUncached(string sourceFbxPath)
         {
-            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+            MakeTempFolder();
             string tempPath = $"{TempFolder}/uv1_baseline_{Guid.NewGuid():N}.fbx";
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
             try
@@ -1808,7 +1813,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static T ImportEditedCopy<T>(FbxSourceDocument document, string sourceFbxPath, Func<string, T> read)
         {
-            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+            MakeTempFolder();
             string tempPath = $"{TempFolder}/edited_copy_{Guid.NewGuid():N}.fbx";
             Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
             try
@@ -1893,7 +1898,7 @@ namespace SashaRX.UnityMeshLab
                     yield return 0.42f;
                     // The maps the copy references are imported here, on the main thread, before the copy is.
                     FbxExternalMedia.ImportMedia(copy.media);
-                    if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+                    MakeTempFolder();
                     File.Move(staged, fullTemp);
                 }
                 // A work still running when the job stopped deletes its copy itself, once written (abandon).
@@ -1901,7 +1906,7 @@ namespace SashaRX.UnityMeshLab
             }
             else
             {
-                if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+                MakeTempFolder();
                 copy = WriteTagCopy(fullSource, swapUv, fullTemp);
             }
 
