@@ -369,6 +369,40 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { File.Delete(path); }
         }
 
+        // A corner given a point of its own for a UV seam deforms as the point it came from: a cluster's entries (each of
+        // them, where the file lists a point twice) and the skin's own blend weight go to the new point too.
+        [Test]
+        public void ANewPointTakesEveryWeightOfItsSourceAndTheSkinsBlendWeight()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "MeshLabUvPointSkin_" + Guid.NewGuid().ToString("N") + ".fbx");
+            try
+            {
+                var geometry = new Record("Geometry", new[] { Long(1), Text("PartMesh\0\u0001Geometry"), Text("Mesh") },
+                    new Record("Vertices", new[] { ArrayOf('d', 8, new double[] { 0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("PolygonVertexIndex", new[] { ArrayOf('i', 4, new[] { 0, 1, ~2, 0, 2, ~3 }.SelectMany(BitConverter.GetBytes)) }));
+                var skin = new Record("Deformer", new[] { Long(2), Text("MeshSkin\0\u0001Deformer"), Text("Skin") },
+                    new Record("Indexes", new[] { ArrayOf('i', 4, new[] { 0, 2 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("BlendWeights", new[] { ArrayOf('d', 8, new[] { .1, .3 }.SelectMany(BitConverter.GetBytes)) }));
+                var cluster = new Record("Deformer", new[] { Long(3), Text("MeshCluster\0\u0001SubDeformer"), Text("Cluster") },
+                    new Record("Indexes", new[] { ArrayOf('i', 4, new[] { 2, 1, 2 }.SelectMany(BitConverter.GetBytes)) }),
+                    new Record("Weights", new[] { ArrayOf('d', 8, new[] { .5, .6, .7 }.SelectMany(BitConverter.GetBytes)) }));
+                Record Link(long child, long parent) => new Record("C", new[] { Text("OO"), Long(child), Long(parent) });
+                File.WriteAllBytes(path, Binary(new[] { geometry, skin, cluster }, new[] { Link(2, 1), Link(3, 2) }));
+
+                // The second triangle's corner on point 2 takes a point of its own.
+                FbxPolygonSplitFile.ApplyUvPoints(path, new Dictionary<string, FbxUvPointSplit> {
+                    ["PartMesh"] = new FbxUvPointSplit { sources = new[] { 0, 1, 2, 3, 2 }, corners = new[] { 0, 1, 2, 0, 4, 3 } } });
+
+                byte[] file = File.ReadAllBytes(path);
+                CollectionAssert.AreEqual(new[] { 0, 1, ~2, 0, 4, ~3 }, ReadArray(file, null, "PolygonVertexIndex", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(new[] { 0, 2, 4 }, ReadArray(file, "MeshSkin", "Indexes", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(new[] { .1, .3, .3 }, ReadArray(file, "MeshSkin", "BlendWeights", 8, BitConverter.ToDouble));
+                CollectionAssert.AreEqual(new[] { 2, 1, 2, 4, 4 }, ReadArray(file, "MeshCluster", "Indexes", 4, BitConverter.ToInt32));
+                CollectionAssert.AreEqual(new[] { .5, .6, .7, .5, .7 }, ReadArray(file, "MeshCluster", "Weights", 8, BitConverter.ToDouble));
+            }
+            finally { File.Delete(path); }
+        }
+
         // A side listed once for each polygon along it keeps each entry on its own polygon's corner
         // when a cleanup reshapes the mesh around it.
         [Test]

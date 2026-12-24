@@ -98,15 +98,18 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Each file with faults cleaned and imported again; a file that cannot be is left as it is, with the reason.
-        // A file a step: its faults removed through the FBX SDK on a worker, then saved and imported on the main thread.
+        // A file at a time: its faults removed and the file written through the FBX SDK on a worker, then swapped in and
+        // imported on the main thread.
         IEnumerator<float> FixFbxFiles()
         {
             meshReport.fbxFixRefusals.Clear();
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             var agreed = filesToFix;
             filesToFix = null;
-            foreach (var file in meshReport.fbxFindings.Where(f => agreed == null || agreed.Contains(f.path)).GroupBy(f => f.path).ToList())
+            var files = meshReport.fbxFindings.Where(f => agreed == null || agreed.Contains(f.path)).GroupBy(f => f.path).ToList();
+            for (int i = 0; i < files.Count; i++)
             {
+                var file = files[i];
                 var log = new List<string>();
                 FbxGeometryCleanup.Edited edited = null;
                 Exception failed = null;
@@ -120,16 +123,24 @@ namespace SashaRX.UnityMeshLab
                     {
                         try { return (FbxGeometryCleanup.EditFile(input, token), (Exception)null); }
                         catch (Exception ex) when (!(ex is OperationCanceledException)) { return (null, ex); }
-                    }, done => (edited, failed) = done, 0f,
+                    }, done => (edited, failed) = done, (float)i / files.Count,
                         // The job stopped after the edit ended: the loaded document and its scratch copy are let go.
                         abandon: done => done.Item1?.Dispose()))
                         while (wait.MoveNext()) yield return wait.Current;
                 }
                 if (input == null && failed == null) continue;
+                var outcome = FbxWriteOutcome.NotWritten;
+                if (failed == null)
+                    using (var save = FbxGeometryCleanup.CommitSteps(edited, log, true, made => outcome = made))
+                        while (true)
+                        {
+                            try { if (!save.MoveNext()) break; }
+                            catch (Exception ex) { failed = ex; break; }
+                            yield return (i + save.Current) / files.Count;
+                        }
                 try
                 {
                     if (failed != null) throw failed;
-                    var outcome = FbxGeometryCleanup.Commit(edited, log);
                     if (outcome == FbxWriteOutcome.Unchanged) UvtLog.Info($"[Cleanup] '{file.Key}': nothing left to clean.");
                 }
                 catch (FbxExport.PostCommitException ex)

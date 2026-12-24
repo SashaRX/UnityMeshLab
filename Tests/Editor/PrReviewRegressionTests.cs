@@ -401,6 +401,36 @@ namespace SashaRX.UnityMeshLab.Tests
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
+        public void ARebuildIntoAnFbxThatExistsKeepsItsGuidAndImportSettings()
+        {
+            // Export New FBX over a file of the project: what uses that file finds its meshes by the GUID in its .meta.
+            AssetDatabase.CreateFolder("Assets", "__MeshLabReviewTests");
+            string path = Scratch + "/Review.fbx", chosen = Scratch + "/Chosen.fbx";
+            var root = Root(); var mesh = Plane("Review");
+            root.AddComponent<MeshFilter>().sharedMesh = mesh; root.AddComponent<MeshRenderer>();
+            FbxExport.Write(path, root); AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            File.Copy(path, chosen); AssetDatabase.ImportAsset(chosen, ImportAssetOptions.ForceUpdate);
+            var importer = (ModelImporter)AssetImporter.GetAtPath(chosen);
+            importer.globalScale = 2; importer.SaveAndReimport();
+            string guid = AssetDatabase.AssetPathToGUID(chosen);
+            byte[] before = File.ReadAllBytes(chosen), metadata = File.ReadAllBytes(chosen + ".meta");
+            var batch = new MeshAssetOperations.HierarchyExportBatch();
+            var entries = new List<(MeshEntry, Mesh)> { (new MeshEntry { originalMesh = mesh, fbxMesh = mesh }, mesh) };
+
+            Assert.IsTrue(new UvToolContext { StandaloneMesh = true }.Assets.ExportHierarchyGroupPrepared(
+                path, entries, false, batch, chosen, null, Path.GetFullPath(path), "Backup"));
+
+            Assert.IsTrue(FbxExport.LooksLikeFbx(chosen));
+            CollectionAssert.AreNotEqual(before, File.ReadAllBytes(chosen), "the file is the rebuild");
+            CollectionAssert.AreEqual(metadata, File.ReadAllBytes(chosen + ".meta"));
+            Assert.AreEqual(guid, AssetDatabase.AssetPathToGUID(chosen));
+            Assert.IsFalse(File.Exists(chosen + ".tmp"));
+            CollectionAssert.Contains(batch.ImportReadyFbxPaths, chosen);
+        }
+#endif
+
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        [Test]
         public void ANewFbxWrittenUnderAssetsIsImportedByAPartlyFailedBatch()
         {
             // A non-overwrite export records the file it wrote when it is a project asset, so a batch

@@ -166,9 +166,7 @@ namespace SashaRX.UnityMeshLab
                 entries.Add(i); renumbered.Add(newIndex[v]);
             }
             if (entries.Count == indices.Length && renumbered.SequenceEqual(indices)) return;
-            // A skin's own Indexes hold its blend weights (linear against dual quaternion) by point.
-            var fields = kind == "Cluster" ? new[] { "Weights" } : kind == "Skin" ? new[] { "BlendWeights" } : new[] { "Vertices", "Normals" };
-            foreach (string field in fields)
+            foreach (string field in PointFields(kind))
             {
                 var array = child.Child(field);
                 if (array != null && indices.Length > 0) RemapArray(array, entries.ToArray(), indices.Length, false);

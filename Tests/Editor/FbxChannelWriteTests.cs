@@ -1698,9 +1698,161 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(reimported.colors, Is.All.EqualTo(Color.red), "The written colours come back with the import.");
         }
 
-        // A job stopped between two steps (Cancel) leaves the file as it was.
+        // The seams split and the welded points joined on a worker, as a job's steps do, give the file the one call gives.
         [Test]
-        public void ChannelWrite_StepsStoppedBeforeTheSaveLeaveTheFile()
+        public void ChannelWrite_StepsSplitSeamsAndJoinWeldsAsTheOneCallDoes()
+        {
+            string assetFolder = "Assets/MeshLabSplitAndWeld_" + Guid.NewGuid().ToString("N");
+            string source = assetFolder + "/source.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            Mesh working = null;
+            try
+            {
+                WriteSplitAndWeld(source);
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.keepQuads = false;
+                importer.importNormals = ModelImporterNormals.None;
+                importer.importTangents = ModelImporterTangents.None;
+                importer.generateSecondaryUV = false;
+                importer.SaveAndReimport();
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single(m => m.name == "Split");
+                working = MakeTriangleSeams(imported, FbxExportIntent.UV1, onlyQuad: false);
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+                FbxSourceDocument Written(bool sliced)
+                {
+                    var weld = new FbxChannelWrite.WeldWriteReport();
+                    var document = WrittenVariant(source, new[] { entry }, FbxExportIntent.UV1, plan => plan.joins.Add("Weld"), sliced, weld);
+                    Assert.AreEqual(2, weld.joined["Weld"], "The two points repeated at the shared edge are joined.");
+                    return document;
+                }
+                using var once = Written(false);
+                using var steps = Written(true);
+                AssertSameMeshes(once, steps);
+                Assert.AreEqual(2, FbxLayerChannels.UvElements(steps.Meshes.Single(m => m.GetName() == "Split")).Count);
+                foreach (var mesh in steps.Meshes) CollectionAssert.AreEqual(new[] { 3, 3 }, new FbxLayerChannels.Topology(mesh).polygonSizes, mesh.GetName());
+            }
+            finally
+            {
+                if (working != null) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        // A quad for a seam of UV1 to run through, and two triangles that repeat the points of their shared edge.
+        static void WriteSplitAndWeld(string path)
+        {
+            var split = new FbxMeshData {
+                controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,100,0 },
+                polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 }
+            };
+            split.uvNames.Add("map1"); split.uvs.Add(new double[] { 0,0, 1,0, 1,1, 0,1 });
+            var weld = new FbxMeshData {
+                controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,0,0, 100,100,0, 0,100,0 },
+                polygonSizes = new[] { 3, 3 }, polygonVertices = new[] { 0, 1, 2, 3, 4, 5 }
+            };
+            WriteMeshes(path, ("Split", split), ("Weld", weld));
+        }
+
+        static void WriteMeshes(string path, params (string name, FbxMeshData data)[] meshes)
+        {
+            using var manager = FbxManager.Create();
+            var io = FbxIOSettings.Create(manager, Globals.IOSROOT); manager.SetIOSettings(io);
+            var scene = FbxScene.Create(manager, "Meshes");
+            foreach (var (name, data) in meshes)
+            {
+                var node = FbxNode.Create(scene, name);
+                node.SetNodeAttribute(FbxStructureEdit.CreateMesh(scene, name, data));
+                scene.GetRootNode().AddChild(node);
+            }
+            using var exporter = FbxExporter.Create(manager, "Write");
+            int format = manager.GetIOPluginRegistry().FindWriterIDByDescription("FBX binary (*.fbx)");
+            Assert.IsTrue(exporter.Initialize(path, format, io) && exporter.Export(scene));
+        }
+
+        // A file outside the project written from source with a structure plan, in one call or in the steps of a job.
+        FbxSourceDocument WrittenVariant(string source, IEnumerable<MeshEntry> entries, FbxExportIntent intent, Action<FbxStructurePlan> fill, bool sliced,
+            FbxChannelWrite.WeldWriteReport weld = null)
+        {
+            string output = Path.Combine(folder, sliced ? "steps.fbx" : "one_call.fbx");
+            using var plan = new FbxStructurePlan();
+            fill(plan);
+            var run = new FbxChannelWrite.WriteRun();
+            using (var write = FbxChannelWrite.WriteSteps(source, entries, intent, output, null, plan, null, false, weld, run, sliced))
+                while (write.MoveNext()) { /* the test is the job: each step is run right after the last */ }
+            Assert.AreEqual(FbxWriteOutcome.Written, run.outcome);
+            return FbxSourceDocument.Load(output);
+        }
+
+        // Levels, collision and edited faces, each a step of its own and built on a worker, give the file the one call gives.
+        [Test]
+        public void ChannelWrite_StepsWriteNewMeshesAsTheOneCallDoes()
+        {
+            string assetFolder = "Assets/MeshLabNewMeshes_" + Guid.NewGuid().ToString("N");
+            string source = assetFolder + "/source.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            var owned = new List<Mesh>();
+            try
+            {
+                var rock = new FbxMeshData { controlPoints = new double[] { 0,0,0, 100,0,0, 0,0,100, 0,100,0 }, polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 } };
+                var chip = new FbxMeshData { controlPoints = new double[] { 0,0,0, 100,0,0, 0,0,100, 0,100,0 }, polygonSizes = new[] { 3, 3 }, polygonVertices = new[] { 0, 1, 2, 0, 2, 3 } };
+                WriteMeshes(source, ("Rock_LOD0", rock), ("Chip", chip));
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.keepQuads = false;
+                importer.generateSecondaryUV = false;
+                importer.SaveAndReimport();
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().ToDictionary(m => m.name);
+                Mesh FirstTriangleOf(string name)
+                {
+                    var mesh = UnityEngine.Object.Instantiate(imported[name]);
+                    owned.Add(mesh);
+                    mesh.triangles = mesh.triangles.Take(3).ToArray();
+                    return mesh;
+                }
+                Mesh level = FirstTriangleOf("Rock_LOD0"), edited = FirstTriangleOf("Chip");
+                void Fill(FbxStructurePlan plan)
+                {
+                    plan.lods.Add(new FbxStructurePlan.NewLod { name = "Rock_LOD1", sourceName = "Rock_LOD0", mesh = level });
+                    // The plan destroys its collision meshes: one of its own for each write.
+                    plan.collisions.Add(("Rock", new List<Mesh> { UnityEngine.Object.Instantiate(imported["Rock_LOD0"]) }, false));
+                    plan.reshaped.Add(("Chip", edited));
+                }
+
+                using var once = WrittenVariant(source, Array.Empty<MeshEntry>(), FbxExportIntent.None, Fill, sliced: false);
+                using var steps = WrittenVariant(source, Array.Empty<MeshEntry>(), FbxExportIntent.None, Fill, sliced: true);
+                AssertSameMeshes(once, steps);
+                CollectionAssert.AreEquivalent(new[] { ("Rock_LOD0", 1), ("Rock_LOD1", 1), ("Rock_COL", 2), ("Chip", 1) },
+                    steps.Meshes.Select(m => (m.GetName(), m.GetPolygonCount())));
+            }
+            finally
+            {
+                foreach (var mesh in owned) if (mesh) UnityEngine.Object.DestroyImmediate(mesh);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        static void AssertSameMeshes(FbxSourceDocument expected, FbxSourceDocument actual)
+        {
+            CollectionAssert.AreEqual(expected.Meshes.Select(m => m.GetName()), actual.Meshes.Select(m => m.GetName()));
+            for (int i = 0; i < expected.Meshes.Count; i++)
+            {
+                var a = expected.Meshes[i]; var b = actual.Meshes[i];
+                var from = new FbxLayerChannels.Topology(a); var to = new FbxLayerChannels.Topology(b);
+                CollectionAssert.AreEqual(from.polygonSizes, to.polygonSizes, a.GetName());
+                CollectionAssert.AreEqual(from.cornerControlPoint, to.cornerControlPoint, a.GetName());
+                CollectionAssert.AreEqual(FbxStructureEdit.ControlPoints(a), FbxStructureEdit.ControlPoints(b), a.GetName());
+                CollectionAssert.AreEqual(FbxLayerChannels.UvElements(a).SelectMany(set => FbxLayerChannels.ReadUv(set, from)),
+                    FbxLayerChannels.UvElements(b).SelectMany(set => FbxLayerChannels.ReadUv(set, to)), a.GetName());
+            }
+        }
+
+        // A job stopped between two steps (Cancel) leaves the file as it was, also while the new one is written beside it.
+        [TestCase(0f)]
+        [TestCase(.83f)]
+        public void ChannelWrite_StepsStoppedBeforeTheSaveLeaveTheFile(float at)
         {
             using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
             var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
@@ -1712,11 +1864,104 @@ namespace SashaRX.UnityMeshLab.Tests
             var run = new FbxChannelWrite.WriteRun();
             using (var write = FbxChannelWrite.WriteSteps(asset.Path, new[] { entry }, FbxExportIntent.VertexColors, asset.Path, null,
                 null, null, false, null, run, sliced: true))
-                Assert.IsTrue(write.MoveNext(), "The write has steps before its save.");
+            {
+                bool reached = false;
+                while (!reached && write.MoveNext()) reached = write.Current >= at;
+                Assert.IsTrue(reached, "The write has steps before its save.");
+            }
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => !FbxExport.StillWritten(asset.Path), 10000));
 
             Assert.IsFalse(run.over);
+            Assert.IsFalse(run.written);
+            Assert.IsFalse(File.Exists(asset.Path + ".tmp"));
             CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path), "A write stopped before its save leaves the file as it was.");
             Assert.IsFalse(Uv2AssetPostprocessor.fbxOverwritePaths.Contains(asset.Path));
+        }
+
+        // A batch stopped before its import puts the file back with its maps inside, so those the save took out go. One an
+        // earlier save took out is not this save's.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ChannelWrite_ABatchStoppedBeforeItsImportRemovesTheMapsItTookOut(bool mapWasThere)
+        {
+            string assetFolder = "Assets/MeshLabBatchMaps_" + Guid.NewGuid().ToString("N");
+            string path = assetFolder + "/source.fbx", maps = assetFolder + "/source.fbm";
+            string[] Maps() => Directory.Exists(maps) ? Directory.GetFiles(maps, "*.png", SearchOption.AllDirectories) : Array.Empty<string>();
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            Mesh working = null;
+            try
+            {
+                WriteWithMapInside(WriteSource(true), path);
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true;
+                importer.SaveAndReimport();
+                byte[] original = File.ReadAllBytes(path), settings = File.ReadAllBytes(path + ".meta");
+                if (mapWasThere)
+                {
+                    using (var document = FbxSourceDocument.Load(path)) document.SaveAtomic(Path.GetFullPath(path));
+                    File.WriteAllBytes(path, original);
+                }
+                string[] before = Maps();
+                Assert.AreEqual(mapWasThere ? 1 : 0, before.Length);
+                var imported = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single();
+                working = UnityEngine.Object.Instantiate(imported);
+                working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+
+                using (var batch = new ModelImportBatch())
+                using (var write = FbxChannelWrite.WriteSteps(path, new[] { entry }, FbxExportIntent.VertexColors, path, null,
+                    null, null, false, null, new FbxChannelWrite.WriteRun(), sliced: true, batch))
+                {
+                    while (batch.Waiting == 0) Assert.IsTrue(write.MoveNext(), "The file waits for the batch's import.");
+                    Assert.AreEqual(1, Maps().Length);
+                    CollectionAssert.AreNotEqual(original, File.ReadAllBytes(path));
+                }
+
+                CollectionAssert.AreEqual(original, File.ReadAllBytes(path));
+                CollectionAssert.AreEqual(settings, File.ReadAllBytes(path + ".meta"));
+                CollectionAssert.AreEqual(before, Maps());
+                Assert.AreEqual(mapWasThere, Directory.Exists(maps));
+            }
+            finally
+            {
+                if (working) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        void WriteWithMapInside(string source, string target)
+        {
+            string map = Path.Combine(folder, "map.png");
+            var texture = new Texture2D(2, 2);
+            try { File.WriteAllBytes(map, texture.EncodeToPNG()); }
+            finally { UnityEngine.Object.DestroyImmediate(texture); }
+            using var document = FbxSourceDocument.Load(source);
+            document.Scene.GetRootNode().GetChild(0).AddMaterial(FbxStructureEdit.NewMaterial(document.Scene, "M_Map", 1, 1, 1, "T_Map", map, "map.png", null));
+            var io = document.Manager.GetIOSettings();
+            io.SetBoolProp(Globals.EXP_FBX_EMBEDDED, true);
+            document.ExportScene(document.Scene, Path.GetFullPath(target), new FbxWriteSettings(true, true).WriterFormat(document.Manager), io);
+        }
+
+        // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them.
+        [Test]
+        public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder()
+        {
+            const string leftFolder = "Assets/__MeshLabTemp";
+            string left = leftFolder + "/corner_tags_left.mat";
+            using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            if (!AssetDatabase.IsValidFolder(leftFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(leftFolder));
+            AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")), left);
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+            working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
+                new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxExportIntent.VertexColors, null, null));
+
+            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            Assert.IsFalse(AssetDatabase.IsValidFolder(leftFolder));
         }
 
         [Test]
@@ -2559,6 +2804,67 @@ namespace SashaRX.UnityMeshLab.Tests
                 {
                     Vector2 a = lightmap[triangles[t]], b = lightmap[triangles[t + 1]], c = lightmap[triangles[t + 2]];
                     Assert.Greater(Mathf.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)), 1e-8f, $"triangle {t / 3} has lightmap area");
+                }
+            }
+            finally
+            {
+                if (working) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        // Several unloaded meshes unwrapped again: the polygons their charts cut are split in one pass over the file, and each
+        // mesh takes the values of its own unwrap.
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_BakingGeneratedUv1SplitsEveryUnloadedMeshUnwrappedAgain(bool sliced)
+        {
+            string assetFolder = "Assets/MeshLabGeneratedUv1Several_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring(7));
+            string path = assetFolder + "/source.fbx";
+            FbxMeshData Quad(params double[] points)
+            {
+                var data = new FbxMeshData { controlPoints = points, polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 } };
+                data.uvNames.Add("map1"); data.uvs.Add(new double[] { 0,0, 1,0, 1,1, 0,1 });
+                return data;
+            }
+            Mesh working = null;
+            try
+            {
+                // Folded further than the unwrap's hard angle, along whichever diagonal: a chart for each triangle of the quad.
+                string[] folded = { "FoldA", "FoldB" };
+                WriteMeshes(path, ("FoldA", Quad(0,0,0, 100,0,0, 0,0,100, 0,100,0)), ("Loaded", Quad(0,0,0, 100,0,0, 100,100,0, 0,100,0)),
+                    ("FoldB", Quad(0,0,0, 200,0,0, 0,0,200, 0,200,0)));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true; importer.keepQuads = false; importer.generateSecondaryUV = true; importer.SaveAndReimport();
+                var loaded = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Loaded");
+                working = UnityEngine.Object.Instantiate(loaded);
+                working.uv2 = working.uv.Select(uv => uv * .5f).ToArray();
+                var entry = new MeshEntry { fbxMesh = loaded, originalMesh = working };
+
+                var run = new FbxChannelWrite.WriteRun();
+                FbxChannelWrite.PairUnloadedUv1 = false;
+                try
+                {
+                    using var write = FbxChannelWrite.WriteSteps(path, new[] { entry }, FbxExportIntent.UV1, path, null, null, null, false, null, run, sliced);
+                    while (write.MoveNext()) { /* the test is the job: each step is run right after the last */ }
+                }
+                finally { FbxChannelWrite.PairUnloadedUv1 = true; }
+
+                Assert.AreEqual(FbxWriteOutcome.Written, run.outcome);
+                var meshes = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToDictionary(m => m.name);
+                using var saved = FbxSourceDocument.Load(Path.GetFullPath(path));
+                foreach (var mesh in saved.Meshes)
+                {
+                    string name = mesh.GetName();
+                    CollectionAssert.AreEqual(folded.Contains(name) ? new[] { 3, 3 } : new[] { 4 }, new FbxLayerChannels.Topology(mesh).polygonSizes, name);
+                    Assert.AreEqual(2, FbxLayerChannels.UvElements(mesh).Count, name);
+                    var lightmap = meshes[name].uv2; var triangles = meshes[name].triangles;
+                    for (int t = 0; t < triangles.Length; t += 3)
+                    {
+                        Vector2 a = lightmap[triangles[t]], b = lightmap[triangles[t + 1]], c = lightmap[triangles[t + 2]];
+                        Assert.Greater(Mathf.Abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)), 1e-6f, $"{name}: triangle {t / 3} has lightmap area");
+                    }
                 }
             }
             finally
