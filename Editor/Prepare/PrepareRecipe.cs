@@ -116,6 +116,13 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether a model with LODs gets the project's LOD group components (Project Settings ▸ Mesh Lab ▸ Prepare: LOD Group Components).</summary>
         public bool prefabLodComponents = true;
 
+        /// <summary>The steps' names in the order of the chain (<see cref="Steps"/>).</summary>
+        internal static readonly IReadOnlyList<string> StepNames = new[]
+        {
+            ValidateStep.StepName, FixStep.StepName, PresetStep.StepName, MaterialStep.StepName, LodStep.StepName,
+            Uv2Step.StepName, CollisionStep.StepName, ColliderStep.StepName, PrefabStep.StepName,
+        };
+
         /// <summary>The recipe the project starts with: SM_ models through every step.</summary>
         internal static PrepareRecipe StaticMeshes() => new PrepareRecipe();
 
@@ -191,10 +198,17 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal PrepareRecipe ForFolder(string folder)
         {
-            var copy = UnityEngine.JsonUtility.FromJson<PrepareRecipe>(UnityEngine.JsonUtility.ToJson(this));
-            copy.importerPreset = importerPreset;
+            var copy = Copy();
             copy.name = PrepareRecipes.FolderName(folder);
             copy.folderPattern = folder;
+            return copy;
+        }
+
+        /// <summary>The recipe again, to change without changing this one.</summary>
+        internal PrepareRecipe Copy()
+        {
+            var copy = UnityEngine.JsonUtility.FromJson<PrepareRecipe>(UnityEngine.JsonUtility.ToJson(this));
+            copy.importerPreset = importerPreset;
             return copy;
         }
 
@@ -249,6 +263,14 @@ namespace SashaRX.UnityMeshLab
         internal string Match { get; }
 
         internal IReadOnlyList<IPrepareStep> Steps { get; }
+
+        /// <summary>
+        /// The check of this chain's recipe alone, whether or not the recipe has Validate on; by the default requirements,
+        /// said in the match, when no recipe takes the target.
+        /// </summary>
+        internal PrepareChain ChecksOnly()
+            => new PrepareChain(Recipe, Recipe != null ? Match : "No recipe takes it: checked by the default requirements",
+                new IPrepareStep[] { new ValidateStep(Recipe?.requirements) });
 
         /// <summary>
         /// This chain with each step named in <paramref name="off"/> skipped for

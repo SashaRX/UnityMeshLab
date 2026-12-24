@@ -90,6 +90,26 @@ namespace SashaRX.UnityMeshLab
             return recipe.preset && recipe.importerPreset != null ? fields + "\n" + PresetStep.Sets(recipe.importerPreset) : fields;
         }
 
+        /// <summary>
+        /// What one target's run hangs on, as two short texts to keep in a file: its own files or the object as it stands,
+        /// and the recipe of its chain with the settings the recipes share. A preview kept in a file is held against them; one
+        /// of a scene object holds only while the editor stays open.
+        /// </summary>
+        internal static (string files, string recipe) Kept(PrepareTarget target, PrepareChain chain)
+        {
+            var settings = MeshLabProjectSettings.Instance;
+            string rules = "";
+            if (chain.Recipe != null)
+            {
+                // The preset by its path and what it sets: in the fields it is an ID of this session of the editor.
+                var copy = chain.Recipe.Copy();
+                copy.importerPreset = null;
+                rules = Does(copy) + (chain.Recipe.importerPreset == null ? "" : AssetDatabase.GetAssetPath(chain.Recipe.importerPreset) + PresetStep.Sets(chain.Recipe.importerPreset));
+            }
+            rules = string.Join("\n", (settings.lodGroupComponents ?? new List<string>()).Prepend(JsonUtility.ToJson(settings.surfaceBinding)).Prepend(rules));
+            return (Of(target, target.ModelPath), Hash128.Compute(rules).ToString());
+        }
+
         static string Of(PrepareTarget target, string model)
         {
             string stamp = model == null ? "" : AssetDatabase.GetAssetDependencyHash(model).ToString();

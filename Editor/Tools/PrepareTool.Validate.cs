@@ -65,11 +65,6 @@ namespace SashaRX.UnityMeshLab
 
         // Each model with a chain of the one step: its recipe's requirements, whether or not the recipe has Validate on.
         static List<(PrepareTarget target, PrepareChain chain)> Checks(IEnumerable<string> paths)
-            => paths.Select(PrepareTarget.ForAsset).Where(target => target != null).Select(target => (target, CheckOnly(PrepareRunner.Chain(target)))).ToList();
-
-        /// <summary>The check of <paramref name="chain"/>'s recipe alone; by the default requirements, said in the match, when it has none.</summary>
-        internal static PrepareChain CheckOnly(PrepareChain chain)
-            => new PrepareChain(chain.Recipe, chain.Recipe != null ? chain.Match : "No recipe takes it: checked by the default requirements",
-                new IPrepareStep[] { new ValidateStep(chain.Recipe?.requirements) });
+            => paths.Select(PrepareTarget.ForAsset).Where(target => target != null).Select(target => (target, PrepareRunner.Chain(target).ChecksOnly())).ToList();
     }
 }

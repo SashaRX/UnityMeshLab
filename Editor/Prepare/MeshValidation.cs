@@ -424,6 +424,19 @@ namespace SashaRX.UnityMeshLab
             return all.ToArray();
         }
 
+        /// <summary>How many triangles <see cref="Triangles"/> gives, counted without reading them: also of a mesh whose data cannot be read.</summary>
+        internal static long TriangleCount(Mesh mesh)
+        {
+            long count = 0;
+            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
+            {
+                var topology = mesh.GetTopology(sub);
+                if (topology == MeshTopology.Triangles) count += mesh.GetIndexCount(sub) / 3;
+                else if (topology == MeshTopology.Quads) count += mesh.GetIndexCount(sub) / 2;   // two triangles per quad
+            }
+            return count;
+        }
+
         // One more face on the edge of slots a, b; its first face's own vertices are kept to draw it by.
         static void Count(Dictionary<long, (int count, int a, int b)> edges, int a, int b, int va, int vb)
         {
