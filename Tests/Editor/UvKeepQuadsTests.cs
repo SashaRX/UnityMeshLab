@@ -292,6 +292,7 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var output in result.meshes.SelectMany(level => level))
             {
                 CollectionAssert.AreEqual(Corners(cut), Corners(output), "every face keeps its place and its corners");
+                Assert.AreEqual(MeshTopology.Quads, output.GetTopology(0), "no seam runs along a quad's diagonal");
                 Assert.AreEqual(output.vertexCount, output.uv2.Length);
             }
             Assert.AreEqual(MeshTopology.Quads, cut.GetTopology(0), "the source is not touched");

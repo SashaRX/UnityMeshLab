@@ -213,6 +213,8 @@ namespace SashaRX.UnityMeshLab
             internal int orientation;
             internal int[] sourceFaces;
             internal Vector3[] sourceBarycentrics;
+            /// <summary><see cref="SubmeshTopology.FirstHalves(Mesh)"/> of the input; null without quads or once faces are subdivided.</summary>
+            internal bool[] firstHalves;
             internal int splitSourceFaces;
             internal (double length,double x,double y)[] packingFrames;
             internal (double length,double x,double y)[] metricFrames;
@@ -546,6 +548,7 @@ namespace SashaRX.UnityMeshLab
                     sourcePositions = input.mesh.vertices, sourceIndices = indices.ToArray(),
                     pixels = new Vector2[indices.Length], faces = Enumerable.Range(0, indices.Length / 3).Select(_ => new Face()).ToArray(),
                     sourceFaces = Enumerable.Range(0, indices.Length / 3).ToArray(),
+                    firstHalves = SubmeshTopology.FirstHalves(input.mesh),
                     lod = level.lod, node = node, orientation = Math.Sign(LinearDeterminant(input.toWorld)) };
                 RefreshMetricFrames(surfaces[node]);
             }

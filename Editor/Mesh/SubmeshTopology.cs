@@ -111,6 +111,37 @@ namespace SashaRX.UnityMeshLab
             return halves;
         }
 
+        /// <summary>The same for the triangles of <paramref name="mesh"/>; null when it has no quads.</summary>
+        internal static bool[] FirstHalves(Mesh mesh)
+        {
+            bool[] halves = null;
+            for (int s = 0, face = 0; s < mesh.subMeshCount; ++s)
+            {
+                int count = (int)MeshFaces.TriangleCount(mesh, s);
+                if (mesh.GetTopology(s) == MeshTopology.Quads)
+                {
+                    halves ??= new bool[MeshFaces.TriangleCount(mesh)];
+                    for (int f = 0; f + 1 < count; f += 2) halves[face + f] = true;
+                }
+                face += count;
+            }
+            return halves;
+        }
+
+        /// <summary>
+        /// Per triangle of <paramref name="mesh"/>, the other half of its quad, -1 for a triangle of its own; null when
+        /// the mesh has no quads. What decides over faces one by one takes both halves the same way: a quad whose
+        /// halves part cannot stay one, and its whole submesh becomes triangles.
+        /// </summary>
+        internal static int[] OtherHalves(Mesh mesh)
+        {
+            var first = FirstHalves(mesh);
+            if (first == null) return null;
+            var other = new int[first.Length];
+            for (int f = 0; f < other.Length; ++f) other[f] = first[f] ? f + 1 : f > 0 && first[f - 1] ? f - 1 : -1;
+            return other;
+        }
+
         /// <summary>
         /// Sets <paramref name="target"/>'s submeshes from <paramref name="edited"/>, an
         /// edit of <see cref="Triangles"/> with the same layout (vertex indices may change).

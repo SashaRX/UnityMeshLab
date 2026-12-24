@@ -72,6 +72,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         if (!target.faces[f].readsLod0) continue;
                         token.ThrowIfCancellationRequested();
+                        if (PlaceQuad(surface, target, f, side(target), placement)) { ++f; continue; }
                         if (!surface.Place(Corners(target, f), placement, out var uv, out _, anyFacing: true))
                             throw new InvalidOperationException($"LOD{target.lod} '{target.input.key}' face {f} finds no LOD0 surface to read; no result was published.");
                         for (int k = 0; k < 3; ++k) target.pixels[f * 3 + Wound(target, k)] = uv[k] * side(target);
@@ -81,6 +82,23 @@ namespace SashaRX.UnityMeshLab
             if (placement.placed > 0)
                 UvtLog.Info(UvtLog.Category.Repack, $"[ReverseUV] Shared LOD0 lightmap: {placement.placed} face(s) read the LOD0 surface under them "
                     + $"(farthest {placement.farthest:G3}; {placement.atPoint} at the one point under their centre; {placement.facingAway} on a LOD0 surface facing away).");
+        }
+
+        // Both halves of a quad as one face, so that no seam parts them; false for a face that is no first half of one,
+        // and for a quad whose halves find more light apart.
+        static bool PlaceQuad(SharedLightmapFallback.Surface surface, ReverseUvTransfer.Surface target, int face, float side,
+            SharedLightmapFallback.Report placement)
+        {
+            if (target.firstHalves == null || !target.firstHalves[face] || !target.faces[face + 1].readsLod0) return false;
+            // The halves are a b c and a c d, in the shared frame wound the other way under a mirrored transform.
+            var slots = target.orientation < 0 ? new[] {0, 5, 2, 1} : new[] {0, 1, 2, 5};
+            int start = face * 3;
+            var whole = new SharedLightmapFallback.Report();
+            if (!surface.PlaceQuad(Array.ConvertAll(slots, slot => target.positions[target.indices[start + slot]]), whole, out var uv, out _, anyFacing: true)) return false;
+            for (int k = 0; k < 4; ++k) target.pixels[start + slots[k]] = uv[k] * side;
+            target.pixels[start + 3] = target.pixels[start]; target.pixels[start + 4] = target.pixels[start + 2];
+            placement.Take(whole, 2);
+            return true;
         }
 
         /// <summary>

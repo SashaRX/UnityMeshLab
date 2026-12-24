@@ -80,7 +80,7 @@ namespace SashaRX.UnityMeshLab
             // EdgeKey = sorted pair of position group IDs. The diagonal Unity splits a quad
             // along (corner 0 to corner 2, in both halves) is no edge of the model.
             edges = new Dictionary<long, EdgeInfo>(PackedKeyComparer.Instance);
-            var firstHalves = SubmeshTopology.Capture(mesh)?.FirstHalves();
+            var firstHalves = SubmeshTopology.FirstHalves(mesh);
 
             for (int f = 0; f < triCount; f++)
             {

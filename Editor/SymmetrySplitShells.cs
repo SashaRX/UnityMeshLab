@@ -507,13 +507,13 @@ namespace SashaRX.UnityMeshLab
 
             var groupA = new List<int>();
             var groupB = new List<int>();
+            var halves = SubmeshTopology.OtherHalves(mesh);
+            float Centre(int f) => (verts[tris[f * 3]][axis] + verts[tris[f * 3 + 1]][axis] + verts[tris[f * 3 + 2]][axis]) / 3f;
             foreach (int f in shell.faceIndices)
             {
                 if (f < 0 || f * 3 + 2 >= tris.Length) continue;
-                int v0 = tris[f * 3];
-                int v1 = tris[f * 3 + 1];
-                int v2 = tris[f * 3 + 2];
-                float val = (verts[v0][axis] + verts[v1][axis] + verts[v2][axis]) / 3f;
+                // Both halves of a quad go by the quad's centre: no split runs along its diagonal.
+                float val = halves == null || halves[f] < 0 ? Centre(f) : (Centre(f) + Centre(halves[f])) * .5f;
                 if (val >= threshold) groupA.Add(f);
                 else groupB.Add(f);
             }
@@ -984,10 +984,13 @@ namespace SashaRX.UnityMeshLab
             for (int k = 0; k < N; k++) sectors[k] = new List<int>();
 
             float sectorAngle = 2f * Mathf.PI / N;
+            var halves = SubmeshTopology.OtherHalves(mesh);
 
             foreach (int f in faces)
             {
-                float angle = ComputeAngle(posC[f], center, rotAxis);
+                // Both halves of a quad go by the quad's centre: no split runs along its diagonal.
+                var faceCentre = halves == null || halves[f] < 0 ? posC[f] : (posC[f] + posC[halves[f]]) * .5f;
+                float angle = ComputeAngle(faceCentre, center, rotAxis);
                 int sector = Mathf.FloorToInt((angle + Mathf.PI) / sectorAngle) % N;
                 if (sector < 0) sector += N;
                 sectors[sector].Add(f);

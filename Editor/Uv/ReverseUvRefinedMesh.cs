@@ -90,6 +90,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The squared UV distance that is rounding: far below a texel of any atlas.</summary>
         const float Rounding = 1e-12f;
 
+        /// <summary>Whether two UVs are one place but for rounding.</summary>
+        internal static bool SameUv(Vector2 a, Vector2 b) => (a - b).sqrMagnitude <= Rounding;
+
         /// <summary>
         /// Faces placed one by one give a vertex they share values apart by rounding alone. Between the halves of
         /// a quad that would be a seam on its diagonal, and the whole submesh triangles: they take one value.
@@ -101,7 +104,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < uv.Length; ++i)
             {
                 if (!values.TryGetValue(triangles[i], out var held)) values.Add(triangles[i], held = new List<Vector2>(1));
-                int same = held.FindIndex(value => (value - uv[i]).sqrMagnitude <= Rounding);
+                int same = held.FindIndex(value => SameUv(value, uv[i]));
                 if (same < 0) { same = held.Count; held.Add(uv[i]); }
                 joined[i] = held[same];
             }
