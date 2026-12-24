@@ -60,12 +60,14 @@ namespace SashaRX.UnityMeshLab
             },
         };
 
+        static readonly string readOnly = MeshLabCommand.Word(CommandEffect.ReadOnly);
+
         // The commands that stand for MeshLabAgent's Status and Cancel: the catalogue does not have them.
-        static readonly Dictionary<string, (string about, Dictionary<string, object> takes)> aboutARun = new Dictionary<string, (string, Dictionary<string, object>)>(StringComparer.Ordinal)
+        static readonly Dictionary<string, (string about, string effect, Dictionary<string, object> takes)> aboutARun = new Dictionary<string, (string, string, Dictionary<string, object>)>(StringComparer.Ordinal)
         {
-            ["status"] = (OfStatus, new Dictionary<string, object> { ["run"] = Run }),
-            ["wait"] = (OfWait, new Dictionary<string, object> { ["run"] = Run, ["timeout"] = Timeout }),
-            ["cancel"] = (OfCancel, new Dictionary<string, object> { ["run"] = RunToStop }),
+            ["status"] = (OfStatus, readOnly, new Dictionary<string, object> { ["run"] = Run }),
+            ["wait"] = (OfWait, readOnly, new Dictionary<string, object> { ["run"] = Run, ["timeout"] = Timeout }),
+            ["cancel"] = (OfCancel, "stops_a_run", new Dictionary<string, object> { ["run"] = RunToStop }),
         };
 
         static string Line(string name) => $"unity command {Group} {name}";
@@ -112,7 +114,7 @@ namespace SashaRX.UnityMeshLab
                 return Told(cmd, new Dictionary<string, object>
                 {
                     ["ok"] = true, ["state"] = CommandRun.Word(CommandState.Done), [CommandKey] = name,
-                    ["result"] = new Dictionary<string, object> { ["does"] = one.about, ["arguments"] = one.takes },
+                    ["result"] = new Dictionary<string, object> { ["does"] = one.about, ["effect"] = one.effect, ["arguments"] = one.takes },
                 });
             }
             // "prepare_preview" here is "prepare.preview" to the catalogue; what is neither stays as it was typed.
@@ -127,7 +129,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     commands.AddRange(aboutARun.Select(c => (object)new Dictionary<string, object>
                     {
-                        [CommandKey] = c.Key, ["does"] = c.Value.about, ["effect"] = MeshLabCommand.Word(CommandEffect.ReadOnly),
+                        [CommandKey] = c.Key, ["does"] = c.Value.about, ["effect"] = c.Value.effect,
                         ["arguments"] = string.Join(", ", c.Value.takes.Keys.Select(a => a + "?")),
                     }));
                     answer[SummaryKey] = $"Mesh Lab {EditorCommands.Version}: {commands.Count} commands.";
