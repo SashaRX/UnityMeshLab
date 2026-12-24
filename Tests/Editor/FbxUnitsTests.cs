@@ -367,15 +367,16 @@ namespace SashaRX.MeshLab.Tests
                 return $"{guid}/{id}/{c.name}";
             }).OrderBy(s => s, StringComparer.Ordinal).ToArray();
 
-        // Source with a take that moves Marker, the empty dummy, by 25 cm.
+        // Source with a second take, which moves Marker, the empty dummy, by 25 cm.
         string WithAMovingMarker()
         {
             string path = Path.Combine(folder, "socket.fbx");
             WithScene(Source(), scene =>
             {
                 var marker = Find(scene, "Marker");
-                var stack = scene.GetCurrentAnimationStack();
-                var layer = stack.GetAnimLayerMember();
+                var stack = FbxAnimStack.Create(scene, "Socket");
+                var layer = FbxAnimLayer.Create(scene, "Base");
+                stack.AddMember(layer);
                 marker.LclTranslation.GetCurveNode(layer, true);
                 var curve = marker.LclTranslation.GetCurve(layer, "X", true);
                 curve.KeyModifyBegin();
