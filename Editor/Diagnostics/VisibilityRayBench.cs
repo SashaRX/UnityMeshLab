@@ -1,10 +1,10 @@
-// VisibilityRayBench.cs — the Visibility analysis A/B over its ray paths on one captured scene: Embree (the meshlab-rays
+// VisibilityRayBench.cs — the Visibility analysis A/B over its ray paths on one captured scene: native (the meshlab-rays
 // plugin), the Burst kernel over TriangleBvh and the managed C# walk, the same scene, the same eyes, the same points and
 // settings for each. Per run: the tree's build, the casting, the whole run, the process's memory at its peak; per path the
 // state of every object, and between two paths the objects judged differently, the false "Never seen" first. Rays only:
 // the GPU views are off (settings.render = false), so every line of sight is a ray on the path measured.
 //
-// A path that did not run as asked fails the bench instead of passing on another: Embree must report embreeOn (the plugin
+// A path that did not run as asked fails the bench instead of passing on another: native must report nativeOn (the plugin
 // loaded with this side's ABI), Burst must report its kernel compiled for every object (no fallback to its managed copy),
 // C# neither. Never saves a scene or an asset; open COPIES of the levels (Tools~/run-visibility-ray-bench.ps1 makes them).
 //
@@ -13,7 +13,7 @@
 //     -rayBenchScenes "Assets/MeshLabBench/Level_Plan.unity;Assets/MeshLabBench/Level_Plan_Interiors.unity"  first Single
 //     [-rayBenchOut D:\Temp\rays]               folder for report.json and objects.csv (default Library/MeshLab/VisibilityRayBench)
 //     [-rayBenchSettings D:\Temp\vis.json]      VisibilitySettings as JsonUtility writes them (default: the tab's defaults)
-//     [-rayBenchModes embree,burst,managed]     the paths, in this order every round (default all three)
+//     [-rayBenchModes native,burst,managed]     the paths, in this order every round (default all three)
 //     [-rayBenchRepeat 3]                       measured rounds after one warm-up round (default 3)
 // Exit code in batch: 0 every run valid, 1 a run invalid or failed (the report says which and why).
 
@@ -35,7 +35,7 @@ namespace SashaRX.UnityMeshLab
     {
         const string DefaultOut = "Library/MeshLab/VisibilityRayBench";
 
-        internal enum RayPath { Embree, Burst, Managed }
+        internal enum RayPath { Native, Burst, Managed }
 
         /// <summary>The batch entry (-executeMethod).</summary>
         public static void RunBatch()
@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab
                 if (!string.IsNullOrEmpty(settingsPath)) JsonUtility.FromJsonOverwrite(File.ReadAllText(settingsPath), settings);
                 // Rays only: the views would answer most lines before any path cast them.
                 settings.render = false;
-                var paths = ParsePaths(VisibilityWalkingBench.Arg("-rayBenchModes") ?? "embree,burst,managed");
+                var paths = ParsePaths(VisibilityWalkingBench.Arg("-rayBenchModes") ?? "native,burst,managed");
                 int repeat = int.TryParse(VisibilityWalkingBench.Arg("-rayBenchRepeat"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var r) ? Math.Max(1, r) : 3;
                 VisibilityWalkingBench.OpenScenes(VisibilityWalkingBench.Arg("-rayBenchScenes"));
                 new Bench(settings, paths, repeat, output).Start();
@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
             var paths = new List<RayPath>();
             foreach (var word in text.Split(new[] { ',', ';', ' ' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                if (!Enum.TryParse(word.Trim(), true, out RayPath path)) throw new ArgumentException("Unknown path '" + word + "': embree, burst or managed.");
+                if (!Enum.TryParse(word.Trim(), true, out RayPath path)) throw new ArgumentException("Unknown path '" + word + "': native, burst or managed.");
                 if (!paths.Contains(path)) paths.Add(path);
             }
             if (paths.Count == 0) throw new ArgumentException("No path to measure.");
@@ -92,7 +92,7 @@ namespace SashaRX.UnityMeshLab
         internal static IDisposable Use(RayPath path)
         {
             bool native = TriangleRays.UseNative, off = VisibilityRayAcceleration.off;
-            TriangleRays.UseNative = path == RayPath.Embree;
+            TriangleRays.UseNative = path == RayPath.Native;
             VisibilityRayAcceleration.off = path == RayPath.Managed;
             return new Restore(() =>
             {
@@ -106,15 +106,15 @@ namespace SashaRX.UnityMeshLab
         {
             switch (path)
             {
-                case RayPath.Embree:
-                    return progress.embreeOn ? null : "Embree asked, but the run was not in Embree (meshlab-rays missing or another ABI).";
+                case RayPath.Native:
+                    return progress.nativeOn ? null : "Native asked, but the run was not in the plugin (meshlab-rays missing or another ABI).";
                 case RayPath.Burst:
-                    if (progress.embreeOn) return "Burst asked, but the run was in Embree.";
+                    if (progress.nativeOn) return "Burst asked, but the run was in the plugin.";
                     if (!progress.burstOn) return "Burst asked, but the kernel was not there (com.unity.burst missing or its compilation off).";
                     if (progress.burstManaged > 0) return $"Burst asked, but {progress.burstManaged} objects ran its managed copy (not compiled).";
                     return null;
                 default:
-                    return progress.embreeOn || progress.burstOn ? "C# asked, but the run was in Embree or Burst." : null;
+                    return progress.nativeOn || progress.burstOn ? "C# asked, but the run was in the plugin or Burst." : null;
             }
         }
 

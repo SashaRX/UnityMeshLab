@@ -133,7 +133,7 @@ namespace SashaRX.UnityMeshLab
             if (allVerts.Count == 0 || allTris.Count == 0)
                 return rawAO;
 
-            // Embree (meshlab-rays) when the plugin loads, else TriangleBvh.
+            // The meshlab-rays plugin when it loads, else TriangleBvh.
             using var bvh = TriangleRays.Build(allVerts.ToArray(), allTris.ToArray());
             var directions = MeshGeometry.SphereDirections(settings.sampleCount);
 

@@ -1,5 +1,5 @@
-// VertexAOEmbreeOwnershipTests.cs — the native ray scenes of the Vertex AO CPU bake are freed by their owner, whatever
-// way the bake ends (done, run again, stopped, thrown), and Embree keeps the AO and the Thickness the managed tree gives.
+// VertexAONativeRaysTests.cs — the native ray scenes of the Vertex AO CPU bake are freed by their owner, whatever
+// way the bake ends (done, run again, stopped, thrown), and the plugin keeps the AO and the Thickness the managed tree gives.
 // Where the plugin ships (Windows, Linux) it must load: a fallback to the managed tree is a failure there, never a pass.
 
 using System;
@@ -11,7 +11,7 @@ using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    public class VertexAOEmbreeOwnershipTests
+    public class VertexAONativeRaysTests
     {
         static Mesh Primitive(PrimitiveType type)
         {
@@ -20,14 +20,10 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Object.DestroyImmediate(go); }
         }
 
-        static bool PluginShips => Application.platform == RuntimePlatform.WindowsEditor || Application.platform == RuntimePlatform.LinuxEditor;
-
-        // Where the plugin ships it must answer: a test of the native path that ran on the managed tree would pass for nothing.
+        // The plugin ships for every editor and must answer: a test of the native path that ran on the managed tree would pass for nothing.
         static void RequireNative()
         {
-            if (TriangleRays.NativeAvailable) return;
-            if (PluginShips) Assert.Fail("meshlab-rays did not load (missing, or not ABI " + NativeRays.ExpectedVersion + ").");
-            Assert.Ignore("meshlab-rays does not ship for " + Application.platform + ".");
+            Assert.IsTrue(TriangleRays.NativeAvailable, "meshlab-rays did not load (missing, or not ABI " + NativeRays.ExpectedVersion + ").");
         }
 
         // Scenes left to finalizers by earlier tests are counted out first, so a count compared after holds only this test's.
@@ -76,9 +72,8 @@ namespace SashaRX.UnityMeshLab.Tests
         };
 
         [Test]
-        public void ThePluginLoadsWhereItShips()
+        public void ThePluginLoads()
         {
-            if (!PluginShips) Assert.Ignore("meshlab-rays does not ship for " + Application.platform + ".");
             Assert.IsTrue(TriangleRays.NativeAvailable, "meshlab-rays did not load: the bakes would fall back to the managed tree.");
             Assert.AreEqual(4, NativeRays.ExpectedVersion, "this side speaks ABI 4 (#786 cutout holes, #788 allowed triangles, facing filters for Remesh & Bake).");
         }
@@ -160,30 +155,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(before, NativeRays.LiveScenes, "the scene made before the cancel is freed by Build");
         }
 
-        // The answers of Embree and of the managed tree differ only where a ray meets an edge or a corner exactly.
+        // The answers of the plugin and of the managed tree differ only where a ray meets an edge or a corner exactly.
         [TestCase(AOBakeType.AmbientOcclusion)]
         [TestCase(AOBakeType.Thickness)]
-        public void EmbreeKeepsTheBake(AOBakeType type)
+        public void ThePluginKeepsTheBake(AOBakeType type)
         {
             RequireNative();
             using var scene = new Scene();
             var settings = Settings(type);
             bool useNative = TriangleRays.UseNative;
-            Dictionary<Mesh, float[]> managedRaw, managedFace, embreeRaw, embreeFace;
+            Dictionary<Mesh, float[]> managedRaw, managedFace, nativeRaw, nativeFace;
             try
             {
                 TriangleRays.UseNative = false;
                 managedRaw = VertexAOBaker.BakeMultiMesh(scene.targets, scene.occluders, settings);
                 managedFace = VertexAOBaker.ApplyFaceAreaCorrection(managedRaw, scene.targets, scene.occluders, settings);
                 TriangleRays.UseNative = true;
-                embreeRaw = VertexAOBaker.BakeMultiMesh(scene.targets, scene.occluders, settings);
-                embreeFace = VertexAOBaker.ApplyFaceAreaCorrection(embreeRaw, scene.targets, scene.occluders, settings);
+                nativeRaw = VertexAOBaker.BakeMultiMesh(scene.targets, scene.occluders, settings);
+                nativeFace = VertexAOBaker.ApplyFaceAreaCorrection(nativeRaw, scene.targets, scene.occluders, settings);
             }
             finally { TriangleRays.UseNative = useNative; }
             foreach (var mesh in scene.Targets)
             {
-                Same(managedRaw[mesh], embreeRaw[mesh], mesh.name + " " + type + " raw");
-                Same(managedFace[mesh], embreeFace[mesh], mesh.name + " " + type + " corrected");
+                Same(managedRaw[mesh], nativeRaw[mesh], mesh.name + " " + type + " raw");
+                Same(managedFace[mesh], nativeFace[mesh], mesh.name + " " + type + " corrected");
             }
         }
 

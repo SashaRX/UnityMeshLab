@@ -4,8 +4,8 @@ using UnityEngine;
 
 namespace SashaRX.UnityMeshLab.Tests
 {
-    // TriangleRays: the plugin's answers (Embree) against TriangleBvh's on the same triangles, and the managed path the
-    // tree falls back to. The native half is skipped where the meshlab-rays plugin is not in the package (macOS for now).
+    // TriangleRays: the plugin's answers against TriangleBvh's on the same triangles, and the managed path the
+    // tree falls back to.
     public sealed class TriangleRaysTests
     {
         // Boxes and bent sheets scattered over a 40 m square: walls, gaps, faces at every angle.
@@ -48,7 +48,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
         static TriangleRays Native(Vector3[] vertices, int[] triangles)
         {
-            if (!TriangleRays.NativeAvailable) Assert.Ignore("The meshlab-rays plugin is not in this package.");
+            Assert.IsTrue(TriangleRays.NativeAvailable, "the meshlab-rays plugin loads");
             var rays = TriangleRays.Build(vertices, triangles);
             Assert.IsTrue(rays.Native, "a valid mesh goes to the plugin");
             return rays;

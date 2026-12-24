@@ -1,7 +1,7 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-A/B of the Visibility analysis over its ray paths (Embree, Burst, C#) on COPIES
+A/B of the Visibility analysis over its ray paths (native, Burst, C#) on COPIES
 of real levels, in Unity batch mode.
 .DESCRIPTION
 For each scene set (the scenes of one level, the first opened Single, the rest
@@ -18,7 +18,7 @@ copies are deleted at the end (with their .meta) unless -KeepCopies. Nothing is
 saved by the bench. Close the project in the editor first: batch mode cannot
 open a project another editor holds.
 
-A path that falls back (Embree asked, plugin missing; Burst asked, kernel not
+A path that falls back (native asked, plugin missing; Burst asked, kernel not
 compiled) makes the bench exit 1 and the report say why: a fallback never
 counts as a result. Exit code: 0 when every set's every run was valid.
 .EXAMPLE
@@ -33,7 +33,7 @@ param(
     # One entry per level: 'Assets/a.unity;Assets/b.unity' (paths under the project, first Single, rest Additive).
     [Parameter(Mandatory)][string[]]$SceneSet,
     [Parameter(Mandatory)][string]$Output,
-    [string]$Modes = 'embree,burst,managed',
+    [string]$Modes = 'native,burst,managed',
     [int]$Repeat = 3,
     # VisibilitySettings as JsonUtility writes them; default: the tab's defaults. render is forced off (rays only).
     [string]$SettingsJson,

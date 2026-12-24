@@ -189,7 +189,7 @@ Tabs never call `ModelExporter` and never open a `Uv2DataAsset` themselves.
 | Library | Source | Called by |
 |---|---|---|
 | `xatlas-unity` | `Native~/xatlas-unity-bridge.cpp`, `Native~/src/` | `XatlasNative` (pack and unwrap: one session at a time in the process), `MeshoptNative` (simplify, optimise), `MeshSimplifier` (simplify bare geometry, for Remesh & Bake), `ConvexDecompNative` (CoACD, V-HACD), `RemeshNative` (voxel remesh, unwrap), `ReverseUvOccupancySearch`, `MeshGeometry` |
-| `meshlab-rays` | `Native~/src/meshlab_rays.cpp` (Embree) | `TriangleRays` ([EMBREE_RAYS](Native/EMBREE_RAYS.md)); Windows and Linux, elsewhere `TriangleBvh` |
+| `meshlab-rays` | `Native~/src/meshlab_rays.cpp`, `Native~/src/rays/` | `TriangleRays` ([NATIVE_RAYS](Native/NATIVE_RAYS.md)); `TriangleBvh` where it does not load |
 | `meshlab_foil` | `Native~/foil/` (Rust) | `FoilNative`, for the Foil unwrap of Remesh & Bake |
 
 What happens with a binary that is missing or older than the code differs by the caller:
