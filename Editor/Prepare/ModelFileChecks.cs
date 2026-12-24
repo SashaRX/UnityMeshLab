@@ -29,7 +29,7 @@ namespace SashaRX.UnityMeshLab
                 report.Add(requirements.importScale, subject, ModelRequirements.ImportScaleCheck, finding);
             if (!IsOne(importer.fileScale))
                 report.Add(requirements.fileUnits, subject, ModelRequirements.UnitsCheck,
-                    $"the file is in {UnitName(importer.fileScale)} (file scale {importer.fileScale.ToString("G6", CultureInfo.InvariantCulture)}), not metres; export it in metres");
+                    $"the file is in {UnitName(importer.fileScale)} (file scale {importer.fileScale.ToString("G6", CultureInfo.InvariantCulture)}), not metres; step 2 Fix converts it with Convert to Metres on, or export it in metres");
         }
 
         /// <summary>The import scale settings that differ from Scale Factor 1 with Convert Units on.</summary>

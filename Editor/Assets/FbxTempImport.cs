@@ -23,6 +23,8 @@ namespace SashaRX.UnityMeshLab
             public bool uncompressed;
             /// <summary>No lightmap UVs generated (the copy's own corners are read).</summary>
             public bool noSecondaryUv;
+            /// <summary>The cameras and lights the source's import has.</summary>
+            public bool viewpoints;
         }
 
         /// <summary>
@@ -96,8 +98,7 @@ namespace SashaRX.UnityMeshLab
             importer.importAnimation = false;
             importer.materialImportMode = ModelImporterMaterialImportMode.None;
             importer.addCollider = false;
-            importer.importCameras = false;
-            importer.importLights = false;
+            if (!needs.viewpoints) importer.importCameras = importer.importLights = false;
             importer.importVisibility = false;
             importer.importConstraints = false;
             if (needs.uncompressed) importer.meshCompression = ModelImporterMeshCompression.Off;
@@ -141,8 +142,11 @@ namespace SashaRX.UnityMeshLab
             Set("materialImportMode", "0");
             // Lighter: nothing of these reaches the copy's meshes.
             Set("addColliders", "0");
-            Set("importCameras", "0");
-            Set("importLights", "0");
+            if (!needs.viewpoints)
+            {
+                Set("importCameras", "0");
+                Set("importLights", "0");
+            }
             Set("importVisibility", "0");
             Set("importConstraints", "0");
             if (needs.uncompressed) Set("meshCompression", "0");
