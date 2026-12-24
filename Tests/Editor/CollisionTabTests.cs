@@ -179,8 +179,10 @@ namespace SashaRX.UnityMeshLab.Tests
             tool.ApplyKind("Architecture");
             StringAssert.Contains("in no FBX file", tool.KeptWhere, "a mesh in memory: no file to keep the plan by");
             tool.ApplyKind("Surface");
-            StringAssert.Contains("on this computer", tool.KeptWhere, "the settings of one surface are the project's, not the model's");
-            StringAssert.StartsWith("One Surface", tool.KeptWhere);
+            StringAssert.Contains("in no FBX file", tool.KeptWhere, "one surface is the model's, as every kind is");
+            tool.EditSettings("the way", () => SetWay(1));
+            StringAssert.Contains("on this computer", tool.KeptWhere, "the settings of convex pieces are the project's, not the model's");
+            StringAssert.StartsWith("Cut into Convex Pieces", tool.KeptWhere);
             StringAssert.Contains("every model you pick opens this way", tool.KeptWhere, "and so is the way itself: the next model is not Automatic");
         }
 
@@ -199,11 +201,72 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TheSettingsAreThereInTheNextWindow()
         {
             Model(1);
+            tool.EditSettings("the way", () => SetWay(1));
+            NextWindow();
+            Assert.AreEqual(1, Way, "convex pieces are the project's way");
+
             tool.ApplyKind("Surface");
+            NextWindow();
+            Assert.AreEqual(1, Way, "one surface was this model's, which is in no file: the project's way is as it was");
+        }
+
+        void NextWindow()
+        {
             tool.OnWindowClosing();
             tool = new CollisionMeshTool();
             tool.OnActivate(ctx, null);
-            Assert.AreEqual("Surface", tool.CurrentKind());
+            tool.ReadRowsWhenStale();
+        }
+
+        // 0 One Surface, 1 Convex Pieces, 2 Per Part.
+        static readonly FieldInfo WayField = typeof(CollisionMeshTool).GetField("mode", Private);
+        void SetWay(int way) => WayField.SetValue(tool, Enum.ToObject(WayField.FieldType, way));
+        int Way => (int)WayField.GetValue(tool);
+
+        [Test]
+        public void OneSurfaceIsKeptWithItsModel_NotTakenToTheNext()
+        {
+            Model(1);
+            var triangles = typeof(CollisionMeshTool).GetField("simplifyTriangles", Private);
+            var planModel = typeof(CollisionMeshTool).GetField("planModel", Private);
+            tool.ApplyKind("Surface");
+            tool.EditSettings("triangles", () => triangles.SetValue(tool, 900));
+            Assert.AreEqual(900, tool.plan.surface.triangles);
+            var ground = tool.plan;
+
+            // The plan is that of another model's file: the one shown has its own.
+            planModel.SetValue(tool, "Assets/Ground.fbx");
+            ReadRowsAgain();
+            Assert.AreEqual("", tool.CurrentKind(), "the next model starts on Automatic");
+            Assert.AreEqual(CollisionSimplifier.DefaultTriangles, (int)triangles.GetValue(tool));
+
+            // And back: the first one's plan is the shown model's again.
+            var plans = (Dictionary<string, CollisionPlan.Model>)typeof(CollisionMeshTool).GetField("sessionPlans", Private).GetValue(tool);
+            Assert.AreSame(ground, plans["Assets/Ground.fbx"]);
+            plans[""] = ground;
+            planModel.SetValue(tool, "Assets/Chair.fbx");
+            ReadRowsAgain();
+            Assert.AreEqual(0, Way);
+            Assert.AreEqual(900, (int)triangles.GetValue(tool));
+        }
+
+        [Test]
+        public void AModelWithoutALodGroup_IsOneLevelOfAllItsMeshes()
+        {
+            Model(2);
+            tool.OnWindowClosing();
+            var root = ctx.LodGroup.gameObject;
+            Object.DestroyImmediate(ctx.LodGroup);
+            ctx.RefreshStandaloneHierarchy(root);
+            tool = new CollisionMeshTool();
+            tool.OnActivate(ctx, null);
+            tool.ReadRowsWhenStale();
+            Assert.IsNull(ctx.LodGroup);
+            StringAssert.Contains("press Generate", Blocked);
+            Generate();
+            Assert.IsNull(Blocked);
+            Assert.AreEqual(2, Generated.Count);
+            Assert.IsTrue(tool.ResultStands);
         }
 
         // ── The result ──
@@ -611,6 +674,12 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNull(CollisionMeshToolPlans.Load(file, saved), "the sidecar has another plan since: that one is the later word");
 
             CollisionMeshToolPlans.Save(file, plan, saved);
+            Assert.IsNotNull(CollisionMeshToolPlans.Load(file, saved));
+            // Written by a version whose plans had no One Surface: the sidecar's plan is the same one.
+            string text = File.ReadAllText(file);
+            string before = System.Text.RegularExpressions.Regex.Replace(text, @",\\""surface\\"":\{[^}]*\}", "");
+            Assert.AreNotEqual(text, before);
+            File.WriteAllText(file, before);
             Assert.IsNotNull(CollisionMeshToolPlans.Load(file, saved));
             CollisionMeshToolPlans.Save(file, plan, plan);
             Assert.IsFalse(File.Exists(file), "saved with the collision: no file of its own");

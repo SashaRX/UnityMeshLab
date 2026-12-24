@@ -307,7 +307,8 @@ difference. Each measured on the 23 models as the method of every part:
   has nothing to gain from it: it comes back as its source mesh (1,176 triangles), where Static Prop makes 175 and
   Rubble 316.
 - **Surface**, the sixth preset, is the One Surface way at its defaults and no plan of parts. Its button says **Ground /
-  Shell**.
+  Shell**. The plan keeps it with its settings (`CollisionPlan.OneSurface`), beside the rows of the parts, so a model
+  stays one surface for the team and in Prepare; Convex Pieces alone is a setting of the project.
 
 ### The model's triangle limit
 

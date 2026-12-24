@@ -45,7 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: Remove from FBX… takes the collision meshes out of the model's file, after the same question as every overwrite.
 - Collision: Made From chooses the level of the model the collision is made of.
 - Collision: an object selected in the scene picks its row, the picked row's colliders stand out in both views, and a long list of parts has a search field.
-- Collision: an object without a LODGroup is named as such, with a button that adds one.
+- Collision: a model without a LODGroup needs none: **Make Collision for** takes all its visible meshes as one level. Only where the meshes are named as LODs does the tab offer to add a LODGroup.
 - Collision: Tools > Mesh Lab > Collision > Open Collision Tab.
 - Collision: the tab says where the choices for a model are kept, on this computer or beside its FBX for the team.
 - Collision: a mesh that comes from no FBX file is said before Generate and on the save buttons, not only after pressing save.
@@ -154,7 +154,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: Make Colliders gives every collision mesh of the model in the scene its collider itself, with or without a Prepare recipe; Open Prepare… beside it opens the whole chain and says what its Apply does.
 - Collision: the 3D view keeps the model under its collision after Generate.
 - Collision: the kind of object Surface is called Ground / Shell; saved settings and recipes are read as before.
-- Collision: One Surface and Cut into Convex Pieces say that they stay on for the next model too; the other kinds of object are kept with the model.
+- Collision: **Ground / Shell** (One Surface) and its settings are kept with the model, as the other kinds of object are, and go to the team and to Prepare with its saved collision. The next model no longer opens this way. A model made so before opens on Automatic until you press Ground / Shell for it once.
+- Collision: Cut into Convex Pieces says that it stays on for the next model too.
 - Collision: the Method list of a piece explains only the methods it offers, and Cuts in a Row says that it stands at its maximum.
 - Collision: what Generate makes is called collision meshes, not colliders, and the One Surface estimate says how far off it is in mm, cm or m.
 - Prepare: a line per step instead of a box with a paragraph; Preview and Apply always stay in view under the column.
