@@ -1,11 +1,11 @@
-// TriangleRays.cs — ray and nearest-point queries over one static triangle mesh, through the meshlab-rays plugin (Intel
-// Embree 4, Native~/src/meshlab_rays.cpp) when it is in the package and loads, else through TriangleBvh in C#. Both answer
+// TriangleRays.cs — ray and nearest-point queries over one static triangle mesh, through the meshlab-rays plugin
+// (Native~/src/meshlab_rays.cpp) when it is in the package and loads, else through TriangleBvh in C#. Both answer
 // the same questions on the same triangles, hit from either side: whether anything stands on a segment (Occluded), the
 // closest hit (Raycast), the nearest point (FindNearest). Built once on any thread, then queried from any number of
 // threads at once. Alpha-tested holes (TriangleAlphaClip) open the occlusion test as they open TriangleBvh.Occluded; the
 // closest hit ignores them, as TriangleBvh.Raycast does. Answers agree with TriangleBvh's up to ties (a ray through a shared edge may name the other
 // triangle) and the last bits of a distance; a caller that needs TriangleBvh's own answer bit for bit keeps a TriangleBvh.
-// Why and how fast: Documentation~/Dev/Native/EMBREE_RAYS.md.
+// Why and how fast: Documentation~/Dev/Native/NATIVE_RAYS.md.
 
 using System;
 using System.Runtime.InteropServices;
@@ -230,11 +230,12 @@ namespace SashaRX.MeshLab
             if (!(maxDist > 0f)) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
             preferredT = Mathf.Min(preferredT, maxDist);
             // The target is rounded, and a surface through it would fall between the two queries: a third, a hair's breadth
-            // long around it, takes it. The ray back stops at the origin: nothing behind it is on the segment.
+            // long around it, takes it. Nothing behind the origin is on the segment.
             float hair = Mathf.Max(preferredT, 1e-3f) * 1e-5f;
             var target = origin + direction * preferredT;
             var ahead = Intersect(origin, direction, maxDist, preferredT, facing, direction);
-            var back = Intersect(target, -direction, preferredT, 0f, facing, direction);
+            // Past the origin by a hair: a hit on the origin itself is on the segment, one at the ray's very end would not count.
+            var back = Intersect(target, -direction, preferredT + hair, 0f, facing, direction);
             var around = Intersect(origin, direction, Mathf.Min(maxDist, preferredT + hair), Mathf.Max(0f, preferredT - hair), facing, direction);
             GC.KeepAlive(owner);
             if (back.triangle >= 0)
@@ -424,7 +425,7 @@ namespace SashaRX.MeshLab
                     catch (EntryPointNotFoundException) { found = -1; }
                     catch (BadImageFormatException) { found = -1; }
                     if (Interlocked.CompareExchange(ref state, found, 0) == 0)
-                        UvtLog.Info(found > 0 ? "Rays: Embree (meshlab-rays plugin)." : "Rays: managed TriangleBvh (meshlab-rays plugin not found).");
+                        UvtLog.Info(found > 0 ? "Rays: meshlab-rays plugin." : "Rays: managed TriangleBvh (meshlab-rays plugin not found).");
                 }
                 return state > 0;
             }

@@ -2374,7 +2374,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsTrue(names.Take(data, new Dictionary<string, string> { { "Crate", "Box" } }));
                 data.entries.Reverse();
                 names.Take(data, new Dictionary<string, string> { { "Crate", "Chest" } });
-                CollectionAssert.AreEqual(new[] { "Lid", "Box" }, data.entries.Select(e => e.meshName));
+                CollectionAssert.AreEqual(new[] { "Lid", "Chest" }, data.entries.Select(e => e.meshName));
             }
             finally { UnityEngine.Object.DestroyImmediate(data); }
         }

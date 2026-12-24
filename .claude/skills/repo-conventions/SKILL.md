@@ -15,7 +15,7 @@ The identity and the fixed facts of this repository. The rules for writing code 
 | Display name | `Mesh Lab` |
 | Package ID | `com.sasharx.unitymeshlab` |
 | Namespace | `SashaRX.MeshLab` (tests: `SashaRX.MeshLab.Tests`) |
-| Unity minimum version | `6000.0` (Unity 6); CI runs `6000.2.6f2` |
+| Unity minimum version | `6000.0` (Unity 6), `unityRelease` `0f1`; CI runs `6000.2.6f2` |
 | Default branch | `main` |
 
 The package ID and the asmdef names have been final since 1.0.0: projects and sidecar assets refer to them. The namespace was `SashaRX.UnityMeshLab` until the Asset Store asked for one without "Unity"; it is final too, and `Tools~/store_package.py` stops at a namespace with that word.

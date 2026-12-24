@@ -59,7 +59,7 @@ To take real models through the whole chain (Prepare, UV2, LODs, the save into t
 python3 Tools~/store_package.py --out ../store
 ```
 
-This makes the folder `com.sasharx.unitymeshlab` from the last commit: the package of `upm` without the Embree library, whose licence (Apache-2.0) the store's guidelines name among those they refuse, without the two READMEs, and with the notices as `Third-Party Notices.txt`. Without Embree the rays are cast in C# or Burst, as on macOS, and Fast Ray Queries is not in the settings. The script stops at a library that is not in the notices or whose licence it does not know to pass, and ends with what is left to settle before a submission.
+This makes the folder `com.sasharx.unitymeshlab` from the last commit: the package of `upm` without the two READMEs, and with the notices as `Third-Party Notices.txt`. The script stops at a library that is not in the notices or whose licence it does not know to pass, and ends with what is left to settle before a submission.
 
 Try the folder in a project's `Packages/` first; from there Unity's Asset Store Publishing Tools upload it.
 
@@ -75,7 +75,7 @@ ctest --test-dir build -C Release
 
 The build copies its libraries over those in `Plugins/`; `-DMESHLAB_COPY_PLUGINS=OFF` keeps it from that. Close Unity first: on Windows it holds a library it has loaded.
 
-It needs Git, CMake 3.20 (3.24 on Linux with Embree) and a compiler with C++20. On Linux use GCC 13, as CI does: GCC 15 fails to link Embree. xatlas and V-HACD are in `Native~/third_party/`; meshoptimizer, CoACD and Embree are downloaded at pinned commits. One file of meshoptimizer, `remesher.cpp`, is a changed copy in `Native~/third_party/meshoptimizer/` that takes the place of the downloaded one: carry the change over when the commit is moved. CoACD is built without two parts, its `sobol.cpp` (GNU LGPL) and the CDT library (MPL-2.0): `Native~/src/coacd/` answers their calls with code of ours. When the commit is moved, see that CoACD asks nothing new of them. `-DMESHLAB_RAYS=OFF` leaves out Embree and `meshlab-rays`, which is so on macOS by default.
+It needs Git, CMake 3.20 and a compiler with C++20. xatlas and V-HACD are in `Native~/third_party/`; meshoptimizer and CoACD are downloaded at pinned commits. One file of meshoptimizer, `remesher.cpp`, is a changed copy in `Native~/third_party/meshoptimizer/` that takes the place of the downloaded one: carry the change over when the commit is moved. CoACD is built without two parts, its `sobol.cpp` (GNU LGPL) and the CDT library (MPL-2.0): `Native~/src/coacd/` answers their calls with code of ours. When the commit is moved, see that CoACD asks nothing new of them. `-DMESHLAB_RAYS=OFF` leaves out `meshlab-rays`.
 
 The Rust library, `meshlab_foil`, is separate and needs Rust 1.80 or newer. Its build copies nothing: put the library from `target/release/` into `Plugins/x86_64/` or `Plugins/macOS/` to try it.
 

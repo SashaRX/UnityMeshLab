@@ -22,7 +22,7 @@ You need Unity 6 (6000.0) or newer, and [Git](https://git-scm.com/downloads) on 
 https://github.com/SashaRX/UnityMeshLab.git#upm
 ```
 
-The [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest) package is installed along with it. Windows x64, Linux x64 and macOS are supported. On macOS Mesh Lab runs without the Embree library, so Baking, Remesh & Bake, Light Probes and Visibility take longer there.
+The [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest) package is installed along with it. Windows x64, Linux x64 and macOS are supported.
 
 To update, press **Update** on the package in the Package Manager.
 

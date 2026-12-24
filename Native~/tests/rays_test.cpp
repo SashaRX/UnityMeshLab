@@ -18,6 +18,7 @@ void meshLabRaysDestroy(void*);
 int meshLabRaysOccluded1(const void*, const Ray*);
 int meshLabRaysIntersect1(const void*, const Ray*, Hit*);
 int meshLabRaysNearest1(const void*, const V3*, float, Near*);
+int meshLabRaysOccluded(const void*, const Ray*, int, uint8_t*);
 int meshLabRaysIntersectAllowed1(const void*, const Ray*, float, const uint8_t*, int, Hit*);
 int meshLabRaysNearestAllowed1(const void*, const V3*, float, const uint8_t*, int, Near*);
 int meshLabRaysIntersectFacing1(const void*, const Ray*, float, const V3*, int, const uint8_t*, int, const V3*, Hit*);
@@ -60,7 +61,10 @@ int main()
     V3 corner { 2, 0, 2 };
     Check(meshLabRaysNearest1(s, &corner, 0, &n) == 1 && std::fabs(n.distSq - 2) < 1e-5f, "nearest corner");
 
-    Check(meshLabRaysOccluded1(nullptr, &down) == 0 && meshLabRaysIntersect1(nullptr, &down, &h) == 0 && meshLabRaysNearest1(nullptr, &p, 0, &n) == 0, "null scene refused");
+    Ray rays[3] = { down, beside, up };
+    uint8_t blocked[3] = { 9, 9, 9 };
+    Check(meshLabRaysOccluded(s, rays, 3, blocked) == 1 && blocked[0] == 1 && blocked[1] == 0 && blocked[2] == 1, "batch");
+    Check(meshLabRaysOccluded(nullptr, rays, 3, blocked) == 0, "null scene refused");
 
     // A query's own choice of triangles.
     const uint8_t onlyFirst[] = { 1, 0 };

@@ -65,7 +65,7 @@ namespace SashaRX.MeshLab
                     "mesh", "lab", "tab", "atlas", "repack", "padding",
                     "uv", "sidecar", "ao", "vertex", "lightmap", "fbx", "binary",
                     "prepare", "collider", "surface", "preset", "recipe", "requirement",
-                    "probe", "light", "room", "zone", "glass", "scene", "rules", "visibility", "player", "log", "debug", "embree",
+                    "probe", "light", "room", "zone", "glass", "scene", "rules", "visibility", "player", "log", "debug", "rays",
                     "agent", "ai", "codex", "claude", "mcp",
                 },
             };

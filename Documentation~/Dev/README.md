@@ -127,7 +127,7 @@ Documents marked *(ru)* are in Russian, in whole or in part.
 
 | Document | What it answers | Kind |
 |---|---|---|
-| [EMBREE_RAYS](Native/EMBREE_RAYS.md) | What runs its rays through Embree, how fast, and what falls back to C# | Reference |
+| [NATIVE_RAYS](Native/NATIVE_RAYS.md) | The ray library `meshlab-rays`: how it works, what runs its rays through it, how fast, and what falls back to C# | Reference |
 | [GPU_LIMITS](Native/GPU_LIMITS.md) | Why the bake's GPU queries go in bands of 262,144, what that gained, which ideas were not tried | Research (2026-10-05 and 2026-10-06) |
 | [INTEL_LIBRARY_BENCHMARKS](Native/INTEL_LIBRARY_BENCHMARKS.md) | What ISPC, Embree and IPP gave when tried in packing and queries (removed since) | Research (2026-10-14) |
 | [EMBREE_COMPATIBILITY](Native/EMBREE_COMPATIBILITY.md) | Whether Embree can give TriangleBvh's answers bit for bit, and what that costs (removed since) | Research (2026-10-14) |

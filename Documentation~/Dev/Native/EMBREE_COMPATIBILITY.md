@@ -8,8 +8,8 @@ to the managed code, so that every answer stays the same bit for bit?
 
 **The answer.** Yes, and most of the speed is gone. The largest gain is 1.5 to 1.6 times, on the nearest points of the
 largest model. Its facing rays gain 1.34, the rest little, and small batches lose. In a whole Reverse UV run nothing was
-left of it: [REVERSE_QUERY_BACKEND.md](../Transfer/REVERSE_QUERY_BACKEND.md). Today's use of Embree gives up the
-bit-for-bit rule instead: [EMBREE_RAYS.md](EMBREE_RAYS.md).
+left of it: [REVERSE_QUERY_BACKEND.md](../Transfer/REVERSE_QUERY_BACKEND.md). The ray library of today gives up the
+bit-for-bit rule instead: [NATIVE_RAYS.md](NATIVE_RAYS.md).
 
 ## How it kept the answers
 

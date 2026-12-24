@@ -29,7 +29,7 @@ namespace SashaRX.MeshLab
             }
             finally
             {
-                // The tree (a native scene with Embree) goes now, cancelled, failed or done: only the answers stay.
+                // The tree (a native scene with the plugin) goes now, cancelled, failed or done: only the answers stay.
                 bake.Release();
             }
         }
@@ -86,7 +86,7 @@ namespace SashaRX.MeshLab
                 Vector3[] allVerts = geometry.AllVerts;
                 int[] allTris = geometry.AllTris;
                 Bounds bounds = geometry.Bounds;
-                // Embree (meshlab-rays) when the plugin loads, else TriangleBvh. A bake run again builds a new tree and
+                // The meshlab-rays plugin when it loads, else TriangleBvh. A bake run again builds a new tree and
                 // frees the one before at once.
                 bvh?.Dispose();
                 bvh = null;
@@ -147,7 +147,7 @@ namespace SashaRX.MeshLab
 
                             // Hits nearer than minHitDist are the faces beside the vertex (an edge, a corner): the ray
                             // goes on past them, so a sharp edge's own faces neither stop it nor hide what stands behind.
-                            // Without it Embree and the tree split the tie where the ray starts on a neighbour's plane.
+                            // Without it the plugin and the tree could split the tie where the ray starts on a neighbour's plane.
                             var hit = bvh.Raycast(origin, jitteredDir, maxDist, minHitDist, null);
                             if (hit.triangleIndex >= 0 && hit.t > minHitDist)
                             {

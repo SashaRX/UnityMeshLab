@@ -24,7 +24,7 @@
 https://github.com/SashaRX/UnityMeshLab.git#upm
 ```
 
-Вместе с пакетом установится [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest). Поддерживаются Windows x64, Linux x64 и macOS. На macOS Mesh Lab работает без библиотеки Embree, поэтому Baking, Remesh & Bake, Light Probes и Visibility считают там дольше.
+Вместе с пакетом установится [FBX Exporter](https://docs.unity3d.com/Packages/com.unity.formats.fbx@latest). Поддерживаются Windows x64, Linux x64 и macOS.
 
 Чтобы обновиться, нажмите **Update** у пакета в Package Manager.
 

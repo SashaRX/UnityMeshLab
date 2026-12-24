@@ -2646,12 +2646,13 @@ namespace SashaRX.MeshLab
             {
                 var had = new SidecarMeshNames(data);
                 var last = given ?? this;
-                // An entry that does not bear what it was given last at its place is not the one read (the sidecar changed
-                // meanwhile): it is renamed as it is.
-                for (int i = 0; i < Math.Min(uv2.Count, Math.Min(had.uv2.Count, last.uv2.Count)); i++)
-                    if (had.uv2[i] == last.uv2[i]) data.entries[i].meshName = uv2[i];
-                for (int i = 0; i < Math.Min(collision.Count, Math.Min(had.collision.Count, last.collision.Count)); i++)
-                    if (had.collision[i] == last.collision[i]) (data.collisionEntries[i].sourceMeshName, data.collisionEntries[i].meshGroupKey) = collision[i];
+                // The sidecar may have changed meanwhile: an entry is known by the name it was given last, wherever it
+                // stands now, and one that bears none of those is renamed as it is.
+                for (int i = 0; i < had.uv2.Count; i++)
+                    if (Before(uv2, last.uv2, had.uv2[i], i, out string mesh)) data.entries[i].meshName = mesh;
+                for (int i = 0; i < had.collision.Count; i++)
+                    if (Before(collision, last.collision, had.collision[i], i, out var source))
+                        (data.collisionEntries[i].sourceMeshName, data.collisionEntries[i].meshGroupKey) = source;
                 var kept = new HashSet<string>(data.entries.Select(e => e.meshName).Concat(data.collisionEntries.Select(e => e.sourceMeshName))
                     .Where(name => name != null && !meshNames.ContainsKey(name)));
                 var takes = new Dictionary<string, string>(meshNames);
@@ -2665,6 +2666,23 @@ namespace SashaRX.MeshLab
                 var now = new SidecarMeshNames(data);
                 given = now;
                 return !had.uv2.SequenceEqual(now.uv2) || !had.collision.SequenceEqual(now.collision);
+            }
+
+            // What was read of the entry that was given a name last: the one at its place, else the only one given it.
+            static bool Before<T>(List<T> read, List<T> last, T name, int place, out T before)
+            {
+                int count = Math.Min(read.Count, last.Count);
+                bool Bears(int i) => EqualityComparer<T>.Default.Equals(last[i], name);
+                before = default;
+                if (place < count && Bears(place))
+                {
+                    before = read[place];
+                    return true;
+                }
+                var could = Enumerable.Range(0, count).Where(Bears).Select(i => read[i]).Distinct().Take(2).ToList();
+                if (could.Count != 1) return false;
+                before = could[0];
+                return true;
             }
         }
 

@@ -140,23 +140,22 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void APanelBehindACutoutWallIsSeenThroughItsHoleOnly()
         {
-            // On Embree where the meshlab-rays plugin loads, and on the managed tree: both open the hole alike.
+            // On the meshlab-rays plugin where it loads, and on the managed tree: both open the hole alike.
             bool native = TriangleRays.UseNative;
             try
             {
                 foreach (bool useNative in new[] { true, false })
                 {
                     TriangleRays.UseNative = useNative;
-                    // A pass through the managed tree where Embree was asked would pass this test twice on one path:
+                    // A pass through the managed tree where the plugin was asked would pass this test twice on one path:
                     // the run says which path it took, and it is the one asked wherever the plugin ships.
-                    bool embree = useNative && PluginShips;
                     var throughProgress = new VisibilityProgress();
                     var through = VisibilityAnalysis.Run(WallWithHole(true), NoJump(), throughProgress, CancellationToken.None)[0];
-                    Assert.AreEqual(embree, throughProgress.embreeOn, "native " + useNative + ": the path the run took");
+                    Assert.AreEqual(useNative, throughProgress.nativeOn, "native " + useNative + ": the path the run took");
                     Assert.AreEqual(VisibilityState.Visible, through.state, "native " + useNative);
                     var solidProgress = new VisibilityProgress();
                     var solid = VisibilityAnalysis.Run(WallWithHole(false), NoJump(), solidProgress, CancellationToken.None)[0];
-                    Assert.AreEqual(embree, solidProgress.embreeOn, "native " + useNative + ": the path the run took");
+                    Assert.AreEqual(useNative, solidProgress.nativeOn, "native " + useNative + ": the path the run took");
                     Assert.AreEqual(VisibilityState.Hidden, solid.state, "native " + useNative);
                 }
             }
@@ -164,9 +163,9 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void EmbreeOpensTheHolesAsTheManagedTreeDoes()
+        public void ThePluginOpensTheHolesAsTheManagedTreeDoes()
         {
-            RequireEmbree();
+            RequirePlugin();
             var (vertices, uvs, triangles) = Wall(1f, 1f);
             // A 4 × 4 mask with scattered holes, tiled twice and offset, Mirror on one axis: every part of Texel is used.
             var texels = new byte[16];
@@ -189,17 +188,12 @@ namespace SashaRX.MeshLab.Tests
             Assert.Greater(open, 400, "the holes let lines through");
         }
 
-        // The editors the meshlab-rays plugin ships for (Windows, Linux): there a missing plugin is a failure, not a pass
-        // on the managed tree. Elsewhere (macOS) Embree is not expected.
-        static bool PluginShips =>
-            Application.platform == RuntimePlatform.WindowsEditor || Application.platform == RuntimePlatform.LinuxEditor;
-
-        internal static void RequireEmbree()
+        // The meshlab-rays plugin ships for every editor: a missing one is a failure, not a pass on the managed tree.
+        internal static void RequirePlugin()
         {
-            if (!PluginShips) Assert.Ignore("meshlab-rays ships for Windows and Linux only; " + Application.platform + " runs the managed tree.");
             Assert.IsTrue(TriangleRays.NativeAvailable,
                 "meshlab-rays does not load on " + Application.platform + " (missing, or another ABI): " +
-                "every Embree answer would come from the managed tree.");
+                "every answer of the plugin would come from the managed tree.");
         }
 
         // A cutout wall with many holes over a row of panels: some seen through holes, some behind solid texels, some in part.
@@ -257,29 +251,29 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void EmbreeAndBurstSeeThroughTheSameHoles()
+        public void ThePluginAndBurstSeeThroughTheSameHoles()
         {
-            RequireEmbree();
+            RequirePlugin();
             using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
             VisibilityBurstRaysTests.RequireCompiledBurst();
             foreach (int seed in new[] { 3, 11, 29 })
             {
-                var (embree, embreeProgress) = RunOn(VisibilityRayBench.RayPath.Embree, ScreenOfHoles(seed));
+                var (native, nativeProgress) = RunOn(VisibilityRayBench.RayPath.Native, ScreenOfHoles(seed));
                 var (burst, burstProgress) = RunOn(VisibilityRayBench.RayPath.Burst, ScreenOfHoles(seed));
-                Assert.IsTrue(embreeProgress.embreeOn && !embreeProgress.burstOn, "Embree run in Embree");
-                Assert.IsTrue(!burstProgress.embreeOn && burstProgress.burstOn && burstProgress.burstObjects > 0, "Burst run compiled");
-                Assert.AreEqual(embree.Count, burst.Count);
+                Assert.IsTrue(nativeProgress.nativeOn && !nativeProgress.burstOn, "native run on the plugin");
+                Assert.IsTrue(!burstProgress.nativeOn && burstProgress.burstOn && burstProgress.burstObjects > 0, "Burst run compiled");
+                Assert.AreEqual(native.Count, burst.Count);
                 int seen = 0, hidden = 0;
-                for (int i = 0; i < embree.Count; i++)
+                for (int i = 0; i < native.Count; i++)
                 {
                     // The two trees may part on a line through an edge or a texel border (ties): a sample or two, never
                     // a state of its own. Same samples, same state.
-                    string what = $"seed {seed}, {embree[i].target.name}";
-                    Assert.AreEqual(burst[i].samples, embree[i].samples, what);
-                    Assert.LessOrEqual(Mathf.Abs(burst[i].seen - embree[i].seen), Mathf.Max(1, embree[i].samples / 50), what + ": points seen");
-                    if (burst[i].seen == embree[i].seen) Assert.AreEqual(burst[i].state, embree[i].state, what);
-                    Assert.AreEqual(burst[i].underGround, embree[i].underGround, what);
-                    if (embree[i].state == VisibilityState.Hidden) hidden++;
+                    string what = $"seed {seed}, {native[i].target.name}";
+                    Assert.AreEqual(burst[i].samples, native[i].samples, what);
+                    Assert.LessOrEqual(Mathf.Abs(burst[i].seen - native[i].seen), Mathf.Max(1, native[i].samples / 50), what + ": points seen");
+                    if (burst[i].seen == native[i].seen) Assert.AreEqual(burst[i].state, native[i].state, what);
+                    Assert.AreEqual(burst[i].underGround, native[i].underGround, what);
+                    if (native[i].state == VisibilityState.Hidden) hidden++;
                     else seen++;
                 }
                 Assert.Greater(seen + hidden, 0);
@@ -287,12 +281,12 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void TheEmbreeAndBurstPathsSeeTheCutoutWallsHoleAlike()
+        public void TheNativeAndBurstPathsSeeTheCutoutWallsHoleAlike()
         {
-            RequireEmbree();
+            RequirePlugin();
             using var compiler = VisibilityRayAcceleration.beginTestScope?.Invoke();
             VisibilityBurstRaysTests.RequireCompiledBurst();
-            foreach (var path in new[] { VisibilityRayBench.RayPath.Embree, VisibilityRayBench.RayPath.Burst, VisibilityRayBench.RayPath.Managed })
+            foreach (var path in new[] { VisibilityRayBench.RayPath.Native, VisibilityRayBench.RayPath.Burst, VisibilityRayBench.RayPath.Managed })
             {
                 Assert.AreEqual(VisibilityState.Visible, RunOn(path, WallWithHole(true)).results[0].state, path + " through the hole");
                 Assert.AreEqual(VisibilityState.Hidden, RunOn(path, WallWithHole(false)).results[0].state, path + " behind solid texels");
@@ -302,23 +296,23 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void TheBenchRejectsARunThroughAFallback()
         {
-            var embree = new VisibilityProgress { embreeOn = true };
+            var native = new VisibilityProgress { nativeOn = true };
             var burst = new VisibilityProgress { burstOn = true, burstObjects = 3 };
             var burstHalfManaged = new VisibilityProgress { burstOn = true, burstObjects = 3, burstManaged = 1 };
             var managed = new VisibilityProgress();
-            Assert.IsNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Embree, embree));
-            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Embree, managed), "Embree asked, the managed tree answered");
-            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Embree, burst), "Embree asked, Burst answered");
+            Assert.IsNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Native, native));
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Native, managed), "Native asked, the managed tree answered");
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Native, burst), "Native asked, Burst answered");
             Assert.IsNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, burst));
-            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, embree), "Burst asked, Embree answered");
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, native), "Burst asked, the plugin answered");
             Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, managed), "Burst asked, no kernel");
             Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Burst, burstHalfManaged), "Burst asked, its managed copy ran");
             Assert.IsNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Managed, managed));
-            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Managed, embree));
+            Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Managed, native));
             Assert.IsNotNull(VisibilityRayBench.Invalid(VisibilityRayBench.RayPath.Managed, burst));
-            CollectionAssert.AreEqual(new[] { VisibilityRayBench.RayPath.Burst, VisibilityRayBench.RayPath.Embree },
-                VisibilityRayBench.ParsePaths(" burst, EMBREE "));
-            Assert.Throws<System.ArgumentException>(() => VisibilityRayBench.ParsePaths("embree,optix"));
+            CollectionAssert.AreEqual(new[] { VisibilityRayBench.RayPath.Burst, VisibilityRayBench.RayPath.Native },
+                VisibilityRayBench.ParsePaths(" burst, NATIVE "));
+            Assert.Throws<System.ArgumentException>(() => VisibilityRayBench.ParsePaths("native,optix"));
         }
 
         [Test]

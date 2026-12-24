@@ -4,16 +4,11 @@
 
 The store's submission guidelines, 1.2 (last updated 2026-10-23), refuse a component whose
 licence keeps a product open (GPL, LGPL) or asks for attribution as Apache 2.0 does, and want
-the others listed in `Third-Party Notices.txt`. So this leaves out
-
-  - `meshlab-rays`, the library with Intel Embree (Apache-2.0): Mesh Lab then casts its rays in
-    C# or Burst, as it does on macOS;
-  - the READMEs, the repository's page on GitHub with how to install from there: the guide is
-    in the package, and the window shows it;
-
-and holds the rest to the rules: every library is in the notices and the other way
-round, each licence there is one the store takes, there is no program, no path is too long,
-no namespace has "Unity" in it.
+the others listed in `Third-Party Notices.txt`. So this leaves out the READMEs, the repository's
+page on GitHub with how to install from there (the guide is in the package, and the window shows
+it), writes the notices under the store's name, and holds the rest to the rules: every library with
+somebody else's code is in the notices and the other way round, each licence there is one the
+store takes, there is no program, no path is too long, no namespace has "Unity" in it.
 A rule that is broken ends it with an error. What only a person can settle before a submission
 is listed at the end and is no error.
 
@@ -35,36 +30,16 @@ import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
-LEFT_OUT = (
-    'Plugins/x86_64/meshlab-rays.dll',
-    'Plugins/x86_64/libmeshlab-rays.so',
-    'README.md',
-    'README.ru.md',
-)
-LEFT_OUT_LIBRARIES = ('meshlab-rays',)
+LEFT_OUT = ('README.md', 'README.ru.md')
 NOTICES = 'THIRD-PARTY-NOTICES.md'
 STORE_NOTICES = 'Third-Party Notices.txt'
 LICENCES = ('MIT', 'BSD-2-Clause', 'BSD-3-Clause', 'Zlib', 'public domain')
+OWN_LIBRARIES = {'meshlab-rays'}  # nobody else's code in them: nothing to say in the notices
 LIBRARY_FILES = ('.dll', '.so', '.dylib')
 PROGRAMS = ('.exe', '.apk', '.msi', '.bat', '.cmd', '.com', '.ps1', '.sh', '.app')  # an .app is a folder
 PATH_LIMIT = 140  # guideline 2.1.e says 150, Unity's own validation of a package 140; counted from the project's root, the strictest
 MANIFEST = ('name', 'displayName', 'version', 'unity', 'unityRelease', 'author', 'description')  # 5.2.e
 ROW = re.compile(r'^\| (?!Project \|)(?!-)(.+?) \| `([^`]+)` \| (.+?) \|$')
-
-
-def store_notices(text):
-    """The notices without the rows and the texts of what is left out."""
-    left = {name for name, library, _ in rows(text) if library in LEFT_OUT_LIBRARIES}
-    kept, skipping = [], False
-    for line in text.splitlines():
-        row = ROW.match(line)
-        if row and row.group(1) in left:
-            continue
-        if line.startswith('## '):
-            skipping = line[3:].strip() in left
-        if not skipping:
-            kept.append(line)
-    return '\n'.join(kept).rstrip() + '\n'
 
 
 def rows(text):
@@ -84,7 +59,7 @@ def make(files, notices_name=NOTICES):
         raise ValueError('not in the package: ' + ', '.join(missing) + ' (renamed? then Tools~/store_package.py too)')
     left = {path + end for path in LEFT_OUT for end in ('', '.meta')}
     made = {path: data for path, data in files.items() if path not in left}
-    made[STORE_NOTICES] = store_notices(made.pop(notices_name).decode('utf-8')).encode('utf-8')
+    made[STORE_NOTICES] = made.pop(notices_name)
     if notices_name + '.meta' in made:
         made[STORE_NOTICES + '.meta'] = made.pop(notices_name + '.meta')
     return made
@@ -104,7 +79,7 @@ def broken_rules(files):
             found.append(f'{STORE_NOTICES}: still has the text "{name.strip()}"')
     named = {library for _, library, _ in listed}
     there = {library_of(path) for path in files if path.lower().endswith(LIBRARY_FILES)}
-    found += [f'{STORE_NOTICES}: the library {library} is not in it' for library in sorted(there - named)]
+    found += [f'{STORE_NOTICES}: the library {library} is not in it' for library in sorted(there - named - OWN_LIBRARIES)]
     found += [f'{STORE_NOTICES}: names {library}, which is not in the package' for library in sorted(named - there)]
     found += [f'{path}: a program' for path in sorted(files)
               if any(part.endswith(PROGRAMS) for part in path.lower().split('/'))]
@@ -147,18 +122,17 @@ def write(files, folder):
 def self_test():
     notices = '\n'.join([
         '# Third-party notices', '', '| Project | In | Licence |', '|---|---|---|', '| one | `kept` | MIT |',
-        '| Embree | `meshlab-rays` | Apache-2.0 |', '', '## one', 'text of one', '', '## Embree', 'Apache License', '### inside',
-        'more', '', '## two', 'text of two', ''])
+        '', '## one', 'text of one', ''])
     files = {path: b'' for path in LEFT_OUT}
     files.update({path + '.meta': b'' for path in LEFT_OUT})
     files.update({
         NOTICES: notices.encode(), NOTICES + '.meta': b'guid', 'Plugins/x86_64/kept.dll': b'', 'Plugins/x86_64/libkept.so': b'',
         'package.json': b'{"name": "a.b", "unity": "6000.0"}', 'Editor/A.cs': b'namespace My.Thing\n{\n}\n'})
     made = make(files)
-    assert not [path for path in made if 'rays' in path or path.startswith('README') or path.startswith(NOTICES)], made
+    assert not [path for path in made if path.startswith('README') or path.startswith(NOTICES)], made
     assert made[STORE_NOTICES + '.meta'] == b'guid'
     text = made[STORE_NOTICES].decode()
-    assert 'Embree' not in text and 'more' not in text and 'text of one' in text and 'text of two' in text, text
+    assert text == notices, text
     assert broken_rules(made) == [], broken_rules(made)
     assert any('unityRelease' in line for line in still_open(made))
 
@@ -167,6 +141,7 @@ def self_test():
         change(case)
         assert any(word in line for line in broken_rules(case)), (word, broken_rules(case))
 
+    assert broken_rules({**made, 'Plugins/x86_64/libmeshlab-rays.so': b''}) == []
     broken(lambda f: f.update({'Plugins/new.dll': b''}), 'the library new is not in it')
     broken(lambda f: f.update({'Plugins/OTHER.DLL': b''}), 'the library OTHER is not in it')
     broken(lambda f: [f.pop(path) for path in list(f) if 'kept' in path], 'names kept')
@@ -182,7 +157,7 @@ def self_test():
     except ValueError as error:
         assert LEFT_OUT[0] in str(error)
     else:
-        raise AssertionError('a library that is gone is not noticed')
+        raise AssertionError('a file that is gone is not noticed')
     with tempfile.TemporaryDirectory() as folder:
         write(made, Path(folder))
         assert (Path(folder) / STORE_NOTICES).read_text() == text

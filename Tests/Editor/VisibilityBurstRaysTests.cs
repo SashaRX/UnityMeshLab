@@ -44,7 +44,7 @@ namespace SashaRX.MeshLab.Tests
             progress = new VisibilityProgress();
             bool off = VisibilityRayAcceleration.off, native = TriangleRays.UseNative;
             VisibilityRayAcceleration.off = !burst;
-            // The Burst kernel and the C# loop run over TriangleBvh: Embree, which would take the run, stays out.
+            // The Burst kernel and the C# loop run over TriangleBvh: the plugin, which would take the run, stays out.
             TriangleRays.UseNative = false;
             try
             {
