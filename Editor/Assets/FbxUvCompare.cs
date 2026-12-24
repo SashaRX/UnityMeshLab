@@ -52,6 +52,14 @@ namespace SashaRX.UnityMeshLab
             return HasFarValue(mesh, file) ? Answer.Edited : Answer.Unsure;
         }
 
+        /// <summary>
+        /// Whether <paramref name="file"/>, read from an import, has the values that stand in the file (<paramref name="own"/>,
+        /// two per corner, NaN for none), not ones that a postprocessor of the project put in their place.
+        /// </summary>
+        internal static bool ShowsOwnValues(Side file, double[] own)
+            => Array.TrueForAll(file.faces, c => double.IsNaN(own[c * 2]) || double.IsNaN(own[c * 2 + 1])
+                || Near(file.values[c], new Vector2((float)own[c * 2], (float)own[c * 2 + 1])));
+
         // The same faces, as many times each, in whatever order: a corner is its place, its UV0 and its value. A face with
         // two corners the same has no area, and an untagged import may leave it out: such faces do not count.
         static bool SameFaces(Side mesh, Side file)

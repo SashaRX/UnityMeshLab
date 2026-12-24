@@ -463,6 +463,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Cleanup no longer overwrites an FBX that another program saved while it was being cleaned; it keeps that save and says so.
 - ReStruct: when the FBX was written but its `.meta` could not be put back or a leftover file could not be deleted, the tab says that the file is written, keeps the backup, and the paths kept beside the FBX follow the new names. It said that nothing was written.
 - FBX save: import settings applied in the Inspector while an FBX is being written are kept.
+- Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.

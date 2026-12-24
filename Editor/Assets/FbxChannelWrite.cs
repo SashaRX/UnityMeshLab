@@ -284,8 +284,10 @@ namespace SashaRX.UnityMeshLab
             // A structure edit of a mesh's UV1 bakes every generated UV1 into the file, read against the baseline too.
             bool againstImport = intent.IncludesUv(1) && (needsBaseline || (generatedUv1 && hasStructure && structure.wholeMeshUv1Edited));
             // The tagged copy read below holds the file's own UVs too, a value per corner, and the donors are held against
-            // them there: no import for the baseline alone. Lightmap UVs that Unity generates are in no file.
-            bool againstTags = againstImport && !generatedUv1 && donors != null;
+            // them there: no import for the baseline alone. Lightmap UVs that Unity generates are in no file, and Mesh
+            // Compression rounds all UVs of a mesh by one range: the tags widen it, so a UV nobody edited is off there.
+            bool compressed = importer != null && importer.meshCompression != ModelImporterMeshCompression.Off;
+            bool againstTags = againstImport && !generatedUv1 && !compressed && donors != null;
             if (donors == null || (againstImport && !againstTags))
                 using (var read = CaptureAgainstImportSteps(sourceFbxPath, entryList, capture, skip, againstImport, 0.1f, d => donors = d))
                     while (read.MoveNext()) if (sliced) yield return read.Current;
@@ -440,9 +442,11 @@ namespace SashaRX.UnityMeshLab
                 sourceFbxPath = sourceFbxPath,
             };
             // The FBX meshes the channels write UV1 into, captured before the structure step
-            // changes the mesh list; it writes none of them whole.
-            var uvMeshes = donors.Where(d => d.uvs[1] != null && tagged.ContainsKey(d.name))
-                .Select(d => document.Meshes[tagged[d.name].ordinal]).ToHashSet();
+            // changes the mesh list; it writes none of them whole. With them those a Weld joined points
+            // of: two values of a lightmap seam that had points of their own are on one now.
+            var uvMeshes = donors.Where(d => d.uvs[1] != null && tagged.ContainsKey(d.name)).Select(d => d.name)
+                .Concat(joinedByMesh.Where(joined => joined.Value > 0).Select(joined => joined.Key))
+                .Select(name => document.Meshes[tagged[name].ordinal]).ToHashSet();
             int structural = 0;
             if (hasStructure)
             {
@@ -465,6 +469,8 @@ namespace SashaRX.UnityMeshLab
             FbxSavePhases.Mark("trial import");
             if (sliced) yield return 0.8f;
             bool uv1Written = channelsWritten.Contains("UV1") || (options.uv1Written && structural > 0);
+            // Lightmap UVs that Unity generates are not the file's: their seams need no points there.
+            bool keepSeams = uv1Written || (joinedPoints > 0 && !generatedUv1);
             int seamPoints = 0;
             // Both replace the document's scene through the FBX SDK, with no Unity object: no mesh of it taken before is good after.
             void SmoothAndKeepSeams()
@@ -482,11 +488,11 @@ namespace SashaRX.UnityMeshLab
                     uvMeshes = uvOrdinals.Select(i => document.Meshes[i]).ToHashSet();
                     wholeMeshes = wholeOrdinals.Select(i => document.Meshes[i]).ToList();
                 }
-                if (!uv1Written) return;
+                if (!keepSeams) return;
                 if (hasStructure && options.uv1Written) uvMeshes.UnionWith(wholeMeshes);
                 seamPoints = document.PreserveSmallUvSeams(uvMeshes, FbxUvSet(1, swapUv));
             }
-            if (options.wholeMeshes.Count > 0 || uv1Written)
+            if (options.wholeMeshes.Count > 0 || keepSeams)
             {
                 using (var edit = document.Work("Keeping the seams and smoothing of " + file, SmoothAndKeepSeams, 0.8f, sliced))
                     while (edit.MoveNext()) yield return edit.Current;
@@ -517,6 +523,9 @@ namespace SashaRX.UnityMeshLab
             // The sidecar's UV2 replay is held off for the import that follows only when that
             // import brings a UV1 written (or removed) here; otherwise the sidecar still applies.
             bool uv1Changed = uv1Written || channelsWritten.Contains("UV1 (removed)");
+            // A variant asked for with its UV1 has it in the file whether or not it differs from the source's: a sidecar
+            // left beside an earlier file of that name holds other values.
+            bool holdSidecar = uv1Changed || (isVariant && intent.IncludesUv(1));
             // Preflight exercises the same donor, instance and corner mapping checks in a disposable document.
             if (validationOnly) { run.outcome = FbxWriteOutcome.Written; run.over = true; yield break; }
             // A variant written over one already imported has an importer to set up before the
@@ -532,7 +541,7 @@ namespace SashaRX.UnityMeshLab
             void Replaced()
             {
                 run.written = true;
-                if (uv1Changed) Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
+                if (holdSidecar) Uv2AssetPostprocessor.fbxOverwritePaths.Add(targetFbxPath);
                 FbxSavePhases.Written();
             }
             FbxSavePhases.Mark("edit");
@@ -675,7 +684,7 @@ namespace SashaRX.UnityMeshLab
                         try
                         {
                             configured = SetImportSettings(targetFbxPath, ConfigureVariant);
-                            if (configured) ReimportVariant(targetFbxPath, uv1Changed, shadingSelection);
+                            if (configured) ReimportVariant(targetFbxPath, holdSidecar, shadingSelection);
                         }
                         finally { FbxSavePhases.Mark("import"); }
                     }
@@ -1209,7 +1218,10 @@ namespace SashaRX.UnityMeshLab
         static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv, ICollection<string> replayed)
         {
             if (!tagged.TryGetValue(donor.name, out var tag) || tag.ambiguous) return FbxUvCompare.Answer.Unsure;
-            if (FbxUvSet(ch, swapUv) >= FbxLayerChannels.UvElements(document.Meshes[tag.ordinal]).Count)
+            var fbxMesh = document.Meshes[tag.ordinal];
+            var sets = FbxLayerChannels.UvElements(fbxMesh);
+            int set = FbxUvSet(ch, swapUv);
+            if (set >= sets.Count)
             {
                 // A set the file does not have was added in Unity: an edit, unless the project's own postprocessor gives it
                 // to every import. A sidecar's UV1 is known to be none of the file's.
@@ -1221,7 +1233,12 @@ namespace SashaRX.UnityMeshLab
                 positions = donor.positions, faces = donor.faces, faceSizes = donor.faceSizes,
                 uv0 = ch == 0 ? null : donor.uvs[0] ?? donor.signatureUvs[0], values = donor.uvs[ch],
             };
-            return FbxUvCompare.Compare(mesh, tag.UvSide(ch));
+            var file = tag.UvSide(ch);
+            var answer = FbxUvCompare.Compare(mesh, file);
+            if (answer != FbxUvCompare.Answer.Edited) return answer;
+            // Values that a project's postprocessor makes for the vertices of each import are others on the tagged copy.
+            return FbxUvCompare.ShowsOwnValues(file, FbxLayerChannels.ReadUv(sets[set], new FbxLayerChannels.Topology(fbxMesh)))
+                ? answer : FbxUvCompare.Answer.Unsure;
         }
 
         // The entry's working mesh with the intent's channels it edited, or null when it edited
@@ -2826,10 +2843,10 @@ namespace SashaRX.UnityMeshLab
             else selection.importAsset(path, ImportAssetOptions.ForceUpdate);
         }
 
-        static void ReimportVariant(string variantFbxPath, bool uv1Changed, FbxExport.ShadingSelection selection)
+        static void ReimportVariant(string variantFbxPath, bool holdSidecar, FbxExport.ShadingSelection selection)
         {
-            if (uv1Changed) Uv2AssetPostprocessor.fbxOverwritePaths.Add(variantFbxPath);
-            try { ImportWrittenAsset(variantFbxPath, selection); }
+            if (holdSidecar) Uv2AssetPostprocessor.fbxOverwritePaths.Add(variantFbxPath);
+            try { ModelImportPass.Run("Unity's import of the new FBX with its settings", 1, () => ImportWrittenAsset(variantFbxPath, selection)); }
             finally { Uv2AssetPostprocessor.fbxOverwritePaths.Remove(variantFbxPath); }
         }
     }

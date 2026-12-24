@@ -133,6 +133,22 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(FbxUvCompare.Answer.Unsure, FbxUvCompare.Compare(Quad(3, 2, 1, 0), Quad(0, 1, 2, 3)), "Turned over, it is another face.");
         }
 
+        // What an import shows of the file's values: a postprocessor's own in their place are told from them, a corner that has
+        // none in the file, and one in no face, are not asked.
+        [Test]
+        public void AnImportWithOtherValuesThanTheFilesIsTold()
+        {
+            var import = File();
+            var own = import.values.SelectMany(uv => new double[] { uv.x, uv.y }).ToArray();
+            Assert.IsTrue(FbxUvCompare.ShowsOwnValues(import, own));
+            own[2] = double.NaN;
+            Assert.IsTrue(FbxUvCompare.ShowsOwnValues(import, own));
+            own[8] += 2 * FbxUvCompare.Far;
+            Assert.IsFalse(FbxUvCompare.ShowsOwnValues(import, own));
+            import.faces = import.faces.Where(c => c != 4).ToArray();
+            Assert.IsTrue(FbxUvCompare.ShowsOwnValues(import, own));
+        }
+
         [Test]
         public void AFileThatCannotBeReadTellsNothing()
         {
