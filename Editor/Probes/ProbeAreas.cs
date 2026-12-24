@@ -179,7 +179,8 @@ namespace SashaRX.UnityMeshLab
             else
                 set._onDisk = null;
             set.structureTickPending = File.Exists(PendingPath(localFolder, scenePath));
-            bool fromOld = read == ProbeJsonRead.Missing
+            // A damaged file was set aside: what this computer still has is better than no areas.
+            bool fromOld = (read == ProbeJsonRead.Missing || read == ProbeJsonRead.Damaged)
                 && set.ReadAreas(old, json => set.structureTickPending |= JsonUtility.FromJson<OldFlags>(json).structureTickPending) == ProbeJsonRead.Read;
             set.Complete(scenePath);
             if (fromOld)

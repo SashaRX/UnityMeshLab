@@ -173,6 +173,7 @@ What you turned off earlier is not looked at again, and it hides nothing. After 
 | **Reach, m** | There while **Parkour** is on. Climb: the highest ledge, 2.1 at first. Jump: the widest gap, 4. Drop: the greatest height it drops from, 4. 0 takes that move away. Set the numbers of your own game. |
 | **Player radius, m** | Half the player's width, 0.45 at first. A passage narrower than twice this is closed. Counts only where the level's own NavMesh does not reach. |
 | **Max view distance, m** | How far the player sees, 300 at first. What is further from every place becomes Too far. Raise it if there are many of those. 0: no limit, slower on a large level. |
+| **Set for the Project** | The numbers above belong to the project: the whole team starts from them, and they stand in [Project Settings](settings.md) under Player. Numbers you change here are a try on your computer. This button makes them the project's; **Defaults** puts the project's back. |
 
 ### Places
 

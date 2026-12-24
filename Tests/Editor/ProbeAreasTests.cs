@@ -121,6 +121,19 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ADamagedFileOfTheProjectLeavesTheAreasOfThisComputer()
+        {
+            Directory.CreateDirectory(Project);
+            string path = ProbeDraft.PathFor(Project, Level);
+            File.WriteAllText(path, "{");
+            WriteOld("Mine", tickPending: false);
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("damaged JSON moved"));
+            Assert.AreEqual("Mine", ProbeAreaSet.Load(Project, Local, Level).areas.Single().name);
+            Assert.AreEqual("{", File.ReadAllText(path + ".corrupt"), "The damaged file is kept");
+            Assert.AreEqual("Mine", ProbeAreaSet.Load(Project, Local, Level).areas.Single().name, "And they are the project's now");
+        }
+
+        [Test]
         public void ASceneWithNoAreasGetsNoFile()
         {
             var set = ProbeAreaSet.Load(Project, Local, Level);
