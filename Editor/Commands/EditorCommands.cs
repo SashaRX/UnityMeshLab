@@ -163,7 +163,7 @@ namespace SashaRX.UnityMeshLab
             if (file == null)
             {
                 string near = CommandArguments.Nearest(id, files.Select(GuideLibrary.IdOf));
-                throw new CommandRefusedException($"The guide has no page '{page}'{(near == null ? "" : $": did you mean {near}?")} Without a page, guide.read lists them.");
+                throw new CommandRefusedException($"The guide has no page '{page}'{(near == null ? "" : $": did you mean {near}?")} Without a page, {run.Way.Name(GuideId)} lists them.");
             }
             run.Answer(TitleOf(file), new Dictionary<string, object> { ["page"] = GuideLibrary.IdOf(file), ["text"] = File.ReadAllText(file) },
                 brief: () => new Dictionary<string, object> { ["read_the_page_in_its_file"] = file });

@@ -74,7 +74,7 @@ namespace SashaRX.UnityMeshLab
                     problems.Add($"The arguments could not be read: {error.Message}");
                 }
 
-            var run = new CommandRun(NewId(), command, declared, arguments, way);
+            var run = new CommandRun(NewId(), declared?.Id ?? command, declared, arguments, way);
             run.Ended += Over;
             if (problems.Count > 0)
             {
@@ -138,7 +138,7 @@ namespace SashaRX.UnityMeshLab
             if (command.NeedsIdleEditor && EditorApplication.isPlayingOrWillChangePlaymode) return "The editor is in Play mode: stop it, then ask again.";
             if (command.NeedsIdleEditor && (EditorApplication.isCompiling || EditorApplication.isUpdating)) return "The editor compiles scripts or imports assets: ask again once it is done.";
             string busy = UiJob.BusyReason;
-            return busy == null || Current == null ? busy : $"{busy} It is the run {Current.Id} ({Current.CommandId}): {way.Status(Current.Id)} asks after it, {way.Cancel(Current.Id)} stops it.";
+            return busy == null || Current == null ? busy : $"{busy} It is the run {Current.Id} ({way.Name(Current.CommandId)}): {way.Status(Current.Id)} asks after it, {way.Cancel(Current.Id)} stops it.";
         }
 
         static string NewId()

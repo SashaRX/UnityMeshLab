@@ -107,7 +107,7 @@ namespace SashaRX.UnityMeshLab
         static void Preview(CommandRun run)
         {
             var choice = PrepareChoice.Of(run.Arguments);
-            var targets = CommandTargets.Of(run.Arguments, toWrite: true);
+            var targets = CommandTargets.Of(run, toWrite: true);
             var chains = new List<(PrepareTarget target, PrepareChain chain)>();
             var stamps = new Dictionary<PrepareTarget, (string files, string recipe)>();
             var outcome = new Outcome();
@@ -290,8 +290,8 @@ namespace SashaRX.UnityMeshLab
         static void Apply(CommandRun run)
         {
             string previewed = run.Arguments.Text("preview").Trim();
-            var record = CommandRuns.Record(previewed) ?? throw new CommandRefusedException($"There is no run '{previewed}': make a preview first ({PreviewId}) and give its run.");
-            if (record.TryGetValue("command", out object command) && command as string != PreviewId) throw new CommandRefusedException($"The run {previewed} is a {command}: {ApplyId} takes the run of a {PreviewId}.");
+            var record = CommandRuns.Record(previewed) ?? throw new CommandRefusedException($"There is no run '{previewed}': make a preview first ({run.Way.Name(PreviewId)}) and give its run.");
+            if (record.TryGetValue("command", out object command) && command as string != PreviewId) throw new CommandRefusedException($"The run {previewed} is a {run.Way.Name($"{command}")}: {run.Way.Name(ApplyId)} takes the run of a {run.Way.Name(PreviewId)}.");
             if (record.TryGetValue("state", out object state) && state as string != CommandRun.Word(CommandState.Done)) throw new CommandRefusedException($"The preview {previewed} is {state}: only one that is done can be carried out.");
             if (!(record.TryGetValue("kept", out object keeps) && keeps is Dictionary<string, object> kept) || !(kept["targets"] is List<object> listed) || !(kept[PrepareAnswers.Files] is Dictionary<string, object> files))
                 throw new CommandRefusedException($"The record of the preview {previewed} is not whole: preview again.");
@@ -302,7 +302,7 @@ namespace SashaRX.UnityMeshLab
                 plan = ((List<object>)t["plan"]).Cast<Dictionary<string, object>>().Select(PreparePromise.From).ToList(),
             }).ToList();
             if (agreed.Count == 0) throw new CommandRefusedException($"The preview {previewed} has nothing to do: no model would change, or errors stop those that would.");
-            var names = run.Arguments.SomeTexts(PrepareAnswers.Models);
+            var names = run.Arguments.SomeTexts(PrepareAnswers.Models, "all of the preview's");
             var asked = CommandArguments.Take(CommandCatalogue.Find(PreviewId), (Dictionary<string, object>)record["arguments"], new List<string>());
             Carry(run, new Consent
             {

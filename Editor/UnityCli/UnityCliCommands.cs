@@ -81,7 +81,8 @@ namespace SashaRX.UnityMeshLab
             return id == PrepareCommands.ApplyId ? line.Append(" --confirm").ToString() : line.ToString();
         }
 
-        // What the catalogue says of its commands, with their names as they are here.
+        // What the catalogue says of its commands, with their names as they are here. Only for its own words: a name in a
+        // project may hold a command's (Assets/prepare.preview.fbx). An error names commands through the CommandWay.
         static object Renamed(object told)
         {
             switch (told)
@@ -112,10 +113,14 @@ namespace SashaRX.UnityMeshLab
                     ["result"] = new Dictionary<string, object> { ["does"] = one.about, ["arguments"] = one.takes },
                 });
             }
-            // "prepare_preview" here is "prepare.preview" to the catalogue.
-            string id = name == NameOf(CommandCatalogue.HelpId) ? CommandCatalogue.HelpId : name.Replace('_', '.');
+            // "prepare_preview" here is "prepare.preview" to the catalogue; what is neither stays as it was typed.
+            string id = CommandCatalogue.All.FirstOrDefault(c => NameOf(c.Id) == name)?.Id ?? name;
             var answer = CommandRuns.Answer(CommandRuns.Start(CommandCatalogue.HelpId, new FlatArguments().Text("command", id).Json, way));
-            if (answer.TryGetValue("result", out object result)) answer["result"] = AsHere(id, (Dictionary<string, object>)Renamed(result));
+            if (answer.TryGetValue("result", out object result))
+            {
+                answer["summary"] = Renamed(answer["summary"]);
+                answer["result"] = AsHere(id, (Dictionary<string, object>)Renamed(result));
+            }
             return Told(cmd, answer);
         }
 
@@ -195,7 +200,7 @@ namespace SashaRX.UnityMeshLab
             [CliArg("collision_kind", "What Collision takes the model for; describe gives the words. Left out: the recipe's.")] string collisionKind = "",
             [CliArg("timeout", Timeout)] double timeout = Patience)
             => Carry(cmd, "prepare.preview", new FlatArguments().Texts("models", models).Flag("selection", selection).Text("recipe", recipe).Texts("only", only)
-                .Texts("with", with).Texts("without", without).Whole("lod_count", lodCount).Text("collision_kind", collisionKind), timeout);
+                .Texts("with", with).Texts("without", without).Whole("lod_count", lodCount == 0 ? (int?)null : lodCount).Text("collision_kind", collisionKind), timeout);
 
         [CliGroupCommand(Group, "Carries out a preview: overwrites FBX files, import settings and prefabs, which have no Undo (they are copied first). Needs --confirm: show the person the preview's files and get their consent first.",
             Name = "prepare_apply", Effect = CliEffect.Destructive)]
@@ -268,7 +273,6 @@ namespace SashaRX.UnityMeshLab
         // The answer as the call's result, also of one that failed: what was done by then is part of it.
         static ExitCode Told(CommandContext cmd, Dictionary<string, object> answer)
         {
-            if (answer.TryGetValue("error", out object said)) answer["error"] = Renamed(said);
             cmd.Result.Write(answer);
             string state = answer["state"] as string;
             if (state == CommandRun.Word(CommandState.Done) && answer["ok"] is true) return ExitCode.Success;

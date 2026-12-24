@@ -12,7 +12,7 @@ The names, the assemblies and what each may reference are in `repo-conventions/S
 
 | Folder | What | Imported by Unity |
 |---|---|---|
-| `Editor/` | all code, in five assemblies | yes |
+| `Editor/` | all code, in six assemblies | yes |
 | `Shaders/`, `Plugins/` | shaders and compute; the native binaries | yes |
 | `Tests/` | EditMode tests and fixtures, kept on main and out of `upm` | yes |
 | `Documentation~/`, `Tools~/`, `Native~/` | documents, scripts, C++ and Rust sources | no: a name ending in `~` is skipped and takes no `.meta` |

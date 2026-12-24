@@ -204,6 +204,10 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // ── A run ──
 
+        [Test]
+        public void ACommandIsItsIdInTheAnswer_HoweverItWasTyped()
+            => Assert.AreEqual("prepare.recipes", Asked(" Prepare.Recipes ", "")["command"]);
+
         [TestCase("prepare.previw", "", "did you mean prepare.preview?")]
         [TestCase("prepare.preview", "{\"models\": [}", "line 1")]
         [TestCase("prepare.preview", "", "No model is named")]
@@ -211,9 +215,10 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase("prepare.preview", "{\"models\": [\"scene:There/Is/None\"]}", "No open scene has an object")]
         [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"only\": [\"LOD\"], \"with\": [\"UV2\"]}", "give it alone")]
         [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"recipe\": \"There is none\"}", "There is no recipe")]
-        [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"only\": []}", "only is an empty list")]
+        [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"only\": []}", "or leave only out, which means the recipe's steps")]
         [TestCase("prepare.apply", "{\"preview\": \"../../ProjectSettings/x\"}", "There is no run")]
         [TestCase("models.find", "{\"folder\": \"Assets/There/Is/None\"}", "There is no folder")]
+        [TestCase("models.find", "{\"limit\": 0}", "it takes 1 to 5000")]
         public void WhatCannotRunIsRefusedWithTheReason(string command, string arguments, string reason)
         {
             var answer = Asked(command, arguments);
@@ -512,7 +517,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var none = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\", \"models\": []}");
             Assert.AreEqual("refused", none["state"], "no model named is not every model");
-            StringAssert.Contains("models is an empty list", (string)none["error"]);
+            StringAssert.Contains("models is an empty list: name at least one, or leave models out, which means all of the preview's.", (string)none["error"]);
             Assert.AreEqual(0, crate.GetComponentsInChildren<Collider>(true).Length);
 
             var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");

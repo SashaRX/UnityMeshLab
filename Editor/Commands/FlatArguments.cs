@@ -1,6 +1,6 @@
 // FlatArguments.cs — a command's arguments from a caller whose values are single words, numbers and switches, as those of a
 // command line are (the Unity CLI): put together as the JSON object CommandRuns takes. A value that says nothing (an empty
-// text, a 0 where the number is the recipe's) is an argument left out; a list with nothing in it (; or []) is an empty list.
+// text, no number) is an argument left out; a list with nothing in it (; or []) is an empty list.
 
 using System;
 using System.Collections.Generic;
@@ -21,7 +21,7 @@ namespace SashaRX.UnityMeshLab
 
         internal FlatArguments Flag(string name, bool value) => Set(name, value);
 
-        internal FlatArguments Whole(string name, int value) => Set(name, value == 0 ? null : (object)(long)value);
+        internal FlatArguments Whole(string name, int? value) => Set(name, value.HasValue ? (object)(long)value.Value : null);
 
         FlatArguments Set(string name, object value)
         {

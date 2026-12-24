@@ -45,7 +45,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal string Id { get; }
-        /// <summary>The command as it was asked for: also one there is not.</summary>
+        /// <summary>The command's id; of one there is not, the name it was asked for by.</summary>
         internal string CommandId { get; }
         internal MeshLabCommand Command { get; }
         internal CommandArguments Arguments { get; }

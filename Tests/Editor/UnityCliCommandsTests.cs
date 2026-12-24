@@ -138,13 +138,24 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.DoesNotContain("MeshLabAgent", help);
         }
 
-        [Test]
-        public void WhatSaysNothingIsLeftOut()
+        [TestCase("model.inspect", "{\"model\": \"Assets/prepare.preview.fbx\"}", "There is no asset at 'Assets/prepare.preview.fbx': models_find lists the models.")]
+        [TestCase("model.validate", "{\"models\": [\"Assets/models.find.fbx\"]}", "There is no asset at 'Assets/models.find.fbx': models_find lists the models.")]
+        [TestCase("prepare.apply", "{\"preview\": \"none\"}", "There is no run 'none': make a preview first (prepare_preview) and give its run.")]
+        [TestCase("guide.read", "{\"page\": \"prepare.apply\"}", "The guide has no page 'prepare.apply'")]
+        [TestCase("guide.read", "{\"page\": \"prepare.apply\"}", "Without a page, guide_read lists them.")]
+        public void AnErrorNamesCommandsInTheCallersWords_AndWhatTheCallerNamedAsItStands(string command, string arguments, string said)
         {
-            var given = JsonText.ParseObject(new FlatArguments().Text("recipe", " ").Text("name", " SM_* ").Whole("lod_count", 0).Whole("limit", 5).Flag("selection", false).Json);
+            var line = new CommandWay { Name = id => id.Replace('.', '_'), Call = (id, given) => id, Status = run => run, Cancel = run => run, HowToRun = new string[0] };
+            StringAssert.Contains(said, CommandRuns.Start(command, arguments, line).Error);
+        }
+
+        [Test]
+        public void WhatSaysNothingIsLeftOut_AndAZeroIsANumber()
+        {
+            var given = JsonText.ParseObject(new FlatArguments().Text("recipe", " ").Text("name", " SM_* ").Whole("lod_count", null).Whole("limit", 0).Flag("selection", false).Json);
             CollectionAssert.AreEquivalent(new[] { "name", "limit", "selection" }, given.Keys);
             Assert.AreEqual("SM_*", given["name"]);
-            Assert.AreEqual(5L, given["limit"]);
+            Assert.AreEqual(0L, given["limit"]);
         }
     }
 }
