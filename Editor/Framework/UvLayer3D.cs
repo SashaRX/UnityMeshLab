@@ -157,7 +157,7 @@ namespace SashaRX.UnityMeshLab
                 // tool content included; the UV layer and spot picking need an entry.
                 if (canvas.ShowWireframe) view.DrawWire(item.mesh, item.matrix, view.WireColor);
                 if (entry == null) continue;
-                if (layerVisible && UvTopology.HasUv(item.mesh, ctx.PreviewUvChannel) && MeshInspection.HasOnlyTriangles(item.mesh))
+                if (layerVisible && UvTopology.HasUv(item.mesh, ctx.PreviewUvChannel) && SubmeshTopology.OnlyFaces(item.mesh))
                 {
                     bool geometryFill = canvas.GeometryShellFill;
                     if (geometryFill)
@@ -304,7 +304,7 @@ namespace SashaRX.UnityMeshLab
 
         internal static Mesh BuildBoundaryMesh(Mesh source, int channel)
         {
-            if (!MeshInspection.HasOnlyTriangles(source)) return null;
+            if (!SubmeshTopology.OnlyFaces(source)) return null;
             return BuildBoundaryMesh(source, UvTopology.UvBoundaryEdgePairs(source, channel));
         }
 
@@ -363,7 +363,7 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < items.Count && i < entries.Count; i++)
             {
                 var item = items[i];
-                if (!item.mesh || item.WireOnly || entries[i] == null || !MeshInspection.HasOnlyTriangles(item.mesh) || !UvTopology.HasUv(item.mesh, ctx.PreviewUvChannel)) continue;
+                if (!item.mesh || item.WireOnly || entries[i] == null || !SubmeshTopology.OnlyFaces(item.mesh) || !UvTopology.HasUv(item.mesh, ctx.PreviewUvChannel)) continue;
                 var toLocal = item.matrix.inverse;
                 Vector3 localOrigin = toLocal.MultiplyPoint3x4(origin);
                 Vector3 localDir = toLocal.MultiplyVector(direction);
