@@ -1179,7 +1179,7 @@ namespace SashaRX.UnityMeshLab
                 (attr, mesh) => SetAttributes(attr, wanted, mesh), AttributeEditTouches, (meshes, _) =>
                 {
                     UvtLog.Info($"Applied attribute changes to {meshes} mesh(es).");
-                    wantedChosen = false;
+                    if (!Differs(wanted, Wanted())) wantedChosen = false;
                     AfterMeshEdit(AttributeEditTouches);
                 });
         }

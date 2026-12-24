@@ -234,7 +234,11 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { 3 }, Shape().points);
 
             Show("Unused");
+            Assert.IsNotEmpty((IDictionary)Field(tool, "shapesAtWork"));
+            while (PreviewWorkTicks.ActiveWorkers == 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
             Call("ClearShownCheck");
+            while (PreviewWorkTicks.ActiveWorkers > 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.AreEqual(0, PreviewWorkTicks.ActiveWorkers, "The worker is over, and its answer was taken or dropped.");
             yield return null;
             Assert.IsEmpty(Shapes, "What was at work is dropped with the row.");
         }

@@ -112,9 +112,18 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             switch (button)
             {
-                case NormalsButton: Assert.IsTrue(mesh.normals.All(n => Mathf.Abs(Mathf.Abs(n.z) - 1f) < 1e-4f), mesh.name); break;
-                case TangentsButton: Assert.IsTrue(mesh.tangents.All(t => Mathf.Abs(t.x - 1f) < 1e-4f), mesh.name); break;
-                case BoundsButton: Assert.Less((mesh.bounds.center - new Vector3(.5f, .5f, 0f)).magnitude, 1e-4f, mesh.name); break;
+                case NormalsButton:
+                    Assert.AreEqual(mesh.vertexCount, mesh.normals.Length, mesh.name);
+                    Assert.IsTrue(mesh.normals.All(n => (n - Vector3.forward).magnitude < 1e-4f), mesh.name);
+                    break;
+                case TangentsButton:
+                    Assert.AreEqual(mesh.vertexCount, mesh.tangents.Length, mesh.name);
+                    Assert.IsTrue(mesh.tangents.All(t => Mathf.Abs(t.x - 1f) < 1e-4f), mesh.name);
+                    break;
+                case BoundsButton:
+                    Assert.Less((mesh.bounds.center - new Vector3(.5f, .5f, 0f)).magnitude, 1e-4f, mesh.name);
+                    Assert.Less((mesh.bounds.size - new Vector3(1f, 1f, 0f)).magnitude, 1e-4f, mesh.name);
+                    break;
                 case OptimizeButton: Assert.AreEqual(4, mesh.vertexCount, mesh.name); break;
                 default:
                     Assert.AreEqual(new Vector2[6], mesh.uv4, mesh.name);
@@ -238,6 +247,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(steps.MoveNext());
             CollectionAssert.AreEqual(painted.content, TransferMeshSnapshot.Capture(scene));
             AssertFixed(NormalsButton, ofAsset.sharedMesh);
+        }
+
+        [Test]
+        public void AnotherMeshGivenToTheObjectMeanwhileStays()
+        {
+            var steps = Steps(NormalsButton);
+            for (int i = 0; i < 3; i++) Assert.IsTrue(steps.MoveNext());
+            var given = Quad("Given");
+            owned.Add(given);
+            ofAsset.sharedMesh = given;
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("'Asset' was changed while the fix ran"));
+            Assert.IsFalse(steps.MoveNext());
+            Assert.AreSame(given, ofAsset.sharedMesh);
+            AssertFixed(NormalsButton, scene);
+        }
+
+        [Test]
+        public void AChannelChosenWhileApplyRunsStaysChosen()
+        {
+            var steps = Steps(ApplyButton);
+            Assert.IsTrue(steps.MoveNext());
+            var uv = (bool[])Get(tool, "ensureUv");
+            uv[5] = true;
+            RunToEnd(steps);
+            owned.Add(ofAsset.sharedMesh);
+            AssertFixed(ApplyButton, scene);
+            Assert.IsTrue(((bool[])Get(tool, "ensureUv"))[5], "for the next Apply");
+            Assert.IsEmpty(scene.uv6);
         }
 
         // The 3D view keeps what it drew of a mesh until it is told of a change; a fix that keeps the vertex count was not seen.

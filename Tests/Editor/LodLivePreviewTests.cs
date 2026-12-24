@@ -231,6 +231,16 @@ namespace SashaRX.UnityMeshLab.Tests
             mesh.vertices = moved;
             mesh.RecalculateBounds();
             Assert.That(tool.CurrentPreviewKey(), Is.Not.EqualTo(sized), "a source edited in place by another tool makes another run");
+            mesh.subMeshCount = 2;
+            mesh.SetIndices(new[] { 0, 1, 2, 3 }, MeshTopology.Quads, 1);
+            var one = new Material(Shader.Find("Hidden/Internal-Colored"));
+            var other = new Material(one);
+            owned.Add(one);
+            owned.Add(other);
+            context.MeshEntries[0].renderer.sharedMaterials = new[] { one, one };
+            string joined = tool.CurrentPreviewKey();
+            context.MeshEntries[0].renderer.sharedMaterials = new[] { one, other };
+            Assert.That(tool.CurrentPreviewKey(), Is.Not.EqualTo(joined), "two materials have a border the levels keep, one has none");
             tool.OnDeactivate();
         }
 

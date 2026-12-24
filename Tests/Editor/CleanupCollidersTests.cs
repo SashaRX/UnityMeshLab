@@ -318,11 +318,13 @@ namespace SashaRX.UnityMeshLab.Tests
             var root = new GameObject("Crate");
             created.Add(root);
             var mesh = Drawn("Crate_COL");
-            Collision(root.transform, "Crate_COL", mesh, renderer: true);
+            var drawn = Collision(root.transform, "Crate_COL", mesh, renderer: true);
 
             CleanupColliders.Fix(Scanned(root).Where(i => i.kind == CleanupColliders.Issue.Kind.ExtraAttributes).ToList());
 
             Assert.IsTrue(HasChannels(mesh));
+            Assert.AreSame(mesh, drawn.GetComponent<MeshFilter>().sharedMesh);
+            Assert.IsTrue(drawn.GetComponent<MeshRenderer>().enabled);
         }
 
         [Test]

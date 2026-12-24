@@ -112,18 +112,19 @@ namespace SashaRX.UnityMeshLab
         readonly struct Input
         {
             public readonly MeshEntry entry;
-            readonly Mesh mesh;
+            readonly Mesh mesh, shown;
             readonly int changes;
 
             public Input(MeshEntry entry, Mesh mesh)
             {
+                shown = entry.meshFilter ? entry.meshFilter.sharedMesh : null;
                 this.entry = entry;
                 this.mesh = mesh;
                 changes = EditorUtility.GetDirtyCount(mesh);
             }
 
             public bool Stands => entry.renderer != null && mesh != null && (entry.originalMesh ?? entry.fbxMesh) == mesh
-                && EditorUtility.GetDirtyCount(mesh) == changes;
+                && EditorUtility.GetDirtyCount(mesh) == changes && PreviewMeshSwaps.StillShows(entry, shown);
         }
 
         // The steps of an operation run at once, for a caller that waits for the result.

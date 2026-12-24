@@ -252,9 +252,15 @@ namespace SashaRX.UnityMeshLab
                 // in the mesh's units follows it, so a scale or size changed in the Inspector makes another run too.
                 int sourceLod = Context.SourceLodIndex;
                 foreach (var entry in Context.MeshEntries.Where(e => e.include && e.lodIndex == sourceLod))
+                {
                     key.Append("|s").Append(LodPipelineOps.CoreObjectSize(group, entry.renderer).ToString("R", CultureInfo.InvariantCulture))
                        // The mesh's contents: an edit by another tool makes another run, read afresh.
                        .Append('#').Append(LodSourceCache.Stamp(entry.repackedMesh ?? entry.originalMesh));
+                    // Which submeshes are of one material: the border between two materials is kept, one within a material is not.
+                    var mesh = LodPipelineOps.Run.SourceMesh(entry);
+                    var materialOf = mesh && mesh.subMeshCount > 1 ? LodPipelineOps.CoreChain.MaterialOf(mesh, entry.renderer) : null;
+                    if (materialOf != null) key.Append("|m").Append(string.Join(",", materialOf));
+                }
             }
             return key.ToString();
         }

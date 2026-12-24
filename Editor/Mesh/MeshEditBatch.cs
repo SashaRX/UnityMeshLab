@@ -22,6 +22,8 @@ namespace SashaRX.UnityMeshLab
         {
             internal readonly MeshEntry Entry;
             internal readonly Mesh Source, Copy;
+            // The mesh the renderer showed then: another one given to it since is not to be covered by the copy.
+            internal readonly Mesh Shown;
             // How often the source was changed when the copy was taken: a change since then is not in the copy.
             internal readonly int Changes;
             internal readonly Action<Mesh> Written;
@@ -33,6 +35,7 @@ namespace SashaRX.UnityMeshLab
                 Entry = entry;
                 Source = source;
                 Copy = copy;
+                Shown = entry.meshFilter ? entry.meshFilter.sharedMesh : null;
                 Changes = EditorUtility.GetDirtyCount(source);
                 Written = written;
             }
@@ -95,7 +98,8 @@ namespace SashaRX.UnityMeshLab
         static bool Stands(Pending one)
         {
             var now = one.Entry.originalMesh ?? one.Entry.fbxMesh;
-            if (now != null && now == one.Source && EditorUtility.GetDirtyCount(one.Source) == one.Changes) return true;
+            if (now != null && now == one.Source && EditorUtility.GetDirtyCount(one.Source) == one.Changes
+                && PreviewMeshSwaps.StillShows(one.Entry, one.Shown)) return true;
             UvtLog.Warn($"[Cleanup] '{one.Copy.name}' was changed while the fix ran and stays as it is now. Run the fix again.");
             return false;
         }
