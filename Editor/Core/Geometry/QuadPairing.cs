@@ -45,8 +45,12 @@ namespace SashaRX.UnityMeshLab
                     }
                     else edges[Key(a, b)] = f * 3 + k;
                 }
-            pairs.Sort((x, y) => x.badness != y.badness ? x.badness.CompareTo(y.badness)
-                : x.first != y.first ? x.first.CompareTo(y.first) : x.second.CompareTo(y.second));
+            pairs.Sort((x, y) =>
+            {
+                int byBadness = x.badness.CompareTo(y.badness);
+                if (byBadness != 0) return byBadness;
+                return x.first != y.first ? x.first.CompareTo(y.first) : x.second.CompareTo(y.second);
+            });
             var partner = new int[count];
             var edgeOf = new int[count];
             for (int f = 0; f < count; f++) partner[f] = -1;
@@ -60,7 +64,11 @@ namespace SashaRX.UnityMeshLab
             var alone = new List<int>();
             for (int f = 0; f < count; f++)
             {
-                if (partner[f] < 0) { for (int k = 0; k < 3; k++) alone.Add(triangles[f * 3 + k]); continue; }
+                if (partner[f] < 0)
+                {
+                    for (int k = 0; k < 3; k++) alone.Add(triangles[f * 3 + k]);
+                    continue;
+                }
                 int g = partner[f];
                 if (g < f) continue;
                 // f runs a → b along the shared edge, then to c; the corner of the other half lies across it.
@@ -71,7 +79,7 @@ namespace SashaRX.UnityMeshLab
             left = alone.ToArray();
         }
 
-        static long Key(int a, int b) => ((long)a << 32) | (uint)b;
+        static long Key(int from, int to) => ((long)from << 32) | (uint)to;
 
         static int Across(int[] triangles, int face, int a, int b)
         {
