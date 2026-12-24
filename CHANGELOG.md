@@ -93,6 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen uses the quads of a model imported with Keep Quads: whole edge loops go where the error allows it (20 to 35% fewer triangles on turned shapes within the same Pixel error, about as many as before on free forms), the diagonal of a quad is no hard edge, and Overwrite FBX writes the new levels as quads.
 
 ### Changed
+- The Console log: a batch run (CI, Prepare from the command line) logs at the default level with every category on, whatever the Log setting of the user's editor, and no longer writes that setting.
 - The Target line over a tab gives the names alone, so that the file at its end is not cut; the overrides are counted in its fold.
 - The window: a narrow window puts the canvas toolbar into two rows instead of pushing its last buttons past the edge, the column of settings starts at 330 pixels, and the title of a fold is no longer cut before the end of its line.
 - Get Version from main asks before it replaces a copy saved earlier, and is off, with the reason, while work runs.
