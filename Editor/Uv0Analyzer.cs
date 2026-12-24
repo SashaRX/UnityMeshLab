@@ -179,34 +179,30 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The vertices a Weld in this mode would merge into others; strict, the false seams
-        /// <see cref="Analyze"/> counts.
+        /// The vertices a Weld in this mode would merge, each with the vertex it goes into; strict, the false seams
+        /// <see cref="Analyze"/> counts. In two parts: the mesh is read here, and the search handed back touches no
+        /// Unity object, so a worker may run it. It finds none on a mesh that cannot be read.
         /// </summary>
-        internal static int WeldPairs(Mesh mesh, WeldMode mode)
+        internal static Func<Dictionary<int, int>> ReadWeldMap(Mesh mesh, WeldMode mode)
         {
-            if (mesh == null || !mesh.isReadable) return 0;
+            if (mesh == null || !mesh.isReadable) return () => new Dictionary<int, int>();
             var verts = mesh.vertices;
             var normals = mesh.normals;
             var uv0 = mesh.uv ?? Array.Empty<Vector2>();
-            if (uv0.Length == 0 && mode == WeldMode.Strict) return 0;
+            if (uv0.Length == 0 && mode == WeldMode.Strict) return () => new Dictionary<int, int>();
             bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
-            return BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh), mode).Count;
+            var channels = new WeldChannels(mesh);
+            return () => BuildWeldMap(verts, uv0, normals, hasNormals, channels, mode);
         }
 
         /// <summary>
-        /// The vertices a Weld in this mode would join, the kept one and the merged ones alike;
-        /// empty when there are none. Cleanup draws them on the model.
+        /// The vertices a Weld would join by <see cref="ReadWeldMap"/>'s map, the kept one and the merged ones alike.
+        /// Cleanup draws them on the model.
         /// </summary>
-        internal static HashSet<int> WeldVertices(Mesh mesh, WeldMode mode)
+        internal static HashSet<int> WeldVertices(Dictionary<int, int> weldMap)
         {
             var result = new HashSet<int>();
-            if (mesh == null || !mesh.isReadable) return result;
-            var verts = mesh.vertices;
-            var normals = mesh.normals;
-            var uv0 = mesh.uv ?? Array.Empty<Vector2>();
-            if (uv0.Length == 0 && mode == WeldMode.Strict) return result;
-            bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
-            foreach (var kv in BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh), mode))
+            foreach (var kv in weldMap)
             {
                 result.Add(kv.Key);
                 result.Add(kv.Value);
@@ -353,7 +349,10 @@ namespace SashaRX.UnityMeshLab
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static bool WeldInPlace(Mesh mesh) => WeldInPlace(mesh, WeldMode.Strict);
 
-        internal static bool WeldInPlace(Mesh mesh, WeldMode mode)
+        internal static bool WeldInPlace(Mesh mesh, WeldMode mode) => WeldInPlace(mesh, mode, null);
+
+        /// <summary>The weld by a map <see cref="ReadWeldMap"/> found on this mesh, or on one it is a copy of; null: found here.</summary>
+        internal static bool WeldInPlace(Mesh mesh, WeldMode mode, Dictionary<int, int> weldMap)
         {
             var verts = mesh.vertices;
             var normals = mesh.normals;
@@ -371,7 +370,7 @@ namespace SashaRX.UnityMeshLab
 
             bool hasNormals = normals != null && normals.Length == vertCount;
             var channels = new WeldChannels(mesh);
-            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, channels, mode);
+            weldMap ??= BuildWeldMap(verts, uv0, normals, hasNormals, channels, mode);
             if (weldMap.Count == 0) return false;
 
             // Remap index buffer
@@ -1211,7 +1210,8 @@ namespace SashaRX.UnityMeshLab
         // ═══════════════════════════════════════════════════════════
         //  Build weld map: duplicate vertex → keep vertex
         //  Groups vertices by quantized position, then checks
-        //  UV0 + normal within epsilon.
+        //  UV0 + normal within epsilon. Two that no submesh has both
+        //  of stay apart: Unity gives each submesh vertices of its own.
         // ═══════════════════════════════════════════════════════════
 
         static Dictionary<int, int> BuildWeldMap(
@@ -1260,6 +1260,7 @@ namespace SashaRX.UnityMeshLab
 
                         // vj is duplicate of vi — map vj → vi (keep lower index)
                         weldMap[vj] = vi;
+                        channels.Joined(vi, vj);
                     }
                 }
             }
@@ -1288,10 +1289,18 @@ namespace SashaRX.UnityMeshLab
             readonly Vector4[] tangents;
             readonly Color[] colors;
             readonly BoneWeight[] boneWeights;
+            // The submeshes each vertex is drawn by, a bit each (one bit for every 64th); null for a mesh of one.
+            readonly ulong[] submeshes;
 
             internal WeldChannels(Mesh mesh)
             {
                 int count = mesh.vertexCount;
+                if (mesh.subMeshCount > 1)
+                {
+                    submeshes = new ulong[count];
+                    for (int s = 0; s < mesh.subMeshCount; s++)
+                        foreach (int v in mesh.GetIndices(s)) submeshes[v] |= 1UL << (s & 63);
+                }
                 for (int ch = 0; ch < 8; ch++)
                 {
                     var attribute = UnityEngine.Rendering.VertexAttribute.TexCoord0 + ch;
@@ -1315,10 +1324,17 @@ namespace SashaRX.UnityMeshLab
             // By position, UVs and the tangents that follow them do not keep vertices apart.
             internal bool Same(int a, int b, WeldMode mode)
             {
+                if (submeshes != null && (submeshes[a] & submeshes[b]) == 0) return false;
                 if (mode == WeldMode.Strict && !SameUvs(a, b)) return false;
                 if (colors != null && !Vec4Equal(colors[a], colors[b], NORMAL_EPS)) return false;
                 if (boneWeights != null && !boneWeights[a].Equals(boneWeights[b])) return false;
                 return true;
+            }
+
+            // The kept vertex is drawn by the submeshes of both.
+            internal void Joined(int kept, int merged)
+            {
+                if (submeshes != null) submeshes[kept] |= submeshes[merged];
             }
 
             bool SameUvs(int a, int b)

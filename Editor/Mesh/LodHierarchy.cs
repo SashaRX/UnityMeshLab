@@ -706,15 +706,27 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static string OffsetFromRoot(Transform root, Transform node)
         {
-            var m = root.worldToLocalMatrix * node.localToWorldMatrix;
-            // The position apart, in world metres: a scaled root scales its local units.
-            bool at = root.TransformVector(m.GetColumn(3)).magnitude <= PlacementTolerance;
-            for (int r = 0; r < 3 && at; r++)
-                for (int c = 0; c < 3 && at; c++)
-                    at = Mathf.Abs(m[r, c] - (r == c ? 1f : 0f)) <= PlacementTolerance;
-            if (at) return null;
+            if (AtPlacement(root, node, out var m)) return null;
             Vector3 p = m.GetColumn(3), e = m.rotation.eulerAngles, s = m.lossyScale;
             return $"position ({p.x:F3}, {p.y:F3}, {p.z:F3}), rotation ({e.x:F1}, {e.y:F1}, {e.z:F1}), scale ({s.x:F3}, {s.y:F3}, {s.z:F3})";
+        }
+
+        /// <summary>
+        /// Whether two nodes stand at one placement: <see cref="OffsetFromRoot"/> without its words, for a question asked
+        /// about many pairs.
+        /// </summary>
+        internal static bool AtPlacement(Transform root, Transform node) => AtPlacement(root, node, out _);
+
+        // offset: the node's placement seen from the root.
+        static bool AtPlacement(Transform root, Transform node, out Matrix4x4 offset)
+        {
+            offset = root.worldToLocalMatrix * node.localToWorldMatrix;
+            // The position apart, in world metres: a scaled root scales its local units.
+            bool at = root.TransformVector(offset.GetColumn(3)).magnitude <= PlacementTolerance;
+            for (int r = 0; r < 3 && at; r++)
+                for (int c = 0; c < 3 && at; c++)
+                    at = Mathf.Abs(offset[r, c] - (r == c ? 1f : 0f)) <= PlacementTolerance;
+            return at;
         }
 
         /// <summary>

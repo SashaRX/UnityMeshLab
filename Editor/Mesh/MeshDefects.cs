@@ -49,6 +49,25 @@ namespace SashaRX.UnityMeshLab
             return any;
         }
 
+        /// <summary>
+        /// The vertices with a value in any stream that is NaN or infinite, and the names of the streams that have one, for
+        /// every check of a mesh: a stream added here is found and shown alike by all of them. A stream the mesh does not
+        /// have is null; <paramref name="uv"/> gives the values of a UV channel (0 to 7) and may give the same list anew
+        /// for each.
+        /// </summary>
+        internal static (bool[] bad, List<string> streams) NonFiniteVertices(Vector3[] positions, Vector3[] normals, Vector4[] tangents,
+            Func<int, IReadOnlyList<Vector4>> uv)
+        {
+            var bad = new bool[positions.Length];
+            var streams = new List<string>();
+            if (MarkNonFinite(positions, Finite, bad)) streams.Add("positions");
+            if (MarkNonFinite(normals, Finite, bad)) streams.Add("normals");
+            if (MarkNonFinite(tangents, Finite, bad)) streams.Add("tangents");
+            for (int channel = 0; channel < 8; ++channel)
+                if (MarkNonFinite(uv(channel), Finite, bad)) streams.Add("UV" + channel);
+            return (bad, streams);
+        }
+
         // ── Normals and tangents ──
 
         /// <summary>Whether a normal (or a tangent's direction) is zero, not a number or infinite: it has no direction.</summary>
@@ -100,7 +119,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         report.zeroNormals++;
                         report.vertices[i] = true;
-                        faceNormals ??= AccumulatedFaceNormals(positions, triangles);
+                        faceNormals ??= NormalsOfFaces(positions, triangles);
                         fixable |= !NoDirection(faceNormals[i]);
                     }
                     else if (NotUnit(v)) { report.unnormalized++; report.vertices[i] = true; fixable = true; }
@@ -138,8 +157,8 @@ namespace SashaRX.UnityMeshLab
                     var v = normals[i];
                     if (NoDirection(v))
                     {
-                        faceNormals ??= AccumulatedFaceNormals(positions, triangles);
-                        if (!NoDirection(faceNormals[i])) { normals[i] = Unit(faceNormals[i]); touched = true; }
+                        faceNormals ??= NormalsOfFaces(positions, triangles);
+                        if (!NoDirection(faceNormals[i])) { normals[i] = faceNormals[i]; touched = true; }
                     }
                     else if (NotUnit(v)) { normals[i] = Unit(v); touched = true; }
                 }
@@ -162,25 +181,47 @@ namespace SashaRX.UnityMeshLab
 
         // A direction scaled to unit length in double: Unity's normalized returns zero under a
         // length of 1e-5, which a small face's normal (2 mm sides: 4e-6) is.
-        internal static Vector3 Unit(Vector3 v)
-        {
-            double length = System.Math.Sqrt((double)v.x * v.x + (double)v.y * v.y + (double)v.z * v.z);
-            return new Vector3((float)(v.x / length), (float)(v.y / length), (float)(v.z / length));
-        }
+        internal static Vector3 Unit(Vector3 v) => Unit(v.x, v.y, v.z, Length(v.x, v.y, v.z));
 
-        // Each vertex's sum of the (area-weighted) normals of the faces that use it.
-        static Vector3[] AccumulatedFaceNormals(Vector3[] positions, int[] triangles)
+        static Vector3 Unit(double x, double y, double z, double length)
+            => new Vector3((float)(x / length), (float)(y / length), (float)(z / length));
+
+        static double Length(double x, double y, double z) => Math.Sqrt(x * x + y * y + z * z);
+
+        // The normals of a vertex's faces cancel each other out when no more of their sum is left than this share of them:
+        // two faces back to back leave rounding, and that is no direction.
+        const double CancelledShare = 1e-6;
+
+        // Each vertex's unit normal from the (area-weighted) normals of the faces that use it, zero where they give none.
+        // The areas are measured against each other and never against a length: a face of 0.4 mm has a direction as clear
+        // as one of a metre. A face without area for its size has only a direction of rounding, and is left out.
+        static Vector3[] NormalsOfFaces(Vector3[] positions, int[] triangles)
         {
-            var sum = new Vector3[positions.Length];
-            for (int t = 0; t + 2 < triangles.Length; t += 3)
+            var sum = new (double x, double y, double z, double length)[positions.Length];
+            var flat = MeshValidation.DegenerateFaceMask(positions, triangles);
+            for (int f = 0; f < flat.Length; ++f)
             {
-                int a = triangles[t], b = triangles[t + 1], c = triangles[t + 2];
-                if (!InRange(a, positions) || !InRange(b, positions) || !InRange(c, positions)) continue;
-                var face = Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]);
-                if (!Finite(face)) continue;
-                sum[a] += face; sum[b] += face; sum[c] += face;
+                if (flat[f]) continue;
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
+                Vector3 a = positions[i0], b = positions[i1], c = positions[i2];
+                double ux = (double)b.x - a.x, uy = (double)b.y - a.y, uz = (double)b.z - a.z;
+                double vx = (double)c.x - a.x, vy = (double)c.y - a.y, vz = (double)c.z - a.z;
+                double x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+                double length = Length(x, y, z);
+                if (!Finite(length)) continue;
+                Add(i0); Add(i1); Add(i2);
+
+                void Add(int vertex)
+                {
+                    ref var total = ref sum[vertex];
+                    total = (total.x + x, total.y + y, total.z + z, total.length + length);
+                }
             }
-            return sum;
+            return Array.ConvertAll(sum, total =>
+            {
+                double left = Length(total.x, total.y, total.z);
+                return left > CancelledShare * total.length ? Unit(total.x, total.y, total.z, left) : Vector3.zero;
+            });
         }
 
         // ── Edges and winding ──

@@ -254,6 +254,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen's live preview stays when something else in the scene changes; before, any object made, renamed or moved made it start again.
 - Deleting generated LODs or making them again is faster in large scenes: one look through the loaded objects, not one per mesh.
 - LOD Setup: Use LOD0 as Collider is off when LOD0 has several meshes, since one collider takes one of them.
+- Cleanup, Check Model and Check: the meshes are counted in the background, so a dense mesh no longer stops the editor and Cancel works meanwhile. A mesh that many objects draw is read once.
+- Cleanup, Show works out only the meshes the previews show, a dense one in the background, and keeps what it draws, so the window stays quick with many marks.
+- Cleanup, Split Selected is faster on a mesh with many materials, and so is the save of a model with split meshes.
+- Cleanup asks for the FBX file of each mesh once, not once per file, when it checks a level.
+- Cleanup: the FBX geometry check, the material check and the False seams check are faster on large levels and on meshes with many UV islands.
+- Cleanup: the fixes of Mesh Data, Recalculate Normals / Tangents / Bounds, Optimize Mesh, Apply, Split Selected and Merge Selected no longer hold the editor from the first mesh to the last: they show their progress, Cancel leaves the model as it was, and one Ctrl+Z takes all of it back.
+- Cleanup: Fix and Reimport imports all the FBX files together in one job, which can be cancelled before the import begins.
+- Cleanup: the window stays quick on a root with thousands of meshes: lists of meshes scroll in a box of their own, and a list with ticks shows its first twenty lines, the rest behind Show All N Lines.
+- Cleanup: while new UV2 from UV2 Transfer is not saved, the fixes that change meshes are off and say why. A fix made then was missing from the FBX after Overwrite FBX.
+- Cleanup: Optimize Mesh leaves a mesh with lines or points as it is and says so in the Console; it emptied them before.
+- Overwrite FBX after a split spends less time in large scenes: data that can hold no reference is no longer read element by element.
 
 ### Deprecated
 - For scripts that call Mesh Lab: public members nothing in Mesh Lab uses are marked `[Obsolete]`, still work, and go all together in 2.0. Whole types: `BorderPrimitiveDetector`, `UvMetricCalculator`, `SampleType`, `RegionSignature`, `UvShellData`, `TriangleMetrics`, `SourceMeshData`, `PointBinding`, `BorderPair`, `TriangleTransferResult`, `TargetTransferState`, `ShellColorModelPreview.PreviewShellCache` with its `Apply`. Of the saves: `ExportVertexColorsToFbx` of `MeshAssetOperations`, and the export and `ApplyUv2Public` methods of `UvTransferWorkflow` that only pass a call on to `MeshAssetOperations`. Of the geometry and UV classes: `CoverageSplitSolver.Solve` and `UpgradePoorCoverageToMerged`, `GroupedShellTransfer.TransferAsync` and the `Transfer` of source infos, `StripParameterization.Transfer`, `EdgeAnalyzer.FindHardEdgeVertices` and `FindBorderVertices`, `Uv0Analyzer.WeldUv0`, `WeldInPlace(Mesh)` and `SourceGuidedWeld`, `XatlasRepack.RepackUv` and `ApplyBorderInset`, `MeshoptNative.meshoptSimplify` with its two flags. The rest are single members of the window's view classes, of `VertexAOBaker`, `ValidationReport`, `MeshEntry`, `UvToolContext`, `TexturePackingFiles` and `UvProgress`; the compiler names each where it is used.
@@ -547,7 +558,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen: a first level found by its error alone says the limit it was asked for, not a limit of 1 triangle, and is no longer marked as a warning when it meets that limit.
 - Prepare says that source nodes were renamed in the FBX when no LOD was written or the run was cancelled after it, and no longer lists such a model as having lost its LODs.
 - The LOD distance timing report writes its numbers the same on every computer.
+- Cleanup, Same material: with a material preview on (Checker, Shells), Split and Merge took the preview's material for the objects' own.
+- Cleanup, Merge Selected: a merge into the object that holds the LODGroup renamed the whole model. The object keeps its name.
+- Cleanup, Split Selected: the parts keep the layer and the tag of the object they come from.
+- Cleanup, Split Selected: the parts of a mesh on the model's own object stay inside the model; they were put beside it.
+- Cleanup, Split Selected: a mesh that changes while the split runs stays whole with a warning, and the others are split.
+- Cleanup: an Undo of a split takes the meshes of its parts with it; they stayed in memory until the editor was closed.
+- Cleanup: checking Empty submeshes or Scale, size again no longer removes the note that names the meshes that could not be read.
+- Cleanup, Scene: Fix no longer deletes an object the prefab has when the LODGroup is below the prefab's root or when the object was renamed in the scene.
+- Cleanup: a mesh fix after two material slots were joined keeps them joined; it brought the old mesh back on a renderer with fewer materials.
+- Cleanup: fixes of materials, collision renderers and names on a prefab's copy in the scene are recorded as its overrides.
+- Cleanup: an empty submesh of an FBX's mesh is reported without a Fix; removing its slot made Overwrite FBX refuse the whole file.
+- Cleanup: zero normals on faces smaller than half a millimetre can be fixed.
+- Cleanup: Fix of False seams and Optimize Mesh keep lightmap seams, mirrored tangents and colour edges where UV0 is continuous; before, they joined such vertices and one of the two values was lost.
+- Cleanup: a mesh with blend shapes keeps them and one with bones its weights: False seams offers no Fix for a mesh with blend shapes, and says why.
+- Cleanup: a UV channel that holds its data in the third and fourth number is no longer called empty and removed.
+- Cleanup: Merge Selected no longer puts a material back that was replaced since the check; an object with another material by now is left out, with a line in the Console.
+- Cleanup: Ctrl+Z while a check or a fix runs stops it, instead of letting it go on with a model that was read again.
+- Cleanup: the Weld field is off while a check or a fix runs, so a fix cannot end in another mode than its check began with.
+- Cleanup: the 3D view shows the result of a second fix too, such as Recalculate Normals after Recalculate Tangents.
+- Cleanup: removing unused vertices keeps quads, line and point submeshes, and the size of the UVs and colours; before, quads became triangles and the mesh could get larger. The fix of false seams keeps quads too.
+- Cleanup: Fix Colliders no longer takes the normals, UVs and colours off a mesh that another object is drawn with; the collision object gets a copy of its own, and Undo takes that copy away again.
+- Cleanup: checking the colliders of a level with hundreds of collision meshes no longer holds the editor for seconds.
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
+- Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
+- Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.
