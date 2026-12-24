@@ -39,14 +39,14 @@ namespace SashaRX.UnityMeshLab
             var faces = new List<int>(features.workIndices.Length);
             var of = new List<int>(features.firstHalf.Length);
             var w = features.workIndices;
-            for (int t = 0; t < features.firstHalf.Length; t++)
+            // A quad's two triangles are passed in one step.
+            for (int t = 0; t < features.firstHalf.Length; t += features.firstHalf[t] ? 2 : 1)
             {
                 int at = t * 3;
                 of.Add(features.workSubmesh[w[at]]);
                 // The halves of a quad are its corners 0 1 2 and 0 2 3.
                 faces.Add((int)w[at]); faces.Add((int)w[at + 1]); faces.Add((int)w[at + 2]);
-                if (features.firstHalf[t]) { faces.Add((int)w[at + 5]); t++; }
-                else faces.Add(-1);
+                faces.Add(features.firstHalf[t] ? (int)w[at + 5] : -1);
             }
             corners = faces.ToArray();
             materials = of.ToArray();
@@ -121,7 +121,11 @@ namespace SashaRX.UnityMeshLab
                     CollectEdges();
                     var found = Find();
                     if (found.Count == 0) break;
-                    found.Sort((x, y) => x.error != y.error ? x.error.CompareTo(y.error) : x.order.CompareTo(y.order));
+                    found.Sort((x, y) =>
+                    {
+                        int byError = x.error.CompareTo(y.error);
+                        return byError != 0 ? byError : x.order.CompareTo(y.order);
+                    });
                     Array.Clear(busy, 0, busy.Length);
                     int before = loops;
                     foreach (var loop in found)
@@ -251,11 +255,11 @@ namespace SashaRX.UnityMeshLab
                 var on = new HashSet<int> { a, b };
                 for (int way = 0; way < 2 && !loop.closed; way++)
                 {
-                    int from = way == 0 ? a : b, to = way == 0 ? b : a;
+                    int previous = way == 0 ? a : b, to = way == 0 ? b : a;
                     int left = sides.first, right = sides.second;
                     while (true)
                     {
-                        var step = Follow(from, to, ref left, ref right, out int next);
+                        var step = Follow(previous, to, ref left, ref right, out int next);
                         if (step == Step.Border) break;
                         if (step == Step.Stop) { whole = false; break; }
                         seen.Add(Key(to, next));
@@ -269,7 +273,7 @@ namespace SashaRX.UnityMeshLab
                         }
                         if (way == 0) { loop.along.Add(next); loop.faces.Add((left, right)); }
                         else { loop.along.Insert(0, next); loop.faces.Insert(0, (left, right)); }
-                        from = to; to = next;
+                        previous = to; to = next;
                     }
                     if (!whole) return null;
                 }
