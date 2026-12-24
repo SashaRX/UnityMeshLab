@@ -45,6 +45,14 @@ namespace SashaRX.UnityMeshLab
         internal static readonly ImportMarks bypassPaths = new ImportMarks("bypass");
 
         /// <summary>
+        /// Paths whose next import is the input of a UV2 run: the meshes as the FBX holds them, without the
+        /// UV2 of the sidecar. That import may stay the model's last one, when the run is stopped or its result
+        /// never saved, so unlike a bypassed one it still puts the sidecar's collision at the root's placement:
+        /// scenes and prefabs are kept in place for it.
+        /// </summary>
+        internal static readonly ImportMarks uvInputPaths = new ImportMarks("uv-input");
+
+        /// <summary>
         /// Paths where the FBX was overwritten with processed meshes (UV2 already baked in).
         /// OnPreprocessModel still disables generateSecondaryUV etc. to preserve the baked UV2,
         /// but OnPostprocessModel skips sidecar application to avoid corrupting the mesh
@@ -256,6 +264,12 @@ namespace SashaRX.UnityMeshLab
             if (fbxOverwritePaths.Remove(modelPath))
             {
                 UvtLog.Info($"[UV2 Postprocess] Skipped sidecar for '{modelPath}' (FBX overwrite — UV2 already in file)");
+                return;
+            }
+
+            if (uvInputPaths.Remove(modelPath))
+            {
+                UvtLog.Verbose($"[UV2 Postprocess] Skipped sidecar for '{modelPath}' (read as the input of a UV2 run)");
                 return;
             }
 

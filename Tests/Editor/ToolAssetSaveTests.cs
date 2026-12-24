@@ -557,6 +557,29 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { UvTransferTriedImports.Forget(new[] { source.path }); }
         }
 
+        // What a run of UV2 works from is the file's own mesh: the saved UV2 is not on it, and is back with the next import.
+        [Test]
+        public void TheInputOfARunIsReadWithoutTheSavedUv2()
+        {
+            PostprocessorDefineManager.SetEnabled(true);
+            var source = Source("RunInput");
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(source.instance);
+            Vector2[] Imported() => AssetDatabase.LoadAssetAtPath<Mesh>(source.path).uv2;
+            var ofTheFile = Imported();
+            var saved = NewUv2(context.MeshEntries.Single(), .4f);
+            context.Assets.ApplyUv2Public();
+            CollectionAssert.AreEqual(saved, Imported());
+            try
+            {
+                UvTransferInputPreparation.Reimport(context.MeshEntries, new List<string> { source.path });
+                CollectionAssert.AreEquivalent(ofTheFile, Imported());
+                AssetDatabase.ImportAsset(source.path, ImportAssetOptions.ForceUpdate);
+                CollectionAssert.AreEquivalent(saved, Imported());
+            }
+            finally { UvTransferInputPreparation.Keep(new[] { source.path }); }
+        }
+
         // Two files, one of them saved: the scene shows the files' meshes after it, and Try UV2 finds the other's entry by
         // its imported mesh, which a working copy left on the renderer would take the place of.
         [Test]

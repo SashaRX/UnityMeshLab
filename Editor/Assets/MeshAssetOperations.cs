@@ -109,8 +109,9 @@ namespace SashaRX.UnityMeshLab
                     if (persistent) yield return .5f;
                     else UvTransferTriedImports.KeepEntries(kv.Key, kv.Value);
                 }
-                // A file read raw that nothing is stored for shows no saved UV2 until it is imported once more.
-                ImportWithUv2(fbxGroups.Keys.Concat(paths.Where(path => persistent && !fbxGroups.ContainsKey(path) && SidecarStore.Exists(path))));
+                // A file read raw that nothing is stored for shows nothing of its sidecar until it is imported once more:
+                // the saved UV2, and with the sidecars off too the collision placed at the root.
+                ImportWithUv2(fbxGroups.Keys.Concat(paths.Where(path => !fbxGroups.ContainsKey(path) && SidecarStore.Exists(path))));
                 FindImportsAgain(noted, new ImportedMeshes());
                 shown = true;
                 yield return .9f;
@@ -205,16 +206,15 @@ namespace SashaRX.UnityMeshLab
             if (together.Count > 0) ModelReimport.ImportTogether("Apply", together);
         }
 
-        // An error after the raw import: the files show again the UV2 their sidecars hold or that was tried on them, and the
-        // new one stays in the entries. The error itself goes on to the caller.
+        // An error after the raw import: the files show again what their sidecars hold (UV2, collision placed at the root) or
+        // the UV2 that was tried on them, and the new one stays in the entries. The error itself goes on to the caller.
         void PutUv2Back(HashSet<string> paths, bool persistent, List<(MeshEntry entry, string fbxPath, string meshName, long localId)> noted)
         {
             try
             {
-                var back = paths.Where(path => persistent ? SidecarStore.Exists(path) : UvTransferTriedImports.Entries(path).Count > 0).ToList();
-                if (!persistent)
-                    foreach (string path in back) SidecarStore.StoreForImport(path, UvTransferTriedImports.Entries(path), false);
-                ImportWithUv2(back);
+                var tried = persistent ? new List<string>() : paths.Where(path => UvTransferTriedImports.Entries(path).Count > 0).ToList();
+                foreach (string path in tried) SidecarStore.StoreForImport(path, UvTransferTriedImports.Entries(path), false);
+                ImportWithUv2(tried.Concat(paths.Where(path => !tried.Contains(path) && SidecarStore.Exists(path))));
             }
             catch (Exception error)
             {
@@ -2869,7 +2869,8 @@ namespace SashaRX.UnityMeshLab
         {
             try {
                 importer.isReadable = false;
-                FbxExport.ReimportWithoutSidecars(path, importer.SaveAndReimport);
+                // The model's last import of the export: with its sidecar, unlike the one the export read.
+                importer.SaveAndReimport();
                 return true;
             }
             catch (Exception ex) {
@@ -2890,8 +2891,8 @@ namespace SashaRX.UnityMeshLab
             {
                 if (!written) PutBack(fbxBackup, fullSourcePath);
                 if (System.IO.File.Exists(metaBackup)) PutBack(metaBackup, fullSourcePath + ".meta");
-                if (!written && !string.IsNullOrEmpty(assetPath))
-                    FbxExport.ReimportWithoutSidecars(assetPath, () => AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate));
+                // The file is the one its sidecar was made for: with it, as any import of the model.
+                if (!written && !string.IsNullOrEmpty(assetPath)) AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
             }
             catch (Exception ex) {
                 UvtLog.Error($"[FBX Export] Backup restore failed; copies kept in {directory}: {ex.Message}");

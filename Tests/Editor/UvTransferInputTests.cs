@@ -150,7 +150,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(positions, Corners(entry.originalMesh));
             CollectionAssert.AreEqual(uv, UvCorners(entry.originalMesh));
             Assert.IsFalse(((ModelImporter)AssetImporter.GetAtPath(path)).isReadable);
-            Assert.IsFalse(Uv2AssetPostprocessor.bypassPaths.Contains(path));
+            Assert.IsFalse(Uv2AssetPostprocessor.uvInputPaths.Contains(path));
         }
 
         [Test]

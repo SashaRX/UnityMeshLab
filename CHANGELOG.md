@@ -497,6 +497,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: the UV spot in the Scene view stands in the right place for UV2 to UV7 too.
 - UV2 Transfer: the UV spot in the Scene view finds the point under the mouse on meshes over 100,000 triangles and on faces of a fraction of a millimetre.
 - Prepare: a Cancel during the UV2 step stops the UV2 pipeline behind it too.
+- Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.
