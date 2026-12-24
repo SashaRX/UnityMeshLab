@@ -63,21 +63,16 @@ namespace SashaRX.UnityMeshLab
             return maps;
         }
 
-        /// <summary>Puts <paramref name="map"/> beside the saved file unless it is there; what is made goes into the lists, for a rollback.</summary>
-        internal static void Externalize(EmbeddedMap map, List<string> created, List<string> createdFolders)
+        /// <summary>Moves the copy of <paramref name="map"/> at <paramref name="temporary"/> to its place beside the saved file; what is made goes into the lists, for a rollback.</summary>
+        internal static void PutInPlace(EmbeddedMap map, string temporary, List<string> created, List<string> createdFolders)
         {
-            if (File.Exists(map.output)) return;
             CreateFolder(map.folder, createdFolders);
             CreateFolder(Path.GetDirectoryName(map.output), createdFolders);
-            using (var input = File.OpenRead(map.file))
-            using (var saved = new FileStream(map.output, FileMode.CreateNew, FileAccess.Write))
-            {
-                created.Add(map.output);
-                input.CopyTo(saved);
-            }
+            File.Move(temporary, map.output);
+            created.Add(map.output);
         }
 
-        /// <summary>The document's scene with the paths of its maps set to where <see cref="Externalize"/> put them.</summary>
+        /// <summary>The document's scene with the paths of its maps set to where <see cref="PutInPlace"/> put them.</summary>
         internal static FbxScene Prepare(FbxSourceDocument document, string scratch, string targetPath, IReadOnlyList<EmbeddedMap> maps, List<string> referenced)
         {
             // Made after the maps were put beside the file: it does not see what is made on disk later.

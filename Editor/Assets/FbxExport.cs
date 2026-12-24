@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
     {
         const string MetaExtension = ".meta";
         // Unity imports no file of this extension.
-        const string TemporaryExtension = ".tmp";
+        internal const string TemporaryExtension = ".tmp";
         const string RelinkUndoLabel = "Relink Mesh";
 
         /// <summary>Explicit shading edits on selected submeshes of an FBX document.</summary>
@@ -997,7 +997,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Best effort, for a write that failed or was stopped: its own error is what the caller must hear.
-        static void DropLeftover(string path)
+        internal static void DropLeftover(string path)
         {
             try { if (path != null && File.Exists(path)) File.Delete(path); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { UvtLog.Verbose($"[FBX Export] '{path}' is left behind: {ex.Message}"); }
