@@ -36,7 +36,7 @@ A crate, a wall, a machine: it never moves, and its light is baked.
 8. Place the prefab in your level. In [LOD Setup](lod-setup.md) set the distance at which each level is shown.
 9. Mark the object as static (Contribute GI) and bake the light. A prefab from Prepare is static already, unless the recipe has that turned off.
 
-A small prop seen only from near needs no LODs. For the collision it still needs a LODGroup with one level: the tab Collision offers to add it.
+A small prop seen only from near needs no LODs, and no LODGroup either: Collision takes it as it is.
 
 ## A thing that moves
 

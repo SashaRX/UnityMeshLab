@@ -58,6 +58,7 @@ The Sonar runbook is `docs/sonar-autofix.md` of SashaRX/Space; here the tools ar
 - A pull request does not touch `version`: the workflow bumps the patch after the merge.
 - A change a user notices gets a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release sets its version by hand: `_checklists/package-release.md`.
+- A public member marked `[Obsolete]` stays until 2.0, where all of them go at once: none is removed in a 1.x version.
 
 ## Where documents go
 

@@ -118,7 +118,9 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Warning, Subject(model), Check, $"no collision, and none can be made: {refused}");
                 return null;
             }
-            from = fromSaved
+            from = fromSaved && CollisionPlan.IsSurface(plan)
+                ? $"as one surface for each mesh, as set up for the model ({MeshValidation.Plural(plan.surface.triangles, "triangle", "triangles")} a mesh)"
+                : fromSaved
                 ? $"by the plan saved with the model ({MeshValidation.Plural(plan.rows.Count, "row", "rows")}, {Body(plan.target)})"
                 : $"as {CollisionPresets.Kind(kind).name}, the recipe's kind of object ({Body(plan.target)})";
             if (planned) report.Add(PrepareLevel.Changed, Subject(model), Check, $"no collision: it is made {from} and written into the FBX");
