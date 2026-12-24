@@ -61,22 +61,7 @@ namespace SashaRX.UnityMeshLab
                 for (int p = 0; p < 2; ++p)
                     for (int q = p + 1; q < 3; ++q) {
                         if (Math.Abs(a[p, q]) < 1e-30) continue;
-                        double theta = (a[q, q] - a[p, p]) / (2 * a[p, q]);
-                        double t = Math.Sign(theta) / (Math.Abs(theta) + Math.Sqrt(theta * theta + 1));
-                        if (theta == 0) t = 1;
-                        double c = 1 / Math.Sqrt(t * t + 1), sn = t * c;
-                        for (int k = 0; k < 3; ++k) {
-                            double akp = a[k, p], akq = a[k, q];
-                            a[k, p] = c * akp - sn * akq; a[k, q] = sn * akp + c * akq;
-                        }
-                        for (int k = 0; k < 3; ++k) {
-                            double apk = a[p, k], aqk = a[q, k];
-                            a[p, k] = c * apk - sn * aqk; a[q, k] = sn * apk + c * aqk;
-                        }
-                        for (int k = 0; k < 3; ++k) {
-                            double vkp = v[k, p], vkq = v[k, q];
-                            v[k, p] = c * vkp - sn * vkq; v[k, q] = sn * vkp + c * vkq;
-                        }
+                        SymmetricEigen3.Rotate(a, v, p, q);
                     }
             }
             var bounds = new OrientedBounds { origin = mean, axes = new Vector3[3] };

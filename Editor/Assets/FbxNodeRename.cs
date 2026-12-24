@@ -1483,7 +1483,9 @@ namespace SashaRX.UnityMeshLab
                 using var backup = FileBackup.Begin($"reStruct write of '{plan.modelPath}'", plan.modelPath);
                 backup.Add(plan.physicalPath);
                 backup.Add(SidecarStore.PathFor(plan.modelPath));
+                FbxExport.PostCommitException unfinished = null;
                 try { document.SaveAtomic(plan.physicalPath); }
+                catch (FbxExport.PostCommitException ex) { unfinished = ex; }
                 catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
                 {
                     outcome.refusal = ex.Message;
@@ -1498,7 +1500,7 @@ namespace SashaRX.UnityMeshLab
                 // Only the steps' own time is counted, not the editor's frames between them.
                 commitClock.Stop();
                 yield return .1f;
-                using (var after = AfterSave(backup))
+                using (var after = AfterSave(backup, unfinished))
                     while (true)
                     {
                         bool more;
@@ -1525,7 +1527,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             // After the FBX is saved: the import, the rebind and the reloads, one Unity call a step.
-            IEnumerator<float> AfterSave(FileBackup backup)
+            IEnumerator<float> AfterSave(FileBackup backup, FbxExport.PostCommitException unfinished)
             {
                 string modelPath = plan.modelPath;
                 outcome.renamed = plan.hierarchySteps?.Count ?? (plan.changed.Count + (!(plan.mergeInto is null)
@@ -1533,6 +1535,9 @@ namespace SashaRX.UnityMeshLab
                 // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
                 DropFromSidecar(plan, outcome.warnings);
                 RenameInSidecar(plan, null);
+                // The file is written, but not all that goes with it is done: the import waits until what the message names is
+                // done by hand. Without its .meta the model would take a new GUID.
+                if (unfinished != null) throw unfinished;
                 var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
                 Reimport(importer);
                 Timed("the model's import");
