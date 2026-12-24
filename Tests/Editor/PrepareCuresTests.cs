@@ -106,6 +106,11 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual("Changes 1 object in the scene; Undo takes it back.", PrepareWrites.Of(new[] { planned }).Words());
             Assert.AreEqual("Nothing to write: everything is as the recipe wants it.", PrepareWrites.Of(new PrepareResult[0]).Words());
+            var twin = new GameObject("Bench");
+            owned.Add(twin);
+            var both = PrepareWrites.Of(new[] { planned, PrepareRunner.Preview(PrepareTarget.ForSceneObject(twin), new IPrepareStep[] { new PrefabStep(true) }) });
+            Assert.AreEqual("Changes 2 objects in the scene; Undo takes it back.", both.Words(), "two objects of one path are two");
+            Assert.AreEqual("scene:Bench (2 objects of this path)", PrepareAnswers.ObjectsOf(both).Single());
 
             var writes = new PrepareWrites();
             writes.fbx["Assets/A.fbx"] = new List<string> { FixStep.StepName, LodStep.StepName };
@@ -119,6 +124,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("1 prefab and the import settings of 1 model", writes.BesideTheFbx());
             Assert.AreEqual("repaired and cleaned up, LODs added", writes.FbxChanges("Assets/A.fbx"));
             Assert.AreEqual("Apply would write nothing: errors stop it.", new PrepareWrites { stopped = 1 }.Words());
+        }
+
+        [Test]
+        public void WhatAStepWritesBesideTheModel_AndWhatFollowsIt_IsAmongTheWrites()
+        {
+            string folder = "Assets/__MeshLabWrites_" + System.Guid.NewGuid().ToString("N"), path = folder + "/SM_A.obj", prefab = folder + "/A.prefab";
+            try
+            {
+                AssetDatabase.CreateFolder("Assets", Path.GetFileName(folder));
+                File.WriteAllText(path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 0 1\nf 1//1 2//1 3//1\n");
+                AssetDatabase.ImportAsset(path);
+                var target = PrepareTarget.ForAsset(path);
+                // The prefab is there and has nothing to change yet: its steps look at the model once more after it changed.
+                PrepareWrites Of(string step) => PrepareWrites.Of(new[]
+                {
+                    new PrepareResult(target, new List<PrepareStepResult> { Step(step, false, ("'A'", step)), new PrepareStepResult(new PrefabStep(), null, new PrepareReport("A")) }, false),
+                });
+                var sidecar = ModelUv2.Kept ? new[] { SidecarStore.PathFor(path) } : new string[0];
+
+                var uv = Of(Uv2Step.StepName);
+                CollectionAssert.AreEqual(new[] { path }, uv.settings, "the import settings a lightmap UV needs");
+                CollectionAssert.AreEqual(sidecar, uv.sidecars, "none is written while sidecars are off");
+                Assert.AreEqual("Writes 1 lightmap UV and the import settings of 1 model. No Undo.", uv.Words());
+                CollectionAssert.AreEqual(new[] { target }, uv.following);
+                CollectionAssert.AreEquivalent(sidecar.Concat(new[] { path, prefab }), PrepareAnswers.FilesOf(uv).Keys);
+
+                var collision = Of(CollisionStep.StepName);
+                CollectionAssert.AreEqual(sidecar, collision.sidecars);
+                Assert.AreEqual("Writes 1 FBX file. No Undo.", collision.Words());
+            }
+            finally { AssetDatabase.DeleteAsset(folder); }
         }
 
         [Test]

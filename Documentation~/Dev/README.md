@@ -81,6 +81,12 @@ Documents marked *(ru)* are in Russian, in whole or in part.
 |---|---|---|
 | [SURFACE_BINDING](Prepare/SURFACE_BINDING.md) | How the Colliders step puts a game's surface component on a collider, how it finds the surface and the asset, what to look at before a batch | Reference |
 
+## Agents: Mesh Lab for AI agents and scripts
+
+| Document | What it answers | Kind |
+|---|---|---|
+| [COMMANDS](Agents/COMMANDS.md) | How a program runs Mesh Lab's commands, why it has no server of its own, how a preview binds its apply, how to add a command | Reference |
+
 ## Surface: colours, normals, textures
 
 | Document | What it answers | Kind |
