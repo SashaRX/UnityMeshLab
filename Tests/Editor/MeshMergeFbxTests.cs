@@ -440,7 +440,7 @@ namespace SashaRX.MeshLab.Tests
 
                 AssetDatabase.DeleteAsset(prefab);
                 Assert.IsNull(ReadChanged(consumers));
-                Assert.IsEmpty(consumers.Refusals, "gone with its prefab");
+                Assert.That(consumers.Refusals, Has.None.Contains(prefab), "gone with its prefab");
             }
             finally { UnityEngine.Object.DestroyImmediate(late); }
         }

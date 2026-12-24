@@ -197,6 +197,7 @@ namespace SashaRX.MeshLab
                 if (!Stamp(path).Equals(stamps[path]) || EditedInPrefabMode(path))
                 {
                     UvtLog.Warn($"[Collision] '{path}' was changed while the collision was moved and is left as it is: check that its collision stands where it did.");
+                    yield return (float)(p + 1) / prefabs.Count;
                     continue;
                 }
                 bool changed = WithContents(path, root =>
