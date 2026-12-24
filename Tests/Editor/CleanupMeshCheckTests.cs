@@ -22,6 +22,7 @@ namespace SashaRX.MeshLab.Tests
         UvToolContext context;
         MeshEntry entry;
         Mesh mesh;
+        WeldMode weldMode;
 
         static object Get(object target, string field) => target.GetType().GetField(field, Private).GetValue(target);
         static object Call(object target, string method, params object[] args)
@@ -41,9 +42,18 @@ namespace SashaRX.MeshLab.Tests
             Call(tool, "AfterMeshEdit", (object)checks);
         }
 
+        // The weld mode is saved on the computer for every project: without this the tests weld as whoever last used the tab there.
+        [SetUp]
+        public void WeldStrictly()
+        {
+            weldMode = WeldSettings.Mode;
+            WeldSettings.Mode = WeldMode.Strict;
+        }
+
         [TearDown]
         public void Cleanup()
         {
+            WeldSettings.Mode = weldMode;
             tool?.OnDeactivate();
             foreach (var item in owned)
             {
@@ -376,19 +386,13 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void FixOfFalseSeamsKeepsTheSeamsOfOtherChannels()
         {
-            var mode = WeldSettings.Mode;
-            WeldSettings.Mode = WeldMode.Strict;
-            try
-            {
-                OpenMeshWithSeamsOutsideUv0();
-                Run("Weld", false);
-                Assert.IsTrue(OffersFix("Weld"));
-                Undo.IncrementCurrentGroup();
-                Run("Weld", true);
-                AssertSeamsOutsideUv0Kept();
-                Assert.IsFalse(HasIssues("Weld"));
-            }
-            finally { WeldSettings.Mode = mode; }
+            OpenMeshWithSeamsOutsideUv0();
+            Run("Weld", false);
+            Assert.IsTrue(OffersFix("Weld"));
+            Undo.IncrementCurrentGroup();
+            Run("Weld", true);
+            AssertSeamsOutsideUv0Kept();
+            Assert.IsFalse(HasIssues("Weld"));
         }
 
         [Test]
