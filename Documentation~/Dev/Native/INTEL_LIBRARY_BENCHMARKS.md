@@ -5,8 +5,8 @@ named here left the repository on 2026-12-23, and commit `97e92e3` has them.
 
 What followed: [EMBREE_COMPATIBILITY.md](EMBREE_COMPATIBILITY.md) made Embree give the exact answers,
 [REVERSE_QUERY_BACKEND.md](../Transfer/REVERSE_QUERY_BACKEND.md) put that into Reverse UV and gained nothing there. The
-package uses Embree today in another way, for callers that do not need `TriangleBvh`'s answer bit for bit:
-[EMBREE_RAYS.md](EMBREE_RAYS.md).
+package used Embree in another way until 2026-12-24, for callers that do not need `TriangleBvh`'s answer bit for bit:
+[NATIVE_RAYS.md](NATIVE_RAYS.md).
 
 ## What came out
 

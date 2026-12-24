@@ -75,7 +75,7 @@ Too far means nobody looked, so it is kept apart from Never seen (`VisibilityRes
 that turns objects off nor the prefabs take such an object. Code that acts on a result asks `NeverSeen`, never the
 state alone.
 
-Rays go through Embree (`TriangleRays`), else Burst, else C#; see [EMBREE_RAYS](../Native/EMBREE_RAYS.md).
+Rays go through the `meshlab-rays` plugin (`TriangleRays`), else Burst, else C#; see [NATIVE_RAYS](../Native/NATIVE_RAYS.md).
 
 ## Why a view that shows nothing is not enough
 
@@ -184,7 +184,7 @@ What the walking tests build, each with a control that has to fail:
 
 A NavMesh of the scene has to be the same before and after each capture, also after a failure half way.
 
-**The rays**, on copies of real levels: which of Embree, Burst and C# is how fast, and whether they agree. Rays
+**The rays**, on copies of real levels: which of the plugin, Burst and C# is how fast, and whether they agree. Rays
 only, no views.
 
 ```powershell
