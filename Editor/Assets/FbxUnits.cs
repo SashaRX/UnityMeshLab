@@ -458,7 +458,7 @@ namespace SashaRX.MeshLab
                 && SameReference(a, b, x.objectReferenceParameter, y.objectReferenceParameter);
 
         // The very same number: what no unit goes into comes out of both imports alike.
-        static bool Exact(float a, float b) => a.Equals(b);
+        static bool Exact(float a, float b) => a.CompareTo(b) == 0;
 
         static bool SameReference(AnimationClip a, AnimationClip b, UnityEngine.Object x, UnityEngine.Object y)
             => x == y || x != null && y != null && x.GetType() == y.GetType()
