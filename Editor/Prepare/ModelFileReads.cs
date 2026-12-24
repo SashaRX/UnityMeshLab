@@ -37,8 +37,17 @@ namespace SashaRX.MeshLab
         const string ConcaveRead = "concave";
         const string SceneRead = "scene";
 
-        /// <summary>The FBX's scene and unit for Fix's Scene Cleanup and its conversion to metres (FbxSceneCleanup.Read: null for an ASCII file), read once per version of the file.</summary>
-        internal static FbxSceneGraph Scene(string physical) => Read(physical, SceneRead, FbxSceneCleanup.Read);
+        /// <summary>The FBX's scene and unit for Fix's Scene Cleanup and its conversion to metres (FbxSceneCleanup.Read: null for an
+        /// ASCII file), read once per version of the file; the maps that stand for its embedded images are other files, looked at each time.</summary>
+        internal static FbxSceneGraph Scene(string physical)
+        {
+            var read = Read(physical, SceneRead, FbxSceneCleanup.Read);
+            var now = FbxSceneCleanup.WithMapsNow(read, physical);
+            if (ReferenceEquals(now, read)) return read;
+            lock (gate)
+                if (kept.TryGetValue((physical, SceneRead), out var hit) && ReferenceEquals(hit.value, read)) kept[(physical, SceneRead)] = (hit.stamp, now);
+            return now;
+        }
 
         /// <summary>The FBX's smoothing element per mesh name (FbxUvSetNames.ReadLayers), read once per version of the file.</summary>
         internal static Dictionary<string, bool> Smoothing(string physical)

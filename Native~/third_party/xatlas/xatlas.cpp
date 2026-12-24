@@ -3012,11 +3012,11 @@ private:
 	Array<uint32_t> m_vertexToSourceVertexMap; // Map face vertices to vertices of the source mesh.
 };
 
-// MeshLab: a stop request for the running chart computation or pack, raised by the bridge from
-// another thread. The pack checks it in every loop whose length the charts decide, so a stop
-// takes effect within one chart, row or face; see MESHLAB_PATCHES.md.
-static std::atomic<bool> s_meshLabStop{false};
-static bool meshLabStopRequested() { return s_meshLabStop.load(std::memory_order_relaxed); }
+// MeshLab: a stop request for the running chart computation or pack of one atlas, a flag of its
+// owner's (Context::meshLabStop) raised from another thread; null for an atlas nobody stops. The
+// pack checks it in every loop whose length the charts decide, so a stop takes effect within one
+// chart, row or face; see MESHLAB_PATCHES.md.
+static bool meshLabStopRequested(const std::atomic<bool> *stop) { return stop && stop->load(std::memory_order_relaxed); }
 // MeshLab: an atlas without a resolution limit stops growing at 2^32 pixels (a 65536 px square,
 // a bit image of at most 2 GB), and the pack fails instead: past it a chart far longer than the
 // atlas it was fitted to has made the layout useless, and the memory and time grow with it.
@@ -6174,12 +6174,13 @@ struct ComputeUvMeshChartsTaskArgs
 {
 	UvMesh *mesh;
 	Progress *progress;
+	const std::atomic<bool> *stop; // MeshLab
 };
 
 // Charts are found by floodfilling faces without crossing UV seams.
 struct ComputeUvMeshChartsTask
 {
-	ComputeUvMeshChartsTask(ComputeUvMeshChartsTaskArgs *args) : m_mesh(args->mesh), m_progress(args->progress), m_uvToEdgeMap(MemTag::Default, m_mesh->indices.size()), m_faceAssigned(m_mesh->indices.size() / 3) {}
+	ComputeUvMeshChartsTask(ComputeUvMeshChartsTaskArgs *args) : m_mesh(args->mesh), m_progress(args->progress), m_stop(args->stop), m_uvToEdgeMap(MemTag::Default, m_mesh->indices.size()), m_faceAssigned(m_mesh->indices.size() / 3) {}
 
 	void run()
 	{
@@ -6195,7 +6196,7 @@ struct ComputeUvMeshChartsTask
 		// Find charts.
 		m_faceAssigned.zeroOutMemory();
 		for (uint32_t f = 0; f < faceCount; f++) {
-			if (m_progress->cancel || meshLabStopRequested())
+			if (m_progress->cancel || meshLabStopRequested(m_stop))
 				return;
 			m_progress->increment(1);
 			// Found an unassigned face, see if it can be added.
@@ -6268,6 +6269,7 @@ private:
 
 	UvMesh * const m_mesh;
 	Progress * const m_progress;
+	const std::atomic<bool> * const m_stop; // MeshLab
 	HashMap<Vector2> m_uvToEdgeMap; // Face is edge / 3.
 	BitArray m_faceAssigned;
 };
@@ -6280,7 +6282,7 @@ static void runComputeUvMeshChartsTask(void * /*groupUserData*/, void *taskUserD
 	XA_PROFILE_END(computeChartsThread)
 }
 
-static bool computeUvMeshCharts(TaskScheduler *taskScheduler, ArrayView<UvMesh *> meshes, ProgressFunc progressFunc, void *progressUserData)
+static bool computeUvMeshCharts(TaskScheduler *taskScheduler, ArrayView<UvMesh *> meshes, ProgressFunc progressFunc, void *progressUserData, const std::atomic<bool> *stop)
 {
 	uint32_t totalFaceCount = 0;
 	for (uint32_t i = 0; i < meshes.length; i++)
@@ -6294,13 +6296,14 @@ static bool computeUvMeshCharts(TaskScheduler *taskScheduler, ArrayView<UvMesh *
 		ComputeUvMeshChartsTaskArgs &args = taskArgs[i];
 		args.mesh = meshes[i];
 		args.progress = &progress;
+		args.stop = stop;
 		Task task;
 		task.userData = &args;
 		task.func = runComputeUvMeshChartsTask;
 		taskScheduler->run(taskGroup, task);
 	}
 	taskScheduler->wait(&taskGroup);
-	return !progress.cancel && !meshLabStopRequested();
+	return !progress.cancel && !meshLabStopRequested(stop);
 }
 
 } // namespace segment
@@ -8246,8 +8249,9 @@ struct Atlas
 	}
 
 	// Pack charts in the smallest possible rectangle.
-	bool packCharts(const PackOptions &options, ProgressFunc progressFunc, void *progressUserData)
+	bool packCharts(const PackOptions &options, ProgressFunc progressFunc, void *progressUserData, const std::atomic<bool> *stop)
 	{
+		m_stop = stop;
 		if (progressFunc) {
 			if (!progressFunc(ProgressCategory::PackCharts, 0, progressUserData))
 				return false;
@@ -8398,7 +8402,7 @@ struct Atlas
 		atlasSizes.push_back(Vector2i(0, 0));
 		int progress = 0;
 		for (uint32_t i = 0; i < chartCount; i++) {
-			if (meshLabStopRequested())
+			if (meshLabStopRequested(m_stop))
 				return false;
 			uint32_t c = ranks[chartCount - i - 1]; // largest chart first
 			Chart *chart = m_charts[c];
@@ -8428,7 +8432,7 @@ struct Atlas
 			// Rasterize chart faces.
 			const uint32_t faceCount = chart->indices.length / 3;
 			for (uint32_t f = 0; f < faceCount; f++) {
-				if (meshLabStopRequested())
+				if (meshLabStopRequested(m_stop))
 					return false;
 				Vector2 vertices[3];
 				for (uint32_t v = 0; v < 3; v++)
@@ -8441,7 +8445,7 @@ struct Atlas
 			// Expand chart by pixels sampled by bilinear interpolation.
 			if (options.bilinear)
 				bilinearExpand(chart, &chartImage, &chartImageBilinear, options.rotateCharts ? &chartImageBilinearRotated : nullptr, boundaryEdgeGrid);
-			if (meshLabStopRequested())
+			if (meshLabStopRequested(m_stop))
 				return false;
 			// Expand chart by padding pixels (dilation).
 			if (options.padding > 0) {
@@ -8508,7 +8512,7 @@ struct Atlas
 				XA_PROFILE_START(packChartsFindLocation)
 				const bool foundLocation = findChartLocation(options, chartStartPositions[currentAtlas], m_bitImages[currentAtlas], chartImageToPack, chartImageToPackRotated, atlasSizes[currentAtlas].x, atlasSizes[currentAtlas].y, &best_x, &best_y, &best_cw, &best_ch, &best_r, maxResolution);
 				XA_PROFILE_END(packChartsFindLocation)
-				if (meshLabStopRequested())
+				if (meshLabStopRequested(m_stop))
 					return false;
 				XA_DEBUG_ASSERT(!(firstChartInBitImage && !foundLocation)); // Chart doesn't fit in an empty, newly allocated bitImage. Shouldn't happen, since charts are resized if they are too big to fit in the atlas.
 				if (maxResolution == 0) {
@@ -8612,7 +8616,7 @@ struct Atlas
 			else {
 				uint32_t count = 0;
 				for (uint32_t y = 0; y < m_height; y++) {
-					if (meshLabStopRequested())
+					if (meshLabStopRequested(m_stop))
 						return false;
 					for (uint32_t x = 0; x < m_width; x++)
 						count += m_bitImages[i]->get(x, y);
@@ -8720,7 +8724,7 @@ private:
 					break;
 			}
 			for (int y = startPosition.y; y <= h + stepSize; y += stepSize) {
-				if (meshLabStopRequested())
+				if (meshLabStopRequested(m_stop))
 					return false;
 				if (maxResolution > 0 && y > (int)maxResolution - ch)
 					break;
@@ -8759,7 +8763,7 @@ private:
 		const int BLOCK_SIZE = 4;
 		int64_t best_metric = INT64_MAX; // MeshLab: 64 bits, as in the brute-force search.
 		for (int i = 0; i < attempts; i++) {
-			if (meshLabStopRequested())
+			if (meshLabStopRequested(m_stop))
 				return false;
 			int cw = chartBitImage->width();
 			int ch = chartBitImage->height();
@@ -8849,7 +8853,7 @@ private:
 		const int xOffsets[] = { -1, 0, 1, -1, 1, -1, 0, 1 };
 		const int yOffsets[] = { -1, -1, -1, 0, 0, 1, 1, 1 };
 		for (uint32_t y = 0; y < source->height(); y++) {
-			if (meshLabStopRequested())
+			if (meshLabStopRequested(m_stop))
 				return;
 			for (uint32_t x = 0; x < source->width(); x++) {
 				// Copy pixels from source.
@@ -8916,6 +8920,7 @@ private:
 	uint32_t m_height = 0;
 	float m_texelsPerUnit = 0.0f;
 	KISSRng m_rand;
+	const std::atomic<bool> *m_stop = nullptr; // MeshLab
 };
 
 } // namespace pack
@@ -8943,6 +8948,7 @@ struct Context
 	internal::Array<internal::UvMesh *> uvMeshes;
 	internal::Array<internal::UvMeshInstance *> uvMeshInstances;
 	bool uvMeshChartsComputed = false;
+	const std::atomic<bool> *meshLabStop = nullptr; // MeshLab: raised by the owner of the atlas to stop its work.
 };
 
 Atlas *Create()
@@ -9579,7 +9585,7 @@ void ComputeCharts(Atlas *atlas, ChartOptions options)
 		XA_PRINT_MEM_USAGE
 	} else {
 		XA_PROFILE_START(computeChartsReal)
-		if (!internal::segment::computeUvMeshCharts(ctx->taskScheduler, ctx->uvMeshes, ctx->progressFunc, ctx->progressUserData)) {
+		if (!internal::segment::computeUvMeshCharts(ctx->taskScheduler, ctx->uvMeshes, ctx->progressFunc, ctx->progressUserData, ctx->meshLabStop)) {
 			XA_PRINT("   Cancelled by user\n");
 			return;
 		}
@@ -9647,7 +9653,7 @@ void PackCharts(Atlas *atlas, PackOptions packOptions)
 		packAtlas.addCharts(ctx->taskScheduler, &ctx->paramAtlas);
 	XA_PROFILE_END(packChartsAddCharts)
 	XA_PROFILE_START(packCharts)
-	if (!packAtlas.packCharts(packOptions, ctx->progressFunc, ctx->progressUserData))
+	if (!packAtlas.packCharts(packOptions, ctx->progressFunc, ctx->progressUserData, ctx->meshLabStop))
 		return;
 	XA_PROFILE_END(packCharts)
 	// Populate atlas object with pack results.

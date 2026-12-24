@@ -168,44 +168,71 @@ namespace SashaRX.MeshLab
         /// root's placement in its sidecar and reimports it, so the import puts them at the root;
         /// the FBX is left as it is. False when nothing changed (nothing to place, or a refusal, logged).
         /// </summary>
-        internal static bool PlaceInSidecar(string fbxPath)
+        internal static bool PlaceInSidecar(string fbxPath) => Moved(changed => PlaceSteps(fbxPath, new CollisionConsumers.ProjectPrefabs(), changed));
+
+        /// <summary><see cref="PlaceInSidecar"/> over several models as a job. False when it did not start, the reason logged.</summary>
+        internal static bool StartPlace(IReadOnlyList<string> paths)
+            => CollisionMoveJob.Start(PlaceItem, paths, (path, project) => PlaceSteps(path, project, null));
+
+        static IEnumerator<float> PlaceSteps(string fbxPath, CollisionConsumers.ProjectPrefabs project, Action changed)
         {
             if (!fbxPath.StartsWith("Assets/", StringComparison.Ordinal))
             {
                 UvtLog.Warn($"[Collision] '{fbxPath}' is not in the project's Assets, so it can have no sidecar.");
-                return false;
+                yield break;
             }
             var tops = Candidates(fbxPath, out var skipped);
             foreach (string reason in skipped) UvtLog.Warn($"[Collision] {reason}; not placed.");
             if (tops.Count == 0)
             {
                 UvtLog.Info($"[Collision] '{fbxPath}': no collision node off the root's placement to place.");
-                return false;
+                yield break;
             }
             var root = tops[0].parent;
             var paths = SidecarStore.CollisionAtRoot(fbxPath);
             var added = tops.Select(t => CollisionHierarchyAnalyzer.RelativePath(root, t)).Where(p => !paths.Contains(p)).ToList();
             paths.AddRange(added);
-            if (!Reimport(fbxPath, tops, paths, out var effect)) return false;
+            var effect = new Effect();
+            // No step ends between the sidecar's change being followed everywhere and the list and the log below.
+            using (var steps = ReimportSteps(fbxPath, tops, paths, project, effect))
+                while (steps.MoveNext()) yield return steps.Current;
+            if (!effect.changed) yield break;
             var placed = KeepPlaced(fbxPath, paths);
             UvtLog.Info($"[Collision] '{fbxPath}': {added.Count(placed.Contains)} collision node(s) placed at the root's placement by the sidecar; the FBX is unchanged"
                 + Summary(effect, "now lie where the model shows their node") + ".");
-            return true;
+            changed?.Invoke();
+        }
+
+        // The steps run out in one call; whether they changed the model.
+        static bool Moved(Func<Action, IEnumerator<float>> move)
+        {
+            bool changed = false;
+            UiJob.RunToEnd(move(() => changed = true));
+            return changed;
         }
 
         /// <summary>
         /// Drops the collision nodes the sidecar of <paramref name="fbxPath"/> places at the root
         /// and reimports the model, so they are back where the file puts them.
         /// </summary>
-        internal static bool ClearSidecar(string fbxPath)
+        internal static bool ClearSidecar(string fbxPath) => Moved(changed => ClearSteps(fbxPath, new CollisionConsumers.ProjectPrefabs(), changed));
+
+        /// <summary><see cref="ClearSidecar"/> over several models as a job. False when it did not start, the reason logged.</summary>
+        internal static bool StartClear(IReadOnlyList<string> paths)
+            => CollisionMoveJob.Start(ClearItem, paths, (path, project) => ClearSteps(path, project, null));
+
+        static IEnumerator<float> ClearSteps(string fbxPath, CollisionConsumers.ProjectPrefabs project, Action changed)
         {
             var paths = SidecarStore.CollisionAtRoot(fbxPath);
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
-            if (paths.Count == 0 || model == null) return false;
+            if (paths.Count == 0 || model == null) yield break;
             var tops = paths.Select(p => CollisionHierarchyAnalyzer.Find(model.transform, p)).Where(t => t != null).ToList();
-            if (!Reimport(fbxPath, tops, new List<string>(), out var effect)) return false;
+            var effect = new Effect();
+            using (var steps = ReimportSteps(fbxPath, tops, new List<string>(), project, effect))
+                while (steps.MoveNext()) yield return steps.Current;
+            if (!effect.changed) yield break;
             UvtLog.Info($"[Collision] '{fbxPath}': {paths.Count} collision node(s) back where the FBX puts them" + Summary(effect, "lie off their node's placement again") + ".");
-            return true;
+            changed?.Invoke();
         }
 
         static string Summary(Effect effect, string rootColliders)
@@ -228,9 +255,10 @@ namespace SashaRX.MeshLab
 
         // ── The sidecar change and its consumers ──
 
-        /// <summary>What a sidecar change did to the objects that use the moved meshes.</summary>
+        /// <summary>What a sidecar change did to the objects that use the moved meshes; nothing changed while <see cref="changed"/> is false.</summary>
         sealed class Effect
         {
+            public bool changed;
             public int moved, prefabs, rootColliders;
         }
 
@@ -238,35 +266,57 @@ namespace SashaRX.MeshLab
         /// Sets the sidecar's list to <paramref name="paths"/> and reimports the model, keeping
         /// every object that shows a mesh of <paramref name="tops"/> where it was (CollisionConsumers:
         /// loaded scenes and prefab assets). Refused before anything changes when an object
-        /// cannot follow; undone (the list put back and the model reimported) when one would need
-        /// a sheared transform.
+        /// cannot follow, or changed while the users were read; undone (the list put back and the model reimported)
+        /// when one would need a sheared transform. In steps: the users read a scene root or a prefab a step, the
+        /// sidecar's change with the import and the scenes' objects one step, for Unity's import cannot be split,
+        /// then a prefab a step, a Cancel waiting for the last. Yields the share done.
         /// </summary>
-        static bool Reimport(string fbxPath, List<Transform> tops, List<string> paths, out Effect effect)
+        static IEnumerator<float> ReimportSteps(string fbxPath, List<Transform> tops, List<string> paths, CollisionConsumers.ProjectPrefabs project, Effect effect)
         {
-            effect = new Effect();
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             var before = RootSpace(model, tops);
-            var consumers = CollisionConsumers.Scan(fbxPath, model, before.meshes);
-            if (consumers.Refusals.Count > 0)
+            var consumers = new CollisionConsumers();
+            using (var watch = new ChangeWatch())
             {
-                UvtLog.Error($"[Collision] '{fbxPath}': the sidecar was not changed: {string.Join("; ", consumers.Refusals)}.");
-                return false;
+                watch.Start();
+                using (var scan = consumers.Scanning(fbxPath, model, before.meshes, project))
+                    while (scan.MoveNext()) yield return .6f * scan.Current;
+                yield return .6f;
+                if (watch.Changed)
+                {
+                    UvtLog.Warn($"[Collision] '{fbxPath}': the sidecar was not changed: something in an open scene or the project changed while its users were read. Run it again.");
+                    yield break;
+                }
+                if (consumers.Refusals.Count > 0)
+                {
+                    UvtLog.Error($"[Collision] '{fbxPath}': the sidecar was not changed: {string.Join("; ", consumers.Refusals)}.");
+                    yield break;
+                }
             }
+            using var hold = UiJob.HoldCancel();
             var previous = SidecarStore.CollisionAtRoot(fbxPath);
             SidecarStore.SetCollisionAtRoot(fbxPath, paths);
             Import(fbxPath);
             var after = RootSpace(AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath), before.matrices.Keys);
-            var problems = consumers.Problems(before.matrices, after);
+            var problems = consumers.SceneProblems(before.matrices, after);
+            if (problems.Count == 0)
+            {
+                consumers.ApplyToScenes(before.matrices, after);
+                using var check = consumers.PrefabProblems(before.matrices, after, problems);
+                while (check.MoveNext()) yield return .7f + .15f * check.Current;
+            }
             if (problems.Count > 0)
             {
                 SidecarStore.SetCollisionAtRoot(fbxPath, previous);
                 Import(fbxPath);
+                consumers.SetScenesBack();
                 UvtLog.Error($"[Collision] '{fbxPath}': the sidecar was put back: {string.Join("; ", problems)}.");
-                return false;
+                yield break;
             }
-            (effect.moved, effect.prefabs) = consumers.Apply(before.matrices, after);
-            effect.rootColliders = consumers.RootColliders;
-            return true;
+            using (var follow = consumers.ApplyToPrefabs(before.matrices, after))
+                while (follow.MoveNext()) yield return .85f + .15f * follow.Current;
+            effect.changed = true;
+            (effect.moved, effect.prefabs, effect.rootColliders) = (consumers.Moved, consumers.SavedPrefabs, consumers.RootColliders);
         }
 
         // Each mesh node of the tops: its path and its placement in the root's space, and its mesh.
@@ -315,7 +365,7 @@ namespace SashaRX.MeshLab
         [MenuItem(ToolsPlaceMenu, false, 41)]
         static void PlaceSelection()
         {
-            foreach (string path in SelectedModels().ToList()) PlaceInSidecar(path);
+            StartPlace(SelectedModels().ToList());
         }
 
         [MenuItem(ClearMenu, true)]
@@ -326,7 +376,7 @@ namespace SashaRX.MeshLab
         [MenuItem(ToolsClearMenu, false, 42)]
         static void ClearSelection()
         {
-            foreach (string path in SelectedModels().ToList()) ClearSidecar(path);
+            StartClear(SelectedModels().ToList());
         }
     }
 }

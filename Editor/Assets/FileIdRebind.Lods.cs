@@ -33,6 +33,15 @@ namespace SashaRX.MeshLab
                 if (followedBy != null)
                     foreach (var pair in followedBy) this.followedBy[pair.Key] = pair.Value;
             }
+
+            /// <summary>The same removal for the objects <paramref name="ids"/> alone.</summary>
+            internal Removal Of(IEnumerable<long> ids) => new Removal(ids, standIns, followedBy);
+
+            internal bool Same(Removal other)
+                => ids.SetEquals(other.ids) && Same(followedBy, other.followedBy, (a, b) => a == b) && Same(standIns, other.standIns, (a, b) => a.SequenceEqual(b));
+
+            static bool Same<T>(Dictionary<long, T> a, Dictionary<long, T> b, Func<T, T, bool> equal)
+                => a.Count == b.Count && a.All(pair => b.TryGetValue(pair.Key, out var value) && equal(pair.Value, value));
         }
 
         const string LevelsField = "  m_LODs:", LevelStart = "  - ", SlotStart = "    - renderer: {fileID: ", HeightField = "screenRelativeHeight: ",
@@ -309,7 +318,7 @@ namespace SashaRX.MeshLab
                 while (pending.Count > 0)
                 {
                     var (guid, id) = pending.Dequeue();
-                    if (!nested.TryGetValue(guid, out var instances)) nested[guid] = instances = InstancesIn(prefabText(guid));
+                    if (!nested.TryGetValue(guid, out var instances)) nested[guid] = instances = Instances(prefabText(guid));
                     foreach (var (instance, source) in instances) Add(source, instance ^ id);
                 }
                 return found;
@@ -329,16 +338,8 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            static List<(long instance, string source)> InstancesIn(string text)
-            {
-                var instances = new List<(long instance, string source)>();
-                if (text == null) return instances;
-                var lines = new YamlLines(text);
-                var inString = StringLines(lines);
-                foreach (var doc in ReadDocs(lines, inString).Where(d => d.type == PrefabInstanceClass))
-                    if (NestedSource(lines, inString, doc) is string source) instances.Add((doc.id, source));
-                return instances;
-            }
+            static List<(long instance, string source)> Instances(string text)
+                => text == null ? new List<(long instance, string source)>() : InstancesIn(new TextLines(text)).ToList();
         }
     }
 }

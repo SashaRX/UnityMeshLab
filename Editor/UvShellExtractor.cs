@@ -212,6 +212,14 @@ namespace SashaRX.MeshLab
         public static uint[] BuildPerFaceShellIds(Vector2[] uvs, int[] triangles,
             out List<UvShell> outShells, out List<List<int>> outOverlapGroups)
         {
+            uint[] ids = BuildPerFaceShellIds(uvs, triangles, out outShells);
+            outOverlapGroups = FindOverlapGroups(outShells);
+            return ids;
+        }
+
+        /// <summary>The same without the overlap groups, which compare the shells' boxes with one another.</summary>
+        internal static uint[] BuildPerFaceShellIds(Vector2[] uvs, int[] triangles, out List<UvShell> outShells)
+        {
             outShells = Extract(uvs, triangles);
             int faceCount = triangles.Length / 3;
             uint[] ids = new uint[faceCount];
@@ -220,7 +228,6 @@ namespace SashaRX.MeshLab
                 foreach (int f in shell.faceIndices)
                     ids[f] = (uint)shell.shellId;
 
-            outOverlapGroups = FindOverlapGroups(outShells);
             return ids;
         }
 

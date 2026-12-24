@@ -233,8 +233,7 @@ namespace SashaRX.MeshLab
         static PrepareResult Run(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, bool apply)
         {
             PrepareResult result = null;
-            using (var run = Running(target, steps, apply, false, r => result = r))
-                while (run.MoveNext()) { /* one call: nothing draws between the steps */ }
+            UiJob.RunToEnd(Running(target, steps, apply, false, r => result = r));
             return result;
         }
 

@@ -700,8 +700,7 @@ namespace SashaRX.MeshLab
         internal static List<Renderer> CollectRenderers(GameObject root, bool lod0Only)
         {
             var result = new List<Renderer>();
-            using (var steps = CollectRendererSteps(root, lod0Only, result).GetEnumerator())
-                while (steps.MoveNext()) { /* every step at once */ }
+            UiJob.RunToEnd(CollectRendererSteps(root, lod0Only, result).GetEnumerator());
             return result;
         }
 

@@ -562,7 +562,7 @@ namespace SashaRX.MeshLab
 
         void ScanMesh()
         {
-            RunToEnd(ScanMeshSteps());
+            UiJob.RunToEnd(ScanMeshSteps());
         }
 
         // The Scan Mesh button's run: the meshes read one a frame, never a frozen editor.

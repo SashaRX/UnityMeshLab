@@ -29,6 +29,15 @@ namespace SashaRX.MeshLab
 
             internal bool Any => overrides + added + cleared + stoodIn + levels > 0;
 
+            internal void Add(Dropped more)
+            {
+                overrides += more.overrides;
+                added += more.added;
+                cleared += more.cleared;
+                stoodIn += more.stoodIn;
+                levels += more.levels;
+            }
+
             internal string Words()
             {
                 var parts = new List<string>();
@@ -44,22 +53,20 @@ namespace SashaRX.MeshLab
         // The time limit of a match, here: a field of another file of this partial class may not be set yet when these are.
         static readonly TimeSpan DropMatchTimeout = TimeSpan.FromMinutes(1);
         static readonly Regex TargetItem = new Regex(@"^\s*- target: \{fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex ReferenceItem = new Regex(@"^\s*- \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*$", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex ReferenceItem = new Regex(@"^\s*- \{fileID: (-?\d+), guid: ([0-9a-f]{32}),(?: type: \d+\})?\s*$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex AddedItem = new Regex(@"^\s*- targetCorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex AddedObject = new Regex(@"^\s*addedObject: \{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex LocalItem = new Regex(@"^\s*- (?:component: )?\{fileID: (-?\d+)\}\s*$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex KeyOnly = new Regex(@"^(\s*)([A-Za-z_][A-Za-z0-9_]*):\s*$", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex LocalReference = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex SourceReference = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         // Serialized field names can include Unicode and compiler-generated <Property>k__BackingField names.
         const string ScalarKey = @"[^\s:'""{}\[\],#]+";
         // What stands before a reference that is a YAML value: an indent, a list's dash, a key. Text in a string has more.
         static readonly Regex ValuePrefix = new Regex(@"^\s*(?:- )?(?:" + ScalarKey + @": )?$", RegexOptions.Compiled, DropMatchTimeout);
-        // A scalar that opens with a quote: its quote, after the indent, a list's dash, a key.
-        static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:" + ScalarKey + @": )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
+        // A scalar that opens with a quote: its quote, after a list's dash or a key, one of them at least. A quote that begins
+        // a line by itself is of a text without quotes that Unity wrapped there.
+        static readonly Regex QuotedStart = new Regex(@"^\s*(?:- (?:" + ScalarKey + @": )?|" + ScalarKey + @": )(['""])", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex BlockScalarStart = new Regex(@"^(\s*)(- )?(" + ScalarKey + @": )?[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex Corresponding = new Regex(@"^  m_CorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex InstanceSource = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
 
         // The fields a document hangs on something by, and the one that says what it stands for.
@@ -139,6 +146,14 @@ namespace SashaRX.MeshLab
                 inner = new Removal(null);
                 return text;
             }
+            var lines = new TextLines(text);
+            return Drop(lines, source, removal, count, objectsOf, setByNumber, out inner) ? lines.Text : text;
+        }
+
+        // As above, over a file's lines, which lose what is dropped; whether anything was.
+        static bool Drop(TextLines text, string source, Removal removal, Dropped count, Func<string, ICollection<long>> objectsOf,
+            Func<long, bool> setByNumber, out Removal inner)
+        {
             var pass = new DropPass(text, source, removal, count) { objectsOf = objectsOf, setByNumber = setByNumber };
             pass.Instances();
             pass.Followed();
@@ -147,13 +162,16 @@ namespace SashaRX.MeshLab
             pass.Clear();
             pass.EmptyLists();
             inner = pass.Inner;
-            return pass.Text();
+            return pass.Close();
         }
 
         // One file's drop: its lines, the ones cut, the lists that lost entries, its documents, the IDs gone.
         sealed partial class DropPass
         {
+            readonly TextLines text;
             readonly YamlLines lines;
+            // How often a line was set before this pass.
+            readonly int sets;
             readonly bool[] cut;
             readonly HashSet<int> emptied = new HashSet<int>();
             readonly List<Doc> docs;
@@ -167,12 +185,14 @@ namespace SashaRX.MeshLab
             readonly HashSet<long> gone = new HashSet<long>();
             internal Func<string, ICollection<long>> objectsOf;
 
-            internal DropPass(string text, string source, Removal removal, Dropped count)
+            internal DropPass(TextLines text, string source, Removal removal, Dropped count)
             {
-                lines = new YamlLines(text);
+                this.text = text;
+                lines = text.lines;
+                sets = lines.Sets;
                 cut = new bool[lines.Count];
-                inString = StringLines(lines);
-                docs = ReadDocs(lines, inString);
+                inString = text.inString;
+                docs = ReadDocs(text);
                 this.source = source;
                 removed = removal.ids;
                 standIns = removal.standIns;
@@ -237,13 +257,13 @@ namespace SashaRX.MeshLab
                 count.added++;
             }
 
-            bool InstanceOf(Doc doc) => NestedSource(lines, inString, doc) == source;
+            bool InstanceOf(Doc doc) => NestedSource(text, doc) == source;
 
             // A deleted instance's objects that have no document here: every object of its asset, under this file's IDs.
             void ImplicitObjects(Doc doc)
             {
                 if (objectsOf == null || doc.type != PrefabInstanceClass) return;
-                string of = NestedSource(lines, inString, doc);
+                string of = NestedSource(text, doc);
                 if (of == null) return;
                 foreach (long id in objectsOf(of))
                 {
@@ -281,7 +301,7 @@ namespace SashaRX.MeshLab
                 Func<long, bool> left = gone.Contains, leftSource = removed.Contains;
                 for (int i = 0; i < lines.Count; i++)
                 {
-                    if (cut[i] || inString[i] || !lines.HoldsBrace(i) || !MayName(lines.At(i), source, left, leftSource)
+                    if (cut[i] || inString[i] || !lines.HoldsBrace(i) || !MayName(lines, i, source, left, leftSource)
                         || SaysWhatFollowed(i)) continue;
                     var item = LocalItem.Match(lines[i].TrimEnd('\r'));
                     if (item.Success && long.TryParse(item.Groups[1].Value, out long itemId) && gone.Contains(itemId)
@@ -310,14 +330,21 @@ namespace SashaRX.MeshLab
             void ClearLine(int i)
             {
                 int cleared = 0;
-                string after = LocalReference.Replace(lines[i], m =>
+                string after = Local.Replace(lines[i], m =>
                     IsValue(m) && long.TryParse(m.Groups[1].Value, out long id) && id != 0 && gone.Contains(id) ? Cleared(ref cleared) : m.Value);
-                after = SourceReference.Replace(after, m =>
-                    IsValue(m) && m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && removed.Contains(id)
-                        ? Cleared(ref cleared) : m.Value);
+                after = EachReference(lines, i, after, source, (m, id) => removed.Contains(id) ? ClearedReference(i, m, ref cleared) : m.Value);
                 if (cleared == 0) return;
                 lines[i] = after;
                 count.cleared += cleared;
+            }
+
+            // A reference broken over two lines leaves with the rest of it on the next one; the line's own end stays.
+            string ClearedReference(int i, Match m, ref int cleared)
+            {
+                if (m.Value.EndsWith("}", StringComparison.Ordinal)) return Cleared(ref cleared);
+                if (i + 1 >= lines.Count || !(Continued.IsMatch(lines[i + 1]) || AssetBelow.IsMatch(lines[i + 1]))) return m.Value;
+                cut[i + 1] = true;
+                return Cleared(ref cleared) + (m.Value.EndsWith("\r", StringComparison.Ordinal) ? "\r" : "");
             }
 
             // A list whose every entry left is written as Unity writes an empty one.
@@ -342,7 +369,12 @@ namespace SashaRX.MeshLab
                 return at > indent || (at == indent && IsEntry(following, at));
             }
 
-            internal string Text() => lines.Text(cut);
+            // The lines cut leave the text; whether anything changed.
+            internal bool Close()
+            {
+                bool set = lines.Sets != sets;
+                return text.Remove(cut) || set;
+            }
 
             // The key of the list whose entry starts at line i: the nearest line above at the entry's indent that is no entry.
             string ListKey(int i, out int indent)
@@ -389,7 +421,8 @@ namespace SashaRX.MeshLab
         }
 
         // Lines that carry on a scalar opened above. A quoted string ends at its closing quote; a literal/folded block
-        // ends at the next nonempty line outside its indentation. Neither contains YAML references or owner fields.
+        // ends at the next nonempty line outside its indentation. Neither contains YAML references or owner fields. Unity
+        // indents what carries on a scalar, so a document's header always ends the one above it.
         static bool[] StringLines(YamlLines lines)
         {
             var inString = new bool[lines.Count];
@@ -397,6 +430,7 @@ namespace SashaRX.MeshLab
             int blockIndent = -1;
             for (int i = 0; i < lines.Count; i++)
             {
+                if ((open != '\0' || blockIndent >= 0) && lines.At(i).Has(0, HeaderStart)) (open, blockIndent) = ('\0', -1);
                 if (blockIndent >= 0)
                 {
                     var line = lines.Trimmed(i);
@@ -452,12 +486,13 @@ namespace SashaRX.MeshLab
 
         // The GUID of the asset an instance document is of: the document's own field, at its indent, never text in an
         // override's value. Null when it names none.
-        static string NestedSource(YamlLines lines, bool[] inString, Doc doc)
+        static string NestedSource(TextLines text, Doc doc)
         {
+            var lines = text.lines;
             for (int i = doc.start + 1; i < doc.end; i++)
             {
-                if (inString[i] || !lines.HoldsBrace(i) || !lines.At(i).Has(0, SourcePrefabField)) continue;
-                var m = InstanceSource.Match(lines[i]);
+                if (text.inString[i] || !lines.HoldsBrace(i) || !lines.At(i).Has(0, SourcePrefabField)) continue;
+                var m = SourcePrefab.Match(lines[i]);
                 if (m.Success) return m.Groups[1].Value;
             }
             return null;
@@ -486,14 +521,15 @@ namespace SashaRX.MeshLab
         static bool Names(Match match, string source, ICollection<long> removed)
             => match.Groups[2].Value == source && long.TryParse(match.Groups[1].Value, out long id) && removed.Contains(id);
 
-        static List<Doc> ReadDocs(YamlLines lines, bool[] inString)
+        static List<Doc> ReadDocs(TextLines text)
         {
+            var lines = text.lines;
             var docs = new List<Doc>();
             Doc doc = null;
             bool inModification = false;
             for (int i = 0; i < lines.Count; i++)
             {
-                if (inString[i]) continue;
+                if (text.inString[i]) continue;
                 var line = lines.At(i);
                 if (!HeaderAt(line, out int type, out long id))
                 {
@@ -510,7 +546,7 @@ namespace SashaRX.MeshLab
             return docs;
         }
 
-        const string CorrespondingField = "  m_CorrespondingSourceObject: {", SourcePrefabField = "  m_SourcePrefab: {", ModificationField = "  m_Modification:";
+        const string CorrespondingField = "  m_CorrespondingSourceObject: {", ModificationField = "  m_Modification:";
 
         // The line that opens an instance's m_Modification, with nothing after its key.
         static bool IsModification(Line line) => line.Has(0, ModificationField) && KeyOnly.IsMatch(line.ToString());

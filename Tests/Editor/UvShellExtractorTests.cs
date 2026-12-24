@@ -143,5 +143,20 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreNotEqual(faceShellIds[0], faceShellIds[2], "Faces of different shells must have different shellIds");
             Assert.AreEqual(0, overlapGroups.Count, "Disjoint quads — no overlap groups");
         }
+
+        [Test]
+        public void ShellIdsWithoutOverlapGroupsAreTheSame()
+        {
+            var tile = BuildQuad(0f, 0f, 0.3f, 0.3f, 0);
+            var onIt = BuildQuad(0f, 0f, 0.3f, 0.3f, tile.vertOffset);
+            var (uv, tris) = Combine(tile, onIt);
+
+            var expected = UvShellExtractor.BuildPerFaceShellIds(uv, tris, out var expectedShells, out var groups);
+            var ids = UvShellExtractor.BuildPerFaceShellIds(uv, tris, out var shells);
+
+            Assert.AreEqual(1, groups.Count, "the two tiles lie on one another");
+            CollectionAssert.AreEqual(expected, ids);
+            Assert.AreEqual(expectedShells.Count, shells.Count);
+        }
     }
 }

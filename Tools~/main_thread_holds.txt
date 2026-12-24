@@ -67,7 +67,7 @@ Editor/Assets/FbxNodeRename.cs | save-assets | 3 | SaveAssets before a write, so
 Editor/Assets/FbxPolygonChecks.cs | fbx-load | 2 | Prepare's concave-polygon read runs on a worker in a job's run (the tab, the menu, Run on First Import: ModelFileReads.Prefetch), inline only in batch mode; a rebuild's quad count (LargePolygons) runs on a worker in a save job's steps; DEBT: inline in the sync writes.
 Editor/Assets/FbxStructureWrite.cs | fbx-load | 1 | the deformed-mesh names (DeformedNames), read on a worker by UV2 Transfer and Cleanup (UvTransferWorkflow.ReadDeformersAsync / ReadDeformersSteps) and kept per file version; FileDeforms reads inline only for a caller with no job (a sync transfer, a tool drain).
 Editor/Assets/FileIdRebind.BinaryNames.cs | project-scan | 1 | One binary asset's direct dependencies per call, a step per few files (ReadBinaryNames), once per file version (kept in the reference index in Library/); the asset database has no worker-side query.
-Editor/Assets/FileIdRebind.cs | project-scan | 2 | DEBT (reStruct thread): GetDependencies of every text asset under Assets/ for a rebind outside a staged change; BinaryDependents asks only binary files the index has not read.
+Editor/Assets/FileIdRebind.cs | project-scan | 1 | One binary asset's dependencies per call, only for a binary file the reference index has not read or one that reaches outside Assets/ (BinaryDependents); the asset database has no worker-side query.
 Editor/Assets/MeshAssetOperations.cs | import | 5 | Imports of written FBX files, one per file a step in a save job; Unity's import cannot be split.
 Editor/Assets/TextureAssets.cs | import | 1 | The importer settings of a texture a bake wrote, applied once.
 Editor/Assets/VariantExportPipeline.cs | import | 1 | A prefab variant saved once.
@@ -82,8 +82,8 @@ Editor/Framework/EditTargetWrite.cs | import | 2 | A prefab opened and saved onc
 Editor/Framework/PreviewMaterials.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
 Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, for the count in the question of Delete All Sidecars.
 Editor/LodGroupUtility.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users to relink them after a rebuild: grows with the loaded objects.
-Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved once each.
-Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | DependentPrefabs: FindAssets of the prefabs once, then the dependency graph a prefab a step.
+Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved a prefab a step of a job.
+Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | ProjectPrefabs: FindAssets of the prefabs once a job, then the dependency graph an asset a step.
 Editor/Mesh/CollisionRootPlacement.cs | import | 1 | The model's import after its collision placement changed: Unity's import cannot be split.
 Editor/Prepare/MaterialStep.cs | project-scan | 1 | FindAssets of a material by its slot's name.
 Editor/Prepare/PrefabStep.cs | import | 2 | The variant opened and saved once (Prepare Apply).

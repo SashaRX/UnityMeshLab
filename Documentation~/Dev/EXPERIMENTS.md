@@ -1,5 +1,125 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Overlap split: a face's direction in UV0 is judged at the scale of its island — 2026-12-24
+
+`SpatialPartitioner` cuts a UV0 island that overlaps itself by the normals of its faces, then
+by the direction they run in UV0, then by the middle of their positions. The second cut took a
+face under 1e-10 of UV0 area for one without a direction. A quad of a chart 0.0001 wide is
+smaller than that, so a mirrored part on such a chart fell through to the third cut, which
+finds the mirror only where it stands in the middle. The limit is now 1e-10 of the island's
+own box, which `DetectOverlap` already measures by; an island as large as the UV square or
+larger keeps the plain limit.
+
+240 synthetic sheets with noise in their positions, folded, wound twice or shuffled in UV0:
+the 200 with an island near the UV square's size are cut as before to the bit, and of 40
+folded ones on a chart of a thousandth of it, 8 are cut otherwise. Run outside Unity; the
+furniture corpus has not been run.
+
+## Hierarchical UV2: the domain pack stays in one atlas, its islands are counted — 2026-12-24
+
+Stage E1 of `HierarchicalRepack` had the fault of Pixels per UV Unit below: a density
+and a resolution together, so xatlas laid the islands that did not fit into a second
+atlas, on top of the first. It has the density alone now, and the layout stands in a
+square, the side asked for where it fits, else the one the islands and their padding take,
+with a warning. Synthetic LODGroups of boxes, LOD0, padding 4:
+
+| Domains | side asked for | overlapping texels before | now | side now |
+|---|---|---|---|---|
+| 72 | 256 | 330 | 0 | 259 |
+| 72 | 512 | 0 | 0 | 512 |
+| 120 | 256 | 2832 | 0 | 284 |
+| 120 | 512 | 0 | 0 | 512 |
+| 360 | 256 | 6693 | 0 | 356 |
+| 360 | 512 | 4136 | 0 | 539 |
+
+Where the islands fit, the density is the one before; the places differ a little.
+
+The work of the pack was measured with the number of faces for the number of islands: a
+model of over 19 000 faces at 1024 px was refused, whatever it holds. The islands are
+counted now, and brute force is on within its own budget only, as in the repack of UV2
+Transfer: over about 480 islands at 1024 px the domains are packed by the heuristic.
+
+One fault stays: a domain whose shell has several islands in UV0 (a tube of four strips) is
+packed as that many charts, but takes one placement, fitted over all of them. Its corners
+stand up to 16 px from the packed ones. Run outside Unity with the native packer; the
+furniture corpus has not been run.
+
+## Hierarchical UV2: one renderer per LOD for all stages, no gap in the cascade — 2026-12-23
+
+Each stage of `HierarchicalRepack` looked for a LOD's renderer on its own, most of them
+in the first slot only, while the check before them took the first renderer that has a
+mesh. A LOD whose first slot was empty passed the check and got no UV2. Stage D went
+from level N to N−1 and stopped at a level without a mesh: the shells of all finer LODs
+stayed in no group, and their faces were written at (0,0).
+
+The build now reads the renderer, the mesh and its arrays of every LOD once
+(`ReadSourceAsync`), and the cascade walks the levels that have shells, so LOD0 is
+matched to LOD2 over an empty LOD1. A mesh with Read/Write off is read through
+`MeshAccess`. Four synthetic LODGroups whose levels all have a mesh in the first slot
+give the same layout to the bit, outside Unity with the native packer; the furniture
+corpus has not been run.
+
+## Pixels per UV Unit: a density in lightmap pixels, in one atlas — 2026-12-23
+
+With `RepackOptions.texelsPerUnit` set, the pack gave xatlas a density and a
+resolution together, which had two faults:
+
+- xatlas then holds its atlas to the resolution and lays the charts that do not fit
+  into a second one, and the bridge does not say which atlas a chart is in: those
+  charts came back on top of the first ones, in a result that was `ok`.
+- The density was passed as typed while the resolution and the padding were multiplied
+  by the internal oversample, so at the default 4× an island got a quarter of the
+  pixels asked for, and another number after a change of the packing precision.
+
+Now the density is multiplied by the oversample and the pack has no resolution, so one
+atlas grows to what the charts and their padding need (`XatlasRepack.PackAtDensity`).
+The library normalises the UVs by that tight atlas, which would blow a small layout up
+over the whole lightmap and lose the density; so the layout is put back into a square:
+the resolution asked for where it fits, else the power of two that holds it
+(`RepackResult.resolution`), with a warning. The work budget is measured before the pack
+on the side the charts are expected to fill to 75%, each as a square with its padding.
+
+Synthetic atlases at 1024 px, in pixels of the lightmap. Three squares of 0.3, 0.2 and
+0.1 UV units at 512 pixels per unit (154 px for the first), padding 4:
+
+| Oversample | first island before | now | lightmap now |
+|---|---|---|---|
+| 1 | 155.00 | 155.00 | 1024 |
+| 2 | 77.50 | 155.50 | 1024 |
+| 4 | 38.75 | 153.75 | 1024 |
+
+64 squares of 0.108 at 1024 pixels per unit (111 px each), padding 16:
+
+| Oversample | overlapping pairs before | now | island before | now | lightmap now |
+|---|---|---|---|---|---|
+| 1 | 15 | 0 | 111.00 | 111.00 | 2048 |
+| 4 | 0 | 0 | 27.75 | 111.75 | 2048 |
+
+The heuristic packer needs more room than a bounded one that happens to fit, so a
+layout close to the limit may take the next lightmap up where a row by row placement
+would not. Only a model with the density set is packed otherwise than before; 0 is the
+default, and 384 packs without it are the same to the bit. Run outside Unity with the
+native packer; the furniture corpus has not been run.
+
+## Largest Island is a limit in pixels of the lightmap — 2026-12-23
+
+`RepackOptions.maxChartSize` went to xatlas as typed, while xatlas measures the
+charts in the oversampled pixels it packs in (4 to one by default). A limit as long
+as the lightmap, which has nothing to hold, cut the island to a quarter of it. The
+limit is now multiplied by the oversample, in the pack and in its retry at the texel
+density. A synthetic atlas, one island of 0.8 and 30 of 0.05 UV units at 1024 px and
+4×, in pixels of the lightmap before the layout is scaled to it:
+
+| Limit | long island before | now | long : short before | now |
+|---|---|---|---|---|
+| 0 (off) | 845.75 | 845.75 | 15.7 | 15.7 |
+| 1024 | 255.75 | 845.75 | 4.8 | 15.7 |
+| 512 | 127.75 | 511.75 | 2.4 | 9.5 |
+
+Only a model with the limit set is packed otherwise than before; 0 is the default. A
+saved limit holds at four times the length it did, which is what its label says. Run
+outside Unity with the native packer; the furniture corpus has not been run.
+
 ## UV2 Transfer: Align to 4×4 blocks is gone, it aligned to no block — 2026-12-24
 
 xatlas snaps islands to 4 pixels of the atlas it packs, which is *Packing precision* times

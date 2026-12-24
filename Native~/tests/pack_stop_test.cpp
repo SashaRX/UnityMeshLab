@@ -1,5 +1,6 @@
 // A pack must end. An atlas past the size limit fails instead of growing on, and a long pack
-// ends within a second of xatlasRequestStop, called from another thread as the editor does.
+// ends within a second of xatlasRequestStop, called from another thread as the editor does. The
+// request is the pack's alone: an unwrap of the remesher, in the same library, works through it.
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -18,6 +19,9 @@ extern "C" uint32_t xatlasGetAtlasWidth();
 extern "C" uint32_t xatlasGetAtlasHeight();
 extern "C" void xatlasRequestStop();
 extern "C" int xatlasPackStatus();
+extern "C" int meshLabUnwrap(const float*, uint32_t, const uint32_t*, uint32_t, float, float,
+    const float*, uint32_t, void**, uint32_t*, uint32_t*, uint32_t*);
+extern "C" void meshLabRemeshDestroy(void*);
 
 using Clock = std::chrono::steady_clock;
 
@@ -73,6 +77,17 @@ static void atlasPastTheLimitFails()
     std::cout << "atlas past the limit: refused\n";
 }
 
+static int unwrapCube()
+{
+    const float p[] = {0,0,0, 1,0,0, 1,1,0, 0,1,0, 0,0,1, 1,0,1, 1,1,1, 0,1,1};
+    const uint32_t ix[] = {0,2,1, 0,3,2, 4,5,6, 4,6,7, 0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7};
+    void* handle = nullptr;
+    uint32_t vertices = 0, indices = 0;
+    const int code = meshLabUnwrap(p, 8, ix, 36, 1, 0, nullptr, 0, &handle, &vertices, &indices, nullptr);
+    meshLabRemeshDestroy(handle);
+    return code;
+}
+
 static void stopEndsALongPack()
 {
     // Brute force over thousands of charts takes far longer than the stop may.
@@ -95,7 +110,9 @@ static void stopEndsALongPack()
     check(xatlasPackStatus() == 1, "stop: the pack must report it stopped");
     check(xatlasGetMeshCount() == 0, "stop: a stopped pack must have no output");
     check(toStop < 1.0, "stop: the pack must end within a second of the request");
+    check(unwrapCube() == 0, "stop: an unwrap must work while the request stands");
     xatlasDestroy();
+    check(unwrapCube() == 0, "stop: an unwrap must work after the stopped session");
 
     // The next session starts without the request.
     Rects small;

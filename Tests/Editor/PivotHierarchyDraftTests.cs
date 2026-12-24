@@ -371,6 +371,34 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void EachTopmostDeletedNodeIsListedWithAsManyAsItsRestoreBringsBack()
+        {
+            var random = new System.Random(7);
+            for (int round = 0; round < 40; round++)
+            {
+                var nodes = new List<(string name, int parent, bool hasMesh)> { ("Root", -1, false) };
+                for (int i = 1; i < 60; i++) nodes.Add(("Node" + i, random.Next(System.Math.Max(0, i - 8), i), true));
+                var draft = new PivotHierarchyDraft(nodes);
+                for (int edit = 0; edit < 12; edit++)
+                {
+                    int id = random.Next(1, nodes.Count);
+                    if (edit % 3 == 0) draft.Move(id, random.Next(nodes.Count));
+                    else draft.Delete(id, edit % 3 == 1);
+                }
+                var deleted = draft.Deleted();
+                Assert.AreEqual(draft.DeletedCount, deleted.Sum(d => d.count), "each deleted node comes back with one of them");
+                CollectionAssert.IsOrdered(deleted.Select(d => d.item.id).ToList());
+                foreach (var (item, count) in deleted)
+                {
+                    int before = draft.DeletedCount;
+                    Assert.IsNull(draft.Restore(item.id));
+                    Assert.AreEqual(count, before - draft.DeletedCount, item.name);
+                }
+                Assert.AreEqual(0, draft.DeletedCount);
+            }
+        }
+
+        [Test]
         public void ANameTakenMeanwhileStopsTheRestoreButTheModelsOwnTwinsDoNot()
         {
             var draft = Car();

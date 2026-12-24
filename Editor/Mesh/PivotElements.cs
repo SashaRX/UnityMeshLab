@@ -177,12 +177,16 @@ namespace SashaRX.MeshLab
         /// <summary>How many elements of a LOD have one of the keys.</summary>
         internal int Count(int lod, ICollection<int> picked)
         {
-            if (!Ready || picked.Count == 0) return 0;
-            var mesh = lods[lod].mesh;
-            var seen = new HashSet<int>();
-            for (int v = 0; v < mesh.VertexCount; v++)
-                if (picked.Contains(mesh.ElementKey(v))) seen.Add(mesh.VertexElement[v]);
-            return seen.Count;
+            return Ready && picked.Count > 0 ? Count(lods[lod].mesh, picked) : 0;
+        }
+
+        // Over the elements, not their vertices: an element has one key, and none is without a vertex.
+        internal static int Count(VertexPaintMesh mesh, ICollection<int> picked)
+        {
+            int count = 0;
+            for (int e = 0; e < mesh.ElementCenters.Length; e++)
+                if (picked.Contains(mesh.elementKeys != null ? mesh.elementKeys[e] : e)) count++;
+            return count;
         }
 
         static Vector3[] LocalPositions(Mesh mesh)

@@ -161,6 +161,97 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void Consumers_LeaveAnObjectTheUserMovedMeanwhileWhereItStands()
+        {
+            var mesh = Box("Seat_COL");
+            var node = Node(null, "Seat_COL", mesh, new Vector3(.4f, 0, 0), Quaternion.identity); owned.Add(node.gameObject);
+            var before = new Dictionary<string, Matrix4x4> { { "Seat_COL[0]", CollisionConsumers.Local(node) } };
+            var after = new Dictionary<string, Matrix4x4> { { "Seat_COL[0]", Matrix4x4.identity } };
+            var consumers = CollisionConsumers.Scan("Assets/None.fbx", null, new Dictionary<Mesh, string> { { mesh, "Seat_COL[0]" } });
+            consumers.ApplyToScenes(before, after);
+            node.localPosition = new Vector3(0, 7, 0);
+            LogAssert.Expect(LogType.Warning, new Regex("'Seat_COL' was moved meanwhile"));
+            consumers.SetScenesBack();
+            Assert.AreEqual(new Vector3(0, 7, 0), node.localPosition);
+        }
+
+        [Test]
+        public void ChangeWatch_CountsAPrefabImportedWhileTheFileIsWritten()
+        {
+            using var watch = new ChangeWatch();
+            watch.Start();
+            watch.WritingFile = true;
+            ChangeWatch.AfterImports(new[] { "Assets/Crate.fbx", "Packages/Kit/Lamp.prefab" }, Array.Empty<string>());
+            Assert.IsFalse(watch.Changed, "neither may hold a copy the write has to keep in place");
+            ChangeWatch.AfterImports(new[] { "Assets/Crate.prefab" }, Array.Empty<string>());
+            Assert.IsTrue(watch.Changed);
+        }
+
+        [Test]
+        public void Consumers_SetAMovedSceneObjectBackAtTheTransformItHad()
+        {
+            var mesh = Box("Seat_COL");
+            var copy = Node(null, "Bench copy", null, new Vector3(3, 0, -2), Quaternion.Euler(0, 90, 0)); owned.Add(copy.gameObject);
+            var node = Node(copy, "Seat_COL", mesh, new Vector3(.4f, 0, 0), Quaternion.Euler(0, 30, 0));
+            var (position, rotation, scale) = (node.localPosition, node.localRotation, node.localScale);
+            var before = new Dictionary<string, Matrix4x4> { { "Seat_COL[0]", CollisionConsumers.Local(node) } };
+            var after = new Dictionary<string, Matrix4x4> { { "Seat_COL[0]", Matrix4x4.identity } };
+            var consumers = CollisionConsumers.Scan("Assets/None.fbx", null, new Dictionary<Mesh, string> { { mesh, "Seat_COL[0]" } });
+
+            consumers.ApplyToScenes(before, after);
+            Assert.AreEqual(1, consumers.Moved);
+            Assert.AreNotEqual(position, node.localPosition);
+            consumers.SetScenesBack();
+
+            Assert.AreEqual((position, rotation, scale), (node.localPosition, node.localRotation, node.localScale), "exactly as it stood: the mesh did not move after all");
+            Assert.AreEqual(0, consumers.Moved);
+        }
+
+        // A project of two models: A_Red is a variant of Crate and stands in A_Yard, Lamp's material names its prefab
+        // (a cycle), and Fence uses neither.
+        static readonly Dictionary<string, string[]> Project = new Dictionary<string, string[]>
+        {
+            { "Assets/A_Red.prefab", new[] { "Assets/Crate.prefab", "Assets/Red.mat" } },
+            { "Assets/Crate.prefab", new[] { "Assets/Crate.fbx", "Assets/Crate.prefab" } },
+            { "Assets/A_Yard.prefab", new[] { "Assets/A_Red.prefab", "Assets/Lamp.prefab" } },
+            { "Assets/Lamp.prefab", new[] { "Assets/Lamp.fbx" } },
+            { "Assets/Lamp.fbx", new[] { "Assets/Lamp.mat" } },
+            { "Assets/Lamp.mat", new[] { "Assets/Lamp.prefab" } },
+            { "Assets/Fence.prefab", new[] { "Assets/Fence.fbx" } },
+        };
+
+        [Test]
+        public void ProjectPrefabs_ReadsEachAssetOnceForEveryModelAndPutsABaseBeforeWhatIsBuiltOnIt()
+        {
+            var read = new List<string>();
+            var project = new CollisionConsumers.ProjectPrefabs(() => Project.Keys.Where(k => k.EndsWith(".prefab", StringComparison.Ordinal)),
+                at => { read.Add(at); return Project.TryGetValue(at, out var uses) ? uses : Array.Empty<string>(); });
+            void Read()
+            {
+                float last = 0f;
+                using var steps = project.Reading();
+                while (steps.MoveNext())
+                {
+                    Assert.GreaterOrEqual(steps.Current, last, "the share done never goes back");
+                    last = steps.Current;
+                }
+            }
+
+            Read();
+            CollectionAssert.AreEqual(new[] { "Assets/Crate.prefab", "Assets/A_Red.prefab", "Assets/A_Yard.prefab" }, project.UsersOf("Assets/Crate.fbx"));
+            Read();
+            CollectionAssert.AreEqual(new[] { "Assets/Lamp.prefab", "Assets/A_Yard.prefab" }, project.UsersOf("Assets/Lamp.fbx"), "a cycle through the model's own material");
+            CollectionAssert.IsEmpty(project.UsersOf("Assets/Bench.fbx"));
+            CollectionAssert.AllItemsAreUnique(read, "one read of an asset, however many models are asked for");
+            int once = read.Count;
+            project.Changed(new[] { "Assets/A_Red.prefab" }, new[] { "Assets/A_Yard.prefab" });
+            Read();
+            CollectionAssert.AreEqual(new[] { "Assets/A_Red.prefab" }, read.Skip(once), "only what changed is read again");
+            CollectionAssert.AreEqual(new[] { "Assets/Crate.prefab", "Assets/A_Red.prefab" }, project.UsersOf("Assets/Crate.fbx"));
+            CollectionAssert.AreEqual(new[] { "Assets/Lamp.prefab" }, project.UsersOf("Assets/Lamp.fbx"), "a prefab deleted uses nothing");
+        }
+
+        [Test]
         public void ClearUv2Entries_TakesTheUv2AndKeepsEverythingElse()
         {
             WithSidecar((fbx, sidecar) =>

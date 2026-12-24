@@ -1463,8 +1463,8 @@ namespace SashaRX.MeshLab
             return !string.IsNullOrEmpty(path) && path.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase) ? path : null;
         }
 
-        // Sidecar mode puts the collision at the root on import; otherwise it is baked into the FBX. Both load the prefabs of
-        // the model and write files: never inside the drawing of the tab, nor while a job writes the same model.
+        // Sidecar mode puts the collision at the root on import; otherwise it is baked into the FBX. Both are jobs, started
+        // after the drawing of the tab: the one in the FBX asks first.
         static void DrawCollisionPlacementButton(string fbxPath, bool sidecar)
         {
             if (sidecar)
@@ -1472,17 +1472,14 @@ namespace SashaRX.MeshLab
                 if (UiActions.Button("Move Collision to Model Origin on Import",
                         "Puts each such collision object at the model's origin on every import, its mesh where it lies. "
                         + "The FBX file is left as it is; the list is kept beside it.", UiRole.Apply, UiJob.BusyReason))
-                    AfterThisEvent(() => CollisionRootPlacement.PlaceInSidecar(fbxPath));
+                    AfterThisEvent(() => CollisionRootPlacement.StartPlace(new[] { fbxPath }));
                 return;
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (UiActions.Button("Move Collision to Model Origin in FBX",
                     "Puts each such collision object at the model's origin in the FBX itself, its mesh where it lies. Asks before it replaces the file, "
                     + "and checks the new one with a trial import first.", UiRole.Overwrite, UiJob.BusyReason))
-                AfterThisEvent(() =>
-                {
-                    foreach (string path in FbxCollisionPlacement.Approved(new List<string> { fbxPath })) FbxCollisionPlacement.BakeOffsets(path);
-                });
+                AfterThisEvent(() => FbxCollisionPlacement.StartBake(new[] { fbxPath }));
 #endif
         }
 
@@ -1496,7 +1493,7 @@ namespace SashaRX.MeshLab
                 UiStatus.Line(UiState.Ok, $"Moved to the model's origin on import: {string.Join(", ", placed.Select(CollisionHierarchyAnalyzer.NodeName))}");
                 if (UiActions.Row("Put Back", "Takes them off the list and imports the model again: they are back where the FBX puts them.",
                         UiTheme.RowButtonWidth, UiRole.Danger, UiJob.BusyReason))
-                    AfterThisEvent(() => CollisionRootPlacement.ClearSidecar(fbxPath));
+                    AfterThisEvent(() => CollisionRootPlacement.StartClear(new[] { fbxPath }));
             }
         }
 

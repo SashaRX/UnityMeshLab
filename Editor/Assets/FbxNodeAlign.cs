@@ -1,7 +1,8 @@
 // FbxNodeAlign.cs — turns a node of a model's FBX onto the least box of its mesh (reStruct's Align
 // to Box): the node's axes take the box's, its mesh's points turn back, so the mesh is square with
-// its node. Kept in place, nothing moves in the scene (its children stay where they stand); turned
-// to the model's axes, the part itself turns to stand square with the model (its children with it).
+// its node, and its children turn back with them, so they keep their place on the mesh. Kept in place,
+// nothing moves in the scene; turned to the model's axes, the part itself turns to stand square with
+// the model, its children with it.
 // Written through the rename pipeline, so the model's objects keep their IDs.
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -19,10 +20,10 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// Turns the node at <paramref name="path"/> of the model at <paramref name="modelPath"/> onto the least
         /// box of its mesh, in its FBX: the node's rotation takes the box's turn and its mesh's points (with
-        /// their normals, tangents and binormals) turn back, so the mesh stands square with its node. Without
-        /// <paramref name="toWorld"/> the part stays where it is and its children keep their places; with it,
-        /// the node turns so that its axes are the model's, the part standing square with the model, its
-        /// children turning with it. Refused for the root, a skinned or shared mesh, a node scaled differently
+        /// their normals, tangents and binormals) turn back, its children with them, so the mesh stands square with
+        /// its node. Without <paramref name="toWorld"/> nothing moves in the scene; with it, the node turns so that
+        /// its axes are the model's, the part standing square with the model, its children turning with it as they
+        /// stood on its mesh. Refused for the root, a skinned or shared mesh, a node scaled differently
         /// along its axes, an animated one, one with pivots, offsets or pre- or post-rotation, where the sidecar
         /// keeps data for its mesh, and where a scene or prefab sets or adds what the turn would move.
         /// </summary>
@@ -38,14 +39,7 @@ namespace SashaRX.MeshLab
                 var node = string.IsNullOrEmpty(path) || path == "." ? null : CollisionHierarchyAnalyzer.Find(root, path);
                 outcome.refusal = node == null ? "pick a node below the model's root: the root stands for the file" : AlignRefusal(plan, node, toWorld);
                 plan.aligned = node;
-                if (outcome.Done)
-                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                    {
-                        if (t == root) continue;
-                        string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
-                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
-                        plan.paths[p] = p;
-                    }
+                if (outcome.Done) KeepEveryNode(plan);
             }
             outcome.refusal ??= OpenWorkRefusal(modelPath);
             if (!outcome.Done) return outcome;
@@ -90,9 +84,13 @@ namespace SashaRX.MeshLab
                 // The part changes on screen: what an instance adds changes with it, but a placement of its own would not follow.
                 var placed = AssetDatabase.TryGetGUIDAndLocalFileIdentifier(node, out _, out long nodeId)
                     ? FileIdRebind.PlacementOverrides(guid, new[] { nodeId }) : new List<string>();
-                return placed.Count == 0 ? null
-                    : $"{placed.Count} scene/prefab file(s) override the place of '{node.name}' ({string.Join(", ", placed.Take(3))}): " +
-                      $"the {change} would not reach it there. Revert those overrides first";
+                if (placed.Count > 0)
+                    return $"{placed.Count} scene/prefab file(s) override the place of '{node.name}' ({string.Join(", ", placed.Take(3))}): " +
+                        $"the {change} would not reach it there. Revert those overrides first";
+                // Only the file says whether the mesh turns inside the node too: what an instance placed there would then come off it.
+                plan.besideMesh = PlacedBeside(guid, node, change);
+                plan.inputs = plan.besideMesh;
+                return null;
             }
             // Kept in place, the node's own space still changes: whatever an instance sets or adds on it would change with it,
             // and a child's placed by an instance would no longer stand where the file now keeps it.
@@ -103,23 +101,32 @@ namespace SashaRX.MeshLab
             if (files.Count > 0)
                 return $"{files.Count} scene/prefab file(s) override, add to or refer to '{node.name}' ({string.Join(", ", files.Take(3))}): " +
                     $"what they set or added would {change} with its new space. Revert or remove those first";
-            var children = new List<long>();
-            foreach (Transform child in node)
-                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(child, out _, out long id)) children.Add(id);
-            var moved = FileIdRebind.PlacementOverrides(guid, children);
+            return ChildrenPlaced(guid, node, change);
+        }
+
+        // The scenes and prefabs that place a child of the node themselves, in words; null when none does.
+        static string ChildrenPlaced(string guid, Transform node, string change)
+        {
+            var moved = FileIdRebind.PlacementOverrides(guid, Ids(node.Cast<Transform>()));
             return moved.Count == 0 ? null
                 : $"{moved.Count} scene/prefab file(s) override the place of a child of '{node.name}' ({string.Join(", ", moved.Take(3))}): " +
                   $"its values change with the {change}, and the override would put it elsewhere. Revert those overrides first";
         }
 
-        // The node's rotation takes the turn onto its mesh's least box, found here in the file's own space; the
-        // points turn back. Kept in place, its children take the turn back too; turned to the model's axes, the
-        // node's axes become the model's and the children keep their values, turning with it.
-        static void AlignNode(FbxNode root, Plan plan)
+        // As ChildrenPlaced, or those that add an object or a collider to the node, which keeps its place in the node's space.
+        static string PlacedBeside(string guid, Transform node, string change)
         {
-            string path = plan.PathOf(plan.aligned);
-            var node = FbxNodeAt(root, path)
-                ?? throw new FbxStructureRefusalException($"'{plan.NameOf(plan.aligned)}' was not found in the FBX at the place the import shows it");
+            var added = FileIdRebind.AddedAtPoint(guid, Ids(new UnityEngine.Object[] { node.gameObject, node }));
+            return added.Count == 0 ? ChildrenPlaced(guid, node, change)
+                : $"{added.Count} scene/prefab file(s) add an object or a collider to '{node.name}' ({string.Join(", ", added.Take(3))}): " +
+                  $"its mesh turns inside it, and what they added would not {change} with it. Remove those first";
+        }
+
+        // The node's rotation takes the turn onto its mesh's least box, found here in the file's own space, or the
+        // model's axes; the points turn back inside the node, and its children with them.
+        static void AlignNode(HierarchyPaths<FbxNode> nodes, Plan plan)
+        {
+            var node = NodeOf(nodes, plan, plan.aligned);
             string name = node.GetName();
             var mesh = AlignedMesh(node);
 
@@ -143,35 +150,41 @@ namespace SashaRX.MeshLab
             const FbxNode.EPivotSet pivot = FbxNode.EPivotSet.eSourcePivot;
             var geometric = FbxPolygonCopy.Affine.Of(new FbxAMatrix(node.GetGeometricTranslation(pivot), node.GetGeometricRotation(pivot), node.GetGeometricScaling(pivot)));
             var ungeometric = Inverse(geometric) ?? throw new FbxStructureRefusalException($"'{name}' has a geometric scaling of zero");
-            var children = Enumerable.Range(0, node.GetChildCount()).Select(node.GetChild).ToList();
-            if (!plan.alignToWorld) RequirePlaceableChildren(name, children);
 
             // The box in the node's space: the mesh's points after the geometric transform.
             var box = MinimalBox.Of(NodePoints(mesh, geometric), FanTriangles(mesh));
             var nodeLinear = Normalized(global.linear);
-            var model = FbxPolygonCopy.Affine.Of(root.EvaluateGlobalTransform());
+            var model = FbxPolygonCopy.Affine.Of(nodes.Root.EvaluateGlobalTransform());
             var turn = Turn(box.axes, plan.alignToWorld ? nodeLinear : null, Normalized(model.linear));
             var turnAffine = new FbxPolygonCopy.Affine();
             Array.Copy(turn, turnAffine.linear, 9);
             var newGlobal = plan.alignToWorld ? ModelAxesAt(global, model) : FbxPolygonCopy.Affine.Then(turnAffine, global);
             double angle = Angle(turn);
-            if (!plan.alignToWorld && angle < .01)
+            bool turns = angle >= .01;
+            if (!plan.alignToWorld && !turns)
                 throw new FbxStructureRefusalException($"'{name}' is square with its least box already: nothing to turn");
-            if (plan.alignToWorld && angle < .01 && Same(newGlobal, global))
+            if (plan.alignToWorld && !turns && Same(newGlobal, global))
                 throw new FbxStructureRefusalException($"'{name}' stands square with the model's axes already: nothing to turn");
+            if (turns && plan.besideMesh != null) throw new FbxStructureRefusalException(plan.besideMesh);
 
             var parentInverse = Inverse(parentGlobal) ?? throw new FbxStructureRefusalException($"'{parent?.GetName()}' is scaled to zero in the FBX");
             var local = Local(name, FbxPolygonCopy.Affine.Then(newGlobal, parentInverse));
-            var newInverse = Inverse(newGlobal) ?? throw new FbxStructureRefusalException($"'{name}' is scaled to zero in the FBX");
-            var childLocals = new List<(FbxNode child, (FbxVector4 t, FbxVector4 r, FbxVector4 s) values)>();
-            if (!plan.alignToWorld)
-                foreach (var child in children)
-                    childLocals.Add((child, Local(child.GetName(), FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(child.EvaluateGlobalTransform()), newInverse))));
-
+            var inverse = Inverse(global) ?? throw new FbxStructureRefusalException($"'{name}' is scaled to zero in the FBX");
             // The points turn back inside the node: through the geometric transform into the node's space, back by the turn, out again.
             var inverseTurn = new FbxPolygonCopy.Affine();
             for (int r = 0; r < 3; r++)
                 for (int c = 0; c < 3; c++) inverseTurn.linear[r * 3 + c] = turn[c * 3 + r];
+            // A child stands in the node's space as the points do: it takes the same turn back.
+            var childLocals = new List<(FbxNode child, (FbxVector4 t, FbxVector4 r, FbxVector4 s) values)>();
+            if (turns)
+            {
+                var children = Enumerable.Range(0, node.GetChildCount()).Select(node.GetChild).ToList();
+                RequirePlaceableChildren(name, children);
+                var toMesh = FbxPolygonCopy.Affine.Then(inverse, inverseTurn);
+                foreach (var child in children)
+                    childLocals.Add((child, Local(child.GetName(), FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Of(child.EvaluateGlobalTransform()), toMesh))));
+            }
+
             TurnMesh(mesh, FbxPolygonCopy.Affine.Then(FbxPolygonCopy.Affine.Then(geometric, inverseTurn), ungeometric));
             Set(node, local);
             foreach (var (child, values) in childLocals) Set(child, values);
@@ -195,7 +208,8 @@ namespace SashaRX.MeshLab
             return mesh;
         }
 
-        // Children that keep their place take new values: each must be a translation, rotation and scaling alone.
+        // Children that keep their place, in the scene or on the mesh, take new values: each must be a translation, rotation
+        // and scaling alone.
         static void RequirePlaceableChildren(string name, List<FbxNode> children)
         {
             foreach (var child in children)

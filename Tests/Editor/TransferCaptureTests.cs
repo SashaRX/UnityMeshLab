@@ -646,8 +646,7 @@ namespace SashaRX.MeshLab.Tests
             var context = new UvToolContext(); var canvas = new UvCanvasView(); var workflow = new UvTransferWorkflow();
             MeshEntry entry = null;
             try {
-                try { XatlasNative.xatlasCreate(); XatlasNative.xatlasDestroy(); }
-                catch (DllNotFoundException) { Assert.Ignore("xatlas native plugin unavailable."); }
+                JointAtlasDensityTests.RequireNative();
                 var renderer = go.AddComponent<MeshRenderer>(); material.mainTexture = texture; renderer.sharedMaterial = material;
                 var primary = new List<Vector3> { Vector3.zero, Vector3.right, new Vector3(1, .5f, 7), new Vector3(0, .5f, -3) };
                 if (halfDimension == 0) source.SetUVs(0, primary);

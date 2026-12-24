@@ -10,12 +10,14 @@
 // With Parts keep their pivots the model's root moves as a part does (PlanPart): the nodes right under
 // it take -P themselves and the points below them stay, so every node keeps its own pivot.
 //
-// Read on an event (a selection, a refresh): the target, its meshes in the root's space, and the
-// points the Scene view snaps to. Nothing here runs on a repaint.
+// Read on an event (a selection, a refresh): the target, its meshes in the root's space and the box
+// around them. The points the vertices give are made on a worker, for the mode that snaps to them.
+// Nothing here runs on a repaint.
 
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -51,8 +53,6 @@ namespace SashaRX.MeshLab
         public Transform reference;
         /// <summary>From the instance root's space (the pivot as placed) to the model root's (the pivot written).</summary>
         public Matrix4x4 modelFromShown = Matrix4x4.identity;
-        /// <summary>The meshes' points as shown, each once: what vertex snapping picks from.</summary>
-        public Vector3[] points = Array.Empty<Vector3>();
         /// <summary>The meshes' bounds as shown.</summary>
         public Bounds bounds;
         /// <summary>Why the pivot cannot be written into the FBX now; null when it can. Only the pivot move: the
@@ -86,10 +86,9 @@ namespace SashaRX.MeshLab
         public int children;
         /// <summary>From the node's space to the instance root's, as the instance places it.</summary>
         public Matrix4x4 shown = Matrix4x4.identity;
-        /// <summary>Its meshes and those below it, in its own space (read once, when the node is picked; see <see cref="PivotMove.Shape"/>).</summary>
+        /// <summary>The box around its meshes and those below it, in its own space (read once, when the node is picked; see <see cref="PivotMove.Shape"/>).</summary>
         public bool shaped;
         public Bounds bounds;
-        public Vector3[] points = Array.Empty<Vector3>();
     }
 
     internal static class PivotMove
@@ -133,8 +132,8 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Reads the model behind <paramref name="instance"/>: its meshes in the root's space, the
-        /// points to snap to, and what stands in the way of a write. Main thread; once per event.
+        /// Reads the model behind <paramref name="instance"/>: its meshes in the root's space, the box
+        /// around them, and what stands in the way of a write. Main thread; once per event.
         /// </summary>
         /// <param name="known">Each mesh's points and triangle count as read before (taken where the mesh holds no unsaved
         /// change, and filled with what this read reads): the caller drops it when the model's file changes.</param>
@@ -143,9 +142,6 @@ namespace SashaRX.MeshLab
         {
             var target = new PivotTarget { instance = instance, model = model, fbxPath = fbxPath };
             var root = model.transform;
-            var unique = new HashSet<Vector3>(ExactVector3Comparer.Instance);
-            bool any = false;
-            var bounds = new Bounds();
             foreach (var node in root.GetComponentsInChildren<Transform>(true))
             {
                 var mesh = MeshOf(node, out bool skinned);
@@ -163,26 +159,14 @@ namespace SashaRX.MeshLab
             }
             ReadShown(target);
             ReadNodes(target);
-            var vertices = target.vertices;
-            foreach (var (mesh, rootFromNode, _) in target.shown)
+            foreach (var (mesh, _, _) in target.shown)
             {
-                if (!vertices.TryGetValue(mesh, out var points))
-                {
-                    int triangles;
-                    (points, triangles) = PointsOf(mesh, known);
-                    target.triangles += triangles;
-                    vertices.Add(mesh, points);
-                }
-                foreach (var v in points)
-                {
-                    var p = rootFromNode.MultiplyPoint3x4(v);
-                    if (!unique.Add(p)) continue;
-                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
-                    else bounds.Encapsulate(p);
-                }
+                if (target.vertices.ContainsKey(mesh)) continue;
+                var (points, triangles) = PointsOf(mesh, known);
+                target.triangles += triangles;
+                target.vertices.Add(mesh, points);
             }
-            target.points = unique.ToArray();
-            target.bounds = bounds;
+            target.bounds = Around(PlacedVertices(target, 0));
             if (target.meshes.Count == 0) target.blockedBy ??= "The model has no mesh to move";
             target.swapped.AddRange(PivotConsumers.Swapped(instance, model));
             target.blockedBy ??= StageBlock() ?? SidecarStore.KeptFor(SidecarStore.Load(fbxPath)) ?? SceneEditBlock(instance, model) ?? InstancedBlock(target) ?? SingularBlock(target) ?? UnsavedBlock(target);
@@ -279,42 +263,67 @@ namespace SashaRX.MeshLab
         static string NodePath(string parent, string name) => parent.Length == 0 ? name : parent + "/" + name;
 
         /// <summary>
-        /// The points and bounds of a node's meshes and of those below it, in the node's space: what the
-        /// tab snaps to while that node is picked. Read once per node, on the event that picks it. The
-        /// root's are the model's.
+        /// The box around a node's meshes and those below it, in the node's space: what the tab goes by while that node is
+        /// picked. Read once per node, on the event that picks it. The root's is the model's.
         /// </summary>
         internal static void Shape(PivotTarget target, int index)
         {
             var node = target.nodes[index];
             if (node.shaped) return;
             node.shaped = true;
-            if (index == 0)
-            {
-                node.bounds = target.bounds;
-                node.points = target.points;
-                return;
-            }
-            if (Mathf.Abs(node.shown.determinant) < 1e-12f) return;
+            node.bounds = index == 0 ? target.bounds : Around(PlacedVertices(target, index));
+        }
+
+        /// <summary>
+        /// The vertices of the meshes shown at node <paramref name="index"/> and below it (the root: of all of them), each mesh's
+        /// with its placement in the node's space; none for a node flattened to nothing. The arrays are the target's own, only to be read.
+        /// </summary>
+        internal static List<(Vector3[] vertices, Matrix4x4 toNode)> PlacedVertices(PivotTarget target, int index)
+        {
+            var node = target.nodes[index];
+            var found = new List<(Vector3[], Matrix4x4)>();
+            if (Mathf.Abs(node.shown.determinant) < 1e-12f) return found;
             var nodeFromRoot = node.shown.inverse;
-            var unique = new HashSet<Vector3>(ExactVector3Comparer.Instance);
-            bool any = false;
-            var bounds = new Bounds();
             for (int k = 0; k < target.shown.Count; k++)
             {
                 var source = target.shownSource[k];
                 var (mesh, placed, _) = target.shown[k];
-                if (source == null || !source.IsChildOf(node.model) || !target.vertices.TryGetValue(mesh, out var points)) continue;
-                var toNode = nodeFromRoot * placed;
-                foreach (var v in points)
+                if (index > 0 && (source == null || !source.IsChildOf(node.model))) continue;
+                if (target.vertices.TryGetValue(mesh, out var vertices)) found.Add((vertices, nodeFromRoot * placed));
+            }
+            return found;
+        }
+
+        /// <summary>The box around the vertices where their matrices place them; an empty one at the origin for none.</summary>
+        internal static Bounds Around(IReadOnlyList<(Vector3[] vertices, Matrix4x4 toNode)> meshes)
+        {
+            var min = Vector3.positiveInfinity;
+            var max = Vector3.negativeInfinity;
+            foreach (var (vertices, toNode) in meshes)
+                foreach (var v in vertices)
                 {
                     var p = toNode.MultiplyPoint3x4(v);
-                    if (!unique.Add(p)) continue;
-                    if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
-                    else bounds.Encapsulate(p);
+                    min = Vector3.Min(p, min);
+                    max = Vector3.Max(p, max);
                 }
-            }
-            node.points = unique.ToArray();
-            node.bounds = bounds;
+            var bounds = new Bounds();
+            if (min.x <= max.x) bounds.SetMinMax(min, max);
+            return bounds;
+        }
+
+        /// <summary>The same vertices as points of the node's space, each once, in the order they are first met. Any thread.</summary>
+        internal static Vector3[] DistinctPoints(IReadOnlyList<(Vector3[] vertices, Matrix4x4 toNode)> meshes, CancellationToken token)
+        {
+            var unique = new HashSet<Vector3>(ExactVector3Comparer.Instance);
+            var points = new List<Vector3>();
+            foreach (var (vertices, toNode) in meshes)
+                for (int i = 0; i < vertices.Length; i++)
+                {
+                    if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
+                    var p = toNode.MultiplyPoint3x4(vertices[i]);
+                    if (unique.Add(p)) points.Add(p);
+                }
+            return points.ToArray();
         }
 
         static Mesh MeshOf(Transform node, out bool skinned)
@@ -378,20 +387,9 @@ namespace SashaRX.MeshLab
         // ── Snapping ──
 
         /// <summary>
-        /// The 27 points of a box a pivot snaps to: each axis at its minimum, centre or maximum
+        /// The 27 points of a box a pivot snaps to: each of its axes at its minimum, centre or maximum
         /// (corners, edge middles, face centres and the centre). Index = x + 3·y + 9·z, each 0..2.
         /// </summary>
-        internal static Vector3[] BoundsPoints(Bounds bounds)
-        {
-            var points = new Vector3[27];
-            for (int z = 0; z < 3; z++)
-                for (int y = 0; y < 3; y++)
-                    for (int x = 0; x < 3; x++)
-                        points[x + 3 * y + 9 * z] = new Vector3(Along(bounds, 0, x), Along(bounds, 1, y), Along(bounds, 2, z));
-            return points;
-        }
-
-        /// <summary>The 27 points of an oriented box, as <see cref="BoundsPoints"/> gives them for an axis-aligned one.</summary>
         internal static Vector3[] BoxPoints(MeshGeometry.OrientedBounds box)
         {
             var points = new Vector3[27];
@@ -408,9 +406,10 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>The 12 edges of an oriented box as point pairs.</summary>
-        internal static void BoxEdges(MeshGeometry.OrientedBounds box, List<Vector3> pairs)
+        internal static Vector3[] BoxEdges(MeshGeometry.OrientedBounds box)
         {
-            pairs.Clear();
+            var pairs = new Vector3[24];
+            int count = 0;
             Vector3 min = box.min, max = box.max;
             for (int axis = 0; axis < 3; axis++)
             {
@@ -423,10 +422,11 @@ namespace SashaRX.MeshLab
                         from[v] = b == 0 ? min[v] : max[v];
                         var to = from;
                         to[axis] = max[axis];
-                        pairs.Add(box.Point(from));
-                        pairs.Add(box.Point(to));
+                        pairs[count++] = box.Point(from);
+                        pairs[count++] = box.Point(to);
                     }
             }
+            return pairs;
         }
 
         /// <summary>Each mesh's points and triangles as read on the main thread, with where they stand in the node's space.</summary>
@@ -596,26 +596,6 @@ namespace SashaRX.MeshLab
             return what + " by the same distance." +
                 (parts > 0 ? " A part that turns on its own, such as a door, will then turn around another line." : "") +
                 " To move one pivot alone, pick its row in the tree.";
-        }
-
-        /// <summary>
-        /// The point of <paramref name="screen"/> nearest to <paramref name="cursor"/>, within
-        /// <paramref name="reach"/> (screen units); -1 when none is that near. Ties go to the first.
-        /// </summary>
-        internal static int Nearest(IReadOnlyList<Vector2> screen, Vector2 cursor, float reach)
-        {
-            int best = -1;
-            float bestDistance = reach * reach;
-            for (int i = 0; i < screen.Count; i++)
-            {
-                float d = (screen[i] - cursor).sqrMagnitude;
-                if (d <= bestDistance && (best < 0 || d < bestDistance))
-                {
-                    best = i;
-                    bestDistance = d;
-                }
-            }
-            return best;
         }
 
         /// <summary>Whether <paramref name="pivot"/> is no move from the current pivot for a model of these bounds.</summary>
@@ -914,9 +894,9 @@ namespace SashaRX.MeshLab
         readonly List<string> keepNotes = new List<string>();
         // The scenes not open that place the model, named in the result: their copies are not kept in place.
         IReadOnlyList<string> leftBehind = Array.Empty<string>();
-        bool watching, changedMeanwhile;
-        // While the file is written: a change of an asset counts unless it is one of the write's temporary copies.
-        bool writingFile;
+        // The editor runs between the steps: an object changed while the instances were read (one moved,
+        // duplicated, deleted) makes the values read stale, so the file is not written on them.
+        readonly ChangeWatch watch = new ChangeWatch();
 
         /// <summary>What happened, once the write is over; null while it goes on.</summary>
         internal string Line { get; private set; }
@@ -949,7 +929,7 @@ namespace SashaRX.MeshLab
 
         public void Dispose()
         {
-            Watch(false);
+            watch.Stop();
             plan.Dispose();
             CloseBackup();
         }
@@ -1027,81 +1007,6 @@ namespace SashaRX.MeshLab
         /// <summary>The scenes the write waits for the user's word about; null when it does not.</summary>
         internal IReadOnlyList<string> Waits { get; private set; }
 
-        // The editor runs between the steps: an object changed while the instances were read (one moved,
-        // duplicated, deleted) makes the values read stale, so the file is not written on them.
-        void Watch(bool on)
-        {
-            if (watching)
-            {
-                ObjectChangeEvents.changesPublished -= Changed;
-                EditorApplication.projectChanged -= ProjectChanged;
-            }
-            watching = on;
-            if (!on) return;
-            ObjectChangeEvents.changesPublished += Changed;
-            EditorApplication.projectChanged += ProjectChanged;
-        }
-
-        // An asset made, moved, duplicated, deleted or imported meanwhile (a prefab that may hold the model).
-        // While the file is written the write's own temporary imports change the project: the asset events, which
-        // name their asset, tell the others.
-        void ProjectChanged()
-        {
-            if (!writingFile) changedMeanwhile = true;
-        }
-
-        // The temporary copies seen while the file is written, by GUID: one deleted has no path left to tell it by.
-        readonly HashSet<UnityEditor.GUID> temporary = new HashSet<UnityEditor.GUID>();
-
-        // An asset event of one of the write's temporary copies, which do not count.
-        bool Temporary(ref ObjectChangeEventStream stream, int i)
-        {
-            UnityEditor.GUID guid;
-            switch (stream.GetEventType(i))
-            {
-                case ObjectChangeKind.CreateAssetObject: { stream.GetCreateAssetObjectEvent(i, out var e); guid = e.guid; break; }
-                case ObjectChangeKind.ChangeAssetObjectProperties: { stream.GetChangeAssetObjectPropertiesEvent(i, out var e); guid = e.guid; break; }
-                case ObjectChangeKind.DestroyAssetObject: { stream.GetDestroyAssetObjectEvent(i, out var e); guid = e.guid; break; }
-                default: return false;
-            }
-            if (temporary.Contains(guid)) return true;
-            if (!FbxChannelWrite.IsTemporary(AssetDatabase.GUIDToAssetPath(guid.ToString()))) return false;
-            temporary.Add(guid);
-            return true;
-        }
-
-        static bool IsAssetChange(ObjectChangeKind kind)
-            => kind == ObjectChangeKind.CreateAssetObject || kind == ObjectChangeKind.ChangeAssetObjectProperties
-            || kind == ObjectChangeKind.DestroyAssetObject || kind == ObjectChangeKind.UpdatePrefabInstances;
-
-        // A change of an asset, or of an object in an open scene: the prefab contents the scan loads stand in
-        // preview scenes, and do not count.
-        void Changed(ref ObjectChangeEventStream stream)
-        {
-            for (int i = 0; i < stream.length && !changedMeanwhile; i++)
-            {
-                if (IsAssetChange(stream.GetEventType(i)))
-                {
-                    if (writingFile && Temporary(ref stream, i)) continue;
-                    changedMeanwhile = true;
-                    break;
-                }
-                UnityEngine.SceneManagement.Scene scene;
-                switch (stream.GetEventType(i))
-                {
-                    case ObjectChangeKind.ChangeScene: { stream.GetChangeSceneEvent(i, out var e); scene = e.scene; break; }
-                    case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
-                    case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); scene = e.scene; break; }
-                    case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); scene = e.scene; break; }
-                    case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); scene = e.newScene; break; }
-                    case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); scene = e.scene; break; }
-                    case ObjectChangeKind.DestroyGameObjectHierarchy: { stream.GetDestroyGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
-                    default: continue;
-                }
-                if (scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene)) changedMeanwhile = true;
-            }
-        }
-
         string NotWritten(string why) => $"'{file}' was not written: {why}";
 
         void End(string line, UiState state = UiState.Error)
@@ -1115,8 +1020,7 @@ namespace SashaRX.MeshLab
         {
             if (Over) yield break;
             // From here on the meshes and the instances read are watched: the editor runs between the steps.
-            changedMeanwhile = false;
-            Watch(true);
+            watch.Start();
             if (target.blockedBy != null)
             {
                 End(target.blockedBy);
@@ -1151,11 +1055,7 @@ namespace SashaRX.MeshLab
         internal IEnumerator<float> Scanning()
         {
             if (Over) yield break;
-            if (!watching)
-            {
-                changedMeanwhile = false;
-                Watch(true);
-            }
+            if (!watch.Watching) watch.Start();
             consumers = moving != null
                 ? PivotConsumers.BeginPart(target.model, target.fbxPath, moving, part != null ? pivot : inModel, PivotMove.Carried(moving), target.reference)
                 : PivotConsumers.Begin(target.model, target.fbxPath, inModel, target.reference);
@@ -1185,12 +1085,12 @@ namespace SashaRX.MeshLab
         {
             if (Over)
             {
-                Watch(false);
+                watch.Stop();
                 yield break;
             }
-            if (changedMeanwhile)
+            if (watch.Changed)
             {
-                Watch(false);
+                watch.Stop();
                 End(NotWritten("something in the scene or the project changed while its instances were read. Press the button again"), UiState.Warning);
                 yield break;
             }
@@ -1198,7 +1098,7 @@ namespace SashaRX.MeshLab
             KeepFiles(System.Threading.CancellationToken.None);
             // While the file is written the instances read stay watched, the assets too, but for the write's own
             // temporary copies, whose imports do not count.
-            writingFile = true;
+            watch.WritingFile = true;
             var bindings = FbxExport.CaptureSceneMeshReferences(target.fbxPath, Array.Empty<MeshEntry>());
             var run = new FbxChannelWrite.WriteRun();
             Exception failure = null;
@@ -1210,7 +1110,7 @@ namespace SashaRX.MeshLab
                 {
                     // Checked before each step up to the save. Once the file is replaced, its import and the
                     // instances' compensation follow in this same step, without a yield: nothing may stop them.
-                    if (changedMeanwhile && !run.written)
+                    if (watch.Changed && !run.written)
                     {
                         stopped = true;
                         break;
@@ -1228,8 +1128,7 @@ namespace SashaRX.MeshLab
             }
             finally
             {
-                Watch(false);
-                writingFile = false;
+                watch.Stop();
                 // Only after the file was replaced: a write stopped before (Cancel, a change meanwhile) leaves the scene's
                 // meshes as the user set them. A relink that fails then must not stop the instances being kept in place.
                 try { if (run.written) bindings?.Relink(target.fbxPath); }
@@ -1295,8 +1194,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal void FinishApplying()
         {
-            var rest = Applying();
-            while (rest.MoveNext()) { /* each step does its work */ }
+            UiJob.RunToEnd(Applying());
         }
 
         void Failed(Exception ex)

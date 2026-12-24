@@ -15,6 +15,9 @@ namespace SashaRX.MeshLab
         public uint padding;        // inter-shell padding (pixels)
         public uint borderPadding;   // atlas edge padding (pixels), default 0
         public uint resolution;
+        /// <summary>Pixels of the lightmap for one unit of the packed UV, at any <see cref="internalOversample"/>. The
+        /// layout stands in the <see cref="resolution"/> square at that size, or, with more in it than the square holds,
+        /// in the power of two that does (<see cref="RepackResult.resolution"/>). 0: from the resolution.</summary>
         public float texelsPerUnit;
         /// <summary>Max chart dimension in pixels. 0 = no limit; xatlas may emit a
         /// chart larger than the atlas which then forces atlas growth. Set to a value
@@ -22,33 +25,18 @@ namespace SashaRX.MeshLab
         /// inside the requested atlas size.</summary>
         public int maxChartSize;
         public bool bilinear;
+        /// <summary>Snaps charts to xatlas's fixed grid of 4×4 pixels of the internal atlas (see <see cref="internalOversample"/>).</summary>
         public bool blockAlign;
-        /// <summary>
-        /// Compression block size in texels for blockAlign. xatlas snaps charts
-        /// to a hard-coded 4×4 grid (correct for BC1/BC3/BC5/BC7/ETC2/DXT*).
-        /// For ASTC the block is variable (4, 5, 6, 8, 10, 12). The field is
-        /// surfaced here and in the UI so projects can declare their target
-        /// alignment; the actual post-pack snap to non-4 grids is not wired
-        /// yet — at default 4 behaviour matches xatlas exactly, and for >4 a
-        /// follow-up will add per-chart snapping after pack. Tracked as TODO.
-        /// </summary>
+        /// <summary>Has no effect: <see cref="blockAlign"/> snaps to 4×4 pixels whatever stands here.</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public int blockSize;
         public bool bruteForce;
         /// <summary>xatlas may rotate charts to fit better during packing (default true).</summary>
         public bool rotateCharts;
         /// <summary>Constrain chart rotation to axis-aligned 90° increments (default true).</summary>
         public bool rotateChartsToAxis;
-        /// <summary>
-        /// Per-group-member UV0 scale offset used to break xatlas's chart
-        /// dedup on tile-instance shells (so each tile occupies a unique
-        /// atlas slot — required for lightmap UV2 uniqueness).
-        /// 0 = adaptive: derive from atlas resolution + padding.
-        /// >0 = manual override, where N means each subsequent shell in an
-        /// overlap-group is scaled around the rep's centroid by 1 + (i*N).
-        /// Typical adaptive output: 0.01..0.03. Larger values handle more
-        /// aggressive xatlas dedup at the cost of texel-density variance
-        /// within the group.
-        /// </summary>
+        /// <summary>Has no effect: shells on one another in UV0 are packed as charts of their own without it.</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public float perturbStrength;
 
         /// <summary>
@@ -150,7 +138,6 @@ namespace SashaRX.MeshLab
             // straddling a compression block edge, which otherwise eats
             // 1 texel of leak budget on every compressed lightmap.
             blockAlign = true,
-            blockSize  = 4,                   // BC/ETC/DXT default; ASTC: 4/5/6/8/10/12
             bruteForce = true,
             rotateCharts = true,
             // PCA-align per chart rotates the bbox before extents are
@@ -160,7 +147,6 @@ namespace SashaRX.MeshLab
             // default; rotateCharts (90° placement rotation in the
             // packer) stays on for pack efficiency.
             rotateChartsToAxis = false,
-            perturbStrength = 0f,             // adaptive
             normalizeTexelDensity = true,
             targetUvCoverage = 0.75f,
             reparameterizeStretchedShells = true,
@@ -184,6 +170,8 @@ namespace SashaRX.MeshLab
         public uint atlasHeight;
         public uint chartCount;
         public int  shellCount;
+        /// <summary>Always 0: a repack no longer groups the shells that lie on one another in UV0.</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public int  overlapGroupCount;
         public int  conflictVertices;
         public int  orphanVertices;
@@ -195,7 +183,9 @@ namespace SashaRX.MeshLab
         public bool cancelled;
         /// <summary>
         /// The atlas side in pixels the layout is laid out for: <see cref="RepackOptions.resolution"/>,
-        /// or, packed at <see cref="RepackOptions.densityResolution"/>, the power of two its charts and padding need.
+        /// or, packed at <see cref="RepackOptions.densityResolution"/> or <see cref="RepackOptions.texelsPerUnit"/>,
+        /// the power of two its charts and padding need. 0 where no resolution was asked for: the atlas is then what the
+        /// charts took.
         /// </summary>
         public uint resolution;
     }
@@ -317,6 +307,15 @@ namespace SashaRX.MeshLab
             return flipped;
         }
 
+        // How many shells lie on one another in UV0. The two counts compare the shells' boxes with one another, for
+        // this line alone, so they are made only where the log takes it.
+        static void LogUv0Overlaps(string stage, List<UvShell> shells)
+        {
+            if (UvtLog.Current < UvtLog.Level.Verbose || !UvtLog.IsCategoryEnabled(UvtLog.Category.General)) return;
+            UvtLog.Verbose($"[xatlas] {stage}: {shells.Count} shells, {UvShellExtractor.FindOverlapGroups(shells).Count} overlap groups, " +
+                $"{UvShellExtractor.CountAabbOverlaps(shells)} overlapping pairs");
+        }
+
         /// <summary>
         /// Run HardEdgeShellAnalyzer and emit a one-line summary + up to 10
         /// per-shell rows for shells that would split into ≥2 sub-components
@@ -399,34 +398,17 @@ namespace SashaRX.MeshLab
             List<UvShell> shells, string meshLabel)
         {
             if (uv2 == null || tris == null || positions == null || shells == null) return;
-            int uvLen = uv2.Length;
-            int posLen = positions.Length;
-            int n = shells.Count;
-            if (n == 0) return;
+            if (UvtLog.Current < UvtLog.Level.Info || !UvtLog.IsCategoryEnabled(UvtLog.Category.Repack)) return;
+            // The densities the correction goes by, 0 for a shell without area.
+            var densities = MeasurePostPackDensities(uv2, tris, positions, shells, out _);
 
             double dMin = double.MaxValue, dMax = 0.0, dSum = 0.0;
             int dCount = 0;
-            double minRatio = double.MaxValue, maxRatio = 0.0;
             int shellIdMin = -1, shellIdMax = -1;
-            for (int si = 0; si < n; si++)
+            for (int si = 0; si < densities.Length; si++)
             {
-                var shell = shells[si];
-                if (shell?.faceIndices == null) continue;
-                double a3 = 0.0, au = 0.0;
-                foreach (int f in shell.faceIndices)
-                {
-                    int t = f * 3;
-                    if ((uint)(t + 2) >= (uint)tris.Length) continue;
-                    int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
-                    if ((uint)i0 >= (uint)posLen || (uint)i1 >= (uint)posLen || (uint)i2 >= (uint)posLen) continue;
-                    if ((uint)i0 >= (uint)uvLen || (uint)i1 >= (uint)uvLen || (uint)i2 >= (uint)uvLen) continue;
-                    Vector3 p0 = positions[i0], p1 = positions[i1], p2 = positions[i2];
-                    a3 += Vector3.Cross(p1 - p0, p2 - p0).magnitude * 0.5;
-                    Vector2 a = uv2[i0], b = uv2[i1], c = uv2[i2];
-                    au += Math.Abs((double)(b.x - a.x) * (c.y - a.y) - (double)(c.x - a.x) * (b.y - a.y)) * 0.5;
-                }
-                if (a3 < 1e-12 || au < 1e-12) continue;
-                double d = au / a3;
+                double d = densities[si];
+                if (!(d > 0)) continue;
                 if (d < dMin) { dMin = d; shellIdMin = si; }
                 if (d > dMax) { dMax = d; shellIdMax = si; }
                 dSum += d;
@@ -440,27 +422,8 @@ namespace SashaRX.MeshLab
             // Spread density across shells around the mean — a few outliers
             // can swamp maxRatio, so also report how the bulk behaves.
             int withinTenPct = 0;
-            for (int si = 0; si < n; si++)
-            {
-                var shell = shells[si];
-                if (shell?.faceIndices == null) continue;
-                double a3 = 0.0, au = 0.0;
-                foreach (int f in shell.faceIndices)
-                {
-                    int t = f * 3;
-                    if ((uint)(t + 2) >= (uint)tris.Length) continue;
-                    int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
-                    if ((uint)i0 >= (uint)posLen || (uint)i1 >= (uint)posLen || (uint)i2 >= (uint)posLen) continue;
-                    if ((uint)i0 >= (uint)uvLen || (uint)i1 >= (uint)uvLen || (uint)i2 >= (uint)uvLen) continue;
-                    Vector3 p0 = positions[i0], p1 = positions[i1], p2 = positions[i2];
-                    a3 += Vector3.Cross(p1 - p0, p2 - p0).magnitude * 0.5;
-                    Vector2 a = uv2[i0], b = uv2[i1], c = uv2[i2];
-                    au += Math.Abs((double)(b.x - a.x) * (c.y - a.y) - (double)(c.x - a.x) * (b.y - a.y)) * 0.5;
-                }
-                if (a3 < 1e-12 || au < 1e-12) continue;
-                double d = au / a3;
-                if (Math.Abs(d - dMean) <= 0.10 * dMean) withinTenPct++;
-            }
+            foreach (double d in densities)
+                if (d > 0 && Math.Abs(d - dMean) <= 0.10 * dMean) withinTenPct++;
 
             UvtLog.Info(UvtLog.Category.Repack,
                 $"[Density:postUV2] '{meshLabel}' shells={dCount} | au2/a3: min={dMin:G3}(shell#{shellIdMin}) max={dMax:G3}(shell#{shellIdMax}) mean={dMean:G3} maxRatio={ratio:F2}x | within±10%: {withinTenPct}/{dCount}");
@@ -829,29 +792,25 @@ namespace SashaRX.MeshLab
         /// padding included, once its UVs are normalized by the packed atlas. With
         /// <see cref="RepackOptions.densityResolution"/> such a pack runs again at the requested
         /// texel density (the charts' pixel area is <c>targetUvCoverage × densityResolution²</c>,
-        /// oversampled) and with no resolution: xatlas bounds its atlas only when given both, and
-        /// then clamps charts and spills them into more atlases, so this atlas grows to what the
-        /// charts and their padding need. The retry is never denser than the first pack, so its
+        /// oversampled) and with no resolution (<see cref="PackCharts"/>), so this atlas grows to what
+        /// the charts and their padding need. The retry is never denser than the first pack, so its
         /// atlas stays within the one already allocated, and is skipped when that density needs
         /// more than the resolution limit or the pack is past the safety budget. Without the
         /// retry the overflow is logged. A pack that fits is left as it is. Returns whether the
         /// pack completed and the atlas side in pixels its padding holds at.
         /// </summary>
-        static async Task<(bool packed, uint resolution)> PackFitted(PackFn packFn, string label, string name,
-            RepackOptions opts, int shellCount, uint internalRes, int oversample, uint internalPad, double uvArea)
+        static async Task<(bool packed, uint resolution)> PackFitted(PackFn packFn, string name, RepackOptions opts, PackSize size)
         {
-            int bilinear = opts.bilinear ? 1 : 0, blockAlign = opts.blockAlign ? 1 : 0, bruteForce = opts.bruteForce ? 1 : 0;
-            int rotate = opts.rotateCharts ? 1 : 0, toAxis = opts.rotateChartsToAxis ? 1 : 0;
-            if (!await packFn(label, shellCount, internalRes, oversample, opts.maxChartSize, internalPad,
-                    opts.texelsPerUnit, internalRes, bilinear, blockAlign, bruteForce, rotate, toAxis, true))
-                return (false, 0u);
-            oversample = Math.Max(1, oversample);
-            double side = Math.Max(XatlasNative.xatlasGetAtlasWidth(), XatlasNative.xatlasGetAtlasHeight()) / (double)oversample;
+            int shellCount = size.shellCount, oversample = size.oversample;
+            uint internalRes = size.resolution, internalPad = size.padding;
+            double uvArea = size.uvArea;
+            if (!await PackCharts(packFn, name, opts, size, internalRes, 0f)) return (false, 0u);
+            double side = PackedSide(oversample);
             // A pack that fits ends within the requested side; well past it, padding is lost.
             if (opts.resolution == 0 || side <= opts.resolution * 1.01) return (true, opts.resolution);
             string overflow = $"[xatlas] '{name}': fitted to the {opts.resolution} px atlas, the charts with {opts.padding} px padding take {side:F0} px";
             string scaled = $"; the layout is scaled ×{opts.resolution / side:F2}, so its padding is {opts.padding * opts.resolution / side:F2} px.";
-            if (!(opts.densityResolution > 0f) || opts.texelsPerUnit > 0f || !(uvArea > 0.0))
+            if (!(opts.densityResolution > 0f) || !(uvArea > 0.0))
             {
                 UvtLog.Warn(UvtLog.Category.Repack, overflow + scaled + " Raise the resolution, lower the padding or take the resolution from texel density.");
                 return (true, opts.resolution);
@@ -881,9 +840,7 @@ namespace SashaRX.MeshLab
                 UvtLog.Warn(UvtLog.Category.Repack, overflow + $"; packing them at {density} instead: no denser than the pack the budget was measured on.");
             else UvtLog.Info(UvtLog.Category.Repack, overflow + "; packing them at the requested texel density instead.");
             // The charts are packed again as they are: computing them again appends copies.
-            if (!await packFn(label, shellCount, packedSide, oversample, opts.maxChartSize, internalPad,
-                    texelsPerUnit, 0u, bilinear, blockAlign, bruteForce, rotate, toAxis, false))
-                return (false, 0u);
+            if (!await PackCharts(packFn, name, opts, size, packedSide, texelsPerUnit, computeCharts: false)) return (false, 0u);
             double width = XatlasNative.xatlasGetAtlasWidth() / (double)oversample, height = XatlasNative.xatlasGetAtlasHeight() / (double)oversample;
             side = Math.Max(width, height);
             uint resolution = MeshAreaHelper.PowerOfTwoResolution(side);
@@ -893,6 +850,56 @@ namespace SashaRX.MeshLab
                 UvtLog.Warn(UvtLog.Category.Repack,
                     $"[xatlas] '{name}': past the {resolution} px limit the layout is scaled ×{resolution / side:F2}, so its padding is {opts.padding * resolution / side:F2} px. Lower the texel density or the padding.");
             return (true, resolution);
+        }
+
+        /// <summary>
+        /// Packs the charts at <see cref="RepackOptions.texelsPerUnit"/>, the caller's own density, and answers as
+        /// <see cref="PackFitted"/> does. The atlas takes what the charts and their padding need; the layout is not
+        /// stretched over the lightmap after it but stands in it as packed: in the square asked for where it fits,
+        /// else in the power of two that holds it, which is said. Only past the limit of that is it scaled down.
+        /// </summary>
+        static async Task<(bool packed, uint resolution)> PackAtDensity(PackFn packFn, string name, RepackOptions opts, PackSize size)
+        {
+            if (!await PackCharts(packFn, name, opts, size, size.expectedSide, opts.texelsPerUnit * size.oversample)) return (false, 0u);
+            double side = PackedSide(size.oversample);
+            // Without a square asked for the atlas is what the charts took.
+            if (opts.resolution == 0 || side <= opts.resolution) return (true, opts.resolution);
+            uint resolution = Math.Max(opts.resolution, MeshAreaHelper.PowerOfTwoResolution(side));
+            UvtLog.Warn(UvtLog.Category.Repack,
+                $"[xatlas] '{name}': at {opts.texelsPerUnit:G6} pixels per UV unit the charts with {opts.padding} px padding take {side:F0} px, over the {opts.resolution} px asked for; "
+                + (side <= resolution ? $"the density holds in a lightmap of {resolution} px."
+                    : $"past the {resolution} px limit the layout is scaled ×{resolution / side:F2}, density and padding with it.")
+                + " Lower the pixels per UV unit or the padding to stay within what was asked.");
+            return (true, resolution);
+        }
+
+        /// <summary>One pack of the charts: fitted to <paramref name="side"/>, or, given a density, in an atlas that grows
+        /// to what they need, <paramref name="side"/> then being what its work is measured on. xatlas is never given both:
+        /// it would hold the atlas to that side and lay what does not fit into further atlases, which come back on top of
+        /// the first. Side and density are in internal pixels.</summary>
+        static Task<bool> PackCharts(PackFn packFn, string name, RepackOptions opts, PackSize size, uint side, float texelsPerUnit, bool computeCharts = true)
+        {
+            // The limit is in pixels of the atlas asked for, xatlas measures its charts in the oversampled ones.
+            int maxChartSize = (int)Math.Min(int.MaxValue, (long)Math.Max(0, opts.maxChartSize) * size.oversample);
+            return packFn(name, size.shellCount, side, size.oversample, maxChartSize, size.padding,
+                texelsPerUnit, texelsPerUnit > 0f ? 0u : side, opts.bilinear ? 1 : 0, opts.blockAlign ? 1 : 0, opts.bruteForce ? 1 : 0,
+                opts.rotateCharts ? 1 : 0, opts.rotateChartsToAxis ? 1 : 0, computeCharts);
+        }
+
+        // The longer side of the atlas just packed, in pixels of the lightmap.
+        static double PackedSide(int oversample)
+            => Math.Max(XatlasNative.xatlasGetAtlasWidth(), XatlasNative.xatlasGetAtlasHeight()) / (double)oversample;
+
+        /// <summary>
+        /// The side in pixels that charts at a density are expected to fill to 75%, taken as
+        /// squares of one size each with its padding around it: what the work of such a pack is measured on before it runs.
+        /// 0 without a density.
+        /// </summary>
+        internal static uint ExpectedSide(float texelsPerUnit, uint padding, int shellCount, double uvArea)
+        {
+            if (!(texelsPerUnit > 0f)) return 0u;
+            double side = (texelsPerUnit * Math.Sqrt(uvArea) + 2.0 * padding * Math.Sqrt(shellCount)) / Math.Sqrt(0.75);
+            return (uint)Math.Min(uint.MaxValue, Math.Ceiling(side));
         }
 
         /// <summary>
@@ -932,7 +939,7 @@ namespace SashaRX.MeshLab
         internal static double FittedTexelsPerUnit(uint internalRes, uint internalPad, double uvArea)
             => (internalRes + 2.0 * internalPad) / Math.Sqrt(Math.Max(1.0, uvArea / 0.75));
 
-        /// <summary>Whether <see cref="RunPackCancelableAsync"/> refuses a pack: past the precision budget and its heuristic work past its own.</summary>
+        /// <summary>Whether <see cref="RunNativePackAsync"/> refuses a pack: past the precision budget and its heuristic work past its own.</summary>
         static bool PackOverBudget(int shellCount, uint internalRes)
             => ComputePackCost(shellCount, internalRes) > kHeuristicCostBudget
                 && ComputeHeuristicPackCost(shellCount, internalRes) > kHeuristicPackBudget;
@@ -991,11 +998,11 @@ namespace SashaRX.MeshLab
             }
             if (oversample != requestedOversample)
                 UvtLog.Warn(UvtLog.Category.Repack,
-                    $"[xatlas] Internal oversample reduced {requestedOversample}→{oversample} to fit the safety budget; requested atlas resolution {opts.resolution} and proportional padding retained ({shellCount} shells, internal {resolution})");
+                    $"[xatlas] Internal oversample reduced {requestedOversample}→{oversample} to fit the safety budget; atlas resolution {opts.resolution} and proportional padding retained ({shellCount} shells, internal {resolution})");
             return true;
         }
 
-        static int ResolvePackBruteForce(
+        internal static int ResolvePackBruteForce(
             int bruteForce, int internalOversample, int shellCount, uint internalRes,
             out string disabledReason)
         {
@@ -1062,11 +1069,7 @@ namespace SashaRX.MeshLab
             int rotateCharts, int rotateChartsToAxis,
             bool computeCharts = true, bool pumpEditor = true)
         {
-            // Cost preflight — refuse impossibly large packs up front instead
-            // of hanging for hours. Brute force is O(shells × W × H) and stays
-            // on only within its budget; past the precision budget the pack is
-            // heuristic and is refused only when its own work, shells × side +
-            // side², is too large as well (see kHeuristicPackBudget).
+            // Brute force is O(shells × W × H) and stays on only within its budget.
             bruteForce = ResolvePackBruteForce(
                 bruteForce, internalOversample, shellCount, internalRes,
                 out string bruteDisabledReason);
@@ -1075,15 +1078,7 @@ namespace SashaRX.MeshLab
                 UvtLog.Info(UvtLog.Category.Repack,
                     $"[xatlas] Brute force pack disabled — {bruteDisabledReason}");
             }
-            long heuristicCost = ComputeHeuristicPackCost(shellCount, internalRes);
-            if (PackOverBudget(shellCount, internalRes))
-            {
-                UvtLog.Warn(UvtLog.Category.Repack,
-                    $"[xatlas] Heuristic pack cost {heuristicCost / 1_000_000L}M is past the {kHeuristicPackBudget / 1_000_000L}M safety budget — refusing to start pack. Lower internal oversample or atlas resolution.");
-                return Task.FromResult(false);
-            }
-
-            return WaitNativePackAsync(
+            return RunNativePackAsync(
                 shellCount, internalRes,
                 () =>
                 {
@@ -1108,11 +1103,14 @@ namespace SashaRX.MeshLab
         internal static Task<bool> RunNativePackAsync(
             int shellCount, uint internalRes, Action nativePack, bool pumpEditor = true)
         {
-            long packCost = ComputePackCost(shellCount, internalRes);
-            if (packCost > kHeuristicCostBudget)
+            // Cost preflight — refuse impossibly large packs up front instead
+            // of hanging for hours. Past the precision budget the pack is
+            // heuristic and is refused only when its own work, shells × side +
+            // side², is too large as well (see kHeuristicPackBudget).
+            if (PackOverBudget(shellCount, internalRes))
             {
                 UvtLog.Warn(UvtLog.Category.Repack,
-                    $"[xatlas] Pack cost {packCost / 1_000_000_000L}B ops is past the {kHeuristicCostBudget / 1_000_000_000L}B safety budget — refusing to start pack. Lower the atlas resolution.");
+                    $"[xatlas] Heuristic pack cost {ComputeHeuristicPackCost(shellCount, internalRes) / 1_000_000L}M is past the {kHeuristicPackBudget / 1_000_000L}M safety budget — refusing to start pack. Lower internal oversample or atlas resolution.");
                 return Task.FromResult(false);
             }
             return WaitNativePackAsync(shellCount, internalRes, nativePack, pumpEditor);
@@ -1123,12 +1121,12 @@ namespace SashaRX.MeshLab
         {
             // A cancel that came before the pack starts no native work.
             if (UvProgress.CancelRequested) return Task.FromResult(false);
-            var wait = new NativePackWait(Task.Run(nativePack), shellCount, internalRes);
             // Keep the phase string compact — the strip already shows the
             // outer operation title ("Repack Islands" / "Make Lightmap UVs"). Detail
-            // carries the live metrics (shells, elapsed).
+            // carries the live metrics (shells, elapsed). Set before the pack starts: were it
+            // to throw after, the caller would destroy the atlas under the running pack.
             UvProgress.SetPhase("xatlas pack", fraction: -1f);
-
+            var wait = new NativePackWait(Task.Run(nativePack), shellCount, internalRes);
             return pumpEditor ? PollNativePackInteractive(wait) : Task.FromResult(WaitNativePackSync(wait));
         }
 
@@ -1208,9 +1206,22 @@ namespace SashaRX.MeshLab
 
         static void EndNativeSessionNow()
         {
-            try { XatlasNative.xatlasDestroy(); }
+            try
+            {
+                if (s_stopRaised)
+                {
+                    s_stopRaised = false;
+                    XatlasNative.xatlasCreate();
+                }
+                XatlasNative.xatlasDestroy();
+            }
             finally { ReleaseNativeSession(); }
         }
+
+        // Set once a pack was asked to stop. A library built before the request was one atlas's own keeps it for the whole
+        // process until the next xatlasCreate, and meanwhile every xatlas unwrap of Remesh & Bake, which never calls that,
+        // ends without an atlas.
+        static volatile bool s_stopRaised;
 
         /// <summary>
         /// One native pack as the editor waits on it: progress, Cancel and the time limit turn
@@ -1264,9 +1275,17 @@ namespace SashaRX.MeshLab
                 {
                     stopRequested = true;
                     stopRequestedAt = now;
-                    stopUnavailable = !XatlasNative.xatlasRequestStop();
+                    stopUnavailable = !RaiseStop();
                 }
                 return now - stopRequestedAt > StopGraceSeconds;
+            }
+
+            /// <summary>Asks the running pack to stop; false when the library that is loaded cannot.</summary>
+            static bool RaiseStop()
+            {
+                if (!XatlasNative.xatlasRequestStop()) return false;
+                s_stopRaised = true;
+                return true;
             }
 
             /// <summary>Whether the pack completed with output; logs why not.</summary>
@@ -1404,201 +1423,21 @@ namespace SashaRX.MeshLab
         // sweeps). Interactive callers should use <see cref="RepackSingleAsync"/>
         // so the editor main thread keeps repainting during xatlas's pack.
         public static RepackResult RepackSingle(Mesh mesh, RepackOptions opts)
-            => RepackSingleCore(mesh, opts, RunPackCancelableSync, onWorker: false).GetAwaiter().GetResult();
+            => RepackAsync(new[] { mesh }, opts, interactive: false, jointDensity: false).GetAwaiter().GetResult()[0];
 
-        /// <summary>Async variant: the main thread is free during xatlas's native pack and the passes before it
-        /// (shells, ARAP, density), which run on a worker.</summary>
-        public static Task<RepackResult> RepackSingleAsync(Mesh mesh, RepackOptions opts)
-            => RepackSingleCore(mesh, opts, RunPackCancelableAsyncDelegate, onWorker: true);
+        /// <summary>Async variant: the main thread only reads the mesh and sets its UV2, as in <see cref="RepackMultiAsync"/>.</summary>
+        public static async Task<RepackResult> RepackSingleAsync(Mesh mesh, RepackOptions opts)
+            => (await RepackAsync(new[] { mesh }, opts, interactive: true, jointDensity: false))[0];
 
-        static async Task<RepackResult> RepackSingleCore(Mesh mesh, RepackOptions opts, PackFn packFn, bool onWorker)
+        /// <summary>
+        /// Why a mesh cannot be packed, null when it can. Asked of every mesh before the native session: xatlas takes a
+        /// mesh without indices for one with a triangle per three vertices and reads past the empty index buffer, which
+        /// takes Unity down with it.
+        /// </summary>
+        static string WhyNotPackable(PackMesh mesh)
         {
-            var result = new RepackResult();
-
-            // ── Read mesh data ──
-            Vector2[] uv0 = mesh.uv;
-            if (uv0 == null || uv0.Length == 0)
-            {
-                result.error = "Mesh has no UV0";
-                return result;
-            }
-
-            int[] tris = mesh.triangles;
-            int vertCount = mesh.vertexCount;
-            int faceCount = tris.Length / 3;
-
-            // 3D vertex positions — needed by tile-merge guard to compare
-            // shell 3D AABB size (rejects same-UV0-region shells whose 3D
-            // shapes differ, e.g. wood-plank vs box-lid sharing the same
-            // wood-texture UV0 region).
-            Vector3[] positions = mesh.vertices;
-            string meshName = mesh.name;
-
-            // Everything from here to the pack is pure (arrays in, arrays out): on a worker for an interactive pack.
-            List<UvShell> shells = null;
-            uint[] faceShellIds = null;
-            float[] uvFlat = null;
-            int oversample = 0;
-            uint internalRes = 0, internalPad = 0;
-            bool prepared = false;
-            await OffMainThread(onWorker, () =>
-            {
-                // ── Extract shells + build per-face shell IDs ──
-                List<List<int>> overlapGroups;
-                faceShellIds = UvShellExtractor.BuildPerFaceShellIds(
-                    uv0, tris, out shells, out overlapGroups);
-
-                result.shellCount = shells.Count;
-                result.overlapGroupCount = overlapGroups.Count;
-                int overlapPairCount = UvShellExtractor.CountAabbOverlaps(shells);
-                UvtLog.Verbose($"[xatlas] Pre-repack: {shells.Count} shells, " +
-                    $"{overlapGroups.Count} overlap groups, {overlapPairCount} overlapping pairs");
-
-                // Hard-edge shell-split analysis. Pure diagnostic for now — the
-                // result is logged but the perFaceComponent map is not applied to
-                // faceShellIds. A future opt-in will materialise the split.
-                LogHardEdgeAnalysis(shells, tris, positions, meshLabel: meshName);
-
-                // Repack is also exposed as a standalone operation, so it cannot
-                // rely on the optional Weld stage having normalized UV0 first.
-                // mesh.uv returns a copy; normalize that working copy so the
-                // caller's UV0 channel remains unchanged.
-                result.flippedShells = NormalizeShellWinding(uv0, tris, shells);
-
-                // ── Flatten UV0 ──
-                uvFlat = FlattenUvCoordinates(uv0, vertCount);
-
-                // ── Pre-pack pipeline ──
-                // Two stages:
-                //   1. ARAP re-parameterization of stretched shells (Sander L²
-                //      gate) — fixes per-shell distortion at the vertex level.
-                //   2. Texel density correction (per-shell uniform scale) —
-                //      equalises post-ARAP shell areas. Uniform scale doesn't
-                //      distort the just-relaxed shapes.
-                //
-                // The earlier global-aspect bbox-to-1:1 pre-pass was removed:
-                // xatlas does not require a 1:1 input UV0, and anisotropic global
-                // scale only fought ARAP's per-shell output. Operates on the
-                // local uvFlat copy; mesh.uv is untouched.
-
-                if (opts.reparameterizeStretchedShells) ReparameterizeStretchedShells(opts, shells, tris, positions, uvFlat);
-
-                if (opts.normalizeTexelDensity)
-                {
-                    // Normalize logs its own [Density] summary at Info level
-                    // (pre/post au/a3 distribution + scale spread).
-                    TexelDensityNormalizer.Normalize(
-                        uvFlat, shells, tris, positions,
-                        targetCoverage: opts.targetUvCoverage);
-                }
-
-                if (!TryResolveBudgetedPackDimensions(opts, shells.Count,
-                        out oversample, out internalRes, out internalPad, out string packError))
-                {
-                    result.error = packError;
-                    UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] {packError} — refusing to start pack.");
-                    return;
-                }
-
-                // Diagnostic: predict xatlas Stage B per-chart amplification
-                // (ceil(extent)/extent per axis) on the actual UVs we hand
-                // xatlas. Reveals which shells are sub-pixel risks BEFORE the
-                // pack — so we know whether the remaining density spread is
-                // legitimate (real sub-pixel ribbons) or our own doing.
-                LogStageBRisk(uvFlat, shells, tris, internalRes, opts.texelsPerUnit, meshName, "prePack");
-                prepared = true;
-            });
-            if (!prepared) return result;
-
-            // NOTE: a UV0 perturbation of overlap groups (removed) was a no-op for AddUvMesh paths
-            // — xatlas does NOT dedup UvMesh charts by UV similarity. It
-            // segments faces into charts by faceMaterial (= our shellID,
-            // unique per shell) plus colocal-UV walk gated by
-            // vertexToChartMap (xatlas.cpp:6261-6279), so distinct
-            // shellIDs always land in distinct charts regardless of UV
-            // overlap. The perturb was multiplying sumUV by ~100× on
-            // models with large overlap groups, collapsing the auto-tpu
-            // and pushing every shell back into the sub-pixel regime.
-            // Removed; if a UV-dedup workaround is ever needed it should
-            // be an area-preserving shear, not a cumulative scale.
-
-            // ── Group-aware merge of overlapping shells ──
-            // Tiled-UV0 models (Wooden_Box_Long etc.) carry N>>K shells where
-            // K-many representative patches are duplicated N times by tile
-            // instancing — all overlapping in UV0. xatlas would pack the N
-            // independent charts and leave most of the atlas empty. Instead,
-            // we pick one representative per overlap-group, feed xatlas ONLY
-            // Flatten triangle indices into the uint32 buffer xatlas wants.
-            // Every shell is fed to xatlas as its own chart — UV2 must be
-            // unique per shell (lightmap channel); the previous "merge
-            // overlapping tiles" mode that collapsed tile-instances into one
-            // shared chart was removed because it produced incorrect baked
-            // lighting for instanced parts.
-            uint[] indices = NativeTriangleIndices(tris);
-            uint[] xatlasFaceShellIds = faceShellIds;
-            uint   xatlasFaceCount    = (uint)faceCount;
-
-            // ── xatlas pipeline ──
-            if (!TryAcquireNativeSession())
-            {
-                result.error = kSessionBusyError;
-                return result;
-            }
-            try
-            {
-                XatlasNative.xatlasCreate();
-                int addErr = XatlasNative.xatlasAddUvMesh(
-                    uvFlat, (uint)vertCount,
-                    indices, (uint)indices.Length,
-                    xatlasFaceShellIds, xatlasFaceCount);
-
-                if (addErr != 0)
-                {
-                    result.error = $"xatlasAddUvMesh error {addErr}";
-                    return result;
-                }
-
-                // Oversample the internal xatlas atlas. xatlas's unconditional
-                // per-chart ceil(extents) stretch (xatlas.cpp:8345-8362) breaks
-                // uniform density when shells have sub-pixel extents in atlas
-                // space. Running the pack at oversample× the user-facing
-                // resolution makes every chart's extent oversample× larger, so
-                // ceil rounding becomes fractional. Padding scales by the same
-                // factor to keep the gap fraction in UV space constant.
-                var pack = await PackFitted(packFn, mesh.name, mesh.name, opts, shells.Count,
-                    internalRes, oversample, internalPad, UvArea(uvFlat, tris));
-                bool packed = pack.packed;
-                if (!packed)
-                {
-                    // The pack also returns false when it was refused or failed; both log why.
-                    result.cancelled = UvProgress.CancelRequested;
-                    result.error = result.cancelled ? "cancelled" : PackNotCompleted;
-                    return result;
-                }
-
-                if (XatlasNative.xatlasGetMeshCount() == 0)
-                {
-                    result.error = "xatlas returned 0 meshes";
-                    return result;
-                }
-
-                result.atlasWidth  = XatlasNative.xatlasGetAtlasWidth();
-                result.atlasHeight = XatlasNative.xatlasGetAtlasHeight();
-                result.chartCount  = XatlasNative.xatlasGetChartCount();
-
-                UvtLog.Info(UvtLog.Category.Repack,
-                    $"xatlas pack '{mesh.name}': req={opts.resolution}, actual={result.atlasWidth}x{result.atlasHeight}, charts={result.chartCount}");
-                result.resolution = pack.resolution;
-
-                ReadSingleRepackOutput(mesh, opts, ref result, tris, positions, shells, faceShellIds,
-                    PackPaddingInUv(internalPad, result.atlasWidth, result.atlasHeight));
-            }
-            finally
-            {
-                EndNativeSession();
-            }
-
-            return result;
+            if (mesh.uv0 == null || mesh.uv0.Length == 0) return $"mesh '{mesh.name}' has no UV0";
+            return mesh.tris.Length == 0 ? $"mesh '{mesh.name}' has no triangles" : null;
         }
 
         static float[] FlattenUvCoordinates(Vector2[] uv0, int vertCount)
@@ -1625,67 +1464,72 @@ namespace SashaRX.MeshLab
         /// <summary>Repairs unpacked charts through audited ARAP, bevel development and rigid point-branch separation.</summary>
         internal static void ReparameterizeStretchedShells(RepackOptions opts, List<UvShell> shells, int[] tris, Vector3[] positions, float[] uvFlat,
             System.Threading.CancellationToken token = default)
+            => FlattenStretchedShells(opts, shells, tris, positions, uvFlat, null, token);
+
+        enum Flattening { Kept, Flattened, Skipped }
+
+        /// <param name="shellDone">Told, before each shell, how many went before it, from any thread; null for nobody.</param>
+        static void FlattenStretchedShells(RepackOptions opts, List<UvShell> shells, int[] tris, Vector3[] positions, float[] uvFlat,
+            Action<int> shellDone, System.Threading.CancellationToken token)
         {
-            int stretchedFound = 0, converged = 0, skipped = 0;
-            float[] candidate = null;
-            for (int si = 0; si < shells.Count; si++)
+            // A shell holds every face of its vertices, so no two share one: each reads and writes its own places of both
+            // arrays, and on all cores the shells come out as they would one after another.
+            var candidate = (float[])uvFlat.Clone();
+            var outcomes = new Flattening[shells.Count];
+            int begun = 0;
+            var cores = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) };
+            Parallel.For(0, shells.Count, cores, si =>
             {
-                token.ThrowIfCancellationRequested();
+                shellDone?.Invoke(System.Threading.Interlocked.Increment(ref begun) - 1);
                 var shell = shells[si];
-                if (shell?.vertexIndices == null || shell.vertexIndices.Count < 3) continue;
-                float l2 = ShellQuality.ComputeL2Stretch(shell, tris, positions, uvFlat);
-                Dictionary<int, Vector2> Coordinates(float[] values) => shell.vertexIndices.ToDictionary(v => v,
-                    v => new Vector2(values[v * 2], values[v * 2 + 1]));
-                // The shell's coordinates as they stand: read by every check below and, after ARAP, as the
-                // layout to beat (uvFlat itself changes only once a result is taken). Built once per shell.
-                var current = Coordinates(uvFlat);
-                var before = TransferCandidateQuality.Measure(shell, tris, positions, current, false);
-                if ((float.IsNaN(l2) || l2 < opts.stretchThreshold) && !before.NeedsRecovery
-                    && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)
-                    && !FoldsOverItself(shell, tris, positions, current)) continue;
-                stretchedFound++;
-                var shellTriIndices = shell.faceIndices?.ToArray() ?? new int[0];
-                if (shellTriIndices.Length == 0) { skipped++; continue; }
-                if (candidate == null) candidate = (float[])uvFlat.Clone();
-                foreach (int v in shell.vertexIndices)
-                { candidate[v * 2] = uvFlat[v * 2]; candidate[v * 2 + 1] = uvFlat[v * 2 + 1]; }
-                if (ArapParameterization.Reparameterize(
-                        positions, tris, shellTriIndices, shell.vertexIndices,
-                        candidate, opts.arapIterations, out _, token))
-                {
-                    before = TransferCandidateQuality.Measure(shell, tris, positions, current);
-                    var after = TransferCandidateQuality.Measure(shell, tris, positions, Coordinates(candidate));
-                    // These are unpacked chart coordinates. Bounds are chosen by
-                    // the packer; only metric and local contacts constrain ARAP.
-                    before.outOfBoundsVertices = after.outOfBoundsVertices = 0;
-                    if (after.Improves(before) || Unfolds(before, after))
-                    {
-                        foreach (int v in shell.vertexIndices)
-                        { uvFlat[v * 2] = candidate[v * 2]; uvFlat[v * 2 + 1] = candidate[v * 2 + 1]; }
-                        converged++;
-                        UvtLog.Verbose(UvtLog.Category.Repack,
-                            $"[Repack] ARAP: shell {si} L²={l2:F2}, worst stretch {before.worstAnisotropy:G5} → {after.worstAnisotropy:G5}");
-                    }
-                    else if (RecoverWithoutArap(shell, tris, positions, uvFlat, token)) converged++;
-                    else skipped++;
-                }
-                else if (RecoverWithoutArap(shell, tris, positions, uvFlat, token)) converged++;
-                else
-                    skipped++;
-            }
-            foreach (var shell in shells)
-            {
-                if (shell?.vertexIndices == null || shell.vertexIndices.Count < 3) continue;
-                var original = shell.vertexIndices.ToDictionary(v => v, v => new Vector2(uvFlat[v * 2], uvFlat[v * 2 + 1]));
-                var recovered = UvPointJunctionRecovery.TryRecover(shell, tris, positions, original, token);
-                if (recovered == null) continue;
+                if (shell?.vertexIndices == null || shell.vertexIndices.Count < 3) return;
+                outcomes[si] = FlattenStretchedShell(opts, shell, tris, positions, uvFlat, candidate, token);
+                var recovered = UvPointJunctionRecovery.TryRecover(shell, tris, positions, ShellUv(shell, uvFlat), token);
+                if (recovered == null) return;
                 token.ThrowIfCancellationRequested();
-                foreach (var pair in recovered)
-                { uvFlat[pair.Key * 2] = pair.Value.x; uvFlat[pair.Key * 2 + 1] = pair.Value.y; }
-            }
-            if (stretchedFound > 0)
+                WriteShellUv(recovered, uvFlat);
+            });
+            int converged = outcomes.Count(o => o == Flattening.Flattened), skipped = outcomes.Count(o => o == Flattening.Skipped);
+            if (converged + skipped > 0)
                 UvtLog.Info(UvtLog.Category.Repack,
-                    $"[Repack] ARAP: reparameterized {converged}/{stretchedFound} stretched shells (L²>{opts.stretchThreshold:F2}, local metric failure or folded over itself, skipped {skipped})");
+                    $"[Repack] ARAP: reparameterized {converged}/{converged + skipped} stretched shells (L²>{opts.stretchThreshold:F2}, local metric failure or folded over itself, skipped {skipped})");
+        }
+
+        /// <summary>Unwraps one shell again where its UV0 is stretched, collapsed or folded over itself.
+        /// <paramref name="candidate"/> is as long as the mesh's UV, of which only the shell's own places are used.</summary>
+        static Flattening FlattenStretchedShell(RepackOptions opts, UvShell shell, int[] tris, Vector3[] positions, float[] uvFlat,
+            float[] candidate, System.Threading.CancellationToken token)
+        {
+            float l2 = ShellQuality.ComputeL2Stretch(shell, tris, positions, uvFlat);
+            // The shell's coordinates as they stand: read by every check below and, after ARAP, as the
+            // layout to beat (uvFlat itself changes only once a result is taken). Built once per shell.
+            var current = ShellUv(shell, uvFlat);
+            var before = TransferCandidateQuality.Measure(shell, tris, positions, current, false);
+            if ((float.IsNaN(l2) || l2 < opts.stretchThreshold) && !before.NeedsRecovery
+                && before.worstAnisotropy <= 1.25 && !IsCollapsed(shell, tris, positions, uvFlat)
+                && !FoldsOverItself(shell, tris, positions, current)) return Flattening.Kept;
+            var shellTriIndices = shell.faceIndices?.ToArray() ?? new int[0];
+            if (shellTriIndices.Length == 0) return Flattening.Skipped;
+            WriteShellUv(current, candidate);
+            if (ArapParameterization.Reparameterize(
+                    positions, tris, shellTriIndices, shell.vertexIndices,
+                    candidate, opts.arapIterations, out _, token))
+            {
+                before = TransferCandidateQuality.Measure(shell, tris, positions, current);
+                var flattened = ShellUv(shell, candidate);
+                var after = TransferCandidateQuality.Measure(shell, tris, positions, flattened);
+                // These are unpacked chart coordinates. Bounds are chosen by
+                // the packer; only metric and local contacts constrain ARAP.
+                before.outOfBoundsVertices = after.outOfBoundsVertices = 0;
+                if (after.Improves(before) || Unfolds(before, after))
+                {
+                    WriteShellUv(flattened, uvFlat);
+                    UvtLog.Verbose(UvtLog.Category.Repack,
+                        $"[Repack] ARAP: shell {shell.shellId} L²={l2:F2}, worst stretch {before.worstAnisotropy:G5} → {after.worstAnisotropy:G5}");
+                    return Flattening.Flattened;
+                }
+            }
+            return RecoverWithoutArap(shell, tris, positions, uvFlat, token) ? Flattening.Flattened : Flattening.Skipped;
         }
 
         // A chart folded over itself (the two halves of a mirrored panel on one UV0 rectangle,
@@ -1740,28 +1584,40 @@ namespace SashaRX.MeshLab
             if (!(before.worstAnisotropy > BevelUvRecovery.CollapsedAnisotropy)) return false;
             PrincipalPlane(vertices, positions, out double[] centre, out Vector3 axisU, out Vector3 axisV);
             if (axisU == Vector3.zero || axisV == Vector3.zero) return false;
-            var candidate = (float[])uvFlat.Clone();
             var projected = new Dictionary<int, Vector2>(vertices.Count);
             foreach (int v in vertices)
             {
                 var p = positions[v];
                 double dx = p.x - centre[0], dy = p.y - centre[1], dz = p.z - centre[2];
-                var point = new Vector2((float)(dx * axisU.x + dy * axisU.y + dz * axisU.z), (float)(dx * axisV.x + dy * axisV.y + dz * axisV.z));
-                projected[v] = point;
-                candidate[v * 2] = point.x;
-                candidate[v * 2 + 1] = point.y;
+                projected[v] = new Vector2((float)(dx * axisU.x + dy * axisU.y + dz * axisU.z), (float)(dx * axisV.x + dy * axisV.y + dz * axisV.z));
             }
             var after = TransferCandidateQuality.Measure(shell, tris, positions, projected);
             ShellAreas(shell, tris, positions, uvFlat, out double area3D, out double areaBefore);
-            ShellAreas(shell, tris, positions, candidate, out _, out double areaAfter);
-            if (!after.overlapScanComplete || after.invalidFaces > before.invalidFaces || after.overlapPairs > before.overlapPairs
-                || !(areaAfter > 0) || !OverlapsNoMore(before, areaBefore, after, areaAfter)) return false;
+            WriteShellUv(projected, uvFlat);
+            ShellAreas(shell, tris, positions, uvFlat, out _, out double areaAfter);
             double worst = WorstStretchPastSlivers(shell, tris, positions, projected, area3D * SliverArea);
-            if (!(worst <= FlatProjectionStretch)) return false;
-            Array.Copy(candidate, uvFlat, uvFlat.Length);
+            if (!after.overlapScanComplete || after.invalidFaces > before.invalidFaces || after.overlapPairs > before.overlapPairs
+                || !(areaAfter > 0) || !OverlapsNoMore(before, areaBefore, after, areaAfter) || !(worst <= FlatProjectionStretch))
+            {
+                WriteShellUv(original, uvFlat);
+                return false;
+            }
             UvtLog.Verbose(UvtLog.Category.Repack,
                 $"[Repack] Shell with collapsed faces ({shell.faceIndices.Count} faces) projected onto its plane: worst stretch {before.worstAnisotropy:G3} → {worst:G3}");
             return true;
+        }
+
+        static Dictionary<int, Vector2> ShellUv(UvShell shell, float[] uvFlat)
+            => shell.vertexIndices.ToDictionary(v => v, v => new Vector2(uvFlat[v * 2], uvFlat[v * 2 + 1]));
+
+        // A shell's coordinates into its own places of the mesh's UV: no other shell's vertices are touched.
+        static void WriteShellUv(Dictionary<int, Vector2> uv, float[] uvFlat)
+        {
+            foreach (var pair in uv)
+            {
+                uvFlat[pair.Key * 2] = pair.Value.x;
+                uvFlat[pair.Key * 2 + 1] = pair.Value.y;
+            }
         }
 
         // Overlap measured against the shell's own UV area, before and after a change of scale.
@@ -1932,7 +1788,7 @@ namespace SashaRX.MeshLab
         internal static bool RecoverBoundaryBevel(UvShell shell, int[] tris, Vector3[] positions,
             float[] uvFlat, System.Threading.CancellationToken token)
         {
-            var original = shell.vertexIndices.ToDictionary(v => v, v => new Vector2(uvFlat[v * 2], uvFlat[v * 2 + 1]));
+            var original = ShellUv(shell, uvFlat);
             var candidate = BevelUvRecovery.TryRecover(shell, tris, positions, original, token);
             if (candidate == null) return false;
             var before = TransferCandidateQuality.Measure(shell, tris, positions, original);
@@ -1940,97 +1796,11 @@ namespace SashaRX.MeshLab
             before.outOfBoundsVertices = after.outOfBoundsVertices = 0;
             if (!after.Improves(before) || after.worstAnisotropy > 10000) return false;
             token.ThrowIfCancellationRequested();
-            foreach (var pair in candidate)
-            { uvFlat[pair.Key * 2] = pair.Value.x; uvFlat[pair.Key * 2 + 1] = pair.Value.y; }
+            WriteShellUv(candidate, uvFlat);
             return true;
         }
 
-        /// <summary>Maps packed chart output back to mesh vertices, applies configured UV corrections and records the single-mesh result.</summary>
-        static void ReadSingleRepackOutput(Mesh mesh, RepackOptions opts, ref RepackResult result,
-            int[] tris, Vector3[] positions, List<UvShell> shells, uint[] faceShellIds, float packPadding)
-        {
-            // ── Get raw output data ──
-            int vertCount = mesh.vertexCount;
-            int faceCount = tris.Length / 3;
-            int outVertCount  = XatlasNative.xatlasGetOutputVertexCount(0);
-            int outIndexCount = XatlasNative.xatlasGetOutputIndexCount(0);
-
-            if (outVertCount == 0 || outIndexCount == 0)
-            {
-                result.error = $"xatlas output empty: verts={outVertCount}, idx={outIndexCount}";
-                return;
-            }
-
-            uint[]  outXref  = new uint[outVertCount];
-            float[] outUV    = new float[outVertCount * 2];
-            uint[]  outChart = new uint[outVertCount];
-            uint[]  outIdx   = new uint[outIndexCount];
-
-            XatlasNative.xatlasGetOutputVertexData(0, outXref, outUV, outChart, outVertCount);
-            XatlasNative.xatlasGetOutputIndices(0, outIdx, outIndexCount);
-
-            LogRawXatlasDensity(outUV, outChart, outIdx, outVertCount, outIndexCount, mesh.name);
-
-            // ── C#-side UV2 assignment ──
-            Vector2[] uv2;
-            uint[] vertChartId;
-            int conflicts;
-            AssignUv2(vertCount, faceCount, tris,
-                      outVertCount, outXref, outUV, outChart,
-                      outIndexCount, outIdx,
-                      out uv2, out vertChartId, out conflicts);
-
-            result.conflictVertices = conflicts;
-
-            LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postAssign]");
-
-            // ── Post-process: fix orphan vertices ──
-            int orphanVerts, orphanTris, snapped;
-            FixOrphanVertices(uv2, tris, vertChartId, out orphanVerts, out orphanTris, out snapped);
-            result.orphanVertices = orphanVerts;
-            result.orphanTriangles = orphanTris;
-            result.snappedVertices = snapped;
-
-            LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postOrphan]");
-
-            if (opts.postPackDensityCorrection)
-            {
-                ApplyPostPackDensityCorrectionToTarget(uv2, tris, positions, shells, vertChartId, mesh.name, 0d, packPadding,
-                    minChartUv: MinCorrectedChartUv(result.resolution > 0 ? result.resolution : result.atlasWidth,
-                        result.resolution > 0 ? result.resolution : result.atlasHeight,
-                        result.atlasWidth > 0 ? opts.borderPadding : 0u));
-                LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postCorrection]");
-            }
-
-            // ── Border padding inset ──
-            if (opts.borderPadding > 0 && result.atlasWidth > 0)
-            {
-                // Inset is computed against user-facing resolution, not the
-                // oversampled internal atlas dims — otherwise border pixels
-                // become sub-pixel in the final lightmap.
-                uint refAtlasW = result.resolution > 0 ? result.resolution : result.atlasWidth;
-                uint refAtlasH = result.resolution > 0 ? result.resolution : result.atlasHeight;
-                ApplyBorderInset(uv2, opts.borderPadding, refAtlasW, refAtlasH);
-                LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [postBorder]");
-            }
-
-            // ── Apply UV2 (channel 1 — Unity lightmap channel, mesh.uv2) ──
-            // A lightmap UV outside [0,1] samples another chart: the result always stays inside.
-            int clampedOutOfUnit = ClampUvsToUnit(uv2, out float overshoot);
-            mesh.SetUVs(1, uv2);
-            LogUnitClamp(UvtLog.Category.Repack, $"'{mesh.name}'", clampedOutOfUnit, overshoot,
-                result.resolution > 0 ? result.resolution : result.atlasWidth);
-            result.ok = true;
-
-            LogAtlasUtilization("Atlas utilization", $"'{mesh.name}'", ComputeUv2CoverageFraction(uv2, tris), shells.Count);
-
-            LogPostPackDensity(uv2, tris, positions, shells, mesh.name + " [final]");
-
-            UvtLog.Verbose($"[xatlas] '{mesh.name}': atlas={result.atlasWidth}x{result.atlasHeight}, " +
-                      $"charts={result.chartCount}, conflicts={conflicts}, orphans={orphanVerts}");
-        }
-
-        // Delegate signature for the pack step — lets RepackMultiCore share
+        // Delegate signature for the pack step — lets PackMeshes share
         // its body between sync and async callers. Sync entry uses
         // <see cref="RunPackCancelableSync"/> which wraps the blocking call in
         // <c>Task.FromResult</c>; the async entry uses
@@ -2074,7 +1844,7 @@ namespace SashaRX.MeshLab
         // editor main thread keeps repainting during xatlas's native pack.
         // ─────────────────────────────────────────────────────────────────
         public static RepackResult[] RepackMulti(Mesh[] meshes, RepackOptions opts)
-            => RepackMultiCore(meshes, opts, RunPackCancelableSync, onWorker: false).GetAwaiter().GetResult();
+            => RepackAsync(meshes, opts, interactive: false, jointDensity: true).GetAwaiter().GetResult();
 
         /// <summary>
         /// Async variant: the main thread is free during the whole pack, not only xatlas's native pack. The meshes
@@ -2082,370 +1852,373 @@ namespace SashaRX.MeshLab
         /// atlas back run on a worker, so Make Lightmap UVs holds the editor only for the reads.
         /// </summary>
         public static Task<RepackResult[]> RepackMultiAsync(Mesh[] meshes, RepackOptions opts)
-            => RepackMultiCore(meshes, opts, RunPackCancelableAsyncDelegate, onWorker: true);
+            => RepackAsync(meshes, opts, interactive: true, jointDensity: true);
 
-        // Pure work (arrays in, arrays out, no Unity object) on a worker for an interactive pack, in the call otherwise:
-        // the sync wrapper (tests, batch) is already off the editor loop and must not wait on it.
-        static Task OffMainThread(bool onWorker, Action work)
+        // Pure work (arrays in, arrays out, no Unity object) on a worker for an interactive caller, its token tripped by
+        // Cancel; in the call otherwise: the sync wrapper (tests, batch) is already off the editor loop and must not
+        // wait on it. It has no token to trip, so the work looks at the cancel itself between meshes (StopIfCancelled).
+        internal static Task OffMainThread(bool onWorker, Action<System.Threading.CancellationToken> work)
+            => ReverseUvTransfer.RunForwardCpuWork(token => { work(token); return true; }, onWorker, System.Threading.CancellationToken.None);
+
+        static void StopIfCancelled(System.Threading.CancellationToken token)
         {
-            if (!onWorker) { work(); return Task.CompletedTask; }
-            return Task.Run(work);
+            if (UvProgress.CancelRequested) throw new OperationCanceledException(token);
         }
 
-        static async Task<RepackResult[]> RepackMultiCore(Mesh[] meshes, RepackOptions opts, PackFn packFn, bool onWorker)
+        /// <summary>A mesh on its way through a pack: what the main thread read of it, and what the passes make of that on a worker.</summary>
+        internal sealed class PackMesh
         {
-            int meshCount = meshes.Length;
-            var results = new RepackResult[meshCount];
-            // Unity objects are read here, on the main thread; the worker parts below use these.
-            var names = new string[meshCount];
-            for (int m = 0; m < meshCount; m++)
+            internal string name;
+            // A copy of the mesh's UV0: the pack turns its mirrored shells round in it, the mesh keeps its own.
+            internal Vector2[] uv0;
+            internal int[] tris;
+            internal Vector3[] positions;
+            internal List<UvShell> shells;
+            internal uint[] faceShellIds;
+            // The UV0 xatlas packs: the stretched shells flattened, the density evened out.
+            internal float[] uvFlat;
+            // The packed UV and the chart of each vertex; null until the atlas is read back, and for a mesh it holds nothing of.
+            internal Vector2[] uv2;
+            internal uint[] chartIds;
+
+            internal static PackMesh Read(Mesh mesh) => new PackMesh
+                { name = mesh.name, uv0 = mesh.uv, tris = mesh.triangles, positions = mesh.vertices };
+        }
+
+        /// <summary>What xatlas packs: the charts of so many shells and their UV area, on the internal (oversampled) side with its
+        /// padding, and the internal side the charts are expected to need (<see cref="ExpectedSide"/>, at least the one asked for).</summary>
+        struct PackSize
+        {
+            internal int shellCount, oversample;
+            internal uint resolution, padding, expectedSide;
+            internal double uvArea;
+        }
+
+        static RepackResult[] AllFailed(RepackResult[] results, string error)
+        {
+            for (int m = 0; m < results.Length; m++) results[m].error = error;
+            return results;
+        }
+
+        static RepackResult[] AllCancelled(RepackResult[] results)
+        {
+            for (int m = 0; m < results.Length; m++)
             {
-                if (!meshes[m])
-                {
-                    results[m].error = "No mesh";
-                    return results;
-                }
-                names[m] = meshes[m].name;
+                // A mesh read back before the cancel was seen has no result either.
+                results[m].ok = false;
+                results[m].cancelled = true;
             }
+            return AllFailed(results, "cancelled");
+        }
 
-            // ── Per-mesh pre-processing data ──
-            var allUv0        = new Vector2[meshCount][];
-            var allTris       = new int[meshCount][];
-            var allPositions  = new Vector3[meshCount][];
-            var allShells     = new List<UvShell>[meshCount];
-            var allOverlap    = new List<List<int>>[meshCount];
-            var allFaceShells = new uint[meshCount][];
-
-            // Validate all meshes up-front (the reads on the main thread)
-            for (int m = 0; m < meshCount; m++)
+        /// <summary>The body of every repack: reads the meshes, packs them into one atlas (<see cref="PackMeshes"/>) and sets
+        /// their UV2. Unity objects are touched here alone, on the main thread.</summary>
+        static async Task<RepackResult[]> RepackAsync(Mesh[] meshes, RepackOptions opts, bool interactive, bool jointDensity)
+        {
+            var read = new PackMesh[meshes.Length];
+            for (int m = 0; m < meshes.Length; m++)
             {
-                var mesh = meshes[m];
-                allUv0[m] = mesh.uv;
-                if (allUv0[m] == null || allUv0[m].Length == 0)
-                {
-                    results[m].error = "Mesh has no UV0";
-                    return results;
-                }
-                allTris[m] = mesh.triangles;
-                allPositions[m] = mesh.vertices;
+                if (!meshes[m]) return AllFailed(new RepackResult[meshes.Length], $"mesh {m} of the atlas is missing");
+                read[m] = PackMesh.Read(meshes[m]);
             }
+            var results = await PackMeshes(read, opts, interactive, jointDensity);
+            for (int m = 0; m < meshes.Length; m++)
+                if (results[m].ok) meshes[m].SetUVs(1, read[m].uv2);
+            return results;
+        }
 
-            await OffMainThread(onWorker, () =>
-            {
-                for (int m = 0; m < meshCount; m++)
-                {
-                    List<UvShell> shells;
-                    List<List<int>> overlapGroups;
-                    allFaceShells[m] = UvShellExtractor.BuildPerFaceShellIds(
-                        allUv0[m], allTris[m], out shells, out overlapGroups);
-                    allShells[m]  = shells;
-                    allOverlap[m] = overlapGroups;
-
-                    results[m].shellCount        = shells.Count;
-                    results[m].overlapGroupCount  = overlapGroups.Count;
-                    int overlapPairs = UvShellExtractor.CountAabbOverlaps(shells);
-                    UvtLog.Verbose($"[xatlas] Pre-repack mesh {m}: {shells.Count} shells, " +
-                        $"{overlapGroups.Count} overlap groups, {overlapPairs} overlapping pairs");
-
-                    LogHardEdgeAnalysis(shells, allTris[m], allPositions[m], meshLabel: names[m]);
-                }
-
-                // RepackMulti can be invoked directly from the Repack tab (and
-                // Weld is optional in the full pipeline), so normalize every
-                // local UV0 copy at this API boundary instead of assuming a
-                // previous stage ran.
-                for (int m = 0; m < meshCount; m++)
-                    results[m].flippedShells = NormalizeShellWinding(
-                        allUv0[m], allTris[m], allShells[m]);
-            });
-
-            // Local UV0 copies (flattened) per mesh — fed to xatlas, mutated
-            // by pre-pack passes (ARAP + density normalisation + perturbation);
-            // mesh.uv is never touched.
-            var allUvFlat = new float[meshCount][];
-
-            // ── Single xatlas session for all meshes ──
-            if (!TryAcquireNativeSession())
-            {
-                // Nothing was packed, so every mesh carries the same failure —
-                // the per-mesh loop in the tool logs and skips each of them.
-                for (int m = 0; m < meshCount; m++)
-                    results[m].error = kSessionBusyError;
-                return results;
-            }
+        /// <summary>
+        /// Packs the meshes into one atlas and leaves each its UV2 (<see cref="PackMesh.uv2"/>). No Unity object is
+        /// touched. An interactive pack runs on workers, xatlas's own part as well.
+        /// </summary>
+        /// <param name="jointDensity">Whether the density correction shrinks the shells of all meshes toward one density,
+        /// the median by surface area. Without it each mesh has its own, the median of its shells by count: what a mesh
+        /// packed on its own always had.</param>
+        internal static async Task<RepackResult[]> PackMeshes(PackMesh[] meshes, RepackOptions opts, bool interactive, bool jointDensity)
+        {
+            var results = new RepackResult[meshes.Length];
+            if (meshes.Length == 0) return results;
+            // A mesh that cannot be packed leaves the whole atlas unmade, so every mesh of it says why, here and below.
+            string problem = meshes.Select(WhyNotPackable).FirstOrDefault(why => why != null);
+            if (problem != null) return AllFailed(results, problem);
+            if (!TryAcquireNativeSession()) return AllFailed(results, kSessionBusyError);
             try
             {
-                int oversampleM = 0;
-                uint internalResM = 0, internalPadM = 0;
-                int totalShellsM = 0;
-                bool prepared = false;
-                await OffMainThread(onWorker, () =>
+                PackSize size = default;
+                UvProgress.SetPhase("Preparing islands", fraction: -1f);
+                await OffMainThread(interactive, token => problem = PrepareAtlas(meshes, results, opts, out size, token));
+                if (problem != null) return AllFailed(results, problem);
+
+                PackFn packFn = RunPackCancelableSync;
+                if (interactive) packFn = RunPackCancelableAsyncDelegate;
+                string name = meshes.Length == 1 ? meshes[0].name : $"{meshes[0].name} +{meshes.Length - 1}";
+                bool ownDensity = opts.texelsPerUnit > 0f;
+                var pack = ownDensity ? await PackAtDensity(packFn, name, opts, size) : await PackFitted(packFn, name, opts, size);
+                if (!pack.packed)
                 {
-                    XatlasNative.xatlasCreate();
-                    // Add all meshes
-                    for (int m = 0; m < meshCount; m++)
-                    {
-                        int vertCount = allPositions[m].Length;
-
-                        float[] uvFlat = new float[vertCount * 2];
-                        for (int i = 0; i < vertCount; i++)
-                        {
-                            uvFlat[i * 2]     = allUv0[m][i].x;
-                            uvFlat[i * 2 + 1] = allUv0[m][i].y;
-                        }
-                        allUvFlat[m] = uvFlat;
-
-                        // Pre-pack pipeline (same two stages as RepackSingle):
-                        //   1. ARAP on stretched shells (Sander L²).
-                        //   2. Texel density (per-shell uniform scale).
-                        if (opts.reparameterizeStretchedShells)
-                        {
-                            ReparameterizeStretchedShells(opts, allShells[m], allTris[m], allPositions[m], uvFlat);
-                        }
-
-                    }
-
-                    // The atlas has one coverage budget. Giving each mesh that full
-                    // budget made tiny parts as large in UV as the main body, even
-                    // though all of their charts were packed into the same atlas.
-                    // Measure after every ARAP pass so a disabled coverage budget
-                    // also preserves the batch's total prepared UV area.
-                    if (opts.normalizeTexelDensity)
-                        TexelDensityNormalizer.NormalizeBatch(allUvFlat, allShells, allTris,
-                            allPositions, opts.targetUvCoverage);
-
-                    foreach (var shells in allShells) if (shells != null) totalShellsM += shells.Count;
-                    if (!TryResolveBudgetedPackDimensions(opts, totalShellsM,
-                            out oversampleM, out internalResM, out internalPadM, out string packError))
-                    {
-                        for (int m = 0; m < meshCount; m++) results[m].error = packError;
-                        UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] {packError} — refusing to start pack.");
-                        return;
-                    }
-
-                    for (int m = 0; m < meshCount; m++)
-                    {
-                        int vertCount = allPositions[m].Length;
-                        int faceCount = allTris[m].Length / 3;
-                        var uvFlat = allUvFlat[m];
-
-                        // Diagnostic: predict xatlas Stage B amplification on
-                        // the actual UVs we hand xatlas. See RepackSingle for
-                        // the rationale on removing the previous Perturb call.
-                        LogStageBRisk(uvFlat, allShells[m], allTris[m], internalResM, opts.texelsPerUnit, names[m], "prePack");
-
-                        // Every shell is fed to xatlas as its own chart (UV2 is
-                        // a unique-per-shell channel; the deleted "merge overlap
-                        // tiles" mode produced shared lightmap regions for tile
-                        // instances which is incorrect bake output).
-                        uint[] indices = new uint[allTris[m].Length];
-                        for (int i = 0; i < allTris[m].Length; i++)
-                            indices[i] = (uint)allTris[m][i];
-                        uint[] xatlasFaceShellIds = allFaceShells[m];
-                        uint   xatlasFaceCount    = (uint)faceCount;
-
-                        int addErr = XatlasNative.xatlasAddUvMesh(
-                            uvFlat, (uint)vertCount,
-                            indices, (uint)indices.Length,
-                            xatlasFaceShellIds, xatlasFaceCount);
-
-                        if (addErr != 0)
-                        {
-                            results[m].error = $"xatlasAddUvMesh error {addErr}";
-                            return;
-                        }
-                    }
-                    prepared = true;
-                });
-                if (!prepared) return results;
-
-                // Pack all charts together into one atlas
-                // See RepackSingle for oversample rationale (ceil-stretch fix)
-                // and RunPackCancelable for cost-budget + cancel handling.
-                double uvAreaM = 0.0;
-                for (int m = 0; m < meshCount; m++) uvAreaM += UvArea(allUvFlat[m], allTris[m]);
-                var packM = await PackFitted(packFn, "MultiMesh", meshCount == 1 ? meshes[0].name : $"{meshes[0].name} +{meshCount - 1}",
-                    opts, totalShellsM, internalResM, oversampleM, internalPadM, uvAreaM);
-                bool packedM = packM.packed;
-                if (!packedM)
-                {
-                    bool cancelledM = UvProgress.CancelRequested;
-                    for (int m = 0; m < meshCount; m++)
-                    {
-                        results[m].error = cancelledM ? "cancelled" : PackNotCompleted;
-                        results[m].cancelled = cancelledM;
-                    }
-                    return results;
+                    // The pack also returns false when it was refused or failed; both log why.
+                    return UvProgress.CancelRequested ? AllCancelled(results) : AllFailed(results, PackNotCompleted);
                 }
+                int packedMeshes = XatlasNative.xatlasGetMeshCount();
+                if (packedMeshes == 0) return AllFailed(results, "xatlas returned 0 meshes");
 
-                int outMeshCount = XatlasNative.xatlasGetMeshCount();
-                if (outMeshCount == 0)
-                {
-                    for (int m = 0; m < meshCount; m++)
-                        results[m].error = "xatlas returned 0 meshes";
-                    return results;
-                }
-
-                uint atlasW = XatlasNative.xatlasGetAtlasWidth();
-                uint atlasH = XatlasNative.xatlasGetAtlasHeight();
-                uint totalCharts = XatlasNative.xatlasGetChartCount();
-
+                uint width = XatlasNative.xatlasGetAtlasWidth(), height = XatlasNative.xatlasGetAtlasHeight();
                 // xatlas packs at the internal oversample: its atlas is that many times the output pixels.
-                int jointOversample = Math.Max(1, oversampleM);
-                UvtLog.Info($"[xatlas] Joint atlas: {atlasW}x{atlasH}" +
-                    (jointOversample > 1 ? $" at {jointOversample}× internal oversample ({(atlasW + jointOversample - 1) / jointOversample}x{(atlasH + jointOversample - 1) / jointOversample} output px before any scale to the {packM.resolution} px atlas)" : "") +
-                    $", total_charts={totalCharts}, meshes={outMeshCount}");
-                uint resolutionM = packM.resolution;
-
-                // ── Per-mesh output extraction ──
-                var allUv2 = new Vector2[meshCount][];
-                var allChartIds = new uint[meshCount][];
-
-                // Reading the atlas back and the density, border and clamp passes are pure: on a worker.
-                await OffMainThread(onWorker, () =>
+                uint oversample = (uint)size.oversample;
+                UvtLog.Info($"[xatlas] Joint atlas: {width}x{height}" +
+                    (oversample > 1 ? $" at {oversample}× internal oversample ({(width + oversample - 1) / oversample}x{(height + oversample - 1) / oversample} output px before any scale to the {pack.resolution} px atlas)" : "") +
+                    $", total_charts={XatlasNative.xatlasGetChartCount()}, meshes={packedMeshes}");
+                // The library's UVs fill its atlas. A layout at a density of its own stands in the lightmap's square instead.
+                var place = Vector2.one;
+                if (ownDensity && pack.resolution > 0)
                 {
-                    for (int m = 0; m < meshCount; m++)
-                    {
-                        int vertCount = allPositions[m].Length;
-                        int faceCount = allTris[m].Length / 3;
-
-                        results[m].atlasWidth  = atlasW;
-                        results[m].atlasHeight = atlasH;
-                        results[m].resolution  = resolutionM;
-
-                        int outVertCount  = XatlasNative.xatlasGetOutputVertexCount(m);
-                        int outIndexCount = XatlasNative.xatlasGetOutputIndexCount(m);
-
-                        if (outVertCount == 0 || outIndexCount == 0)
-                        {
-                            results[m].error = $"xatlas output empty for mesh {m}: verts={outVertCount}, idx={outIndexCount}";
-                            continue;
-                        }
-
-                        uint[]  outXref  = new uint[outVertCount];
-                        float[] outUV    = new float[outVertCount * 2];
-                        uint[]  outChart = new uint[outVertCount];
-                        uint[]  outIdx   = new uint[outIndexCount];
-
-                        XatlasNative.xatlasGetOutputVertexData(m, outXref, outUV, outChart, outVertCount);
-                        XatlasNative.xatlasGetOutputIndices(m, outIdx, outIndexCount);
-
-                        LogRawXatlasDensity(outUV, outChart, outIdx, outVertCount, outIndexCount, names[m]);
-
-                        results[m].chartCount = (uint)outVertCount; // per-mesh chart count approximation
-
-                        // Assign UV2
-                        Vector2[] uv2;
-                        uint[] vertChartId;
-                        int conflicts;
-                        AssignUv2(vertCount, faceCount, allTris[m],
-                                  outVertCount, outXref, outUV, outChart,
-                                  outIndexCount, outIdx,
-                                  out uv2, out vertChartId, out conflicts);
-                        results[m].conflictVertices = conflicts;
-
-                        LogPostPackDensity(uv2, allTris[m], allPositions[m], allShells[m], names[m] + " [postAssign]");
-
-                        // Fix orphan vertices
-                        int orphanVerts, orphanTris, snapped;
-                        FixOrphanVertices(uv2, allTris[m], vertChartId, out orphanVerts, out orphanTris, out snapped);
-                        results[m].orphanVertices  = orphanVerts;
-                        results[m].orphanTriangles = orphanTris;
-                        results[m].snappedVertices = snapped;
-
-                        LogPostPackDensity(uv2, allTris[m], allPositions[m], allShells[m], names[m] + " [postOrphan]");
-
-                        allUv2[m] = uv2;
-                        allChartIds[m] = vertChartId;
-                        results[m].ok = true;
-                    }
-
-                    double jointDensity = 0;
-                    if (opts.postPackDensityCorrection && opts.normalizeTexelDensity)
-                    {
-                        // Tiny charts receive the largest ceil(extent) amplification.
-                        // Weight the common median by surface area so a large count
-                        // of screws/trim strips cannot set the density of the cabinet.
-                        var densities = new List<(double density, double area)>();
-                        double totalArea = 0;
-                        for (int m = 0; m < meshCount; ++m)
-                        {
-                            if (allUv2[m] == null || !results[m].ok) continue;
-                            var measured = MeasurePostPackDensities(allUv2[m], allTris[m], allPositions[m], allShells[m], out var areas);
-                            for (int si = 0; si < measured.Length; ++si)
-                            {
-                                double density = measured[si];
-                                if (!(density > 0 && IsFiniteD(density))) continue;
-                                densities.Add((density, areas[si]));
-                                totalArea += areas[si];
-                            }
-                        }
-                        densities.Sort((a, b) => a.density.CompareTo(b.density));
-                        double cumulativeArea = 0;
-                        foreach (var sample in densities)
-                        {
-                            cumulativeArea += sample.area;
-                            if (cumulativeArea < totalArea * .5) continue;
-                            jointDensity = sample.density;
-                            break;
-                        }
-                        UvtLog.Info(UvtLog.Category.Repack, $"[Density:batchCorrection] target={jointDensity:G6}, shells={densities.Count}");
-                    }
-
-                    // Every mesh's charts share the atlas, so a shrink keeps clear of all of
-                    // them, and every mesh is corrected before any is inset or clamped.
-                    if (opts.postPackDensityCorrection)
-                    {
-                        var clearanceUvs = new Vector2[meshCount][];
-                        for (int m = 0; m < meshCount; m++)
-                            if (results[m].ok) clearanceUvs[m] = allUv2[m];
-                        var jointClearance = new UvChartClearance(clearanceUvs, allTris);
-                        float jointMargin = PackPaddingInUv(internalPadM, atlasW, atlasH);
-                        for (int m = 0; m < meshCount; m++)
-                        {
-                            if (allUv2[m] == null || !results[m].ok) continue;
-                            ApplyPostPackDensityCorrectionToTarget(allUv2[m], allTris[m], allPositions[m], allShells[m],
-                                allChartIds[m], names[m], jointDensity, jointMargin, jointClearance, m,
-                                MinCorrectedChartUv(resolutionM > 0 ? resolutionM : atlasW, resolutionM > 0 ? resolutionM : atlasH,
-                                    atlasW > 0 ? opts.borderPadding : 0u));
-                            LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], names[m] + " [postCorrection]");
-                        }
-                    }
-
-                    // Apply UV2, border padding, and atlas-fill normalization
-                    for (int m = 0; m < meshCount; m++)
-                    {
-                        if (allUv2[m] == null || !results[m].ok) continue;
-
-                        if (opts.borderPadding > 0 && atlasW > 0)
-                        {
-                            // Inset against user-facing resolution, not oversampled atlas.
-                            uint refAtlasW = resolutionM > 0 ? resolutionM : atlasW;
-                            uint refAtlasH = resolutionM > 0 ? resolutionM : atlasH;
-                            ApplyBorderInset(allUv2[m], opts.borderPadding, refAtlasW, refAtlasH);
-                            LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], names[m] + " [postBorder]");
-                        }
-
-                        int clampedM = ClampUvsToUnit(allUv2[m], out float overshootM);
-                        LogUnitClamp(UvtLog.Category.Repack, $"'{names[m]}'", clampedM, overshootM,
-                            resolutionM > 0 ? resolutionM : atlasW);
-
-                        LogPostPackDensity(allUv2[m], allTris[m], allPositions[m], allShells[m], names[m] + " [final]");
-                        LogAtlasUtilization($"Atlas utilization mesh {m}", $"'{names[m]}'",
-                            ComputeUv2CoverageFraction(allUv2[m], allTris[m]), allShells[m].Count);
-                    }
-                });
-
-                // The UV2 goes into the meshes back on the main thread.
-                for (int m = 0; m < meshCount; m++)
-                    if (allUv2[m] != null && results[m].ok) meshes[m].SetUVs(1, allUv2[m]);
+                    uint square = Math.Max(pack.resolution * oversample, Math.Max(width, height));
+                    place = new Vector2((float)width / square, (float)height / square);
+                    width = height = square;
+                }
+                for (int m = 0; m < results.Length; m++)
+                {
+                    results[m].atlasWidth = width;
+                    results[m].atlasHeight = height;
+                    results[m].resolution = pack.resolution;
+                }
+                await OffMainThread(interactive, token => ReadAtlas(meshes, results, opts, size.padding, place, jointDensity, token));
+            }
+            catch (OperationCanceledException)
+            {
+                return AllCancelled(results);
             }
             finally
             {
                 EndNativeSession();
             }
-
             return results;
+        }
+
+        /// <summary>Everything before the pack: the charts of every mesh, their density, the internal atlas, and the charts
+        /// handed to xatlas. Answers why the atlas cannot be packed, null when it can.</summary>
+        static string PrepareAtlas(PackMesh[] meshes, RepackResult[] results, RepackOptions opts, out PackSize size,
+            System.Threading.CancellationToken token)
+        {
+            size = default;
+            for (int m = 0; m < meshes.Length; m++)
+            {
+                StopIfCancelled(token);
+                PrepareCharts(m, meshes[m], opts, ref results[m], token);
+            }
+            StopIfCancelled(token);
+
+            // The atlas has one coverage budget. Giving each mesh that full
+            // budget made tiny parts as large in UV as the main body, even
+            // though all of their charts were packed into the same atlas.
+            // Measure after every ARAP pass so a disabled coverage budget
+            // also preserves the batch's total prepared UV area.
+            if (opts.normalizeTexelDensity)
+                TexelDensityNormalizer.NormalizeBatch(Array.ConvertAll(meshes, mesh => mesh.uvFlat), Array.ConvertAll(meshes, mesh => mesh.shells),
+                    Array.ConvertAll(meshes, mesh => mesh.tris), Array.ConvertAll(meshes, mesh => mesh.positions), opts.targetUvCoverage);
+
+            size.shellCount = meshes.Sum(mesh => mesh.shells.Count);
+            size.uvArea = meshes.Sum(mesh => UvArea(mesh.uvFlat, mesh.tris));
+            // A density of the caller's own takes the room it needs, so its work is measured on that and not on the side asked for.
+            var budgeted = opts;
+            budgeted.resolution = Math.Max(opts.resolution, ExpectedSide(opts.texelsPerUnit, opts.padding, size.shellCount, size.uvArea));
+            if (!TryResolveBudgetedPackDimensions(budgeted, size.shellCount, out size.oversample, out size.expectedSide, out size.padding, out string error))
+            {
+                if (opts.texelsPerUnit > 0f)
+                    error += $"; {opts.texelsPerUnit:G6} pixels per UV unit need about {budgeted.resolution} px, a lower density needs less";
+                UvtLog.Warn(UvtLog.Category.Repack, $"[xatlas] {error} — refusing to start pack.");
+                return error;
+            }
+            size.resolution = opts.resolution * (uint)size.oversample;
+
+            // Diagnostic: predict xatlas Stage B per-chart amplification
+            // (ceil(extent)/extent per axis) on the actual UVs we hand
+            // xatlas. Reveals which shells are sub-pixel risks BEFORE the
+            // pack — so we know whether the remaining density spread is
+            // legitimate (real sub-pixel ribbons) or our own doing.
+            foreach (var mesh in meshes)
+                LogStageBRisk(mesh.uvFlat, mesh.shells, mesh.tris, size.resolution, opts.texelsPerUnit * size.oversample, mesh.name, "prePack");
+
+            XatlasNative.xatlasCreate();
+            foreach (var mesh in meshes)
+            {
+                // Every shell is fed to xatlas as its own chart, overlapping tiles too: UV2 must be unique per shell
+                // (lightmap channel), and tile instances sharing one chart baked wrong light. xatlas makes a chart per
+                // face material, here the shell's ID, so shells on one another in UV0 stay apart without a nudge.
+                var indices = NativeTriangleIndices(mesh.tris);
+                int addError = XatlasNative.xatlasAddUvMesh(mesh.uvFlat, (uint)mesh.positions.Length, indices, (uint)indices.Length,
+                    mesh.faceShellIds, (uint)(mesh.tris.Length / 3));
+                if (addError != 0) return $"xatlasAddUvMesh error {addError} on mesh '{mesh.name}'";
+            }
+            return null;
+        }
+
+        /// <summary>The charts of one mesh as the pack takes them: its shells, the mirrored ones turned round, the stretched ones flattened.</summary>
+        static void PrepareCharts(int index, PackMesh mesh, RepackOptions opts, ref RepackResult result, System.Threading.CancellationToken token)
+        {
+            mesh.faceShellIds = UvShellExtractor.BuildPerFaceShellIds(mesh.uv0, mesh.tris, out mesh.shells);
+            result.shellCount = mesh.shells.Count;
+            LogUv0Overlaps($"Pre-repack mesh {index}", mesh.shells);
+
+            // Hard-edge shell-split analysis. Pure diagnostic for now — the
+            // result is logged but the perFaceComponent map is not applied to
+            // faceShellIds. A future opt-in will materialise the split.
+            LogHardEdgeAnalysis(mesh.shells, mesh.tris, mesh.positions, meshLabel: mesh.name);
+
+            // Repack is also exposed as a standalone operation, so it cannot
+            // rely on the optional Weld stage having normalized UV0 first.
+            result.flippedShells = NormalizeShellWinding(mesh.uv0, mesh.tris, mesh.shells);
+            mesh.uvFlat = FlattenUvCoordinates(mesh.uv0, mesh.positions.Length);
+
+            // ARAP re-parameterization of stretched shells (Sander L² gate)
+            // fixes per-shell distortion at the vertex level. The density pass
+            // after it scales each shell as a whole, which doesn't distort the
+            // just-relaxed shapes. A global-aspect bbox-to-1:1 pass before it
+            // was removed: xatlas does not require a 1:1 input UV0, and
+            // anisotropic global scale only fought ARAP's per-shell output.
+            if (opts.reparameterizeStretchedShells)
+                FlattenStretchedShells(opts, mesh.shells, mesh.tris, mesh.positions, mesh.uvFlat,
+                    done => UvProgress.ReportFromBackground(null, $"'{mesh.name}' · island {done + 1} of {mesh.shells.Count}"), token);
+        }
+
+        /// <summary>Reads the packed charts back into every mesh's UV2, then evens the density, insets the border and clamps.</summary>
+        /// <param name="place">The part of the lightmap's square the atlas takes: 1 by 1 where it is stretched over all of it.</param>
+        static void ReadAtlas(PackMesh[] meshes, RepackResult[] results, RepackOptions opts, uint internalPad, Vector2 place, bool jointDensity,
+            System.Threading.CancellationToken token)
+        {
+            for (int m = 0; m < meshes.Length; m++)
+            {
+                StopIfCancelled(token);
+                ReadCharts(m, meshes[m], place, alone: meshes.Length == 1, ref results[m]);
+            }
+            // Every mesh's charts share the atlas, so a shrink keeps clear of all of
+            // them, and every mesh is corrected before any is inset or clamped.
+            if (opts.postPackDensityCorrection)
+                CorrectDensities(meshes, results, opts, internalPad, jointDensity && opts.normalizeTexelDensity);
+            for (int m = 0; m < meshes.Length; m++)
+                if (meshes[m].uv2 != null)
+                    FinishUv2(meshes[m], meshes.Length == 1 ? "Atlas utilization" : $"Atlas utilization mesh {m}", opts, ref results[m]);
+        }
+
+        /// <summary>Maps the packed charts of one mesh back to its vertices.</summary>
+        static void ReadCharts(int index, PackMesh mesh, Vector2 place, bool alone, ref RepackResult result)
+        {
+            int outVertCount = XatlasNative.xatlasGetOutputVertexCount(index);
+            int outIndexCount = XatlasNative.xatlasGetOutputIndexCount(index);
+            if (outVertCount == 0 || outIndexCount == 0)
+            {
+                result.error = $"xatlas output empty for mesh {index}: verts={outVertCount}, idx={outIndexCount}";
+                return;
+            }
+
+            uint[]  outXref  = new uint[outVertCount];
+            float[] outUV    = new float[outVertCount * 2];
+            uint[]  outChart = new uint[outVertCount];
+            uint[]  outIdx   = new uint[outIndexCount];
+            XatlasNative.xatlasGetOutputVertexData(index, outXref, outUV, outChart, outVertCount);
+            XatlasNative.xatlasGetOutputIndices(index, outIdx, outIndexCount);
+            for (int v = 0; v < outVertCount; v++)
+            {
+                outUV[v * 2] *= place.x;
+                outUV[v * 2 + 1] *= place.y;
+            }
+            LogRawXatlasDensity(outUV, outChart, outIdx, outVertCount, outIndexCount, mesh.name);
+            // The atlas's own count where one mesh has it to itself.
+            result.chartCount = alone ? XatlasNative.xatlasGetChartCount() : ChartCount(outChart);
+
+            AssignUv2(mesh.positions.Length, mesh.tris.Length / 3, mesh.tris,
+                      outVertCount, outXref, outUV, outChart,
+                      outIndexCount, outIdx,
+                      out mesh.uv2, out mesh.chartIds, out result.conflictVertices);
+            LogDensity(mesh, "postAssign");
+
+            FixOrphanVertices(mesh.uv2, mesh.tris, mesh.chartIds, out result.orphanVertices, out result.orphanTriangles, out result.snappedVertices);
+            LogDensity(mesh, "postOrphan");
+            result.ok = true;
+        }
+
+        // How many of the atlas's charts a mesh holds. A vertex in no chart is marked as an orphan's.
+        static uint ChartCount(uint[] vertexCharts)
+        {
+            var charts = new HashSet<uint>(vertexCharts);
+            charts.Remove(ORPHAN_CHART);
+            return (uint)charts.Count;
+        }
+
+        static void LogDensity(PackMesh mesh, string stage)
+            => LogPostPackDensity(mesh.uv2, mesh.tris, mesh.positions, mesh.shells, $"{mesh.name} [{stage}]");
+
+        /// <summary>The atlas in the pixels the user asked for, not the oversampled ones xatlas packed with: a border or a
+        /// smallest side counted in those would end under a pixel of the lightmap.</summary>
+        static (uint width, uint height) OutputSize(in RepackResult result)
+            => result.resolution > 0 ? (result.resolution, result.resolution) : (result.atlasWidth, result.atlasHeight);
+
+        /// <summary>Shrinks the shells over the common density toward it, in every mesh of the atlas.</summary>
+        static void CorrectDensities(PackMesh[] meshes, RepackResult[] results, RepackOptions opts, uint internalPad, bool jointDensity)
+        {
+            // 0: each mesh takes the median of its own shells.
+            double target = jointDensity ? MedianDensityByArea(meshes) : 0;
+            var clearance = new UvChartClearance(Array.ConvertAll(meshes, mesh => mesh.uv2), Array.ConvertAll(meshes, mesh => mesh.tris));
+            for (int m = 0; m < meshes.Length; m++)
+            {
+                var mesh = meshes[m];
+                if (mesh.uv2 == null) continue;
+                var (width, height) = OutputSize(results[m]);
+                ApplyPostPackDensityCorrectionToTarget(mesh.uv2, mesh.tris, mesh.positions, mesh.shells, mesh.chartIds, mesh.name, target,
+                    PackPaddingInUv(internalPad, results[m].atlasWidth, results[m].atlasHeight), clearance, m,
+                    MinCorrectedChartUv(width, height, opts.borderPadding));
+                LogDensity(mesh, "postCorrection");
+            }
+        }
+
+        // Tiny charts receive the largest ceil(extent) amplification.
+        // Weight the common median by surface area so a large count
+        // of screws/trim strips cannot set the density of the cabinet.
+        static double MedianDensityByArea(PackMesh[] meshes)
+        {
+            var densities = new List<(double density, double area)>();
+            double totalArea = 0;
+            foreach (var mesh in meshes)
+            {
+                if (mesh.uv2 == null) continue;
+                var measured = MeasurePostPackDensities(mesh.uv2, mesh.tris, mesh.positions, mesh.shells, out var areas);
+                for (int si = 0; si < measured.Length; ++si)
+                {
+                    double density = measured[si];
+                    if (!(density > 0 && IsFiniteD(density))) continue;
+                    densities.Add((density, areas[si]));
+                    totalArea += areas[si];
+                }
+            }
+            densities.Sort((a, b) => a.density.CompareTo(b.density));
+            double median = 0, cumulativeArea = 0;
+            foreach (var sample in densities)
+            {
+                cumulativeArea += sample.area;
+                if (cumulativeArea < totalArea * .5) continue;
+                median = sample.density;
+                break;
+            }
+            UvtLog.Info(UvtLog.Category.Repack, $"[Density:batchCorrection] target={median:G6}, shells={densities.Count}");
+            return median;
+        }
+
+        /// <summary>The border inset and the clamp into [0,1], the last the pack does to a UV2, and what it came to in the log.</summary>
+        static void FinishUv2(PackMesh mesh, string utilizationLabel, RepackOptions opts, ref RepackResult result)
+        {
+            var (width, height) = OutputSize(result);
+            if (opts.borderPadding > 0 && width > 0)
+            {
+                ApplyBorderInset(mesh.uv2, opts.borderPadding, width, height);
+                LogDensity(mesh, "postBorder");
+            }
+            // A lightmap UV outside [0,1] samples another chart: the result always stays inside.
+            int clamped = ClampUvsToUnit(mesh.uv2, out float overshoot);
+            LogUnitClamp(UvtLog.Category.Repack, $"'{mesh.name}'", clamped, overshoot, width);
+            LogDensity(mesh, "final");
+            LogAtlasUtilization(utilizationLabel, $"'{mesh.name}'", ComputeUv2CoverageFraction(mesh.uv2, mesh.tris), mesh.shells.Count);
+            UvtLog.Verbose($"[xatlas] '{mesh.name}': atlas={result.atlasWidth}x{result.atlasHeight}, " +
+                $"charts={result.chartCount}, conflicts={result.conflictVertices}, orphans={result.orphanVertices}");
         }
 
         // ─────────────────────────────────────────────────────────────────

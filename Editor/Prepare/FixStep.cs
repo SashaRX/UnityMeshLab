@@ -120,8 +120,7 @@ namespace SashaRX.MeshLab
 
         void Run(PrepareContext context, PrepareReport report, bool apply)
         {
-            using var steps = RunSteps(context, report, apply, false);
-            while (steps.MoveNext()) { }
+            UiJob.RunToEnd(RunSteps(context, report, apply, false));
         }
 
         /// <summary>
@@ -397,13 +396,17 @@ namespace SashaRX.MeshLab
                 report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", $"the FBX's scene could not be read ({read.error}); it is left as it is");
                 yield break;
             }
-            // The open scenes with unsaved changes walked a few ms a step, so the plan below finds them read.
+            // The open scenes with unsaved changes walked a few ms a step and the files that use the model read on a worker,
+            // so the plan below finds them read.
+            FileIdRebind.ProjectFiles project = null;
             if (sliced && read.graph != null)
             {
+                using var users = FbxSceneCleanup.ReadProject(model, read.graph, scene, p => project = p);
+                while (users.MoveNext()) yield return 0.05f;
                 using var scenes = FbxSceneCleanup.ReadScenesAhead(model);
                 while (scenes.MoveNext()) yield return 0.05f;
             }
-            var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene, apply);
+            var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene, apply, project);
             if (plan.refusal != null) report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", plan.refusal);
             foreach (var (subject, check, message) in plan.kept) report.Add(PrepareLevel.Unchanged, subject, check, message);
             take(plan);

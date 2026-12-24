@@ -96,7 +96,8 @@ namespace SashaRX.MeshLab
         string fbxPath;
         Vector3 pivot;
         Transform reference;
-        HashSet<Mesh> meshes;
+        // The model's meshes, each with the first of its nodes that shows it.
+        Dictionary<Mesh, MeshFilter> meshes;
         // A part's pivot (BeginPart): the model's node that moves, pivot in its own space; the children that
         // move with it; the meshes whose points shift by -pivot (its own and theirs); each MeshCollider met,
         // whether it stands on the part or a child that moves with it, where (a prefab's path, or null for the
@@ -117,9 +118,17 @@ namespace SashaRX.MeshLab
         internal static PivotConsumers Begin(GameObject model, string fbxPath, Vector3 pivot, Transform reference)
             => new PivotConsumers
             {
-                model = model, fbxPath = fbxPath, pivot = pivot, reference = reference,
-                meshes = new HashSet<Mesh>(model.GetComponentsInChildren<MeshFilter>(true).Select(f => f.sharedMesh).Where(m => m != null)),
+                model = model, fbxPath = fbxPath, pivot = pivot, reference = reference, meshes = MeshesOf(model),
             };
+
+        // The meshes the model shows, each with the first of its nodes that shows it.
+        static Dictionary<Mesh, MeshFilter> MeshesOf(GameObject model)
+        {
+            var meshes = new Dictionary<Mesh, MeshFilter>();
+            foreach (var filter in model.GetComponentsInChildren<MeshFilter>(true))
+                if (filter.sharedMesh != null) meshes.TryAdd(filter.sharedMesh, filter);
+            return meshes;
+        }
 
         /// <summary>
         /// The consumers of a move of one part's pivot, none read yet: <paramref name="part"/> (a node of
@@ -139,16 +148,18 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Reads the instances in steps a <c>UiJob</c> runs a few a frame: a scene root a step, the
-        /// project's prefabs a step each to find those that use the model, then a prefab that does a
-        /// step. Yields the share done.
+        /// Reads the instances in steps a <c>UiJob</c> runs a few a frame: in the scenes an instance or some
+        /// objects a step (a level often stands under one root), the project's prefabs a step each to find
+        /// those that use the model, then a prefab that does a step. Yields the share done.
         /// </summary>
         internal IEnumerator<float> Scanning()
         {
             var roots = CollisionConsumers.LoadedSceneRoots().ToList();
             for (int r = 0; r < roots.Count; r++)
             {
-                if (roots[r] != null) ScanSceneRoot(roots[r]);
+                if (roots[r] != null)
+                    using (var reading = ScanSceneRoot(roots[r]))
+                        while (reading.MoveNext()) yield return .1f * (r + reading.Current) / roots.Count;
                 yield return .1f * (r + 1) / roots.Count;
             }
             var paths = new List<string>();
@@ -170,8 +181,7 @@ namespace SashaRX.MeshLab
             var modelRoot = model.transform;
             foreach (var pair in colliderOffsets)
             {
-                var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == pair.Key);
-                if (meshNode == null) continue;
+                if (!meshes.TryGetValue(pair.Key, out var meshNode)) continue;
                 // Compared where the node puts them, in the root's space: a node's scale makes a small
                 // difference in the mesh's own space a large one on the model.
                 var inModel = modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix;
@@ -194,14 +204,23 @@ namespace SashaRX.MeshLab
 
         bool Near(Vector3 a, Vector3 b) => (a - b).magnitude <= 1e-5f * Mathf.Max(1f, pivot.magnitude);
 
-        void ScanSceneRoot(GameObject root)
+        // How many objects of a scene that are no instance of the model one step looks at.
+        const int ObjectsAStep = 256;
+
+        // The instances under a root of a scene, one a step. An object gone since the walk began changed the scene, which
+        // the write refuses by itself.
+        IEnumerator<float> ScanSceneRoot(GameObject root)
         {
-            foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            var all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
             {
-                if (PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model) && Checked(t, null))
-                    scene.AddRange(InstanceEdits(t, null, null));
-                if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && (part == null ? meshes : partMeshes).Contains(filter.sharedMesh)
+                var t = all[i];
+                if (t == null) continue;
+                bool instance = PrefabUtility.IsAnyPrefabInstanceRoot(t.gameObject) && IsModel(t.gameObject, model);
+                if (instance && Checked(t, null)) scene.AddRange(InstanceEdits(t, null, null));
+                if (t.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null && (part == null ? meshes.ContainsKey(filter.sharedMesh) : partMeshes.Contains(filter.sharedMesh))
                     && !PrefabUtility.IsPartOfPrefabInstance(filter)) Unpacked++;
+                if (instance || i % ObjectsAStep == ObjectsAStep - 1) yield return (i + 1f) / all.Length;
             }
         }
 
@@ -221,7 +240,7 @@ namespace SashaRX.MeshLab
             if (found.Count > 0) prefabs.Add(new KeyValuePair<string, List<Edit>>(path, found));
         }
 
-        bool Checked(Transform instanceRoot, string prefab) => part == null ? Check(instanceRoot, prefab, meshes) : CheckPart(instanceRoot, prefab);
+        bool Checked(Transform instanceRoot, string prefab) => part == null ? Check(instanceRoot, prefab) : CheckPart(instanceRoot, prefab);
 
         List<Edit> InstanceEdits(Transform t, Transform contents, string prefab) => part == null ? Edits(t, contents, prefab) : PartEdits(t, contents);
 
@@ -272,7 +291,7 @@ namespace SashaRX.MeshLab
                     Refuse(prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}', which {what}: it would move with '{part.name}' while its points do not; remove or revert it first");
                     return false;
                 }
-                if (!hostMoves && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh)
+                if (!hostMoves && filter.sharedMesh != null && meshes.ContainsKey(filter.sharedMesh)
                     && filter.TryGetComponent(out MeshRenderer renderer) && renderer.enabled && filter.gameObject.activeInHierarchy)
                     partRenderers.Add((filter.sharedMesh, prefab, $"'{instanceRoot.name}/{filter.name}' shows '{filter.sharedMesh.name}'"));
                 if (!hostMoves && filter.sharedMesh != null && partMeshes.Contains(filter.sharedMesh))
@@ -289,7 +308,7 @@ namespace SashaRX.MeshLab
                 string where = $"'{instanceRoot.name}/{collider.name}' has a MeshCollider with '{mesh.name}'";
                 partColliders.Add((onPart, mesh, prefab, where));
                 if (!onPart || partMeshes.Contains(mesh) || colliderOffsets.ContainsKey(mesh)) continue;
-                if (!meshes.Contains(mesh) || !MeshNaming.IsCollision(mesh.name))
+                if (!meshes.ContainsKey(mesh) || !MeshNaming.IsCollision(mesh.name))
                 {
                     Refuse(prefab, $"{where}, which does not move with '{part.name}': it would part from it; regenerate it after the pivot move, or remove it first");
                     return false;
@@ -317,13 +336,9 @@ namespace SashaRX.MeshLab
             foreach (var (mesh, at, where) in partRenderers)
                 if (colliderOffsets.ContainsKey(mesh))
                     Refuse(at, $"{where}, whose points move with the MeshCollider on '{colliderNodes[mesh]}' while this object does not: hide its renderer or remove it first");
-            var modelRoot = model.transform;
             foreach (var mesh in colliderOffsets.Keys)
-            {
-                var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == mesh);
-                if (meshNode != null)
+                if (meshes.TryGetValue(mesh, out var meshNode))
                     notes.Add($"'{mesh.name}' moved with the MeshCollider on '{colliderNodes[mesh]}'; its own node '{meshNode.name}' no longer lines up with the model");
-            }
         }
 
         // What keeps one instance in place when a part's pivot moves: the part's object goes to the pivot
@@ -361,9 +376,9 @@ namespace SashaRX.MeshLab
         {
             foreach (var component in node.GetComponents<Component>())
             {
-                if (component == null || component is Transform) continue;
+                if (component == null || component is Transform || !Get(component, out var value)) continue;
                 if (FromModel(component, modelRoot) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
-                if (Get(component, out var value)) edits.Add(new Edit { target = component, value = value - pivot });
+                edits.Add(new Edit { target = component, value = value - pivot });
             }
             for (int i = 0; i < node.childCount; i++)
             {
@@ -403,7 +418,7 @@ namespace SashaRX.MeshLab
             foreach (var collider in instanceRoot.GetComponentsInChildren<MeshCollider>(true))
             {
                 var mesh = collider.sharedMesh;
-                if (mesh == null || !meshes.Contains(mesh)) continue;
+                if (mesh == null || !meshes.TryGetValue(mesh, out var meshNode)) continue;
                 var placed = instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix;
                 if (FollowsOwnNode(collider))
                 {
@@ -411,8 +426,6 @@ namespace SashaRX.MeshLab
                     continue;
                 }
                 if (!moved.TryGetValue(collider.transform, out var nodeMoved)) continue; // on an added object: Mismatch refuses it
-                var meshNode = modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == mesh);
-                if (meshNode == null) continue;
                 var offset = colliderOffsets.TryGetValue(mesh, out var taken)
                     ? taken
                     : PivotMove.MeshOffset(modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, pivot);
@@ -543,7 +556,7 @@ namespace SashaRX.MeshLab
         }
 
         // Whether the instance can be kept in place at all; a refusal otherwise (its values are then not worked out).
-        bool Check(Transform instanceRoot, string prefab, HashSet<Mesh> meshes)
+        bool Check(Transform instanceRoot, string prefab)
         {
             string why = Mismatch(instanceRoot, model, meshes);
             if (why == null) return true;
@@ -558,7 +571,7 @@ namespace SashaRX.MeshLab
         /// override below the root), so the shift made from the model's placement would not cancel there;
         /// or an object added to the instance shows one of the model's meshes, which moves with the file.
         /// </summary>
-        internal static string Mismatch(Transform instanceRoot, GameObject model, HashSet<Mesh> meshes = null)
+        internal static string Mismatch(Transform instanceRoot, GameObject model, IReadOnlyDictionary<Mesh, MeshFilter> meshes = null)
         {
             var modelRoot = model.transform;
             foreach (var filter in instanceRoot.GetComponentsInChildren<MeshFilter>(true))
@@ -566,7 +579,7 @@ namespace SashaRX.MeshLab
                 var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(filter);
                 if (source == null || !source.transform.IsChildOf(modelRoot))
                 {
-                    if (meshes != null && filter.sharedMesh != null && meshes.Contains(filter.sharedMesh))
+                    if (meshes != null && filter.sharedMesh != null && meshes.ContainsKey(filter.sharedMesh))
                         return $"'{instanceRoot.name}/{filter.name}' was added to the instance and shows the model's mesh '{filter.sharedMesh.name}', which moves with the file: remove it or use a copy of the mesh first";
                     // On an object of its own it is kept in place with that object; on a node of the model it
                     // moves with the root while its points do not.
@@ -613,7 +626,7 @@ namespace SashaRX.MeshLab
                             return $"'{instanceRoot.name}/{collider.name}' (MeshCollider) is moved, turned or scaled against its root otherwise than in the model: revert that override first";
                         continue;
                     }
-                    bool modelMesh = meshes.Contains(collider.sharedMesh);
+                    bool modelMesh = meshes.TryGetValue(collider.sharedMesh, out var meshNode);
                     var node = PrefabUtility.GetCorrespondingObjectFromOriginalSource(collider.transform);
                     bool onModelNode = node != null && node.IsChildOf(modelRoot);
                     // On an added object it moves with that object, which is kept in place: right for a mesh of
@@ -627,8 +640,7 @@ namespace SashaRX.MeshLab
                     // On a node of the model it moves with the root: it stays with the geometry only through a
                     // mesh of the model whose node stands in the model as this collider stands now against the
                     // instance's root (its node's own overrides counted).
-                    var meshNode = modelMesh ? modelRoot.GetComponentsInChildren<MeshFilter>(true).FirstOrDefault(f => f.sharedMesh == collider.sharedMesh) : null;
-                    bool alike = meshNode != null && CollisionConsumers.SameMatrix(
+                    bool alike = modelMesh && CollisionConsumers.SameMatrix(
                         instanceRoot.worldToLocalMatrix * collider.transform.localToWorldMatrix, modelRoot.worldToLocalMatrix * meshNode.transform.localToWorldMatrix, 1e-4f);
                     // A collision mesh's points follow its colliders (ColliderLeft): only the others are refused here.
                     if (!alike && !FollowsOwnNode(collider) && !(modelMesh && MeshNaming.IsCollision(collider.sharedMesh.name)))
@@ -766,9 +778,9 @@ namespace SashaRX.MeshLab
                 // One the model brings is fixed by the file's own import, unless this level overrides its point.
                 // What a base added is pinned here too: this instance's shift may differ from the base's
                 // (Apply sets it only where the saved base left it elsewhere).
-                if (component == null || component is Transform) continue;
+                if (component == null || component is Transform || !Get(component, out var value)) continue;
                 if (FromModel(component, modelRoot) && !Overridden(component, "m_Center", "m_LocalReferencePoint")) continue;
-                if (Get(component, out var value)) edits.Add(new Edit { target = component, value = value + offset });
+                edits.Add(new Edit { target = component, value = value + offset });
             }
             for (int i = 0; i < node.childCount; i++)
             {
@@ -839,7 +851,7 @@ namespace SashaRX.MeshLab
                 default: return false;
             }
             // An object of a prefab instance keeps the change as an override only once it is recorded.
-            if (PrefabUtility.IsPartOfPrefabInstance(target)) PrefabUtility.RecordPrefabInstancePropertyModifications(target);
+            MeshHygieneUtility.RecordOverride(target);
             return true;
         }
     }
