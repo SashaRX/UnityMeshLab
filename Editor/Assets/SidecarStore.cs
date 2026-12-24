@@ -471,7 +471,7 @@ namespace SashaRX.UnityMeshLab
                     // hasReplayData/vertexRemap retain their deterministic-replay meaning.
                     sidecarEntry.optimizedTriangles = sidecarMesh.triangles;
                     sidecarEntry.submeshTriangleCounts = Enumerable.Range(0, sidecarMesh.subMeshCount)
-                        .Select(submesh => (int)sidecarMesh.GetIndexCount(submesh)).ToArray();
+                        .Select(submesh => sidecarMesh.GetTriangles(submesh).Length).ToArray();
                 }
                 if (!string.IsNullOrEmpty(entry.reverseTransferJson)
                     && !ReverseLegacyTopologySafe(entry.fbxMesh, sidecarEntry))
@@ -607,14 +607,14 @@ namespace SashaRX.UnityMeshLab
             for (int submesh = 0; submesh < current.subMeshCount; ++submesh) {
                 int count = entry.submeshTriangleCounts[submesh];
                 if (count < 0 || count % 3 != 0 || count > entry.optimizedTriangles.Length - offset
-                    || current.GetTopology(submesh) != MeshTopology.Triangles
-                    || current.GetIndexCount(submesh) != (uint)count) return false;
+                    || !SubmeshTopology.IsFaces(current.GetTopology(submesh))) return false;
+                var actual = current.GetTriangles(submesh);
+                if (actual.Length != count) return false;
                 var expected = new Dictionary<(int,int,int), int>();
                 for (int i = offset; i < offset + count; i += 3) {
                     if (!TryTriangleKey(entry.optimizedTriangles, i, storedIds, out var key)) return false;
                     expected.TryGetValue(key, out int copies); expected[key] = copies + 1;
                 }
-                var actual = current.GetTriangles(submesh);
                 for (int i = 0; i < actual.Length; i += 3) {
                     if (!TryTriangleKey(actual, i, currentIds, out var key)
                         || !expected.TryGetValue(key, out int copies) || copies <= 0) return false;
