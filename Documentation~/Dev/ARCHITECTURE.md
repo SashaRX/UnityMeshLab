@@ -111,6 +111,7 @@ What a tab adds to the hub it says by an interface of `Framework/IUvTool.cs`:
 | `IUvToolFbxExport`, `IUvToolSave`, `IUvToolOwnSave` | What the save buttons at the foot write and in which words, or that the tab has a save of its own ([FBX](Fbx/FBX.md)) |
 | `IUvToolAssetLifecycle` | It is called before and after a write of files |
 | `IUvToolUnsaved`, `IUvToolWorkRoot` | It holds work that is only in memory, and on which object |
+| `IUvToolModelPick` | It works on one of an object's models at a time: the Target fold's Model rows are the choice (reStruct) |
 | `IUvToolUndo` | Its settings are steps of Unity's Undo |
 | `IUvToolBusy`, `IUvToolBackground`, `IUvToolOwnWork` | It has work in flight, for its button and the strip at the bottom. `MeshLabTab` implements all three |
 | `IUvToolWindowPreferences`, `IUvToolRestoreWindowPreferences` | It keeps settings of its own with the window's |

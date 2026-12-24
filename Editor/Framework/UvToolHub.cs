@@ -497,6 +497,9 @@ namespace SashaRX.UnityMeshLab
             // move (the window wants them) no longer reads the LODGroup twice.
             bool layoutPass = Event.current.type == EventType.Layout;
             if (layoutPass) using (UiHoldMeter.Part("LOD structure")) { RefreshLodStructure(); FollowHeldModel(); MeasureHeldStrip(); }
+            // Before the Target fold is drawn: a tab that works on one of an object's models says which object that is.
+            var modelPick = ActiveTool as IUvToolModelPick;
+            if (layoutPass) ctx.EditTargetRoot = modelPick?.ReadModels();
 
             canvas.SyncSnapshotVersion(ctx);
             BeginGuide(layoutPass);
@@ -546,7 +549,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (ActiveTool == null)
                     UiStatus.Message(UiState.Warning, "Every tab is turned off in Project Settings > Mesh Lab. The model can still be looked at here.");
-                using (UiHoldMeter.Part("edit target")) if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget);
+                using (UiHoldMeter.Part("edit target")) if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget, pick: modelPick);
                 UiLandmarks.DrawnByWindow(false);
                 using (UiHoldMeter.Part("sidebar")) ActiveTool?.OnDrawSidebar();
             }
@@ -1703,6 +1706,7 @@ namespace SashaRX.UnityMeshLab
             SaveFillPreference();
             try { ActiveTool?.OnDeactivate(); }
             catch (Exception ex) { UvtLog.Warn("[Modules] Deactivation failed: " + ex.Message); }
+            if (ctx != null) ctx.EditTargetRoot = null;
             if (canvas == null) return;
             ApplyPreviewMode(UvCanvasView.PreviewMode.Off);
             canvas.OnDoubleClickShell = null;
