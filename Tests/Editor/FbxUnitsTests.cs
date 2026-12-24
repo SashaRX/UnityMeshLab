@@ -220,7 +220,7 @@ namespace SashaRX.UnityMeshLab.Tests
         // The model of Source in a folder of its own under Assets/, and a prefab variant of it that moves the seat and adds a collider.
         string Imported(out string prefab)
         {
-            string name = "MeshLabUnits_" + Guid.NewGuid().ToString("N");
+            string name = "MeshLabMetres_" + Guid.NewGuid().ToString("N");
             AssetDatabase.CreateFolder("Assets", name);
             project = "Assets/" + name;
             string model = project + "/SM_Bench.fbx";
