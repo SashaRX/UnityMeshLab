@@ -11,7 +11,7 @@
 //   D  cascade deep→fine: a shell joins its parent's group or opens a new
 //      one (membership only, no UV)
 //   E1 the groups' canonical charts packed into one atlas
-//   E2 every LOD's shells placed through their group's placement (final uv2)
+//   E2 every LOD's shells placed through their group's UV0 charts (final uv2)
 //   E3 atlas metrics: overlap, texel density, containment across LODs
 //
 // PUBLIC API:
@@ -287,28 +287,18 @@ namespace SashaRX.MeshLab
             public List<CascadeStat> cascadeStats;
 
             // ─── Stage E: packed lighting-domain atlas ──────────────
-            /// <summary>Stage E (slice E1): packed UV of the canonical
-            /// charts — one chart per lighting-domain group, each group's
-            /// canonical (deepest-member) shell projected onto its own
-            /// plane and laid out by xatlas. Normalised [0,1]. Diagnostic
-            /// render: domains_atlas.png. Null until Stage E runs.</summary>
+            /// <summary>The canonical charts packed by xatlas, in the final square.
+            /// A lighting domain can have several UV0 islands.</summary>
             public Vector2[] domainAtlasUv;
             /// <summary>Stage E (slice E1): index buffer for
             /// <see cref="domainAtlasUv"/>. xatlas may split vertices at
             /// chart seams, so this is its own buffer.</summary>
             public int[] domainAtlasTris;
-            /// <summary>Stage E: per-group affine that maps a point's
-            /// canonical-plane coordinate (in WORLD units: dot(worldPos −
-            /// canonCentroid, canonBasisU/V)) to packed atlas UV —
-            /// <c>uv = (su·inU + ou, sv·inV + ov)</c>. Fitted from the
-            /// canonical chart's placed UV, so the canonical reproduces its
-            /// own placement and every finer member of the group reuses the
-            /// SAME affine → all members align in the same atlas region at the
-            /// SAME texel density (xatlas packed at a fixed texelsPerUnit, so
-            /// su≈sv is uniform across groups). Replaces the old per-shell
-            /// [0,1] normalisation, which distorted non-square shells and gave
-            /// each shell a different texel density. Indexed by groupId.</summary>
+            /// <summary>First packed chart of each group. Its centre and density
+            /// frame are common to all the group's charts.</summary>
             public DomainPlacement[] domainPlacements;
+            /// <summary>Only groups with multiple native charts need a UV0 lookup.</summary>
+            internal DomainIslands[] domainIslands;
 
             // ─── Stage E2/E3: per-face provenance + atlas metrics ────
             /// <summary>Stage E2: per LOD, per EMITTED face → Stage C shell
@@ -373,16 +363,17 @@ namespace SashaRX.MeshLab
             public int tinyOrphan;
         }
 
-        /// <summary>Stage E: affine map from a canonical-plane coordinate (world
-        /// units) to packed atlas UV, per lighting-domain group. See
-        /// <see cref="Result.domainPlacements"/>.</summary>
+        /// <summary>One chart's affine from scaled UV0 to the shared atlas.</summary>
         public struct DomainPlacement
         {
-            public Vector2 uvc;    // canonical UV0-island centroid
+            public Vector2 uvc;    // canonical shell UV0 centroid
             public float scale;    // uniform scale: in = (uv0 − uvc)·scale
             public float su, ou;   // atlasU = su·in.x + ou
             public float sv, ov;   // atlasV = sv·in.y + ov
             public bool valid;
+
+            internal Vector2 Scaled(Vector2 uv) => (uv - uvc) * scale;
+            internal Vector2 Place(Vector2 p) => new Vector2(su * p.x + ou, sv * p.y + ov);
         }
 
         /// <summary>Stage E3: per-LOD atlas quality metrics measured on the
@@ -437,10 +428,8 @@ namespace SashaRX.MeshLab
         /// <summary>Stage C / D / E: a single lighting domain — a set
         /// of shells across multiple LODs that share lighting. Owned
         /// by its <c>canonicalLod</c> shell (the deepest-LOD member),
-        /// whose geometry + UV parameterisation are the chart that
-        /// Stage E packs into the final atlas. Finer members are
-        /// projected onto the canonical member's plane and inherit
-        /// its placed UV by barycentric pull.</summary>
+        /// whose UV0 islands Stage E packs. Finer members reuse the
+        /// corresponding placements in that same UV0 layout.</summary>
         public struct LightingDomainGroup
         {
             public int groupId;
@@ -542,12 +531,8 @@ namespace SashaRX.MeshLab
             // whether to join the parent's group (matchedFrac >= 0.5) or
             // open a new group. Membership only — UV is Stage E's job.
             await RunWorkerStageAsync("Matching the LODs", token => CascadeGroupShells(opts, result, token), interactive, source.name, "stage D cascade grouping failed");
-            // Stage E (slice E1): parameterise each lighting-domain group's
-            // canonical shell planarly and pack the charts into one shared
-            // atlas via xatlas (faceMaterial = groupId forces a chart
-            // boundary per group). Produces the per-group atlas rects that
-            // slice E2 will map every LOD's member shells into. Layout only
-            // — no per-LOD UV2 / mesh writing here.
+            // E1 packs the canonical UV0 islands. A material separates groups,
+            // but a group can still occupy several places in the atlas.
             await RunBuildStageAsync(() => PackDomainChartsAsync(opts, result, interactive), source.name, "stage E domain pack failed");
             // Stage E (slice E2): the cascade — every LOD's shells project into
             // their group's atlas rect so matched shells share the region
@@ -2117,30 +2102,9 @@ namespace SashaRX.MeshLab
 
         // ─── Stage E (slice E1): pack lighting-domain canonical charts ──
 
-        /// <summary>Stage E, slice 1 — define the SHARED atlas layout. For
-        /// each lighting-domain group, take its canonical (deepest-member)
-        /// shell — the one that found no deeper match, i.e. the seed we
-        /// REPACK — project its faces onto the shell's own plane in WORLD
-        /// UNITS (inU = dot(worldPos − centroid, basisU); inV likewise; NO
-        /// per-shell normalisation, so proportions are real) and feed it to
-        /// xatlas as a UV mesh with faceMaterial = groupId. Pack runs at a
-        /// FIXED texelsPerUnit (sized so all canonical area fits the atlas at
-        /// ~packEff), so every chart gets identical texel density. Each
-        /// material is a hard chart boundary → one chart per group. From each
-        /// group's placed verts we least-squares-fit the affine
-        /// inU→atlasU / inV→atlasV (<c>r.domainPlacements[groupId]</c>); the
-        /// canonical reproduces its own placement and <see cref="BuildCascadedUv2"/>
-        /// reuses the affine for every finer member. The atlas takes what the
-        /// charts and their padding need at that density; the layout stands in
-        /// the square asked for, or in the smallest one that holds it.
-        ///
-        /// This is layout only. The cascade payoff — every LOD's matched
-        /// shells PROJECTING into their group's rect so one bake is valid
-        /// across all LODs, and unmatched shells owning their repacked rect —
-        /// is <see cref="BuildCascadedUv2"/>. xatlas output UV is already
-        /// normalised [0,1] in this native build (confirmed against
-        /// proxy_uv2_auto.png). <c>r.domainAtlasUv</c> / <c>r.domainAtlasTris</c>
-        /// back the domains_atlas.png diagnostic.</summary>
+        /// <summary>Pack the canonical shells in one atlas at a shared texel density.
+        /// Normalise UV0 area to world area once per shell, then keep the placement
+        /// of each native chart separately. The square grows only if needed.</summary>
         static async Task PackDomainChartsAsync(Options opts, Result r, bool interactive)
         {
             if (r.groups == null || r.groups.Length == 0) return;
@@ -2220,7 +2184,7 @@ namespace SashaRX.MeshLab
                     return;
                 }
 
-                await XatlasRepack.OffMainThread(interactive, _ => ReadDomainPackOutput(name, opts, r, input, texelsPerUnit));
+                await XatlasRepack.OffMainThread(interactive, token => ReadDomainPackOutput(name, opts, r, input, texelsPerUnit, token));
             }
             finally {
                 XatlasRepack.EndNativeSession();
@@ -2345,7 +2309,7 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static void ReadDomainPackOutput(string lgName, Options opts, Result r, DomainPackInput input, float texelsPerUnit)
+        static void ReadDomainPackOutput(string lgName, Options opts, Result r, DomainPackInput input, float texelsPerUnit, CancellationToken token)
         {
             if (XatlasNative.xatlasGetMeshCount() <= 0) return;
             int outVc = XatlasNative.xatlasGetOutputVertexCount(0);
@@ -2370,81 +2334,161 @@ namespace SashaRX.MeshLab
                     $"[HierRepack] Stage E: '{lgName}' the charts with {opts.interDomainPaddingPx} px padding take {side} px, over the {asked} px asked for: "
                     + $"in a lightmap of {asked} px the layout is scaled ×{(float)asked / side:F2}, padding with it.");
 
-            // Read placed UV ([0,1]) and, per group, fit the affine
-            // inU→atlasU and inV→atlasV by least squares over the canonical
-            // chart's output verts (exact: xatlas applied a uniform scale +
-            // translation, rotateCharts:0 so no rotation; LSQ is robust to
-            // any axis flip). xref[i] maps an output vert back to our input
-            // vert, whose group + (inU,inV) we recorded.
-            int nG = r.groups.Length;
+            // xref identifies the canonical input corner. chartIdx identifies
+            // the transform applied to it. An ignored UV face has chart -1 and
+            // carries its unplaced coordinates back from the native bridge.
+            int charts = checked((int)XatlasNative.xatlasGetChartCount());
             var domUv = new Vector2[outVc];
-            var fit = new DomainPlacementFit(nG);
+            var fit = new DomainPlacementFit(charts);
             for (int i = 0; i < outVc; i++)
             {
                 var uv = Vector2.Scale(new Vector2(outUvFlat[i * 2], outUvFlat[i * 2 + 1]), place);
                 domUv[i] = uv;
-                fit.Add((int)xref[i], uv, input);
-            }
-
-            var placements = new DomainPlacement[nG];
-            int packedGroups = 0;
-            for (int g = 0; g < nG; g++)
-            {
-                // Not valid for a group that contributed nothing.
-                placements[g] = fit.Placement(g, input, texelsPerUnit, side);
-                if (placements[g].valid) packedGroups++;
+                if (chartIdx[i] < charts) fit.Add((int)chartIdx[i], (int)xref[i], uv, input);
             }
 
             var domTris = new int[outIc];
             for (int i = 0; i < outIc; i++) domTris[i] = (int)outIndsU[i];
 
+            int nG = r.groups.Length, packedGroups = 0;
+            var placements = new DomainPlacement[nG];
+            var byChart = new DomainPlacement[charts];
+            var split = new List<int>[nG];
+            for (int chart = 0; chart < charts; chart++)
+            {
+                var pl = fit.Placement(chart, input, texelsPerUnit, side);
+                if (!pl.valid) continue;
+                byChart[chart] = pl;
+                int group = fit.Group(chart);
+                if (placements[group].valid) split[group] ??= new List<int>();
+                else { placements[group] = pl; packedGroups++; }
+            }
+
+            var islands = new DomainIslands[nG];
+            if (charts > packedGroups)
+            {
+                for (int i = 0; i < outIc; i += 3)
+                {
+                    uint chart = chartIdx[domTris[i]];
+                    if (chart < charts && byChart[chart].valid)
+                        split[fit.Group((int)chart)]?.Add(i);
+                }
+                for (int g = 0; g < nG; g++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (split[g] != null)
+                        islands[g] = new DomainIslands(split[g], byChart, input, domTris, domUv, xref, chartIdx);
+                }
+            }
+
             r.domainAtlasUv = domUv;
             r.domainAtlasTris = domTris;
             r.domainPlacements = placements;
+            r.domainIslands = islands;
 
-            uint charts = XatlasNative.xatlasGetChartCount();
             UvtLog.Info(UvtLog.Category.Benchmark,
                 $"[HierRepack] Stage E: '{lgName}' packed {packedGroups}/{r.groups.Length} "
-                + $"domain charts (xatlas charts={charts}) into {aw}×{ah} atlas "
+                + $"domains (xatlas charts={charts}) into {aw}×{ah} atlas "
                 + $"(canonical faces={input.faceMatList.Count}, outVerts={outVc}, "
                 + $"texels/unit={texelsPerUnit:F1}, canonArea={input.totalCanonArea:F2})");
+        }
+
+        /// <summary>Look up charts within one domain only. Equal scaled UV corners
+        /// are in the same chart by construction (xatlas UV mesh flood fill).
+        /// New triangles of a finer LOD need not share any vertex with the
+        /// canonical mesh. Query the actual triangles, not their bounding boxes.</summary>
+        internal sealed class DomainIslands
+        {
+            readonly Dictionary<Vector2, (int chart, Vector2 packed)> corners = new Dictionary<Vector2, (int, Vector2)>();
+            readonly DomainPlacement[] placements;
+            readonly int[] faceChart;
+            readonly Vector2[] triA, triB, triC;
+            TriangleBvh2D tree;
+
+            internal DomainIslands(List<int> faces, DomainPlacement[] placements, DomainPackInput input,
+                int[] tris, Vector2[] packed, uint[] xref, uint[] chartIdx)
+            {
+                this.placements = placements;
+                faceChart = new int[faces.Count];
+                triA = new Vector2[faces.Count];
+                triB = new Vector2[faces.Count];
+                triC = new Vector2[faces.Count];
+                for (int f = 0; f < faces.Count; f++)
+                {
+                    int i = faces[f];
+                    faceChart[f] = (int)chartIdx[tris[i]];
+                    triA[f] = Corner(tris[i]);
+                    triB[f] = Corner(tris[i + 1]);
+                    triC[f] = Corner(tris[i + 2]);
+                }
+
+                Vector2 Corner(int v)
+                {
+                    int src = (int)xref[v];
+                    var p = new Vector2(input.inputVertU[src], input.inputVertV[src]);
+                    corners[p] = ((int)chartIdx[v], packed[v]);
+                    return p;
+                }
+            }
+
+            // Select once for the whole triangle so it cannot span two packed slots.
+            internal int Chart(Vector2 a, Vector2 b, Vector2 c)
+            {
+                if (corners.TryGetValue(a, out var hit) || corners.TryGetValue(b, out hit)
+                    || corners.TryGetValue(c, out hit)) return hit.chart;
+                // E2 visits the levels serially. Only a retriangulated member
+                // needs this tree, and only after the native session is closed.
+                tree ??= new TriangleBvh2D(triA, triB, triC);
+                int face = tree.FindNearest((a + b + c) / 3f).faceIndex;
+                return face >= 0 ? faceChart[face] : -1;
+            }
+
+            internal Vector2 Place(int chart, Vector2 p)
+            {
+                if (corners.TryGetValue(p, out var hit) && hit.chart == chart) return hit.packed;
+                return placements[chart].Place(p);
+            }
         }
 
         internal sealed class DomainPlacementFit
         {
             readonly double[] aN, aSi, aSoU, aSii, aSioU, aSiV, aSoV, aSiiV, aSioV;
-            internal DomainPlacementFit(int nG)
+            readonly int[] groups;
+            internal int Group(int chart) => groups[chart];
+
+            internal DomainPlacementFit(int chartCount)
             {
-                // LSQ accumulators per group, per axis: n, Σin, Σout, Σin², Σin·out
-                aN = new double[nG];
-                aSi = new double[nG]; aSoU = new double[nG];
-                aSii = new double[nG]; aSioU = new double[nG];
-                aSiV = new double[nG]; aSoV = new double[nG];
-                aSiiV = new double[nG]; aSioV = new double[nG];
+                groups = new int[chartCount];
+                // LSQ accumulators per chart, per axis: n, Σin, Σout, Σin², Σin·out
+                aN = new double[chartCount];
+                aSi = new double[chartCount]; aSoU = new double[chartCount];
+                aSii = new double[chartCount]; aSioU = new double[chartCount];
+                aSiV = new double[chartCount]; aSoV = new double[chartCount];
+                aSiiV = new double[chartCount]; aSioV = new double[chartCount];
             }
-            internal void Add(int myVert, Vector2 uv, DomainPackInput input)
+            internal void Add(int chart, int myVert, Vector2 uv, DomainPackInput input)
             {
                 if (myVert < 0 || myVert >= input.inputVertGroup.Count) return;
-                int gid = input.inputVertGroup[myVert];
-                if (gid < 0 || gid >= aN.Length) return;
+                groups[chart] = input.inputVertGroup[myVert];
                 double inU = input.inputVertU[myVert], inV = input.inputVertV[myVert];
-                aN[gid]   += 1.0;
-                aSi[gid]  += inU;  aSoU[gid] += uv.x;
-                aSii[gid] += inU * inU; aSioU[gid] += inU * uv.x;
-                aSiV[gid] += inV;  aSoV[gid] += uv.y;
-                aSiiV[gid]+= inV * inV; aSioV[gid] += inV * uv.y;
+                aN[chart]   += 1.0;
+                aSi[chart]  += inU;  aSoU[chart] += uv.x;
+                aSii[chart] += inU * inU; aSioU[chart] += inU * uv.x;
+                aSiV[chart] += inV;  aSoV[chart] += uv.y;
+                aSiiV[chart]+= inV * inV; aSioV[chart] += inV * uv.y;
             }
-            internal DomainPlacement Placement(int g, DomainPackInput input, float texelsPerUnit, uint resolution)
+            internal DomainPlacement Placement(int chart, DomainPackInput input, float texelsPerUnit, uint resolution)
             {
-                double n = aN[g];
-                double denU = n * aSii[g] - aSi[g] * aSi[g];
-                double denV = n * aSiiV[g] - aSiV[g] * aSiV[g];
+                int group = groups[chart];
+                double n = aN[chart];
+                double denU = n * aSii[chart] - aSi[chart] * aSi[chart];
+                double denV = n * aSiiV[chart] - aSiV[chart] * aSiV[chart];
                 bool okU = System.Math.Abs(denU) > 1e-12;
                 bool okV = System.Math.Abs(denV) > 1e-12;
                 if (n >= 2.0 && (okU || okV))
                 {
-                    double suD = okU ? (n * aSioU[g] - aSi[g] * aSoU[g]) / denU : 0.0;
-                    double svD = okV ? (n * aSioV[g] - aSiV[g] * aSoV[g]) / denV : 0.0;
+                    double suD = okU ? (n * aSioU[chart] - aSi[chart] * aSoU[chart]) / denU : 0.0;
+                    double svD = okV ? (n * aSioV[chart] - aSiV[chart] * aSoV[chart]) / denV : 0.0;
                     // A zero-variance axis (perfectly straight axis-aligned
                     // strip in UV0) leaves that axis's LSQ slope
                     // unconstrained — NOT a reason to drop the whole group:
@@ -2457,12 +2501,12 @@ namespace SashaRX.MeshLab
                     if (!okV) svD = System.Math.Abs(suD);
                     return new DomainPlacement
                     {
-                        uvc = input.pendingUvc[g],
-                        scale = input.pendingScale[g],
+                        uvc = input.pendingUvc[group],
+                        scale = input.pendingScale[group],
                         su = (float)suD,
-                        ou = (float)((aSoU[g] - suD * aSi[g]) / n),
+                        ou = (float)((aSoU[chart] - suD * aSi[chart]) / n),
                         sv = (float)svD,
-                        ov = (float)((aSoV[g] - svD * aSiV[g]) / n),
+                        ov = (float)((aSoV[chart] - svD * aSiV[chart]) / n),
                         valid = true,
                     };
                 }
@@ -2476,12 +2520,12 @@ namespace SashaRX.MeshLab
                     double s = texelsPerUnit / (double)resolution;
                     return new DomainPlacement
                     {
-                        uvc = input.pendingUvc[g],
-                        scale = input.pendingScale[g],
+                        uvc = input.pendingUvc[group],
+                        scale = input.pendingScale[group],
                         su = (float)s,
-                        ou = (float)((aSoU[g] - s * aSi[g]) / n),
+                        ou = (float)((aSoU[chart] - s * aSi[chart]) / n),
                         sv = (float)s,
-                        ov = (float)((aSoV[g] - s * aSiV[g]) / n),
+                        ov = (float)((aSoV[chart] - s * aSiV[chart]) / n),
                         valid = true,
                     };
                 }
@@ -2491,18 +2535,8 @@ namespace SashaRX.MeshLab
 
         // ─── Stage E (slice E2): cascade — align every LOD to its domain ──
 
-        /// <summary>Stage E, slice 2 — the cascade payoff. Stage E1 PRESERVED
-        /// each group's canonical shell UV0 (recentre + uniform scale) and
-        /// fitted <c>r.domainPlacements[groupId]</c>: uvc, scale, and the affine
-        /// (scaled-UV0 → atlas UV). Here EVERY shell on EVERY LOD reuses that
-        /// SAME placement on its OWN authored UV0:
-        /// <c>in = (uv0 − uvc)·scale; uv = (su·in.x+ou, sv·in.y+ov)</c>. Members
-        /// of a lighting domain share UV0 layout across LODs, so the same UV0
-        /// coord maps to the same atlas texel on every LOD → a matched finer
-        /// shell lands in the SAME atlas region as its canonical, at the SAME
-        /// texel density, with the shell's real unwrap intact (no planar
-        /// re-projection, no distortion). An unmatched shell is the canonical of
-        /// its own fresh group and uses the placement for its repacked slot.
+        /// <summary>Reuse the canonical UV0 frame across LODs. Within it, use
+        /// the placement of the corresponding UV0 island for each face.
         ///
         /// Fills <c>r.finalUv2</c> / <c>r.finalTris</c> /
         /// <c>r.finalSourceVertexIdx</c> / <c>r.finalFaceSource</c> per LOD (output
@@ -2555,13 +2589,7 @@ namespace SashaRX.MeshLab
                     var pl = placed ? r.domainPlacements[gid] : default;
                     if (!placed) unplacedShells++;
 
-                    // PRESERVE the shell: take its own authored UV0, recentre +
-                    // uniform-scale into the SAME frame the canonical was fitted
-                    // in (canonical's uvc + scale), then apply the group affine.
-                    // Members of a domain share UV0 layout across LODs, so the
-                    // same UV0 coord maps to the same atlas texel on every LOD —
-                    // one bake valid everywhere, at uniform texel density, with
-                    // the shell's real unwrap intact (no planar re-projection).
+                    var islands = placed ? r.domainIslands[gid] : null;
                     var sh = shells[s];
                     if (sh.faceIndices == null) continue;
                     foreach (int f in sh.faceIndices)
@@ -2569,17 +2597,18 @@ namespace SashaRX.MeshLab
                         if (f < 0 || f * 3 + 2 >= rt.Length) continue;
                         int a = rt[f * 3], b = rt[f * 3 + 1], c = rt[f * 3 + 2];
                         if (a >= uv0.Length || b >= uv0.Length || c >= uv0.Length) continue;
-                        if (!placed) unplacedFaces++;
+                        token.ThrowIfCancellationRequested();
+                        int chart = islands?.Chart(pl.Scaled(uv0[a]), pl.Scaled(uv0[b]), pl.Scaled(uv0[c])) ?? 0;
+                        bool facePlaced = placed && chart >= 0;
+                        if (!facePlaced) unplacedFaces++;
                         for (int k = 0; k < 3; k++)
                         {
                             int vi = rt[f * 3 + k];
                             Vector2 uvv = Vector2.zero;
-                            if (placed)
+                            if (facePlaced)
                             {
-                                float inU = (uv0[vi].x - pl.uvc.x) * pl.scale;
-                                float inV = (uv0[vi].y - pl.uvc.y) * pl.scale;
-                                uvv = new Vector2(pl.su * inU + pl.ou,
-                                                  pl.sv * inV + pl.ov);
+                                var p = pl.Scaled(uv0[vi]);
+                                uvv = islands != null ? islands.Place(chart, p) : pl.Place(p);
                             }
                             triOut.Add(uvOut.Count);
                             uvOut.Add(uvv);

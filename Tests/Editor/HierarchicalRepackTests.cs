@@ -32,7 +32,7 @@ namespace SashaRX.MeshLab.Tests
             {
                 float v = degenerateV ? 0 : coords[i].y;
                 input.inputVertGroup.Add(0); input.inputVertU.Add(coords[i].x); input.inputVertV.Add(v);
-                fit.Add(i, new Vector2(coords[i].x * .25f + .5f, v * .25f + .75f), input);
+                fit.Add(0, i, new Vector2(coords[i].x * .25f + .5f, v * .25f + .75f), input);
             }
             var placement = fit.Placement(0, input, 32f, 64);
             Assert.IsTrue(placement.valid);
@@ -49,7 +49,7 @@ namespace SashaRX.MeshLab.Tests
             input.pendingScale[0] = 1;
             input.inputVertGroup.Add(0); input.inputVertU.Add(0); input.inputVertV.Add(0);
             var fit = new HierarchicalRepack.DomainPlacementFit(2);
-            fit.Add(0, new Vector2(.4f, .7f), input);
+            fit.Add(0, 0, new Vector2(.4f, .7f), input);
             var placement = fit.Placement(0, input, 32f, 64);
             Assert.IsTrue(placement.valid);
             Assert.That(placement.su, Is.EqualTo(.5f).Within(1e-6));
@@ -229,6 +229,101 @@ namespace SashaRX.MeshLab.Tests
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        [TestCase(4)]
+        [TestCase(12)] // At 64 px these islands need a larger square.
+        public void FourUvStripsInOneShellKeepTheirNativePlacesOnBothLods(int padding)
+        {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyFourStrips");
+            var coarse = Tube(4, 1, false);
+            var fine = Tube(8, 4, true);
+            try
+            {
+                var options = SmallOptions();
+                options.interDomainPaddingPx = padding;
+                var result = HierarchicalRepack.Build(Group(root, fine, coarse), options);
+                Assert.IsNull(result.error);
+                Assert.That(result.groups, Has.Length.EqualTo(1));
+                Assert.AreEqual(1, result.groups[0].canonicalLod);
+                Assert.AreEqual(2, result.groups[0].members.Count);
+                CheckStripCorners(result, coarse, fine, options.atlasResolutionPx, padding);
+                foreach (var m in result.stageEMetrics)
+                {
+                    Assert.AreEqual(0, m.unplacedFaces);
+                    Assert.AreEqual(0, m.overlapTexels);
+                    Assert.AreEqual(0, m.oobVerts);
+                    Assert.That(m.tpuSpread, Is.EqualTo(1).Within(.001));
+                }
+                var canonical = result.stageEMetrics[1];
+                Assert.That(result.stageEMetrics[0].tpuMean, Is.EqualTo(canonical.tpuMean).Within(.01 * canonical.tpuMean));
+                Assert.That(result.stageEMetrics[0].xLodContainedPct, Is.EqualTo(100).Within(.01));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(fine);
+                UnityEngine.Object.DestroyImmediate(coarse);
+            }
+        }
+
+        static void CheckStripCorners(HierarchicalRepack.Result r, Mesh coarse, Mesh fine, int side, int padding)
+        {
+            // The UV mesh bridge returns faces in input order. For this single
+            // domain that is the canonical shell's order, independent of LOD0.
+            var packed = new Vector2[coarse.vertexCount];
+            var tris = coarse.triangles;
+            int corner = 0;
+            foreach (int f in r.perLodShells[1][0].faceIndices)
+                for (int k = 0; k < 3; k++)
+                    packed[tris[3 * f + k]] = r.domainAtlasUv[r.domainAtlasTris[corner++]] * side;
+            Assert.AreEqual(tris.Length, corner);
+            for (int i = 0; i < r.finalUv2[1].Length; i++)
+                Assert.That((r.finalUv2[1][i] * side - packed[r.finalSourceVertexIdx[1][i]]).magnitude,
+                    Is.LessThan(.001f), $"canonical corner {i}");
+
+            // Each canonical strip has five columns and two rows. The finer
+            // strips run in reverse order and include fully interior triangles.
+            var uv = fine.uv;
+            for (int i = 0; i < r.finalUv2[0].Length; i++)
+            {
+                var p = uv[r.finalSourceVertexIdx[0][i]] * 4f;
+                int strip = Mathf.FloorToInt(p.x);
+                int start = 10 * strip;
+                var expected = packed[start] + (packed[start + 4] - packed[start]) * ((p.x - strip) / .75f)
+                    + (packed[start + 5] - packed[start]) * (p.y / .75f);
+                Assert.That((r.finalUv2[0][i] * side - expected).magnitude, Is.LessThan(.001f), $"fine corner {i}");
+            }
+            for (int i = 0; i < 40; i += 10)
+                for (int j = 0; j < i; j += 10)
+                {
+                    var gap = Vector2.Max(packed[i] - packed[j + 9], packed[j] - packed[i + 9]);
+                    Assert.That(Mathf.Max(gap.x, gap.y), Is.GreaterThanOrEqualTo(padding - .001f));
+                }
+        }
+
+        static Mesh Tube(int steps, int rows, bool reverse)
+        {
+            var positions = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var triangles = new List<int>();
+            for (int s = 0; s < 4; s++)
+            {
+                int strip = reverse ? 3 - s : s;
+                for (int y = 0; y <= rows; y++)
+                    for (int x = 0; x <= steps; x++)
+                    {
+                        float u = (float)x / steps, v = (float)y / rows;
+                        float angle = 2 * Mathf.PI * ((strip + u) % 4) / 4;
+                        positions.Add(new Vector3(Mathf.Cos(angle), 1.56f * v, Mathf.Sin(angle)));
+                        uv.Add(new Vector2((strip + .75f * u) / 4, .75f * v / 4));
+                        if (x == 0 || y == 0) continue;
+                        int c = positions.Count - 1, b = c - steps - 1, d = c - 1, a = b - 1;
+                        triangles.AddRange(new[] { a, b, c, a, c, d });
+                    }
+            }
+            return new Mesh { name = "Tube", vertices = positions.ToArray(), triangles = triangles.ToArray(), uv = uv.ToArray() };
         }
 
         [Test]

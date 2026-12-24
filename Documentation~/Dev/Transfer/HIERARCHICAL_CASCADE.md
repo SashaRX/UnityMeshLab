@@ -3,8 +3,9 @@
 Status: carried out. Stages A–E2 were in by 2026-06-03 and the metrics (E3) on 2026-06-11; what each of them showed is in
 [the experiment log](../EXPERIMENTS.md). The code is `Editor/HierarchicalRepack.cs` and `Editor/HierarchicalApply.cs`. The plan below (in Russian)
 is kept for the architecture, the data model and the non-goals; its stage marks are those of its day. Stage E was built differently: projecting the
-members onto the canonical shell's geometry folded curved shells, so each shell keeps its own UV0 and takes its group's placement (`BuildCascadedUv2`;
-the log's entry of 2026-06-03, Stage E fix 2).
+members onto the canonical shell's geometry folded curved shells, so each shell keeps its own UV0. Since 2026-12-24
+`BuildCascadedUv2` uses the placement of each UV0 island within the group. The domain shares one area scale across its
+islands and LODs. A finer triangle with new vertices selects its chart in the canonical UV0 layout.
 [How to judge a run](#how-to-judge-a-run) is current.
 
 Architecture (оператор, уточнённая): каскад deeper→finer LOD

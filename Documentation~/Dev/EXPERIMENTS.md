@@ -1,5 +1,38 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Hierarchical UV2 keeps each island of a lighting domain in its packed place — 2026-12-24
+
+A material boundary keeps two domains apart. Within a domain xatlas can still pack several
+UV0 islands separately. Fitting one affine across those islands moved even the canonical LOD
+away from the native layout. Both levels could then agree perfectly on the wrong UV2.
+
+Stage E1 now fits the two axes per native chart, using `xref` for the input corner and
+ignoring the no-chart sentinel. The canonical shell still sets one area scale. In a split
+domain E2 reuses the packed corners exactly. A fine face with no shared UV0 corner finds its
+chart by the nearest canonical UV0 triangle to its centre. All three corners use one chart.
+As before, the LODs must share the UV0 layout. Changing seams or stacking unrelated islands
+at the same UV0 coordinates is outside that assumption.
+
+Local before/after, outside Unity. A .NET harness ran the C–E code with stand-ins for Unity
+types and scheduling, the repository BVHs and the xatlas part of the Linux bridge built from
+the PR. Error is the maximum Euclidean distance in requested pixels from a final canonical
+corner to its native output after square normalisation. Overlap is Stage E3's texel count.
+
+| Input | Requested side / padding (px) | Split domains | Error before → after (px) | Overlap before → after |
+|---|---:|---:|---:|---:|
+| Four-strip tube | 64 / 4 | 1 of 1 | 35.59 → 0 | 0 → 0 |
+| Four-strip tube, packed side 72 | 64 / 12 | 1 of 1 | 43.36 → 0 | 0 → 0 |
+| Synthetic LodFurnitureShapes.Chair | 512 / 4 | 3 of 54 | 4.04 → <0.00005 | 0 → 0 |
+| Synthetic LodFurnitureShapes.Cabinet | 512 / 4 | 4 of 54 | 221.99 → <0.00005 | 273 → 0 |
+| Single truck mesh, 148 triangles, FBX read in Blender | 512 / 4 | 14 of 66 | 278.77 → <0.00005 | 19,445 → 0 |
+
+Only the tube compares LODs. `FourUvStripsInOneShellKeepTheirNativePlacesOnBothLods` uses
+32 and 256 triangles, reversing strip order. At 64 / 4 the minimum gap went from 1.23 to
+9 px. Density was 14.74 and 14.71 texels per world unit after the fix, with 100% containment.
+When the square grows, effective density and padding still scale together by requested / packed
+side. The other meshes used a single canonical level. Unity EditMode and the private furniture
+FBX corpus were not run.
+
 ## Overlap split: a face's direction in UV0 is judged at the scale of its island — 2026-12-24
 
 `SpatialPartitioner` cuts a UV0 island that overlaps itself by the normals of its faces, then
@@ -39,10 +72,10 @@ model of over 19 000 faces at 1024 px was refused, whatever it holds. The island
 counted now, and brute force is on within its own budget only, as in the repack of UV2
 Transfer: over about 480 islands at 1024 px the domains are packed by the heuristic.
 
-One fault stays: a domain whose shell has several islands in UV0 (a tube of four strips) is
+At this step a domain whose shell has several islands in UV0 (a tube of four strips) is
 packed as that many charts, but takes one placement, fitted over all of them. Its corners
-stand up to 16 px from the packed ones. Run outside Unity with the native packer; the
-furniture corpus has not been run.
+stand up to 16 px from the packed ones. The per-island follow-up above addresses this.
+This run used the native packer outside Unity and did not include the furniture corpus.
 
 ## Hierarchical UV2: one renderer per LOD for all stages, no gap in the cascade — 2026-12-23
 
