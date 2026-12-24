@@ -290,6 +290,33 @@ namespace SashaRX.UnityMeshLab.Tests
             protected override void Dispose(bool disposing) { if (disposing) source.Dispose(); base.Dispose(disposing); }
         }
 
+        [Test]
+        public void ASaveWaitsForTheTemporaryFileOfOneThatWasStopped()
+        {
+            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
+            using var stop = new System.Threading.CancellationTokenSource();
+            FbxExport.WriteTemporary(temporary, path =>
+            {
+                File.WriteAllText(path, "half written");
+                Assert.IsTrue(FbxExport.StillWritten(target));
+                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, _ => Assert.Fail("two saves would write one temporary file")));
+                stop.Cancel();
+            }, stop.Token);
+            Assert.IsFalse(File.Exists(temporary), "a stopped save's file goes once it is written");
+            Assert.IsFalse(FbxExport.StillWritten(target));
+        }
+
+        // The stop can come between the worker's look for one and its write. The next save has begun by then and writes that file.
+        [Test]
+        public void ASaveStoppedJustBeforeItsWriteLeavesTheNextSavesTemporaryFileAlone()
+        {
+            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
+            File.WriteAllText(temporary, "of the next save");
+            FbxExport.WriteTemporary(temporary, _ => Assert.Fail("two saves would write one temporary file"), new System.Threading.CancellationToken(true));
+            Assert.AreEqual("of the next save", File.ReadAllText(temporary));
+            Assert.IsFalse(FbxExport.StillWritten(target));
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
         public void MissingForeignAbsoluteMediaReferencesRemainAuthored()
@@ -839,22 +866,6 @@ namespace SashaRX.UnityMeshLab.Tests
 
             using (var document = FbxSourceDocument.Load(source)) document.SaveAtomic(target);
             Assert.AreEqual(2, FilesUnder(Path.GetDirectoryName(target)).Length, "the next save writes the file and its map");
-        }
-
-        [Test]
-        public void ASaveWaitsForTheTemporaryFileOfOneThatWasStopped()
-        {
-            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
-            using var stop = new System.Threading.CancellationTokenSource();
-            FbxExport.WriteTemporary(temporary, path =>
-            {
-                File.WriteAllText(path, "half written");
-                Assert.IsTrue(FbxExport.StillWritten(target));
-                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, _ => Assert.Fail("two saves would write one temporary file")));
-                stop.Cancel();
-            }, stop.Token);
-            Assert.IsFalse(File.Exists(temporary), "a stopped save's file goes once it is written");
-            Assert.IsFalse(FbxExport.StillWritten(target));
         }
 
         [Test]

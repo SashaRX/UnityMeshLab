@@ -976,11 +976,18 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Writes the temporary file at <paramref name="fullPath"/> with <paramref name="write"/>, on any thread. A save
-        /// <paramref name="stopped"/> meanwhile has no use for it any more, and could not delete it while it was written.
+        /// <paramref name="stopped"/> meanwhile has no use for it any more, and could not delete it while it was written;
+        /// one stopped before its worker came to the write writes nothing.
         /// </summary>
         internal static void WriteTemporary(string fullPath, Action<string> write, CancellationToken stopped)
         {
-            lock (Temporaries) Temporaries.Add(fullPath);
+            // Looked at together with the note that the file is written: the save after a stopped one either sees that note
+            // (StillWritten) or was let through before it, and then the stop is seen here.
+            lock (Temporaries)
+            {
+                if (stopped.IsCancellationRequested) return;
+                Temporaries.Add(fullPath);
+            }
             try { write(fullPath); }
             finally
             {
