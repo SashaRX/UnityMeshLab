@@ -70,6 +70,10 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The SHA-256 of the bytes the scene was read from: a write takes the model's place only over these bytes
         /// (a save that keeps the length and the write time is still another file).</summary>
         public byte[] contentHash;
+        /// <summary>The file's unit in centimetres: 1 for centimetres, 100 for metres.</summary>
+        public double unit;
+        /// <summary>Why the file's lengths cannot be converted to metres (FbxUnits); null when they can.</summary>
+        public string unitsRefusal;
 
         public FbxSceneNode Node(long id) => byId.TryGetValue(id, out var node) ? node : null;
 
@@ -147,6 +151,8 @@ namespace SashaRX.UnityMeshLab
             var graph = ReadScene(roots);
             graph.source = source;
             graph.contentHash = Sha256(file, 0, file.Length);
+            graph.unit = UnitOf(roots);
+            graph.unitsRefusal = UnitsRefusal(file, roots);
             return graph;
         }
 
