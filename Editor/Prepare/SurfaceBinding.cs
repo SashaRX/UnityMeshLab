@@ -17,7 +17,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A keyword a name's word starts with → the name of the surface asset it stands for.</summary>
     [Serializable]

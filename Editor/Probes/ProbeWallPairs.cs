@@ -3,7 +3,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A probe by a wall with the player's air behind that wall, and no probe on the other side: its tetrahedra reach through
     // the wall to whatever probe stands furthest in there, and a place by the wall on the far side takes the near side's

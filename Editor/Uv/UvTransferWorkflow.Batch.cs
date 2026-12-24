@@ -18,7 +18,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class UvTransferWorkflow
     {
@@ -147,12 +147,7 @@ namespace SashaRX.UnityMeshLab
                 if (entry.originalMesh != null && entry.originalMesh != entry.fbxMesh && entry.originalMesh != entry.sceneEditMesh)
                     Destroy(entry.originalMesh);
             }
-            if (root != null)
-                foreach (var part in root.GetComponentsInChildren<Transform>(true))
-                {
-                    Undo.ClearUndo(part.gameObject);
-                    foreach (var component in part.GetComponents<Component>()) if (component != null) Undo.ClearUndo(component);
-                }
+            ModelInstance.ClearUndo(root);
             EditorSceneManager.ClosePreviewScene(scene);
         }
 

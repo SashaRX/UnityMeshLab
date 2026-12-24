@@ -12,7 +12,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed partial class CollisionMeshTool : IUvToolSave, IUvToolUnsaved
     {
@@ -737,6 +737,7 @@ namespace SashaRX.UnityMeshLab
         // Whether an object has a collider that stops things: not a trigger, nor a Mesh Collider with no mesh.
         static bool Collides(GameObject go) => go.GetComponents<Collider>().Any(Collides);
         static bool Collides(Collider collider) => !collider.isTrigger && (!(collider is MeshCollider mesh) || mesh.sharedMesh != null);
+
 
         void RemoveFromScene()
         {

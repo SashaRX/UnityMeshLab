@@ -13,7 +13,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class PrefabBuilderTool
     {
@@ -50,7 +50,7 @@ namespace SashaRX.UnityMeshLab
             {
                 // What the checks found was for the model before.
                 buildIssues = null;
-                ctx.RefreshShown();
+                ReadAgain(ctx.RefreshShown);
                 requestRepaint?.Invoke();
             }
             return changed;
@@ -67,8 +67,12 @@ namespace SashaRX.UnityMeshLab
                             "it shows its own value until that override is reverted.");
         }
 
-        /// <summary>Each object of <paramref name="names"/> renamed at the level <paramref name="map"/> reaches.</summary>
-        internal static bool RenameMapped(IEnumerable<KeyValuePair<GameObject, string>> names, Func<GameObject, GameObject> map)
+        /// <summary>
+        /// Each object of <paramref name="names"/> renamed at the level <paramref name="map"/> reaches;
+        /// <paramref name="written"/> takes the ones that have their name there now.
+        /// </summary>
+        internal static bool RenameMapped(IEnumerable<KeyValuePair<GameObject, string>> names, Func<GameObject, GameObject> map,
+            ICollection<GameObject> written = null)
         {
             bool changed = false;
             foreach (var pair in names)
@@ -79,10 +83,23 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Warn($"[LOD Setup] '{pair.Key.name}' is not in the level written to (the instance added it): not renamed.");
                     continue;
                 }
-                if (string.IsNullOrEmpty(pair.Value) || go.name == pair.Value) continue;
+                if (string.IsNullOrEmpty(pair.Value))
+                {
+                    UvtLog.Warn($"[LOD Setup] '{pair.Key.name}' keeps its name: the one typed is empty.");
+                    continue;
+                }
+                written?.Add(pair.Key);
+                if (go.name == pair.Value)
+                {
+                    if (go != pair.Key)
+                        UvtLog.Warn($"[LOD Setup] '{pair.Key.name}' has the name {pair.Value} in the prefab already, and the instance overrides it: " +
+                                    "it shows its own name until that override is reverted.");
+                    continue;
+                }
                 Undo.RecordObject(go, "Rename");
                 UvtLog.Info($"Renamed: {go.name} -> {pair.Value}");
                 go.name = pair.Value;
+                LodHierarchy.RecordInstanceOverride(go);
                 changed = true;
             }
             return changed;

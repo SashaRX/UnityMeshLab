@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // What a probe is worth where it stands, and where the probe left of two merged ones stands. No merge is made without it.
     //   A probe's weight is what it was put for (a corner over a filler) times how closed its place is: the walls, floor and

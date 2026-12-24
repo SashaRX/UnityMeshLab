@@ -16,7 +16,7 @@ using System.IO;
 using System.Linq;
 using UnityEditor.Presets;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The targets a recipe is for and the steps it takes them through.</summary>
     [Serializable]

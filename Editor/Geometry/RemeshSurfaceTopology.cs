@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Physical face neighbours retained independently of UV and normal vertex splits.</summary>
     internal static class RemeshSurfaceTopology

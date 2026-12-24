@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Array-only worker preparation. Exact position welding reconnects UV-split
     // corners without changing the source mesh. Creases and non-manifold edges

@@ -32,7 +32,7 @@ using FbxNode = Autodesk.Fbx.FbxNode;
 using FbxScene = Autodesk.Fbx.FbxScene;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What a save adds to or replaces in one FBX beyond per-vertex channels.</summary>
     internal sealed class FbxStructurePlan : IDisposable

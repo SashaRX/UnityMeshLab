@@ -7,7 +7,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class LodPipelineOps
     {
@@ -195,10 +195,12 @@ namespace SashaRX.UnityMeshLab
         /// takes a new mesh from the source mesh of the same name key in LOD0, made by the LOD core
         /// with <paramref name="ratio"/> as its ceiling and its error set at the height the level
         /// starts to show. The objects stay; only their meshes change, in one Undo step at the end.
+        /// A mesh replaced that a run or a remake made here goes with it; <paramref name="owner"/> is the context that
+        /// lists the generated levels, and learns of the new meshes (null: none is listed).
         /// Null with <paramref name="error"/> when nothing matches.
         /// </summary>
         internal static UiJob RegenerateLevelJob(LODGroup group, int lodIndex, float ratio, CoreOptions core,
-            System.Action<UiJobOutcome, int, System.Exception> done, out string error)
+            System.Action<UiJobOutcome, int, System.Exception> done, out string error, UvToolContext owner = null)
         {
             error = null;
             if (group == null) { error = "No LODGroup"; return null; }
@@ -206,6 +208,8 @@ namespace SashaRX.UnityMeshLab
             if (lodIndex <= 0 || lodIndex >= lods.Length) { error = $"LOD{lodIndex} cannot be made again: LOD0 is the source."; return null; }
             if (!core.IsValid) { error = "Invalid LOD core settings"; return null; }
             if (!LodReducer.NativeReady(out string nativeReason)) { error = nativeReason; return null; }
+            // The model's own meshes: a preview's copy of LOD0 would give the level its colours, and their borders to keep.
+            PreviewSafetyGuard.RestoreAll();
             var sourceByKey = new Dictionary<string, (Mesh mesh, Renderer renderer)>();
             foreach (var r in lods[0].renderers ?? System.Array.Empty<Renderer>())
             {
@@ -250,36 +254,38 @@ namespace SashaRX.UnityMeshLab
             }
             return new UiJob($"Remake LOD{lodIndex}")
                 .InSlices("Reading meshes", () => ReadChains(chains))
-                .OnWorker("Reducing", worker =>
+                .OnWorker("Reducing", worker => ReduceEach(chains, worker.Token, (fraction, words) => worker.Report(fraction, words), chain =>
                 {
-                    for (int i = 0; i < chains.Count; i++)
-                    {
-                        worker.ThrowIfCancelled();
-                        worker.Report((float)i / chains.Count);
-                        var settings = core.Chain(new[] { ratio }, new[] { entryHeight }, lodIndex, chains[i].size);
-                        chains[i].levels = LodChain.Run(chains[i].source.Surface, settings, worker.Token);
-                    }
-                }, stallSeconds: 0) // one report per chain around LodChain.Run, as Reducing above: no limit yet
+                    var settings = core.Chain(new[] { ratio }, new[] { entryHeight }, lodIndex, chain.size);
+                    chain.levels = LodChain.Run(chain.source.Surface, settings, worker.Token);
+                }), stallSeconds: 0) // one report per chain around LodChain.Run, as Reducing above: no limit yet
                 .InSlices("Building meshes", Build)
                 .AtOnce("Writing meshes", () =>
                 {
+                    // One turned on meanwhile too: taken off later, it would put the mesh from before back.
+                    PreviewSafetyGuard.RestoreAll();
                     // The level may have changed while it was made (a renderer moved to another level,
                     // levels removed): its meshes are written only where the job found them.
                     RefuseChangedLevel(group, lodIndex, entryHeight, targets);
                     Undo.IncrementCurrentGroup();
                     int undoGroup = Undo.GetCurrentGroup();
                     Undo.SetCurrentGroupName($"Remake LOD{lodIndex}");
+                    var displaced = new HashSet<Mesh>();
+                    var written = new List<(GameObject go, Mesh mesh)>();
                     try
                     {
                         foreach (var (filter, chain) in targets)
                         {
                             if (filter == null || chain.mesh == null || !meshes.TryGetValue(filter, out var mesh) || !mesh) continue;
                             meshes.Remove(filter);
+                            if (MadeHere(filter.sharedMesh, filter.gameObject, owner)) displaced.Add(filter.sharedMesh);
                             // Undo owns the mesh before the filter shows it: undone, it goes with the change.
                             Undo.RegisterCreatedObjectUndo(mesh, "Remake LOD Mesh");
                             Undo.RecordObject(filter, "Remake LOD");
                             filter.sharedMesh = mesh;
+                            LodHierarchy.RecordInstanceOverride(filter);
                             TakeSourceMaterials(filter.GetComponent<Renderer>(), shownIn[filter], mesh);
+                            written.Add((filter.gameObject, mesh));
                             UvtLog.Info($"[LOD] {mesh.name}: {UiNumber.Count(chain.levels[0].sourceTriangles)} → {UiNumber.Count(chain.levels[0].triangles)} tris. {LodReport.Note(chain.levels[0])}");
                             replaced++;
                         }
@@ -288,7 +294,9 @@ namespace SashaRX.UnityMeshLab
                             // The bounds go back with the meshes on Undo.
                             Undo.RecordObject(group, "Remake LOD");
                             group.RecalculateBounds();
+                            LodHierarchy.RecordInstanceOverride(group);
                         }
+                        LodGroupUtility.DestroyUnshown(displaced);
                         Undo.CollapseUndoOperations(undoGroup);
                     }
                     catch
@@ -297,6 +305,11 @@ namespace SashaRX.UnityMeshLab
                         Undo.RevertAllDownToGroup(undoGroup);
                         replaced = 0;
                         throw;
+                    }
+                    foreach (var (go, mesh) in written)
+                    {
+                        remadeMeshes.Add(mesh.GetInstanceID());
+                        if (owner != null && owner.GeneratedLodMeshes.ContainsKey(go)) owner.GeneratedLodMeshes[go] = mesh;
                     }
                 })
                 .Then((outcome, failed) =>
@@ -307,6 +320,15 @@ namespace SashaRX.UnityMeshLab
                     done?.Invoke(outcome, replaced, failed);
                 });
         }
+
+        // The meshes Remake made since scripts were compiled, by instance ID.
+        static readonly HashSet<int> remadeMeshes = new HashSet<int>();
+
+        // Whether a run or a remake here made the mesh an object shows: in no file, it is nobody's once another takes its
+        // place. A mesh of the user's or another tab's working copy is not one.
+        static bool MadeHere(Mesh mesh, GameObject go, UvToolContext owner) =>
+            mesh != null && !EditorUtility.IsPersistent(mesh) &&
+            (remadeMeshes.Contains(mesh.GetInstanceID()) || owner != null && LodGroupUtility.GeneratedMesh(owner, go) == mesh);
 
         // The new mesh has the source's submeshes; the level's own may stand in another order or number (saved with Keep
         // Quads, the quads and the triangles of a material are two). Its renderer then takes the source's slots; one
@@ -319,7 +341,7 @@ namespace SashaRX.UnityMeshLab
             if (own.SequenceEqual(wanted) || own.Length == mesh.subMeshCount && !new HashSet<Material>(own).SetEquals(wanted)) return;
             Undo.RecordObject(level, "Remake LOD");
             level.sharedMaterials = wanted;
-            if (PrefabUtility.IsPartOfPrefabInstance(level)) PrefabUtility.RecordPrefabInstancePropertyModifications(level);
+            LodHierarchy.RecordInstanceOverride(level);
         }
 
         static void RefuseChangedLevel(LODGroup group, int lodIndex, float entryHeight, List<(MeshFilter filter, CoreChain chain)> targets)
@@ -374,6 +396,30 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
+        /// <summary>
+        /// Any thread: <paramref name="reduce"/> for every source read, side by side and the heaviest first, so that the
+        /// longest does not start last. A source's levels follow from it and the settings alone: the same as one source
+        /// after another. <paramref name="report"/> gets the share of the sources that are done.
+        /// </summary>
+        static void ReduceEach(List<CoreChain> chains, System.Threading.CancellationToken token, System.Action<float, string> report, System.Action<CoreChain> reduce)
+        {
+            foreach (var chain in chains)
+                if (chain.source == null) throw new System.InvalidOperationException("Reduce before Read.");
+            var heaviestFirst = Enumerable.Range(0, chains.Count).OrderByDescending(i => chains[i].source.VertexCount).ToArray();
+            string Words(int finished) => chains.Count == 1
+                ? $"LOD core: {UiNumber.Count(chains[0].source.Surface.TriangleCount)} tris"
+                : $"LOD core: {finished} of {chains.Count} sources done";
+            var gate = new object();
+            int done = 0;
+            report?.Invoke(0, Words(0));
+            LodChain.SideBySide(heaviestFirst, chains.Count, token, i =>
+            {
+                reduce(chains[i]);
+                // Counted and told together: the share never goes back.
+                lock (gate) { done++; report?.Invoke((float)done / chains.Count, Words(done)); }
+            });
+        }
+
         /// <summary>One source's levels from the LOD core, with the source read once to build them.</summary>
         internal sealed class CoreChain
         {
@@ -393,6 +439,8 @@ namespace SashaRX.UnityMeshLab
             public LodLevel[] levels;
             /// <summary>The source level reduced (<see cref="Options.reduceSource"/>); null when it stays as it is.</summary>
             public LodLevel sourceLevel;
+            /// <summary>How long the levels took, beside those of the other sources.</summary>
+            public long milliseconds;
         }
 
         /// <summary>
@@ -496,8 +544,7 @@ namespace SashaRX.UnityMeshLab
                 foreach (var e in ctx.MeshEntries)
                 {
                     if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
-                    // A source level a run reduced before: the levels are made from the full mesh it stands for.
-                    Mesh src = e.repackedMesh ?? LodSourceReductions.FullOf(e.originalMesh) ?? e.originalMesh;
+                    Mesh src = SourceMesh(e);
                     if (src == null) continue;
                     if (opts.reduceSource && e.repackedMesh != null)
                     {
@@ -505,7 +552,7 @@ namespace SashaRX.UnityMeshLab
                         return null;
                     }
                     // A source with no faces has no levels to make: refused, not written as empty levels.
-                    if (TriangleIndexCount(src) == 0) { error = $"Source mesh '{src.name}' has no faces"; return null; }
+                    if (LodMeshData.TriangleCount(src) == 0) { error = $"Source mesh '{src.name}' has no faces"; return null; }
                     sources.Add((e, src));
                 }
                 if (sources.Count == 0) { error = "No source meshes found"; return null; }
@@ -517,6 +564,13 @@ namespace SashaRX.UnityMeshLab
                 catch (System.InvalidOperationException refused) { error = refused.Message; return null; }
                 return new Run(ctx, startLod, opts, replaceGenerated, sources, PlannedTransitions(lods, cull, startLod, opts.count));
             }
+
+            /// <summary>
+            /// The mesh the levels of a source are made from: the working one, else its own, or the full mesh behind it when
+            /// a run reduced the source level before.
+            /// </summary>
+            internal static Mesh SourceMesh(MeshEntry entry) =>
+                entry.repackedMesh ?? LodSourceReductions.FullOf(entry.originalMesh) ?? entry.originalMesh;
 
             /// <summary>Main thread: each source read once, a mesh a step; yields the share read.</summary>
             internal IEnumerator<float> Read()
@@ -614,12 +668,10 @@ namespace SashaRX.UnityMeshLab
                         displaced.Add(before);
                     Undo.RecordObject(filter, undoName);
                     filter.sharedMesh = shown;
-                    if (PrefabUtility.IsPartOfPrefabInstance(filter)) PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
+                    LodHierarchy.RecordInstanceOverride(filter);
                     swaps.Add(new SourceSwap { entry = entry, shown = shown, full = full, reduced = opts.reduceSource });
                 }
-                // Through Undo: an Undo of the generation brings the earlier reduction back on its renderers.
-                foreach (var old in displaced.Where(mesh => !LodGroupUtility.IsMeshReferenced(mesh)))
-                    Undo.DestroyObjectImmediate(old);
+                LodGroupUtility.DestroyUnshown(displaced);
                 return swaps;
             }
 
@@ -695,12 +747,8 @@ namespace SashaRX.UnityMeshLab
                     ratios[i + lead] = opts.ratios[i];
                     heights[i + lead] = EntryHeight(plannedHeights, startLod + i);
                 }
-                for (int i = 0; i < unique.Count; i++)
+                ReduceEach(unique, token, report, chain =>
                 {
-                    token.ThrowIfCancellationRequested();
-                    var chain = unique[i];
-                    if (chain.source == null) throw new System.InvalidOperationException("Reduce before Read.");
-                    report?.Invoke((float)i / unique.Count, $"LOD core: {UiNumber.Count(chain.source.Surface.TriangleCount)} tris, source {i + 1} of {unique.Count}");
                     var settings = opts.core.Chain(ratios, heights, startLod - lead, chain.size, pixelErrors);
                     var clock = System.Diagnostics.Stopwatch.StartNew();
                     var made = Cache != null
@@ -709,10 +757,21 @@ namespace SashaRX.UnityMeshLab
                         : LodChain.Run(chain.source.Surface, settings, token);
                     chain.sourceLevel = lead > 0 ? made[0] : null;
                     chain.levels = lead > 0 ? made.Skip(1).ToArray() : made;
-                    if (!Quiet) UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({UiNumber.Count(chain.source.Surface.TriangleCount)} tris) → " +
-                        string.Join(" / ", System.Array.ConvertAll(made, l => UiNumber.Count(l.triangles))) + $" in {clock.ElapsedMilliseconds} ms");
-                }
+                    chain.milliseconds = clock.ElapsedMilliseconds;
+                });
+                if (!Quiet) LogReduced();
                 report?.Invoke(1, null);
+            }
+
+            void LogReduced()
+            {
+                for (int i = 0; i < unique.Count; i++)
+                {
+                    var chain = unique[i];
+                    var made = chain.sourceLevel != null ? chain.levels.Prepend(chain.sourceLevel) : chain.levels;
+                    UvtLog.Info($"[LodPipelineOps] LOD core: source {i + 1} ({UiNumber.Count(chain.source.Surface.TriangleCount)} tris) → " +
+                        string.Join(" / ", made.Select(level => UiNumber.Count(level.triangles))) + $" in {chain.milliseconds} ms");
+                }
             }
 
             /// <summary>
@@ -871,7 +930,6 @@ namespace SashaRX.UnityMeshLab
                 }
                 newLods = WithoutEmptyLevels(newLods, slots.Length, out slotNow);
                 ctx.LodGroup = LodGroupUtility.Rebuild(ctx.LodGroup.gameObject, newLods.ToArray());
-                AssetDatabase.SaveAssets();
                 committed = true;
             }
             catch (System.OperationCanceledException)
@@ -924,6 +982,7 @@ namespace SashaRX.UnityMeshLab
                     UvtLog.Info($"[LodPipelineOps] Renamed source: {entry.renderer.gameObject.name} → {newName}");
                     result.renamed.Add((entry.renderer.gameObject.name, newName));
                     entry.renderer.gameObject.name = newName;
+                    LodHierarchy.RecordInstanceOverride(entry.renderer.gameObject);
                 }
             }
 
@@ -941,12 +1000,6 @@ namespace SashaRX.UnityMeshLab
             Undo.CollapseUndoOperations(generationUndoGroup);
             result.ok = true;
             return result;
-            }
-
-            static long TriangleIndexCount(Mesh mesh)
-            {
-                // Quads are faces too: the source read splits them into triangles.
-                return MeshFaces.TriangleCount(mesh) * 3;
             }
 
             static bool SameHeights(float[] a, float[] b)

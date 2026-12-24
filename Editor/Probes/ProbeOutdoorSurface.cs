@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // An open space is too large for the interiors' 5 cm voxels: it is read as columns, each with the places a player can stand
     // at (a floor and the free height over it), found by rays through the colliders that stop the player.

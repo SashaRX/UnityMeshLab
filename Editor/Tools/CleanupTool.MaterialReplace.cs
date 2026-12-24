@@ -9,7 +9,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class CleanupTool
     {
@@ -72,7 +72,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         int slots = ReplaceMaterial(ctx.MeshEntries, from, target, ReplaceUndo);
                         UvtLog.Info($"[Cleanup] Replaced '{fromName}' with '{target.name}' in {slots} slot(s). " + ReplaceNote);
-                        ScanMaterials();
+                        AfterMaterialsChanged();
                         requestRepaint?.Invoke();
                     });
                 }
@@ -128,8 +128,7 @@ namespace SashaRX.UnityMeshLab
             if (changed == 0) return 0;
             Undo.RecordObject(renderer, undoLabel);
             renderer.sharedMaterials = materials;
-            if (PrefabUtility.IsPartOfPrefabInstance(renderer))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            MeshHygieneUtility.RecordOverride(renderer);
             return changed;
         }
     }

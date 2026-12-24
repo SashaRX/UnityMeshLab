@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One target shell's share of the furniture-corpus metrics (<see cref="TransferUvQuality"/>
     /// and exact zero-area UV faces) in one UV2 layout, so that two layouts of the same shell can

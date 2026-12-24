@@ -8,7 +8,7 @@ using Microsoft.Win32.SafeHandles;
 using System.Security.Cryptography;
 using System.Threading;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Texture output staging and filesystem path checks; never changes asset metadata.</summary>
     public static class TexturePackingFiles

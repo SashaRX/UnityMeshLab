@@ -3,7 +3,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class ConvexDecompNative
     {

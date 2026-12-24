@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Model coordinates for the isolated canvas. The selected root and
     /// all its scene ancestors contribute no translation, rotation or scale.</summary>

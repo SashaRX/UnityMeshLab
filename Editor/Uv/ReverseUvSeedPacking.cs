@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Normalize connected seed charts in world metric, then pack rigid
     /// rectangles. All seed charts may move; inherited charts never enter here.</summary>

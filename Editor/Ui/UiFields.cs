@@ -10,7 +10,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class UiFields
     {
@@ -75,6 +75,18 @@ namespace SashaRX.UnityMeshLab
             {
                 Label(label, tooltip);
                 value = EditorGUILayout.IntField(value, GUILayout.Width(UiTheme.NumberWidth));
+                GUILayout.FlexibleSpace();
+            }
+            return value;
+        }
+
+        /// <summary>A number applied on Enter or when the field loses focus, for one that starts work when it changes.</summary>
+        internal static float DelayedFloat(string label, string tooltip, float value)
+        {
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                Label(label, tooltip);
+                value = EditorGUILayout.DelayedFloatField(value, GUILayout.Width(UiTheme.NumberWidth));
                 GUILayout.FlexibleSpace();
             }
             return value;

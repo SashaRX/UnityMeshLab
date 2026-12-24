@@ -3,7 +3,7 @@ using Unity.Burst;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // TriangleBvhAcceleration.WorstManaged compiled by Burst: for each point, TriangleBvh.AnyWithin against the largest so far,
     // then TriangleBvh.FindNearest, without recursion, the distance to a triangle as the editor's Mono evaluates it

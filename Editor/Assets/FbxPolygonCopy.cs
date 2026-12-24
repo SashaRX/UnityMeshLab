@@ -25,7 +25,7 @@ using System.IO;
 using System.Linq;
 using Autodesk.Fbx;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class FbxPolygonCopy
     {

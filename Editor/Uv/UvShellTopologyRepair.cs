@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Repairs a malformed lightmap chart by welding only its detached UV unknowns.
     /// Geometry must remain a manifold disk; valid UV disks and required geometric cuts are retained.</summary>

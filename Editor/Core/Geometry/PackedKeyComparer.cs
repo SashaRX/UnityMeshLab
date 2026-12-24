@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The comparer for a <see cref="Dictionary{TKey,TValue}"/> or <see cref="HashSet{T}"/> keyed by

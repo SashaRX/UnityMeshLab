@@ -274,7 +274,7 @@ Mesh Lab работает и без этой страницы, но три ве�
 Для сервера сборки: готовит все модели в указанных папках, которые берёт хотя бы один рецепт.
 
 ```
-Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLab.PrepareBatch.Run -prepareFolders "Assets/Art;Assets/Props" -preparePreview -prepareReport report.txt -prepareTable table.csv
+Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.MeshLab.PrepareBatch.Run -prepareFolders "Assets/Art;Assets/Props" -preparePreview -prepareReport report.txt -prepareTable table.csv
 ```
 
 - `-prepareFolders`: папки через `;`. Если не указать, берётся весь Assets.

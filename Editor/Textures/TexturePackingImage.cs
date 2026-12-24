@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Byte-domain channel packing. Pixels use Unity's bottom-left origin.</summary>
     public sealed class TexturePackingImage

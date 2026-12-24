@@ -16,9 +16,8 @@
 
 using System;
 using System.Collections.Generic;
-using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class Uv2Step : ISlicedImporterStep
     {
@@ -69,7 +68,7 @@ namespace SashaRX.UnityMeshLab
         public void Apply(PrepareContext context, PrepareReport report)
         {
             // One call in the editor would hold it while the pipeline runs: seconds a model.
-            if (make == null && !Application.isBatchMode)
+            if (PrepareMaking.NeedsAJob(make))
             {
                 string model = context.Target.ModelPath;
                 if (Needed(model, report, false))
@@ -113,20 +112,10 @@ namespace SashaRX.UnityMeshLab
             context.ImportPending();
             var maker = make ?? UvTransferWorkflow.MakeForModel;
             ModelUv2 made = null;
-            bool over = false;
-            try
-            {
-                using (var steps = maker(model, sliced, result => made = result))
-                    while (steps.MoveNext())
-                        if (sliced) yield return steps.Current;
-                over = true;
-            }
-            finally
-            {
-                if (!over)
-                    report.Add(PrepareLevel.Warning, Subject(model), Check,
-                        "the making stopped before its end (Cancel, or an error in the Console); the model is as it was");
-            }
+            void Stopped() => report.Add(PrepareLevel.Warning, Subject(model), Check,
+                "the making stopped before its end (Cancel, or an error in the Console); the model is as it was");
+            using (var steps = PrepareMaking.Steps(() => maker(model, sliced, result => made = result), sliced, Stopped))
+                while (steps.MoveNext()) yield return steps.Current;
             Report(model, made, report);
         }
 

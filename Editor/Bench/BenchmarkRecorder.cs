@@ -10,7 +10,7 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Collects per-mesh metrics during a pipeline run and writes CSV + JSON on Dispose.

@@ -7,7 +7,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class LodSourceCache
     {
@@ -18,6 +18,9 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<int, (LodFeatures.Settings settings, LodSurface surface, LodFeatures features)> features =
             new Dictionary<int, (LodFeatures.Settings, LodSurface, LodFeatures)>();
         readonly Dictionary<int, (LodSurface surface, LodDistance distance)> distances = new Dictionary<int, (LodSurface, LodDistance)>();
+        // What a build of a mesh's features or measure holds: one mesh at two sizes is two sources reduced side by side, and
+        // the second takes what the first built.
+        readonly Dictionary<int, object> building = new Dictionary<int, object>();
 
         /// <summary>How many sources were read (not found kept): a test sees a run made again read nothing.</summary>
         internal int Reads { get; private set; }
@@ -65,29 +68,46 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Any thread: the features of a source read by <see cref="Source"/>, found again only when its settings changed.</summary>
         internal LodFeatures Features(int meshId, LodSurface surface, LodFeatures.Settings settings, CancellationToken cancel)
         {
-            lock (gate)
-                if (features.TryGetValue(meshId, out var kept) && kept.surface == surface && Same(kept.settings, settings)) return kept.features;
-            // Built outside the lock: a cancelled build throws and keeps nothing.
-            var built = new LodFeatures(surface, settings, cancel);
-            lock (gate) features[meshId] = (settings, surface, built);
-            return built;
+            lock (Building(meshId))
+            {
+                lock (gate)
+                    if (features.TryGetValue(meshId, out var kept) && kept.surface == surface && Same(kept.settings, settings)) return kept.features;
+                // Built outside the gate: a cancelled build throws and keeps nothing.
+                var built = new LodFeatures(surface, settings, cancel);
+                lock (gate) features[meshId] = (settings, surface, built);
+                return built;
+            }
         }
 
         /// <summary>Any thread: the measure the levels of a source are held to, built once.</summary>
         internal LodDistance Distance(int meshId, LodSurface surface)
         {
+            lock (Building(meshId))
+            {
+                lock (gate)
+                    if (distances.TryGetValue(meshId, out var kept) && kept.surface == surface) return kept.distance;
+                var built = LodChain.Distance(surface);
+                lock (gate) distances[meshId] = (surface, built);
+                return built;
+            }
+        }
+
+        object Building(int meshId)
+        {
             lock (gate)
-                if (distances.TryGetValue(meshId, out var kept) && kept.surface == surface) return kept.distance;
-            var built = LodChain.Distance(surface);
-            lock (gate) distances[meshId] = (surface, built);
-            return built;
+            {
+                if (building.TryGetValue(meshId, out var held)) return held;
+                held = new object();
+                building.Add(meshId, held);
+                return held;
+            }
         }
 
         /// <summary>Main thread: everything goes (another model, a mesh edited in place).</summary>
         internal void Clear()
         {
             sources.Clear();
-            lock (gate) { features.Clear(); distances.Clear(); }
+            lock (gate) { features.Clear(); distances.Clear(); building.Clear(); }
         }
 
         static bool Same(LodFeatures.Settings a, LodFeatures.Settings b) =>

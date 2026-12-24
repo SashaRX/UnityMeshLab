@@ -6,7 +6,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Marker for a tool tab that exists for diagnostics; the hub shows it only with Show Debug UI on.</summary>
     internal interface IUvToolDebugOnly { }

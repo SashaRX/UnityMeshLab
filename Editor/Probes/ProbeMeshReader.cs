@@ -4,7 +4,7 @@ using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Vertices and triangles of a mesh for the snapshots. A mesh that is not readable gives empty arrays and an error in the
     // console, and a run on it would quietly miss walls; then the read-only mesh data is tried, and if that is empty too the

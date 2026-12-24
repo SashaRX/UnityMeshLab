@@ -9,7 +9,7 @@ using System.Collections.Generic;
 using System.Text;
 using static System.FormattableString;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class CollisionReport
     {

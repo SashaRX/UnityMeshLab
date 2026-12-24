@@ -10,10 +10,10 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("prefab_builder", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets, MeshLabLibraries.Collision)]
-    public partial class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy, IUvToolSave, IUvToolPreviewLod
+    public partial class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy, IUvToolSave, IUvToolPreviewLod, IUvToolOwnWork
     {
         UvToolContext ctx;
         System.Action requestRepaint;
@@ -31,12 +31,14 @@ namespace SashaRX.UnityMeshLab
             VertexColors,
             Normals,
             Tangents,
-            UV0, UV1, UV2, UV3, UV4, UV5, UV6, UV7,
+            UV0, UV1, UV2, UV3,
             EdgeWireframe,
             ProblemAreas
         }
 
         PreviewMode previewMode = PreviewMode.None;
+        // What Show on Model showed when it was taken off, until a mode is chosen again (Off too): a remake shows it again.
+        PreviewMode takenOff = PreviewMode.None;
         PrefabBuilderPreview preview;
 
         // ── Hierarchy editing state ──
@@ -54,34 +56,19 @@ namespace SashaRX.UnityMeshLab
         // Whether buildIssues tells about the mesh faults too: a save checks without them.
         bool faultsChecked;
 
-        // ── Edge report cache ──
-        struct MeshEdgeReport
-        {
-            public string meshName;
-            public EdgeAnalyzer.EdgeReport report;
-        }
-        List<MeshEdgeReport> edgeReports;
-
-        // ── Problem scan cache ──
-        struct ProblemSummary
-        {
-            public string meshName;
-            public int degenerateTris;
-            public int unusedVerts;
-            public int falseSeamVerts;
-            public int smallFaces;
-            public int shortEdges;
-        }
-        List<ProblemSummary> problemSummaries;
-        // Meshes the edge or problem preview could not read: said in its result, never passed over as clean.
-        readonly List<string> unreadMeshes = new List<string>();
-
         // ── Lifecycle ──
+
+        // The context's meshes as they were when the tab was left: the hub tells a tab behind another nothing of a change.
+        int? leftAtVersion;
 
         public void OnActivate(UvToolContext ctx, UvCanvasView canvas)
         {
+            // Checks that ran while another tab was shown are of the model still shown and stay.
+            bool changed = leftAtVersion.HasValue && (this.ctx != ctx || leftAtVersion != ctx?.PreviewCacheVersion);
+            leftAtVersion = null;
             this.ctx = ctx;
-            if (preview == null) preview = new PrefabBuilderPreview();
+            if (preview == null) preview = new PrefabBuilderPreview { TakenOff = PreviewTakenOff, Analysed = PreviewAnalysed };
+            if (changed) OnRefresh();
         }
 
         public void OnDeactivate()
@@ -89,16 +76,15 @@ namespace SashaRX.UnityMeshLab
             preview?.Dispose();
             preview = null;
             previewMode = PreviewMode.None;
+            leftAtVersion = ctx?.PreviewCacheVersion;
         }
 
         public void OnRefresh()
         {
             preview?.Restore();
             previewMode = PreviewMode.None;
-            edgeReports = null;
-            problemSummaries = null;
-            unreadMeshes.Clear();
             buildIssues = null;
+            faultsChecked = false;
             remakeLevel = -1;
         }
 
@@ -124,8 +110,9 @@ namespace SashaRX.UnityMeshLab
         void DrawScenePreview()
         {
             DrawPreviewModeToolbar();
-            if (edgeReports != null) DrawEdgeReportSection();
-            if (problemSummaries != null) DrawProblemSummarySection();
+            if (preview.Analysing) UiStatus.Line(UiState.Running, PreviewWorkWords + "…", "The model shows them when every mesh is done. Off, or Cancel at the bottom of the window, stops it.");
+            if (preview.EdgeReports != null) DrawEdgeReportSection();
+            if (preview.Problems != null) DrawProblemSummarySection();
             DrawEdgeLegend();
         }
 
@@ -155,12 +142,47 @@ namespace SashaRX.UnityMeshLab
         {
             preview.Restore();
             previewMode = mode;
-            edgeReports = null;
-            problemSummaries = null;
-            unreadMeshes.Clear();
+            takenOff = PreviewMode.None;
             if (mode != PreviewMode.None) ActivateCurrentPreview();
             SceneView.RepaintAll();
             requestRepaint?.Invoke();
+        }
+
+        // An Undo, a save or a preview of the canvas put the model's own meshes back: Show on Model says Off again.
+        void PreviewTakenOff()
+        {
+            takenOff = previewMode;
+            previewMode = PreviewMode.None;
+            requestRepaint?.Invoke();
+        }
+
+        // More of the meshes are looked at, or all of them and the model shows what was found.
+        void PreviewAnalysed()
+        {
+            SceneView.RepaintAll();
+            requestRepaint?.Invoke();
+        }
+
+        // The search for edges or problems goes on behind the tab's other work: its row, with a Cancel, is in the strip at the
+        // bottom of the window.
+        string PreviewWorkWords => previewMode == PreviewMode.EdgeWireframe ? "Looking for edges" : "Looking for problems";
+        bool IUvToolOwnWork.OwnWorkInFlight => preview != null && preview.Analysing;
+        float IUvToolOwnWork.OwnWorkFraction => preview != null ? preview.AnalysisProgress : -1f;
+        string IUvToolOwnWork.OwnWorkPhase => PreviewWorkWords;
+        bool IUvToolOwnWork.OwnWorkStopping => false;
+        void IUvToolOwnWork.StopOwnWork()
+        {
+            if (preview != null) SetPreview(PreviewMode.None);
+        }
+
+        // The model read again after the tab changed it. What Show on Model put on it comes off first, so that the meshes read
+        // are the model's own and no coloured copies, and is put on what was read.
+        void ReadAgain(System.Action read)
+        {
+            var shown = previewMode;
+            if (shown != PreviewMode.None) SetPreview(PreviewMode.None);
+            read();
+            if (shown != PreviewMode.None) SetPreview(shown);
         }
 
         // A fold of the tab, kept per project; the summary shows on the closed header.
@@ -182,18 +204,14 @@ namespace SashaRX.UnityMeshLab
                     break;
                 case PreviewMode.UV0: case PreviewMode.UV1:
                 case PreviewMode.UV2: case PreviewMode.UV3:
-                case PreviewMode.UV4: case PreviewMode.UV5:
-                case PreviewMode.UV6: case PreviewMode.UV7:
                     int channel = previewMode - PreviewMode.UV0;
                     preview.ActivateUvPreview(ctx, channel);
                     break;
                 case PreviewMode.EdgeWireframe:
-                    preview.BuildEdgeOverlays(ctx);
-                    BuildEdgeReports();
+                    preview.StartEdges(ctx);
                     break;
                 case PreviewMode.ProblemAreas:
-                    preview.ActivateProblemPreview(ctx, MaxFaceArea, MaxEdgeLength);
-                    BuildProblemSummaries();
+                    preview.StartProblems(ctx, MaxFaceArea, MaxEdgeLength);
                     break;
             }
         }
@@ -358,10 +376,15 @@ namespace SashaRX.UnityMeshLab
             foreach (var kvp in pendingNames)
                 if (EditorUtility.InstanceIDToObject(kvp.Key) is GameObject go && go.transform.IsChildOf(root) && go.name != kvp.Value)
                     names.Add(new KeyValuePair<GameObject, string>(go, kvp.Value));
-            DiscardPendingNames(root);
             if (names.Count == 0) return;
 
-            WriteStructure("LOD Setup: Rename", names.Select(n => (Object)n.Key), (_, map) => RenameMapped(names, map));
+            // A name that was not written (the prefab could not be saved, the object is not in it) stays in its field. One the
+            // prefab has already asks for no save and leaves its field.
+            var written = new List<GameObject>();
+            bool toSave = true;
+            bool saved = WriteStructure("LOD Setup: Rename", names.Select(n => (Object)n.Key), (_, map) => toSave = RenameMapped(names, map, written));
+            if (toSave && !saved) return;
+            foreach (var go in written) pendingNames.Remove(go.GetInstanceID());
         }
 
         // The typed names of this model, and of objects that are gone, dropped.
@@ -375,7 +398,8 @@ namespace SashaRX.UnityMeshLab
         const string NormalizeTooltip = "With no _LOD ending on any mesh of the levels, names the children after the root, the one with the most triangles _LOD0, the next _LOD1. " +
             "Else only adds the ending to those without: their level in the LODGroup. A mesh in no level stays as it is, drawn at every distance. " +
             "Then puts their position, rotation and scale into the meshes and the mesh colliders, " +
-            "puts the levels of one part under one object, and fills the LODGroup by the names. The distances stay while the number of levels does, " +
+            "puts the levels of one part under one object (not in an instance of a prefab or a model: Unity moves no object of it to another parent), " +
+            "and fills the LODGroup by the names. The distances stay while the number of levels does, " +
             "else each is half of the one before, and the last level is hidden below 1 % of the screen. Changes the object in the scene only. One Undo step.";
 
         /// <summary>
@@ -447,7 +471,15 @@ namespace SashaRX.UnityMeshLab
         static bool HasPlacement(Transform child) => child.localPosition != Vector3.zero
             || child.localRotation != Quaternion.identity || child.localScale != Vector3.one;
 
-        void NormalizeHierarchy()
+        // On the model's own meshes: a preview's coloured copy would take the placement in and go with the preview, and the
+        // mesh put back then would stand without it.
+        void NormalizeHierarchy() => ReadAgain(() =>
+        {
+            PreviewSafetyGuard.RestoreAll();
+            NormalizeOwnMeshes();
+        });
+
+        void NormalizeOwnMeshes()
         {
             if (ctx.LodGroup == null) return;
             if (NormalizeBlockedBy(ctx.LodGroup.transform) is string blocked) { UvtLog.Warn("[LOD Setup] Normalize: " + blocked); return; }
@@ -465,6 +497,7 @@ namespace SashaRX.UnityMeshLab
                 string sanitized = MeshHygieneUtility.SanitizeNodeName(root.name);
                 Undo.RecordObject(root.gameObject, "Sanitize Root");
                 root.name = sanitized;
+                LodHierarchy.RecordInstanceOverride(root.gameObject);
                 baseName = UvToolContext.ExtractGroupKey(sanitized);
             }
 
@@ -473,6 +506,7 @@ namespace SashaRX.UnityMeshLab
             {
                 Undo.RecordObject(root.gameObject, "Strip Root Suffix");
                 root.name = baseName;
+                LodHierarchy.RecordInstanceOverride(root.gameObject);
             }
 
             // Move root mesh to child if root has mesh
@@ -483,6 +517,7 @@ namespace SashaRX.UnityMeshLab
                 var lod0Child = new GameObject(baseName + "_LOD0");
                 Undo.RegisterCreatedObjectUndo(lod0Child, "Move Root Mesh");
                 lod0Child.transform.SetParent(root, false);
+                lod0Child.layer = root.gameObject.layer;
 
                 var newMf = lod0Child.AddComponent<MeshFilter>();
                 newMf.sharedMesh = rootMf.sharedMesh;
@@ -490,8 +525,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     var newMr = lod0Child.AddComponent<MeshRenderer>();
                     newMr.sharedMaterials = PreviewMaterials.Original(rootMr, forAssetWrite: true);
-                    newMr.shadowCastingMode = rootMr.shadowCastingMode;
-                    newMr.receiveShadows = rootMr.receiveShadows;
+                    RendererSettings.Copy(rootMr, newMr, includeMaterials: false);
                     GameObjectUtility.SetStaticEditorFlags(lod0Child,
                         GameObjectUtility.GetStaticEditorFlags(root.gameObject));
                     LodHierarchy.Replace(ctx.LodGroup, rootMr, newMr, "Move Root Mesh");
@@ -543,6 +577,7 @@ namespace SashaRX.UnityMeshLab
                         int level = shownAt.DefaultIfEmpty(0).First();
                         Undo.RecordObject(t.gameObject, "Add LOD Suffix");
                         t.name = MeshNaming.LodName(t.name, level);
+                        LodHierarchy.RecordInstanceOverride(t.gameObject);
                     }
                 }
                 else
@@ -562,6 +597,7 @@ namespace SashaRX.UnityMeshLab
                         {
                             Undo.RecordObject(meshChildren[i].t.gameObject, "Rename LOD");
                             meshChildren[i].t.name = newName;
+                            LodHierarchy.RecordInstanceOverride(meshChildren[i].t.gameObject);
                         }
                     }
                     if (meshChildren.Count > namedLods)
@@ -579,6 +615,7 @@ namespace SashaRX.UnityMeshLab
                     string sanitized = MeshHygieneUtility.SanitizeNodeName(child.name);
                     Undo.RecordObject(child.gameObject, "Sanitize Name");
                     child.name = sanitized;
+                    LodHierarchy.RecordInstanceOverride(child.gameObject);
                 }
             }
 
@@ -616,7 +653,8 @@ namespace SashaRX.UnityMeshLab
         /// Group direct mesh children into container nodes by mesh group key.
         /// When multiple meshes share the same base name (e.g. TubBig2_m_WoodenBoxes_LOD0,
         /// TubBig2_m_WoodenBoxes_LOD1), they are moved under a container node named
-        /// with the group key (TubBig2_m_WoodenBoxes). Single-mesh groups stay flat.
+        /// with the group key (TubBig2_m_WoodenBoxes). Single-mesh groups stay flat, and so does a
+        /// group with an object of a prefab instance: Unity gives that no other parent there.
         /// Children already inside containers are skipped.
         /// </summary>
         void GroupMeshChildrenByMaterial(Transform root)
@@ -648,12 +686,13 @@ namespace SashaRX.UnityMeshLab
             // AND where the group key differs from the root base name
             // (if all children share root's base name, keep flat)
             string rootBase = UvToolContext.ExtractGroupKey(root.name);
-            int containerCount = 0;
+            int containerCount = 0, keptFlat = 0;
 
             foreach (var kvp in groups)
             {
                 if (kvp.Value.Count <= 1) continue;
                 if (kvp.Key == rootBase && groups.Count == 1) continue; // single group = keep flat
+                if (kvp.Value.Exists(child => LodGroupUtility.OwnedByPrefab(child.gameObject))) { keptFlat++; continue; }
 
                 // Check if container already exists
                 Transform existing = null;
@@ -687,11 +726,15 @@ namespace SashaRX.UnityMeshLab
                     child.localPosition = Vector3.zero;
                     child.localRotation = Quaternion.identity;
                     child.localScale = Vector3.one;
+                    LodHierarchy.RecordInstanceOverride(child);
                 }
             }
 
             if (containerCount > 0)
                 UvtLog.Info($"Created {containerCount} mesh group container(s).");
+            if (keptFlat > 0)
+                UvtLog.Info($"[LOD Setup] The levels of {keptFlat} part(s) stay side by side: they belong to an instance of a prefab or a model, " +
+                            "and Unity gives its objects no other parent in the scene. The tab reStruct changes the hierarchy inside the FBX.");
         }
 
         /// <summary>
@@ -732,6 +775,7 @@ namespace SashaRX.UnityMeshLab
                     child.localPosition = Vector3.zero;
                     child.localRotation = Quaternion.identity;
                     child.localScale = Vector3.one;
+                    LodHierarchy.RecordInstanceOverride(child);
                 }
 
                 UvtLog.Info($"Normalized transform on '{child.name}' → identity");
@@ -747,6 +791,7 @@ namespace SashaRX.UnityMeshLab
 
                 Undo.RecordObject(root, "Normalize Root Scale");
                 root.localScale = Vector3.one;
+                LodHierarchy.RecordInstanceOverride(root);
                 UvtLog.Info($"Normalized root scale → (1,1,1)");
             }
         }
@@ -781,6 +826,7 @@ namespace SashaRX.UnityMeshLab
             var copy = baked.Of(mesh, matrix);
             Undo.RecordObject(mf, "Bake Transform");
             mf.sharedMesh = copy;
+            LodHierarchy.RecordInstanceOverride(mf);
             // A mesh change stands for its imported mesh, and so does its copy (one of an FBX waits for the save: KeepsPlacement).
             if (SceneEditRegistry.TryGetImported(mf, mesh, out var imported, out bool workingCopy, out var baseline))
                 SceneEditRegistry.Register(mf, imported, copy, workingCopy, baseline);
@@ -795,6 +841,7 @@ namespace SashaRX.UnityMeshLab
                 var copy = baked.Of(collider.sharedMesh, matrix);
                 Undo.RecordObject(collider, "Bake Transform");
                 collider.sharedMesh = copy;
+                LodHierarchy.RecordInstanceOverride(collider);
             }
         }
 
@@ -891,7 +938,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         public bool CanExportFbx => ctx != null && !UvProgress.IsActive && ctx.MeshEntries.Any(e => e != null && e.TakenBySave && e.originalMesh != null);
-        public void BeforeAssetWrite() => preview?.Restore();
+        public void BeforeAssetWrite()
+        {
+            if (previewMode != PreviewMode.None) SetPreview(PreviewMode.None);
+        }
         public void AfterAssetWrite() => OnRefresh();
         public void ExportFbx(bool overwriteSource) => ExecBuildSave(overwriteSource);
 
@@ -1112,7 +1162,7 @@ namespace SashaRX.UnityMeshLab
             if (stage == null) { UvtLog.Warn($"[LOD Setup] {path} could not be opened."); return; }
             var root = stage.prefabContentsRoot;
             var lodGroup = root != null ? root.GetComponentInChildren<LODGroup>() : null;
-            if (lodGroup != null) ctx.Refresh(lodGroup);
+            if (lodGroup != null) ReadAgain(() => ctx.Refresh(lodGroup));
             requestRepaint?.Invoke();
         }
 
@@ -1182,19 +1232,37 @@ namespace SashaRX.UnityMeshLab
             var core = LodPipelineOps.CoreOptions.Default;
             core.pixelError = buildPixelError;
             var group = ctx.LodGroup;
+            // The level is made from the model's own meshes and written over them: the job takes off what is shown on the model
+            // when it starts and when it writes, and what was shown last is shown again afterwards.
+            var worn = preview;
+            takenOff = PreviewMode.None;
+            void ShowAgain()
+            {
+                if (ctx == null || ctx.LodGroup != group) return;
+                // Not after the tab was left: that turns the mode off.
+                if (previewMode == PreviewMode.None && takenOff != PreviewMode.None && preview != null && ReferenceEquals(preview, worn))
+                    SetPreview(takenOff);
+                // The canvas's Checker or Shells 3D went too, unless a mode stands over it (Edges draws lines and swaps nothing).
+                // The window puts it back when the context's version moves, which a remake that was cancelled or refused does not
+                // move itself.
+                else if (previewMode == PreviewMode.None || previewMode == PreviewMode.EdgeWireframe) ctx.ClearAllCaches();
+            }
             var remake = LodPipelineOps.RegenerateLevelJob(group, lodIndex, ratio, core, (outcome, replaced, failed) =>
             {
                 if (outcome == UiJobOutcome.Done && replaced > 0 && group != null)
                 {
                     UvtLog.Info($"[LOD] Remade LOD{lodIndex}: {replaced} mesh(es), ceiling {UiNumber.Of(ratio * 100, "0.#")} %.");
                     // Only the group the tab still shows is refreshed: another one may be in the context now.
-                    if (ctx != null && ctx.LodGroup == group) { buildIssues = null; ctx.Refresh(group); }
+                    if (ctx != null && ctx.LodGroup == group) { buildIssues = null; ReadAgain(() => ctx.Refresh(group)); }
                 }
+                else if (outcome == UiJobOutcome.Done) UvtLog.Warn($"[LOD] Remake LOD{lodIndex} changed nothing: its objects or LOD0's mesh are not there any more.");
                 else if (outcome == UiJobOutcome.Failed) UvtLog.Error($"[LOD] Remake LOD{lodIndex}: {failed?.Message}");
+                ShowAgain();
                 requestRepaint?.Invoke();
-            }, out string error);
-            if (remake == null) { UvtLog.Warn($"[LOD] {error}"); return; }
-            RunJob(remake, $"Remake LOD{lodIndex}");
+            }, out string error, ctx);
+            if (remake == null) UvtLog.Warn($"[LOD] {error}");
+            else RunJob(remake, $"Remake LOD{lodIndex}");
+            if (!Busy) ShowAgain();
         }
 
         void MoveRendererBetweenLods(Renderer renderer, int toLod)
@@ -1240,10 +1308,7 @@ namespace SashaRX.UnityMeshLab
                 bool convex = rootCollider.convex;
                 bool newConvex = UiFields.Check("Convex", "The root's MeshCollider uses its mesh's hull, without its hollows: needed on what moves by physics. One Undo step.", convex);
                 if (newConvex != convex)
-                {
-                    Undo.RecordObject(rootCollider, "Toggle Convex");
-                    rootCollider.convex = newConvex;
-                }
+                    SetConvex(rootCollider, newConvex);
             }
             else
             {
@@ -1264,6 +1329,22 @@ namespace SashaRX.UnityMeshLab
             DrawCollisionActions(colObjects, rootCollider);
         }
 
+        internal static void SetConvex(MeshCollider collider, bool convex)
+        {
+            Undo.RecordObject(collider, "Toggle Convex");
+            collider.convex = convex;
+            LodHierarchy.RecordInstanceOverride(collider);
+        }
+
+        internal static void ShowRenderer(Renderer renderer, bool shown, string undoLabel)
+        {
+            Undo.RecordObject(renderer, undoLabel);
+            renderer.enabled = shown;
+            LodHierarchy.RecordInstanceOverride(renderer);
+        }
+
+        const string ToggleCollisionUndo = "Toggle COL Visibility";
+
         // A collision node: its size, whether its renderer shows, and Assign to put its mesh on the root's collider.
         const string CollisionKeys = "PrefabBuilder.Collision";
         // The collision node the keys focus; -1: none yet.
@@ -1280,10 +1361,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var mr = colGo.GetComponent<MeshRenderer>();
                 if (mr == null) return;
-                Undo.RecordObject(mr, "Toggle COL Visibility");
-                mr.enabled = !mr.enabled;
-                // A prefab instance keeps the change as an override.
-                if (PrefabUtility.IsPartOfPrefabInstance(mr)) PrefabUtility.RecordPrefabInstancePropertyModifications(mr);
+                ShowRenderer(mr, !mr.enabled, ToggleCollisionUndo);
             }
             else
             {
@@ -1321,12 +1399,7 @@ namespace SashaRX.UnityMeshLab
                     bool newVis = GUILayout.Toggle(vis, UiContent.Temp("", ShowCollisionTip), GUILayout.Width(UiTheme.CheckWidth));
                     // The box has no words of its own on screen: the guide knows it by these.
                     UiLandmarks.MarkLast("Show collision mesh", ShowCollisionTip);
-                    if (newVis != vis)
-                    {
-                        Undo.RecordObject(mr, "Toggle COL Visibility");
-                        mr.enabled = newVis;
-                        if (PrefabUtility.IsPartOfPrefabInstance(mr)) PrefabUtility.RecordPrefabInstancePropertyModifications(mr);
-                    }
+                    if (newVis != vis) ShowRenderer(mr, newVis, ToggleCollisionUndo);
                 }
 
                 // Assign to root button
@@ -1352,28 +1425,15 @@ namespace SashaRX.UnityMeshLab
 
                 // Use LOD0 mesh as collision (if no _COL exists)
                 if (rootCollider == null && colObjects.Count == 0
-                    && UiActions.Button("Use LOD0 as Collider", "Add a MeshCollider to the root with LOD0's mesh: the model has no collision mesh. A lighter one is made in the tab Collision. One Undo step.", UiRole.Apply))
-                {
-                    var lod0Entries = ctx.ForLod(0);
-                    if (lod0Entries.Count > 0)
-                    {
-                        Mesh lod0Mesh = lod0Entries[0].originalMesh ?? lod0Entries[0].fbxMesh;
-                        if (lod0Mesh != null)
-                            AssignCollisionToRoot(lod0Mesh, lod0Entries[0].renderer != null ? lod0Entries[0].renderer.transform : null);
-                    }
-                }
+                    && UiActions.Button("Use LOD0 as Collider", "Add a MeshCollider to the root with LOD0's mesh: the model has no collision mesh. A lighter one is made in the tab Collision. One Undo step.",
+                        UiRole.Apply, Lod0AsColliderBlockedBy(ctx)))
+                    UseLod0AsCollider();
 
                 // Disable all COL renderers
                 var shown = colObjects.Select(go => go != null ? go.GetComponent<MeshRenderer>() : null).Where(mr => mr != null && mr.enabled).ToList();
                 if (shown.Count > 0
                     && UiActions.Button("Hide Collision Meshes", "Turn off the renderers of the collision meshes: they are for physics only. One Undo step.", UiRole.Apply))
-                {
-                    foreach (var mr in shown)
-                    {
-                        Undo.RecordObject(mr, "Hide COL");
-                        mr.enabled = false;
-                    }
-                }
+                    foreach (var mr in shown) ShowRenderer(mr, false, "Hide COL");
             }
         }
 
@@ -1403,22 +1463,26 @@ namespace SashaRX.UnityMeshLab
             return !string.IsNullOrEmpty(path) && path.EndsWith(".fbx", System.StringComparison.OrdinalIgnoreCase) ? path : null;
         }
 
-        // Sidecar mode puts the collision at the root on import; otherwise it is baked into the FBX.
+        // Sidecar mode puts the collision at the root on import; otherwise it is baked into the FBX. Both load the prefabs of
+        // the model and write files: never inside the drawing of the tab, nor while a job writes the same model.
         static void DrawCollisionPlacementButton(string fbxPath, bool sidecar)
         {
             if (sidecar)
             {
                 if (UiActions.Button("Move Collision to Model Origin on Import",
                         "Puts each such collision object at the model's origin on every import, its mesh where it lies. "
-                        + "The FBX file is left as it is; the list is kept beside it.", UiRole.Apply))
-                    CollisionRootPlacement.PlaceInSidecar(fbxPath);
+                        + "The FBX file is left as it is; the list is kept beside it.", UiRole.Apply, UiJob.BusyReason))
+                    AfterThisEvent(() => CollisionRootPlacement.PlaceInSidecar(fbxPath));
                 return;
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (UiActions.Button("Move Collision to Model Origin in FBX",
                     "Puts each such collision object at the model's origin in the FBX itself, its mesh where it lies. Asks before it replaces the file, "
-                    + "and checks the new one with a trial import first.", UiRole.Overwrite))
-                foreach (string path in FbxCollisionPlacement.Approved(new List<string> { fbxPath })) FbxCollisionPlacement.BakeOffsets(path);
+                    + "and checks the new one with a trial import first.", UiRole.Overwrite, UiJob.BusyReason))
+                AfterThisEvent(() =>
+                {
+                    foreach (string path in FbxCollisionPlacement.Approved(new List<string> { fbxPath })) FbxCollisionPlacement.BakeOffsets(path);
+                });
 #endif
         }
 
@@ -1431,18 +1495,37 @@ namespace SashaRX.UnityMeshLab
             {
                 UiStatus.Line(UiState.Ok, $"Moved to the model's origin on import: {string.Join(", ", placed.Select(CollisionHierarchyAnalyzer.NodeName))}");
                 if (UiActions.Row("Put Back", "Takes them off the list and imports the model again: they are back where the FBX puts them.",
-                        UiTheme.RowButtonWidth, UiRole.Danger))
-                    CollisionRootPlacement.ClearSidecar(fbxPath);
+                        UiTheme.RowButtonWidth, UiRole.Danger, UiJob.BusyReason))
+                    AfterThisEvent(() => CollisionRootPlacement.ClearSidecar(fbxPath));
             }
         }
 
-        // A mesh from a node off the root's placement is refused: on the root it would land elsewhere.
-        void AssignCollisionToRoot(Mesh mesh, Transform from)
+        /// <summary>Why LOD0 cannot be the root's collider: one collider takes one mesh. Null when it can.</summary>
+        internal static string Lod0AsColliderBlockedBy(UvToolContext ctx)
         {
-            if (ctx.LodGroup == null || mesh == null) return;
-            if (LodHierarchy.AssignCollider(ctx.LodGroup.gameObject, mesh, from) != null)
-                UvtLog.Info($"Assigned collision mesh: {mesh.name}");
+            int meshes = ctx.MeshEntries.Count(e => e.lodIndex == 0);
+            if (meshes == 0) return "LOD0 has no mesh.";
+            return meshes == 1 ? null : $"LOD0 has {meshes} meshes and one collider takes one: make the collision in the tab Collision.";
+        }
+
+        // The mesh of the file or of the scene edit, never a tab's working copy: that one goes with the tab's result, and the
+        // collider would be left without a mesh. A scene edit is named to the save, which puts the file's mesh back on it.
+        void UseLod0AsCollider()
+        {
+            var lod0 = ctx.MeshEntries.Find(e => e.lodIndex == 0);
+            if (lod0 == null) return;
+            var collider = AssignCollisionToRoot(lod0.Baseline, lod0.renderer != null ? lod0.renderer.transform : null);
+            if (collider != null && lod0.sceneEditMesh != null) FbxSceneSaveGuard.TrackCollider(collider, lod0.fbxMesh, lod0.sceneEditMesh);
+        }
+
+        // A mesh from a node off the root's placement is refused: on the root it would land elsewhere.
+        MeshCollider AssignCollisionToRoot(Mesh mesh, Transform from)
+        {
+            if (ctx.LodGroup == null || mesh == null) return null;
+            var collider = LodHierarchy.AssignCollider(ctx.LodGroup.gameObject, mesh, from);
+            if (collider != null) UvtLog.Info($"Assigned collision mesh: {mesh.name}");
             requestRepaint?.Invoke();
+            return collider;
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -1477,52 +1560,19 @@ namespace SashaRX.UnityMeshLab
         // Edge report
         // ═══════════════════════════════════════════════════════════
 
-        void BuildEdgeReports()
-        {
-            edgeReports = new List<MeshEdgeReport>();
-            if (ctx?.MeshEntries == null) return;
-
-            foreach (var e in ctx.MeshEntries)
-            {
-                if (!e.include || e.renderer == null) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null) continue;
-
-                ReadMesh(mesh, read => edgeReports.Add(new MeshEdgeReport { meshName = mesh.name, report = EdgeAnalyzer.Analyze(read, out _) }));
-            }
-        }
-
-        // A mesh handed to read, with Read/Write off as a copy taken from the graphics card. One that cannot be read either
-        // way is named in the preview's result.
-        void ReadMesh(Mesh mesh, System.Action<Mesh> read)
-        {
-            Mesh readable = null;
-            bool isCopy = false;
-            try
-            {
-                readable = MeshAccess.Readable(mesh, out isCopy);
-                read(readable);
-            }
-            catch (System.Exception ex)
-            {
-                unreadMeshes.Add(mesh.name);
-                UvtLog.Warn($"[LOD Setup] '{mesh.name}' could not be read: {ex.Message}");
-            }
-            finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
-        }
-
         void DrawUnreadMeshes()
         {
-            if (unreadMeshes.Count == 0) return;
-            UiStatus.Line(UiState.Warning, $"{Meshes(unreadMeshes.Count)} not checked: {string.Join(", ", unreadMeshes)}. " +
+            var unread = preview.UnreadMeshes;
+            if (unread.Count == 0) return;
+            UiStatus.Line(UiState.Warning, $"{Meshes(unread.Count)} not checked: {string.Join(", ", unread)}. " +
                 "Turn on Read/Write in the FBX's import settings.", "Unity gave no access to the points and faces of these meshes.");
         }
 
         void DrawEdgeReportSection()
         {
-            if (!Section("EdgeReport", "Edges Found", true, Meshes(edgeReports.Count))) return;
+            if (!Section("EdgeReport", "Edges Found", true, Meshes(preview.EdgeReports.Count))) return;
 
-            foreach (var er in edgeReports)
+            foreach (var er in preview.EdgeReports)
             {
                 var r = er.report;
                 var parts = new List<string>();
@@ -1543,67 +1593,35 @@ namespace SashaRX.UnityMeshLab
         // Problem summary
         // ═══════════════════════════════════════════════════════════
 
-        void BuildProblemSummaries()
-        {
-            problemSummaries = new List<ProblemSummary>();
-            if (ctx?.MeshEntries == null) return;
-
-            foreach (var e in ctx.MeshEntries)
-            {
-                if (!e.include || e.renderer == null) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null) continue;
-                ReadMesh(mesh, read => AddProblems(mesh.name, read));
-            }
-        }
-
-        void AddProblems(string meshName, Mesh mesh)
-        {
-            // Degenerate and tiny faces as Validate Models counts them: a tiny face is one with area.
-            var positions = mesh.vertices;
-            var triangles = MeshValidation.Triangles(mesh);
-            var degenerate = MeshValidation.DegenerateFaceMask(positions, triangles);
-            var small = MeshValidation.SmallFaceMask(positions, triangles, MaxFaceArea);
-            var found = new ProblemSummary
-            {
-                meshName = meshName,
-                degenerateTris = degenerate.Count(d => d),
-                unusedVerts = MeshHygieneUtility.CountUnusedVertices(mesh),
-                falseSeamVerts = Uv0Analyzer.GetFalseSeamVertices(mesh)?.Count ?? 0,
-                smallFaces = small.Where((s, f) => s && !degenerate[f]).Count(),
-                shortEdges = MeshValidation.ShortEdges(positions, triangles, MaxEdgeLength).edges,
-            };
-            if (ProblemWords(found).Length > 0) problemSummaries.Add(found);
-        }
-
         // What a mesh holds, in Cleanup's words for the same problems.
-        static string ProblemWords(ProblemSummary found)
+        static string ProblemWords(PrefabBuilderPreview.ProblemSummary found)
         {
             var parts = new List<string>();
-            if (found.degenerateTris > 0) parts.Add(Count(found.degenerateTris, "degenerate tri", "degenerate tris"));
-            if (found.unusedVerts > 0) parts.Add(Count(found.unusedVerts, "unused vertex", "unused vertices"));
-            if (found.falseSeamVerts > 0) parts.Add(Count(found.falseSeamVerts, "false seam", "false seams"));
-            if (found.smallFaces > 0) parts.Add(Count(found.smallFaces, "tiny face", "tiny faces"));
-            if (found.shortEdges > 0) parts.Add(Count(found.shortEdges, "short edge", "short edges"));
+            if (found.DegenerateTris > 0) parts.Add(Count(found.DegenerateTris, "degenerate tri", "degenerate tris"));
+            if (found.UnusedVerts > 0) parts.Add(Count(found.UnusedVerts, "unused vertex", "unused vertices"));
+            if (found.FalseSeamVerts > 0) parts.Add(Count(found.FalseSeamVerts, "false seam", "false seams"));
+            if (found.SmallFaces > 0) parts.Add(Count(found.SmallFaces, "tiny face", "tiny faces"));
+            if (found.ShortEdges > 0) parts.Add(Count(found.ShortEdges, "short edge", "short edges"));
             return string.Join(", ", parts);
         }
 
         void DrawProblemSummarySection()
         {
-            if (!Section("Problems", "Problems Found", true,
-                    problemSummaries.Count == 0 && unreadMeshes.Count == 0 ? "none" : Meshes(problemSummaries.Count))) return;
+            var problems = preview.Problems;
+            bool allRead = preview.UnreadMeshes.Count == 0;
+            if (!Section("Problems", "Problems Found", true, problems.Count == 0 && allRead ? "none" : Meshes(problems.Count))) return;
 
             DrawUnreadMeshes();
-            if (problemSummaries.Count == 0)
+            if (problems.Count == 0)
             {
-                if (unreadMeshes.Count == 0) UiStatus.Line(UiState.Ok, "No problems found.");
+                if (allRead) UiStatus.Line(UiState.Ok, "No problems found.");
                 return;
             }
 
-            foreach (var ps in problemSummaries)
-                UiStatus.Line(ps.degenerateTris > 0 ? UiState.Error : UiState.Warning, $"{ps.meshName}: {ProblemWords(ps)}");
+            foreach (var ps in problems)
+                UiStatus.Line(ps.DegenerateTris > 0 ? UiState.Error : UiState.Warning, $"{ps.MeshName}: {ProblemWords(ps)}");
             // Tiny faces and short edges are no fault a repair takes out: only the 3D program knows if they are meant.
-            if (problemSummaries.Any(ps => ps.degenerateTris > 0 || ps.unusedVerts > 0 || ps.falseSeamVerts > 0)) DrawOpenCleanup(RepairMeshes, "Mesh Data");
+            if (problems.Any(ps => ps.DegenerateTris > 0 || ps.UnusedVerts > 0 || ps.FalseSeamVerts > 0)) DrawOpenCleanup(RepairMeshes, "Mesh Data");
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -1630,8 +1648,8 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 DrawLegendItem(PrefabBuilderPalette.Degenerate, "Degenerate tri");
-                DrawLegendItem(PrefabBuilderPreview.ColorSmallFace, $"Tiny face (≤ {UiNumber.Of(MaxFaceArea, "G3")} m²)");
-                DrawLegendItem(PrefabBuilderPreview.ColorShortEdge, $"Short edge (≤ {UiNumber.Of(MaxEdgeLength, "G3")} m)");
+                DrawLegendItem(PrefabBuilderPalette.SmallFace, $"Tiny face (≤ {UiNumber.Of(MaxFaceArea, "G3")} m²)");
+                DrawLegendItem(PrefabBuilderPalette.ShortEdge, $"Short edge (≤ {UiNumber.Of(MaxEdgeLength, "G3")} m)");
                 DrawLegendItem(PrefabBuilderPalette.Weld, "False seam");
                 DrawLegendItem(PrefabBuilderPalette.UnusedVertex, "Unused vertex (dot)");
                 DrawLegendItem(PrefabBuilderPalette.Healthy, "No problem");
@@ -1639,7 +1657,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The Problems preview's thresholds (the Zero Area Faces / Zero Length Edges of a DCC's
-        // cleanup), remembered per user; a change re-runs the preview.
+        // cleanup), remembered per user; a change re-runs the preview, once the number is typed.
         const string MaxFaceAreaPref = "MeshLab.PrefabBuilder.MaxFaceArea", MaxEdgeLengthPref = "MeshLab.PrefabBuilder.MaxEdgeLength";
         static float MaxFaceArea => EditorPrefs.GetFloat(MaxFaceAreaPref, ModelRequirements.Default.maxFaceArea);
         static float MaxEdgeLength => EditorPrefs.GetFloat(MaxEdgeLengthPref, ModelRequirements.Default.maxEdgeLength);
@@ -1647,8 +1665,8 @@ namespace SashaRX.UnityMeshLab
         void DrawProblemThresholds()
         {
             EditorGUI.BeginChangeCheck();
-            float area = Mathf.Max(0f, UiFields.Float("Tiny face ≤ (m²)", "A face with less area is tiny: the Problems preview marks it.", MaxFaceArea));
-            float length = Mathf.Max(0f, UiFields.Float("Short edge ≤ (m)", "An edge shorter than this is short: the Problems preview marks it.", MaxEdgeLength));
+            float area = Mathf.Max(0f, UiFields.DelayedFloat("Tiny face ≤ (m²)", "A face with less area is tiny: the Problems preview marks it.", MaxFaceArea));
+            float length = Mathf.Max(0f, UiFields.DelayedFloat("Short edge ≤ (m)", "An edge shorter than this is short: the Problems preview marks it.", MaxEdgeLength));
             if (!EditorGUI.EndChangeCheck()) return;
             EditorPrefs.SetFloat(MaxFaceAreaPref, area);
             EditorPrefs.SetFloat(MaxEdgeLengthPref, length);

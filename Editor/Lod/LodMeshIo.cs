@@ -2,12 +2,12 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
-    /// A source mesh read once for the LOD generator, on the main thread: the arrays the
-    /// generator works on (<see cref="Surface"/>) and every channel a level copies from its
-    /// source vertices. <see cref="Build"/> makes a level's <see cref="Mesh"/>; the caller
+    /// A source mesh read once for the LOD generator, on the main thread: every channel a level
+    /// copies from its source vertices, and from them the arrays the generator works on
+    /// (<see cref="Surface"/>). <see cref="Build"/> makes a level's <see cref="Mesh"/>; the caller
     /// owns it and destroys it when it is not kept.
     /// </summary>
     internal sealed class LodMeshSource
@@ -21,7 +21,14 @@ namespace SashaRX.UnityMeshLab
         readonly List<Vector4>[] uvs = new List<Vector4>[UvChannels];
         readonly int[] uvDimensions = new int[UvChannels];
 
-        internal readonly LodSurface Surface;
+        readonly System.Lazy<LodSurface> surface;
+
+        /// <summary>
+        /// Any thread: the arrays the generator works on, made of what was read by the first who asks (the worker that
+        /// reduces it), so that the read holds the editor only for what must be asked of the mesh itself.
+        /// </summary>
+        internal LodSurface Surface => surface.Value;
+        internal int VertexCount => positions.Length;
 
         /// <summary>
         /// Reads <paramref name="mesh"/>, through a readable copy when its Read/Write is off (the
@@ -56,7 +63,8 @@ namespace SashaRX.UnityMeshLab
                     submeshes[s] = LodMeshData.Triangles(readable, s);
                     quads[s] = readable.GetTopology(s) == MeshTopology.Quads;
                 }
-                Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count), materialOf, quads);
+                surface = new System.Lazy<LodSurface>(() =>
+                    new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count), materialOf, quads));
             }
             finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
         }

@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Chart fragmentation and scale-independent conformal stretch on array data.</summary>
     internal readonly struct UvChartQuality

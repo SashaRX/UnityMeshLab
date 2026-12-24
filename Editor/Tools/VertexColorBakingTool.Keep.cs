@@ -11,7 +11,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A mesh as it stood when something was baked on it: another count or another box is another mesh.</summary>
     internal readonly struct BakedMeshPrint

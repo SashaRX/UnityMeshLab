@@ -3,15 +3,16 @@
 //   Channel visualization (vertex colors, normals, tangents, UV channels)
 //   Edge wireframe overlay (colored by EdgeAnalyzer classification)
 //   Problem area highlighting (degenerate tris, false seams, unused vertices)
+// The last two are looked for on the meshes first: PrefabBuilderPreview.Analysis.cs.
 
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
-    internal class PrefabBuilderPreview : System.IDisposable
+    internal partial class PrefabBuilderPreview : System.IDisposable
     {
         // ── Backup ──
 
@@ -88,19 +89,20 @@ namespace SashaRX.UnityMeshLab
             return mesh;
         }
 
-        /// <summary>
-        /// A copy of the mesh the preview may colour (the caller destroys it), read from the graphics card where Read/Write
-        /// is off; null where neither gives it: the tab's own read of the same mesh says so.
-        /// </summary>
+        // A copy of the mesh the preview may colour (the caller destroys it), read from the graphics card where Read/Write is
+        // off; throws where neither gives it.
+        static Mesh CopyToColour(Mesh mesh)
+        {
+            var copy = mesh.isReadable ? Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
+            copy.name = mesh.name;
+            copy.hideFlags = HideFlags.HideAndDontSave;
+            return copy;
+        }
+
+        // The same for a channel's colours: null for a mesh that cannot be read, which the log names.
         static Mesh OwnCopy(Mesh mesh)
         {
-            try
-            {
-                var copy = mesh.isReadable ? Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
-                copy.name = mesh.name;
-                copy.hideFlags = HideFlags.HideAndDontSave;
-                return copy;
-            }
+            try { return CopyToColour(mesh); }
             catch (System.Exception ex)
             {
                 UvtLog.Warn($"[LOD Setup] '{mesh.name}' could not be read for the preview: {ex.Message}");
@@ -131,47 +133,23 @@ namespace SashaRX.UnityMeshLab
         //  Channel visualization modes
         // ═══════════════════════════════════════════════════════════
 
-        /// <summary>Show existing vertex colors using Internal-Colored shader.</summary>
+        static readonly Color32 ColorNone = new Color32(200, 200, 200, 255);
+
+        /// <summary>Show existing vertex colors using Internal-Colored shader; a mesh without any is grey.</summary>
         public void ActivateVertexColorPreview(UvToolContext ctx)
         {
-            Restore();
-            EnsureMaterial();
-            if (vertexColorMat == null || ctx?.MeshEntries == null) return;
-
-            foreach (var e in ctx.MeshEntries)
+            ActivateVectorChannelPreview(ctx, mesh =>
             {
-                if (!e.include || e.renderer == null || e.meshFilter == null) continue;
-                var mr = e.renderer as MeshRenderer;
-                if (mr == null) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null) continue;
+                var colors = mesh.colors32;
+                return colors.Length == mesh.vertexCount ? colors : Filled(mesh.vertexCount, ColorNone);
+            });
+        }
 
-                backups.Add(new RendererBackup
-                {
-                    meshFilter = e.meshFilter,
-                    originalMesh = e.meshFilter.sharedMesh,
-                    originalMats = mr.sharedMaterials
-                });
-
-                // Ensure mesh has vertex colors; if not, add white
-                var clone = OwnCopy(mesh);
-                if (clone == null) continue;
-                ownedMeshes.Add(clone);
-                if (clone.colors32 == null || clone.colors32.Length != clone.vertexCount)
-                {
-                    var colors = new Color32[clone.vertexCount];
-                    for (int i = 0; i < colors.Length; i++)
-                        colors[i] = new Color32(200, 200, 200, 255);
-                    clone.colors32 = colors;
-                }
-                e.meshFilter.sharedMesh = clone;
-
-                var mats = new Material[mr.sharedMaterials.Length];
-                for (int i = 0; i < mats.Length; i++) mats[i] = vertexColorMat;
-                mr.sharedMaterials = mats;
-            }
-
-            MarkActive();
+        static Color32[] Filled(int count, Color32 color)
+        {
+            var colors = new Color32[count];
+            for (int i = 0; i < count; i++) colors[i] = color;
+            return colors;
         }
 
         /// <summary>Encode normals as RGB vertex colors: (normal * 0.5 + 0.5).</summary>
@@ -249,215 +227,50 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var e in ctx.MeshEntries)
             {
-                if (!e.include || e.renderer == null || e.meshFilter == null) continue;
-                var mr = e.renderer as MeshRenderer;
-                if (mr == null) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null) continue;
-
+                if (!CanWear(e, out var mesh)) continue;
                 var clone = OwnCopy(mesh);
                 if (clone == null) continue;
                 var colors = computeColors(clone);
                 if (colors == null) { Object.DestroyImmediate(clone); continue; }
                 ownedMeshes.Add(clone);
-
-                backups.Add(new RendererBackup
-                {
-                    meshFilter = e.meshFilter,
-                    originalMesh = e.meshFilter.sharedMesh,
-                    originalMats = mr.sharedMaterials
-                });
-
-                clone.colors32 = colors;
-                e.meshFilter.sharedMesh = clone;
-
-                var mats = new Material[mr.sharedMaterials.Length];
-                for (int i = 0; i < mats.Length; i++) mats[i] = vertexColorMat;
-                mr.sharedMaterials = mats;
+                Wear(e, clone, colors);
             }
 
             MarkActive();
         }
 
-        // ═══════════════════════════════════════════════════════════
-        //  Problem area visualization
-        // ═══════════════════════════════════════════════════════════
+        static Mesh MeshOf(MeshEntry e) => e.originalMesh != null ? e.originalMesh : e.fbxMesh;
 
-        static readonly Color32 ColorHealthy    = new Color32(60, 180, 80, 255);
-        static readonly Color32 ColorDegenerate = new Color32(255, 40, 40, 255);
-        static readonly Color32 ColorWeld       = new Color32(40, 220, 220, 255);
-        internal static readonly Color32 ColorSmallFace = new Color32(255, 150, 30, 255);
-        internal static readonly Color32 ColorShortEdge = new Color32(230, 60, 230, 255);
-
-        // Tiny faces (orange), the vertices on short edges (magenta) and degenerate faces (red),
-        // by MeshValidation's thresholds and its degenerate test, the one Validate Models reports by.
-        static void MarkGeometry(Mesh mesh, Color32[] colors, double maxFaceArea, double maxEdgeLength)
+        // Whether a preview's coloured copy can stand on this entry's renderer, and the mesh to copy.
+        static bool CanWear(MeshEntry e, out Mesh mesh)
         {
-            var positions = mesh.vertices;
-            var triangles = MeshValidation.Triangles(mesh);
-            MarkFaces(triangles, MeshValidation.SmallFaceMask(positions, triangles, maxFaceArea), colors, ColorSmallFace);
-            var (_, _, onShort) = MeshValidation.ShortEdges(positions, triangles, maxEdgeLength);
-            for (int v = 0; v < onShort.Length && v < colors.Length; v++)
-                if (onShort[v]) colors[v] = ColorShortEdge;
-            MarkFaces(triangles, MeshValidation.DegenerateFaceMask(positions, triangles), colors, ColorDegenerate);
+            mesh = MeshOf(e);
+            return e.include && mesh != null && e.meshFilter != null && e.renderer is MeshRenderer && e.renderer != null;
         }
 
-        static void MarkFaces(int[] triangles, bool[] faces, Color32[] colors, Color32 color)
+        // The one swap of every mode that colours: the copy in these colours on the entry's renderer, the preview's material in
+        // every slot, and what stood there kept for Restore.
+        void Wear(MeshEntry e, Mesh copy, Color32[] colors)
         {
-            for (int f = 0; f < faces.Length; f++)
+            var authored = e.renderer.sharedMaterials;
+            backups.Add(new RendererBackup
             {
-                if (!faces[f]) continue;
-                for (int k = 0; k < 3; k++)
-                {
-                    int v = triangles[f * 3 + k];
-                    if (v >= 0 && v < colors.Length) colors[v] = color;
-                }
-            }
-        }
+                meshFilter = e.meshFilter,
+                originalMesh = e.meshFilter.sharedMesh,
+                originalMats = authored
+            });
 
-        /// <summary>
-        /// Colours each mesh's problems: degenerate faces red, faces of at most
-        /// <paramref name="maxFaceArea"/> m² orange, edges of at most <paramref name="maxEdgeLength"/> m
-        /// magenta, weld candidates cyan; unused vertices as dots.
-        /// </summary>
-        public void ActivateProblemPreview(UvToolContext ctx)
-        {
-            var defaults = ModelRequirements.Default;
-            ActivateProblemPreview(ctx, defaults.maxFaceArea, defaults.maxEdgeLength);
-        }
+            copy.colors32 = colors;
+            e.meshFilter.sharedMesh = copy;
 
-        public void ActivateProblemPreview(UvToolContext ctx, double maxFaceArea, double maxEdgeLength)
-        {
-            Restore();
-            EnsureMaterial();
-            if (vertexColorMat == null || ctx?.MeshEntries == null) return;
-
-            unusedVertOverlays = new List<UnusedVertData>();
-            shownIn = ctx;
-
-            foreach (var e in ctx.MeshEntries)
-            {
-                if (!e.include || e.renderer == null || e.meshFilter == null) continue;
-                var mr = e.renderer as MeshRenderer;
-                if (mr == null) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null) continue;
-                // Every read below is of the copy: with Read/Write off the mesh itself gives nothing.
-                var clone = OwnCopy(mesh);
-                if (clone == null) continue;
-                ownedMeshes.Add(clone);
-                mesh = clone;
-
-                var colors = new Color32[mesh.vertexCount];
-                for (int i = 0; i < colors.Length; i++) colors[i] = ColorHealthy;
-                MarkGeometry(mesh, colors, maxFaceArea, maxEdgeLength);
-
-                // Weld candidates → cyan (false seams via Uv0Analyzer)
-                var seamVerts = Uv0Analyzer.GetFalseSeamVertices(mesh);
-                if (seamVerts != null)
-                {
-                    foreach (int vi in seamVerts)
-                        if (vi >= 0 && vi < colors.Length && colors[vi].Equals(ColorHealthy))
-                            colors[vi] = ColorWeld;
-                }
-
-                backups.Add(new RendererBackup
-                {
-                    meshFilter = e.meshFilter,
-                    originalMesh = e.meshFilter.sharedMesh,
-                    originalMats = mr.sharedMaterials
-                });
-
-                clone.colors32 = colors;
-                e.meshFilter.sharedMesh = clone;
-
-                var mats = new Material[mr.sharedMaterials.Length];
-                for (int i = 0; i < mats.Length; i++) mats[i] = vertexColorMat;
-                mr.sharedMaterials = mats;
-
-                // Unused vertex data for scene dots
-                var unusedMask = MeshHygieneUtility.GetUnusedVertexMask(mesh);
-                if (unusedMask != null)
-                {
-                    bool hasAny = false;
-                    for (int i = 0; i < unusedMask.Length; i++)
-                        if (unusedMask[i]) { hasAny = true; break; }
-                    if (hasAny)
-                    {
-                        unusedVertOverlays.Add(new UnusedVertData
-                        {
-                            lod = e.lodIndex,
-                            positions = mesh.vertices,
-                            mask = unusedMask,
-                            localToWorld = e.renderer.transform.localToWorldMatrix,
-                            localToPreview = ctx.PreviewMatrix(e.renderer.transform)
-                        });
-                    }
-                }
-            }
-
-            MarkActive();
+            var mats = new Material[authored.Length];
+            for (int i = 0; i < mats.Length; i++) mats[i] = vertexColorMat;
+            e.renderer.sharedMaterials = mats;
         }
 
         // ═══════════════════════════════════════════════════════════
         //  Edge wireframe overlay
         // ═══════════════════════════════════════════════════════════
-
-        /// <summary>Build edge overlay data for all mesh entries (call once, draw every frame).</summary>
-        public void BuildEdgeOverlays(UvToolContext ctx)
-        {
-            ClearBuffers(edgeBuffers);
-            edgeOverlays = new List<(int, List<EdgeSegment>, Matrix4x4, Matrix4x4)>();
-            shownIn = ctx;
-            if (ctx?.MeshEntries == null) return;
-
-            foreach (var e in ctx.MeshEntries)
-            {
-                if (!e.include || e.renderer == null) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                if (mesh == null) continue;
-                bool isCopy = false;
-                if (!mesh.isReadable)
-                {
-                    mesh = OwnCopy(mesh);
-                    if (mesh == null) continue;
-                    isCopy = true;
-                }
-
-                var verts = mesh.vertices;
-                int vertCount = mesh.vertexCount;
-                var posGroup = EdgeAnalyzer.BuildPositionGroups(verts, vertCount);
-
-                // Map: group → first vertex index (for position lookup)
-                var groupToVert = new Dictionary<int, int>();
-                for (int i = 0; i < vertCount; i++)
-                {
-                    if (!groupToVert.ContainsKey(posGroup[i]))
-                        groupToVert[posGroup[i]] = i;
-                }
-
-                EdgeAnalyzer.Analyze(mesh, out var edges);
-                var segments = new List<EdgeSegment>(edges.Count);
-
-                foreach (var kv in edges)
-                {
-                    var info = kv.Value;
-                    if (!groupToVert.TryGetValue(info.vertA, out int vA)) continue;
-                    if (!groupToVert.TryGetValue(info.vertB, out int vB)) continue;
-
-                    segments.Add(new EdgeSegment
-                    {
-                        a = verts[vA],
-                        b = verts[vB],
-                        flags = info.flags
-                    });
-                }
-
-                if (segments.Count > 0)
-                    edgeOverlays.Add((e.lodIndex, segments, e.renderer.transform.localToWorldMatrix, ctx.PreviewMatrix(e.renderer.transform)));
-                if (isCopy) Object.DestroyImmediate(mesh);
-            }
-        }
 
         /// <summary>Draw edge wireframe in scene view. Call from OnSceneGUI.</summary>
         public void DrawEdgeWireframe(SceneView sv)
@@ -526,6 +339,8 @@ namespace SashaRX.UnityMeshLab
             foreach (var buffer in edgeBuffers) view.DrawLineMesh(buffer.mesh, buffer.matrix, Color.white);
         }
 
+        static Color UnusedDot => Seen(PrefabBuilderPalette.UnusedVertex, .9f);
+
         /// <summary>Unused-vertex dots of the shown level: one cached cloud a mesh, billboard expansion on the GPU.</summary>
         public void DrawUnusedVertexDots(MeshViewport3D view)
         {
@@ -541,43 +356,54 @@ namespace SashaRX.UnityMeshLab
                 }
                 pointBuffersReady = true;
             }
-            foreach (var buffer in pointBuffers) view.DrawPointCloud(buffer.mesh, buffer.matrix, new Color(1f, .86f, .16f, .9f), 6);
+            foreach (var buffer in pointBuffers) view.DrawPointCloud(buffer.mesh, buffer.matrix, UnusedDot, 6);
         }
 
         /// <summary>Draw yellow dots for unused vertices. Call from OnSceneGUI.</summary>
         public void DrawUnusedVertexDots()
         {
-            if (unusedVertOverlays == null) return;
+            // A dot is drawn in whatever event it is asked for: the Scene view asks at its layout and at every mouse move too.
+            if (unusedVertOverlays == null || Event.current.type != EventType.Repaint) return;
+            if (sceneDotsFor != unusedVertOverlays || sceneDotsLod != ShownLod) BuildSceneDots();
+            Handles.color = UnusedDot;
+            foreach (var world in sceneDots)
+                Handles.DotHandleCap(0, world, Quaternion.identity, HandleUtility.GetHandleSize(world) * 0.025f, EventType.Repaint);
+        }
 
-            Handles.color = new Color(1f, 0.86f, 0.16f, 0.9f);
+        // The shown level's unused vertices in world space, made once per set of overlays and level, as the edges' runs are.
+        readonly List<Vector3> sceneDots = new List<Vector3>();
+        object sceneDotsFor;
+        int sceneDotsLod;
+
+        void BuildSceneDots()
+        {
+            sceneDots.Clear();
+            sceneDotsFor = unusedVertOverlays;
+            sceneDotsLod = ShownLod;
             foreach (var data in unusedVertOverlays)
             {
-                if (data.lod != ShownLod) continue;
+                if (data.lod != sceneDotsLod) continue;
                 for (int i = 0; i < data.mask.Length && i < data.positions.Length; i++)
-                {
-                    if (!data.mask[i]) continue;
-                    Vector3 world = data.localToWorld.MultiplyPoint3x4(data.positions[i]);
-                    float size = HandleUtility.GetHandleSize(world) * 0.025f;
-                    Handles.DotHandleCap(0, world, Quaternion.identity, size, EventType.Repaint);
-                }
+                    if (data.mask[i]) sceneDots.Add(data.localToWorld.MultiplyPoint3x4(data.positions[i]));
             }
         }
 
         static Color GetEdgeColor(EdgeAnalyzer.EdgeFlag flags)
         {
             // Priority: NonManifold > UvSeam > HardEdge > UvFoldover > Border > Interior
-            if ((flags & EdgeAnalyzer.EdgeFlag.NonManifold) != 0)
-                return new Color(1f, 0.2f, 0.2f, 0.9f);
-            if ((flags & EdgeAnalyzer.EdgeFlag.UvSeam) != 0)
-                return new Color(1f, 0.9f, 0.2f, 0.8f);
-            if ((flags & EdgeAnalyzer.EdgeFlag.HardEdge) != 0)
-                return new Color(0.3f, 0.5f, 1f, 0.8f);
-            if ((flags & EdgeAnalyzer.EdgeFlag.UvFoldover) != 0)
-                return new Color(1f, 0.3f, 0.9f, 0.8f);
-            if ((flags & EdgeAnalyzer.EdgeFlag.Border) != 0)
-                return new Color(1f, 1f, 1f, 0.9f);
-            // Interior
-            return new Color(0.4f, 0.4f, 0.4f, 0.15f);
+            if ((flags & EdgeAnalyzer.EdgeFlag.NonManifold) != 0) return Seen(PrefabBuilderPalette.NonManifold, .9f);
+            if ((flags & EdgeAnalyzer.EdgeFlag.UvSeam) != 0) return Seen(PrefabBuilderPalette.UvSeam, .8f);
+            if ((flags & EdgeAnalyzer.EdgeFlag.HardEdge) != 0) return Seen(PrefabBuilderPalette.HardEdge, .8f);
+            if ((flags & EdgeAnalyzer.EdgeFlag.UvFoldover) != 0) return Seen(PrefabBuilderPalette.UvFoldover, .8f);
+            if ((flags & EdgeAnalyzer.EdgeFlag.Border) != 0) return Seen(PrefabBuilderPalette.Border, .9f);
+            // Faint in the Scene view; the 3D canvas leaves a line this faint out.
+            return Seen(PrefabBuilderPalette.Interior, .15f);
+        }
+
+        static Color Seen(Color color, float alpha)
+        {
+            color.a = alpha;
+            return color;
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -586,32 +412,40 @@ namespace SashaRX.UnityMeshLab
 
         public void Restore()
         {
-            foreach (var b in backups)
+            DropAnalysis();
+            // The overrides are released together, once per prefab instance, and the copies go after that: a release knows
+            // what the preview left by the copy, which must still be there.
+            using (CheckerTexturePreview.BatchReleases())
             {
-                if (b.meshFilter == null) continue;
-                b.meshFilter.sharedMesh = b.originalMesh;
-                CheckerTexturePreview.ReleasePreviewMeshOverride(b.meshFilter);
-                var mr = b.meshFilter.GetComponent<MeshRenderer>();
-                if (mr != null)
+                foreach (var b in backups)
                 {
-                    mr.sharedMaterials = b.originalMats;
-                    CheckerTexturePreview.ReleasePreviewOverrides(mr);
+                    if (b.meshFilter == null) continue;
+                    b.meshFilter.sharedMesh = b.originalMesh;
+                    CheckerTexturePreview.ReleasePreviewMeshOverride(b.meshFilter);
+                    var mr = b.meshFilter.GetComponent<MeshRenderer>();
+                    if (mr != null)
+                    {
+                        mr.sharedMaterials = b.originalMats;
+                        CheckerTexturePreview.ReleasePreviewOverrides(mr);
+                    }
                 }
+                foreach (var mesh in ownedMeshes) CheckerTexturePreview.DestroyAfterRelease(mesh);
             }
             backups.Clear();
-            foreach (var mesh in ownedMeshes)
-                if (mesh != null) Object.DestroyImmediate(mesh);
             ownedMeshes.Clear();
 
             ClearBuffers(edgeBuffers); ClearBuffers(pointBuffers); pointBuffersReady = false;
             edgeOverlays = null;
             unusedVertOverlays = null;
+            sceneEdgeRuns.Clear(); sceneEdgeRunsFor = null;
+            sceneDots.Clear(); sceneDotsFor = null;
             shownIn = null;
 
             if (isActive)
             {
                 isActive = false;
                 if (ActiveInstance == this) ActiveInstance = null;
+                PreviewMeshSwaps.Unregister(this);
                 SceneView.RepaintAll();
             }
         }
@@ -626,15 +460,35 @@ namespace SashaRX.UnityMeshLab
         {
             if (!disposing) return;
             Restore();
-            if (vertexColorMat != null) Object.DestroyImmediate(vertexColorMat);
+            analysis.Dispose();
+            CheckerTexturePreview.DestroyAfterRelease(vertexColorMat);
             vertexColorMat = null;
         }
 
+        // While its copies stand in the scene the preview is listed in PreviewMeshSwaps: an Undo, a refresh of the context, a save
+        // or another preview puts the model's own meshes back first, so that no copy is read or saved as the model's.
         void MarkActive()
         {
             isActive = true;
             ActiveInstance = this;
+            PreviewMeshSwaps.Register(this, _ => TakeOff(), CollectMaterialLayers);
             SceneView.RepaintAll();
+        }
+
+        /// <summary>Raised when something else than the tab put the model's own meshes back: the mode is off then.</summary>
+        internal System.Action TakenOff;
+
+        void TakeOff()
+        {
+            Restore();
+            TakenOff?.Invoke();
+        }
+
+        void CollectMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
+        {
+            foreach (var b in backups)
+                if (b.meshFilter != null && b.meshFilter.gameObject == renderer.gameObject)
+                    layers.Add(new PreviewSafetyGuard.MaterialLayer(vertexColorMat, b.originalMats));
         }
     }
 }

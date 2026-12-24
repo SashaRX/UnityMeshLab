@@ -21,7 +21,7 @@ using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class ModelImportBatch : IDisposable
     {

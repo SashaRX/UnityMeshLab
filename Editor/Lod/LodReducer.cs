@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>How hard the reducer evens out triangle shapes.</summary>
     internal enum LodRegularize { Off, Light, Full }
@@ -54,7 +54,8 @@ namespace SashaRX.UnityMeshLab
         readonly float extent;
         int runs;
 
-        internal int Runs => runs;
+        /// <summary>The runs so far; runs of one reducer may go side by side.</summary>
+        internal int Runs => Volatile.Read(ref runs);
         internal LodSurface Surface => features.surface;
 
         internal LodReducer(LodFeatures features)
@@ -127,7 +128,7 @@ namespace SashaRX.UnityMeshLab
                 flags, (uint)flags.Length,
                 ratio, pass.error, options,
                 output, out uint count, out float error);
-            runs++;
+            Interlocked.Increment(ref runs);
             if (status != 0) throw new InvalidOperationException($"meshoptimizer refused the reduction (status {status}).");
             Array.Resize(ref output, (int)count);
             return new Outcome { indices = output, triangles = (int)count / 3, error = error };
@@ -143,7 +144,7 @@ namespace SashaRX.UnityMeshLab
                 moved, (uint)features.workSource.Length, indices, (uint)indices.Length,
                 bent, weights, (uint)(weights?.Length ?? 0), flags,
                 ratio, error, options, out uint count, out float result);
-            runs++;
+            Interlocked.Increment(ref runs);
             if (status != 0) throw new InvalidOperationException($"meshoptimizer refused the reduction (status {status}).");
             Array.Resize(ref indices, (int)count);
             var outcome = new Outcome { indices = indices, triangles = (int)count / 3, error = result,
