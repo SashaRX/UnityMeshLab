@@ -138,7 +138,9 @@ namespace SashaRX.UnityMeshLab
             var first = FirstHalves(mesh);
             if (first == null) return null;
             var other = new int[first.Length];
-            for (int f = 0; f < other.Length; ++f) other[f] = first[f] ? f + 1 : f > 0 && first[f - 1] ? f - 1 : -1;
+            System.Array.Fill(other, -1);
+            for (int f = 0; f + 1 < other.Length; ++f)
+                if (first[f]) (other[f], other[f + 1]) = (f + 1, f);
             return other;
         }
 

@@ -68,15 +68,18 @@ namespace SashaRX.UnityMeshLab
             {
                 var surface = Lod0Surface(finest.Where(s => Key(s, keys) == mesh.Key), side, token);
                 foreach (var target in mesh)
+                {
+                    int placedWith = -1; // the last face placed with the half before it
                     for (int f = 0; f < target.faces.Length; ++f)
                     {
-                        if (!target.faces[f].readsLod0) continue;
+                        if (!target.faces[f].readsLod0 || f == placedWith) continue;
                         token.ThrowIfCancellationRequested();
-                        if (PlaceQuad(surface, target, f, side(target), placement)) { ++f; continue; }
+                        if (PlaceQuad(surface, target, f, side(target), placement)) { placedWith = f + 1; continue; }
                         if (!surface.Place(Corners(target, f), placement, out var uv, out _, anyFacing: true))
                             throw new InvalidOperationException($"LOD{target.lod} '{target.input.key}' face {f} finds no LOD0 surface to read; no result was published.");
                         for (int k = 0; k < 3; ++k) target.pixels[f * 3 + Wound(target, k)] = uv[k] * side(target);
                     }
+                }
             }
             report.readsLod0Faces = placement.placed;
             if (placement.placed > 0)

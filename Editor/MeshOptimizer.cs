@@ -339,7 +339,11 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A triangle by its corners, whichever it starts from.
-        static (int, int, int) Corners(int a, int b, int c) => a <= b && a <= c ? (a, b, c) : b <= c ? (b, c, a) : (c, a, b);
+        static (int, int, int) Corners(int a, int b, int c)
+        {
+            if (a <= b && a <= c) return (a, b, c);
+            return b <= c ? (b, c, a) : (c, a, b);
+        }
 
         // Vertices of two packed buffers compared by the bytes the join compares: v is a vertex of the first,
         // ~v one of the second.

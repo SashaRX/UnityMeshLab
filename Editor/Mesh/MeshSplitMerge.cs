@@ -343,11 +343,10 @@ namespace SashaRX.UnityMeshLab
             if (source == null) return null;
             var faces = submeshes.Select(s => source.GetIndices(s)).ToList();
             if (faces.TrueForAll(f => f.Length == 0)) return null;
-            var remap = new Dictionary<int, int>();
-            var used = new List<int>();
-            foreach (var indices in faces)
-                foreach (int v in indices) if (!remap.ContainsKey(v)) { remap[v] = used.Count; used.Add(v); }
+            var used = faces.SelectMany(f => f).Distinct().ToList();
             int n = used.Count;
+            var remap = new Dictionary<int, int>(n);
+            for (int i = 0; i < n; i++) remap.Add(used[i], i);
             var mesh = new Mesh { name = source.name, indexFormat = n > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
             var positions = source.vertices;
             var pos = new Vector3[n];

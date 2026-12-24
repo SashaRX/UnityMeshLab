@@ -103,7 +103,11 @@ namespace SashaRX.UnityMeshLab
             var values = new Dictionary<int, List<Vector2>>();
             for (int i = 0; i < uv.Length; ++i)
             {
-                if (!values.TryGetValue(triangles[i], out var held)) values.Add(triangles[i], held = new List<Vector2>(1));
+                if (!values.TryGetValue(triangles[i], out var held))
+                {
+                    held = new List<Vector2>(1);
+                    values.Add(triangles[i], held);
+                }
                 int same = held.FindIndex(value => SameUv(value, uv[i]));
                 if (same < 0) { same = held.Count; held.Add(uv[i]); }
                 joined[i] = held[same];

@@ -393,20 +393,19 @@ namespace SashaRX.UnityMeshLab
             var mats = renderer.sharedMaterials;
             int parts = mesh.subMeshCount;
 
-            // The slot each part goes to: its own, or the first with its material and its kind of face.
-            var into = new int[parts];
-            for (int s = 0; s < parts; s++)
+            // The slot a part goes to: its own, or the first with its material and its kind of face.
+            int SlotOf(int s)
             {
-                into[s] = s;
-                if (!slots.Contains(s) || s >= mats.Length || mats[s] == null || !MeshFaces.Is(mesh.GetTopology(s))) continue;
+                if (!slots.Contains(s) || s >= mats.Length || mats[s] == null || !MeshFaces.Is(mesh.GetTopology(s))) return s;
                 if (s == parts - 1 && mats.Length > parts)
                 {
                     // A slot too many draws the last part again: with another part last it would draw that one.
                     UvtLog.Warn($"[Cleanup] {renderer.name}: slot {s} is not joined while the renderer has more slots than the mesh has parts.");
-                    continue;
+                    return s;
                 }
-                into[s] = Enumerable.Range(0, s + 1).First(first => mats[first] == mats[s] && mesh.GetTopology(first) == mesh.GetTopology(s));
+                return Enumerable.Range(0, s + 1).First(first => mats[first] == mats[s] && mesh.GetTopology(first) == mesh.GetTopology(s));
             }
+            var into = Enumerable.Range(0, parts).Select(SlotOf).ToArray();
             var kept = Enumerable.Range(0, parts).Where(s => into[s] == s).ToList();
             if (kept.Count == parts) return;
 
