@@ -549,7 +549,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (ActiveTool == null)
                     UiStatus.Message(UiState.Warning, "Every tab is turned off in Project Settings > Mesh Lab. The model can still be looked at here.");
-                using (UiHoldMeter.Part("edit target")) if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget, pick: modelPick);
+                using (UiHoldMeter.Part("edit target")) if (ActiveTool != null) UiEditTarget.Draw(ctx.EditTarget, pick: ActiveTool as IUvToolModelPick);
                 UiLandmarks.DrawnByWindow(false);
                 using (UiHoldMeter.Part("sidebar")) ActiveTool?.OnDrawSidebar();
             }

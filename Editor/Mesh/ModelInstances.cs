@@ -90,21 +90,27 @@ namespace SashaRX.UnityMeshLab
         internal static IEnumerator<float> Looking(string path, Action<GameObject> done)
         {
             GameObject off = null;
+            foreach (var (go, progress) in WalkOpen())
+            {
+                if (go != null && IsCopyOf(go, path))
+                {
+                    if (go.activeInHierarchy) { done(go); yield break; }
+                    if (off == null) off = go;
+                }
+                yield return progress;
+            }
+            done(off);
+        }
+
+        // Every object of the open scenes, with how far through their roots it stands.
+        static IEnumerable<(GameObject go, float progress)> WalkOpen()
+        {
             var roots = OpenRoots();
             for (int i = 0; i < roots.Count; i++)
             {
                 if (roots[i] == null) continue;
-                foreach (var go in Walk(roots[i]))
-                {
-                    if (go != null && IsCopyOf(go, path))
-                    {
-                        if (go.activeInHierarchy) { done(go); yield break; }
-                        if (off == null) off = go;
-                    }
-                    yield return (float)i / roots.Count;
-                }
+                foreach (var go in Walk(roots[i])) yield return (go, (float)i / roots.Count);
             }
-            done(off);
         }
 
         static bool IsCopyOf(GameObject go, string path)

@@ -121,8 +121,16 @@ namespace SashaRX.UnityMeshLab
             modelsStale = false;
             bool listed = ModelInstances.Under(root, ObjectsLimit, ModelsLimit, models);
             // Too much to list: the object selected itself (a branch of a level's prefab), else the model alone, or nothing.
-            if (!listed && root != selected && instance == null) listed = ModelInstances.Under(root = selected, ObjectsLimit, ModelsLimit, models);
-            if (!listed) ModelInstances.Under(root = instance, ObjectsLimit, ModelsLimit, models);
+            if (!listed && root != selected && instance == null)
+            {
+                root = selected;
+                listed = ModelInstances.Under(root, ObjectsLimit, ModelsLimit, models);
+            }
+            if (!listed)
+            {
+                root = instance;
+                ModelInstances.Under(root, ObjectsLimit, ModelsLimit, models);
+            }
             bool another = root != modelsRoot;
             modelsRoot = root;
             // The choice is in the fold: it opens when there is one to make. Read before the window draws, never in between.
