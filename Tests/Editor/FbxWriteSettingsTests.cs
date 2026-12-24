@@ -317,6 +317,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsFalse(FbxExport.StillWritten(target));
         }
 
+        // The editor is free between the steps of a write: only what the write itself does to the .meta is put back.
+        [Test]
+        public void ImportSettingsAppliedWhileTheFileIsWrittenInStepsAreKept()
+        {
+            const string applied = "guid: 1\nglobalScale: 2";
+            string target = Path.Combine(folder, "output.fbx"), meta = target + ".meta";
+            File.WriteAllText(target, "; FBX 7.4.0 project file\noriginal");
+            File.WriteAllText(meta, "guid: 1");
+            IEnumerator<float> Write(string temporary)
+            {
+                yield return .5f;
+                File.WriteAllText(temporary, "; FBX 7.4.0 project file\nreplaced");
+                File.WriteAllText(meta, "of the exporter");
+            }
+            using (var steps = FbxExport.ReplaceAtomicallySteps(target, Write))
+            {
+                Assert.IsTrue(steps.MoveNext());
+                File.WriteAllText(meta, applied);
+                Assert.IsFalse(steps.MoveNext());
+            }
+            StringAssert.EndsWith("replaced", File.ReadAllText(target));
+            Assert.AreEqual(applied, File.ReadAllText(meta));
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
         public void MissingForeignAbsoluteMediaReferencesRemainAuthored()
