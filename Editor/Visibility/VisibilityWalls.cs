@@ -1,4 +1,4 @@
-// VisibilityWalls.cs — the colliders that stop the player as triangles in one TriangleRays (Embree when the
+// VisibilityWalls.cs — the colliders that stop the player as triangles in one TriangleRays (native when the
 // meshlab-rays plugin loads, else a TriangleBvh), for the wall tests of the walking
 // read (rooms behind doors joined, parkour climbed): a segment crosses a wall or not. The colliders are read on the main
 // thread in short steps (Capture: a root's colliders a step, a mesh's buffers copied once per mesh), the triangles placed in
@@ -21,7 +21,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.MeshLab
 {
-    // Owns its tree: Dispose frees the Embree scene at once (VisibilityScene.Reading disposes it when the read ends, after
+    // Owns its tree: Dispose frees the native scene at once (VisibilityScene.Reading disposes it when the read ends, after
     // the last worker that tests it), not when the finalizer finds it.
     internal sealed class VisibilityWalls : IDisposable
     {

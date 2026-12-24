@@ -170,7 +170,7 @@ namespace SashaRX.MeshLab
             // canopy, or a sibling keep-hierarchy node shadows the source in the game, and
             // the source's own BVH cannot see them.
             // Only their capture is read here: the tree over them (up to the budget's millions of triangles) is built later
-            // by the first shadow ray, on a bake worker, in Embree where the plugin loads.
+            // by the first shadow ray, on a bake worker, in the meshlab-rays plugin where it loads.
             var occluderGeometry = CaptureOccluders(root, rootCasts, out occluderSummary);
             occluders = occluderGeometry != null ? new SceneShadows(occluderGeometry) : null;
 
@@ -388,7 +388,7 @@ namespace SashaRX.MeshLab
         }
 
         // The scene's shadow casters: their tree, built once by the first shadow ray, on the bake's worker that asks
-        // (TriangleRays: Embree where the plugin loads, else TriangleBvh; the others wait for it), shared by every copy ForSpace makes and queried from the bake's workers. A light's culling mask
+        // (TriangleRays: the plugin where it loads, else TriangleBvh; the others wait for it), shared by every copy ForSpace makes and queried from the bake's workers. A light's culling mask
         // leaves out the casters on the layers it excludes: a mask that takes every caster asks whether anything stands on
         // the segment at all, any other the closest hit among the casters it takes (one list per mask, made once). The
         // casters a mask leaves out are passed through, not stepped past one hit at a time.

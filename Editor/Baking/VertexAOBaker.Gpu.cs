@@ -523,7 +523,7 @@ namespace SashaRX.MeshLab
                 worker = Task.Run(() => CorrectFaces(answers), stop.Token);
             }
 
-            // On a worker, which frees the tree it builds: Embree (meshlab-rays) when the plugin loads, else TriangleBvh.
+            // On a worker, which frees the tree it builds: the meshlab-rays plugin when it loads, else TriangleBvh.
             void CorrectFaces(Dictionary<BakeGeometry.Target, float[]> answers)
             {
                 using var rays = TriangleRays.Build(geometry.AllVerts, geometry.AllTris, stop.Token);

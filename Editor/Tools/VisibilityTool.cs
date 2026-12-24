@@ -534,7 +534,7 @@ namespace SashaRX.MeshLab
         static string RaysRanIn(VisibilityProgress p)
         {
             if (p.rays == 0) return "(no rays)";
-            if (p.embreeOn) return "in Embree";
+            if (p.nativeOn) return "in the fast library";
             if (!p.burstOn) return "in C# (no Burst)";
             if (p.burstObjects == 0) return "in Burst's managed copy (not compiled)";
             return p.burstManaged == 0 ? "in Burst" : $"in Burst ({p.burstManaged} objects in its managed copy)";

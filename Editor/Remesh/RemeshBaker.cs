@@ -238,7 +238,7 @@ namespace SashaRX.MeshLab
             public bool[] twoSided;         // source faces whose back counts (null = none)
             public bool facingFilter;
             public bool[] emptyTexels;
-            // The CPU resolver's rays in Embree (meshlab-rays), made on the first CPU band and freed by the bake that made them;
+            // The CPU resolver's rays in the meshlab-rays plugin, made on the first CPU band and freed by the bake that made them;
             // null where the plugin is missing or off: the resolver walks bvh. Answers agree with bvh's up to ties.
             TriangleRays rays; TriangleRays.Facing facing; bool raysTried;
             readonly object raysLock = new object();
@@ -526,7 +526,7 @@ namespace SashaRX.MeshLab
             });
         }
 
-        // The same two queries through Embree: the projection ray, and the nearest facing point where it finds nothing.
+        // The same two queries through the plugin: the projection ray, and the nearest facing point where it finds nothing.
         static void ResolveNative(Context ctx, Band band, TriangleRays rays, TriangleRays.Facing facing, CancellationToken token)
         {
             Parallel.For(0, band.count, new ParallelOptions { CancellationToken = token,
