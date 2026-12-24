@@ -644,7 +644,13 @@ namespace SashaRX.UnityMeshLab
         sealed class SharedScope : IDisposable
         {
             readonly Dictionary<(FbxMesh, bool), Read> outer = shared;
-            internal SharedScope(Dictionary<(FbxMesh, bool), Read> meshes) => shared = meshes;
+            SharedScope() { }
+            internal static SharedScope Open(Dictionary<(FbxMesh, bool), Read> meshes)
+            {
+                var scope = new SharedScope();
+                shared = meshes;
+                return scope;
+            }
             public void Dispose() => shared = outer;
         }
 
@@ -662,7 +668,7 @@ namespace SashaRX.UnityMeshLab
         internal sealed class KeptReads
         {
             readonly Dictionary<(FbxMesh, bool), Read> meshes = new Dictionary<(FbxMesh, bool), Read>();
-            internal IDisposable Share() => new SharedScope(meshes);
+            internal IDisposable Share() => SharedScope.Open(meshes);
         }
 
         static Read ReadPiece(Piece piece)

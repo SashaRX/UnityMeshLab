@@ -427,7 +427,7 @@ namespace SashaRX.UnityMeshLab
         internal static void ImportMedia(IEnumerable<string> files)
         {
             var folders = new AssetFolders();
-            var assets = files.Select(folders.AssetPath).Where(path => path != null).Distinct().ToArray();
+            var assets = files.Select(folders.PathOf).Where(path => path != null).Distinct().ToArray();
             if (assets.Length == 0) return;
             UnityEditor.AssetDatabase.StartAssetEditing();
             try
@@ -438,7 +438,7 @@ namespace SashaRX.UnityMeshLab
             finally { UnityEditor.AssetDatabase.StopAssetEditing(); }
         }
 
-        internal static string AssetPath(string file) => new AssetFolders().AssetPath(file);
+        internal static string AssetPath(string file) => new AssetFolders().PathOf(file);
 
         // The folders the project's assets lie in and the asset path of each, read once for the files of one run; the
         // packages only when a file lies in neither Assets nor Packages.
@@ -448,7 +448,7 @@ namespace SashaRX.UnityMeshLab
             readonly List<(string folder, string asset)> folders = new List<(string, string)>();
             bool packagesRead;
 
-            internal string AssetPath(string file)
+            internal string PathOf(string file)
             {
                 string full = lookup.Canonical(file);
                 if (folders.Count == 0)

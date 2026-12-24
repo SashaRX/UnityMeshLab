@@ -953,9 +953,9 @@ namespace SashaRX.UnityMeshLab
                 long x = CellOf(p.x), y = CellOf(p.y), z = CellOf(p.z);
                 // A neighbouring cell can hold the place only when its border is within reach: for nearly every point
                 // that is its own cell alone, where asking all 27 took most of a save's plan on a dense mesh.
-                var (fromX, toX) = Near(p.x, x);
-                var (fromY, toY) = Near(p.y, y);
-                var (fromZ, toZ) = Near(p.z, z);
+                var (fromX, toX) = CellsInReach(p.x, x);
+                var (fromY, toY) = CellsInReach(p.y, y);
+                var (fromZ, toZ) = CellsInReach(p.z, z);
                 for (long dx = fromX; dx <= toX; ++dx)
                     for (long dy = fromY; dy <= toY; ++dy)
                         for (long dz = fromZ; dz <= toZ; ++dz)
@@ -972,7 +972,7 @@ namespace SashaRX.UnityMeshLab
             static long CellOf(float at) => (long)Mathf.Floor(at / Cell);
 
             // The cells beside its own that hold a place within reach, as offsets; twice the reach covers the rounding.
-            static (long from, long to) Near(float at, long cell) => (CellOf(at - 2 * Reach) - cell, CellOf(at + 2 * Reach) - cell);
+            static (long from, long to) CellsInReach(float at, long cell) => (CellOf(at - 2 * Reach) - cell, CellOf(at + 2 * Reach) - cell);
 
             static bool Find(List<(Vector3 position, int id)> near, Vector3 p, out int id)
             {
