@@ -1,5 +1,24 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Hierarchical UV2 and rounding at the shell angle limit — 2026-12-24
+
+A two-strip control used a regular twelve-sided tube on the canonical level and sixteen
+sides on LOD0. At the inclusive 30° limit, rounding in the normal dot products split
+the twelve sides into three shells. Stage D assigned the whole fine shell to just one of
+them. The chart placement was accurate within each domain but could not align the part
+of the fine mesh outside its parent.
+
+Stage C now allows 0.0001° at the inclusive threshold, with the original endpoints.
+`ARegularTubeAtTheShellAngleLimitKeepsOneDomainAcrossLods` also checks that a 29.99°
+limit still yields twelve separate shells on the coarse level.
+
+The same standalone harness as the per-island experiment below, side 128, padding 4.
+The original build had 96 out-of-bounds fine corners. Per-chart placement alone left 60
+with 61.45% containment. With the angle tolerance the tube has one domain, no corners
+outside the square and 100% containment. In the 512 px comparison, Chair went from 54
+domains to 50 with zero overlap in both runs. Cabinet and the truck retained identical
+UV2. This changes layouts at the threshold. No Unity or private furniture corpus run.
+
 ## Hierarchical UV2 keeps each island of a lighting domain in its packed place — 2026-12-24
 
 A material boundary keeps two domains apart. Within a domain xatlas can still pack several

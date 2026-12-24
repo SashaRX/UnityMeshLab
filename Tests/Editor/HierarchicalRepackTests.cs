@@ -303,21 +303,54 @@ namespace SashaRX.MeshLab.Tests
                 }
         }
 
-        static Mesh Tube(int steps, int rows, bool reverse)
+        [Test]
+        public void ARegularTubeAtTheShellAngleLimitKeepsOneDomainAcrossLods()
+        {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyAngleLimit");
+            var coarse = Tube(6, 1, false, 2); // Twelve sides, exactly 30 degrees.
+            var fine = Tube(8, 4, true, 2);
+            try
+            {
+                var options = SmallOptions();
+                options.atlasResolutionPx = 128;
+                options.interDomainPaddingPx = 4;
+                var group = Group(root, fine, coarse);
+                var result = HierarchicalRepack.Build(group, options);
+                Assert.IsNull(result.error);
+                Assert.That(result.groups, Has.Length.EqualTo(1));
+                Assert.AreEqual(0, result.stageEMetrics[0].oobVerts);
+                Assert.AreEqual(0, result.stageEMetrics[0].overlapTexels);
+                Assert.That(result.stageEMetrics[0].xLodContainedPct, Is.EqualTo(100).Within(.01));
+
+                options.shellNormalThresholdDeg = 29.99f;
+                var sharper = HierarchicalRepack.Build(group, options);
+                Assert.IsNull(sharper.error);
+                Assert.That(sharper.perLodShells[1], Has.Length.EqualTo(12));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(fine);
+                UnityEngine.Object.DestroyImmediate(coarse);
+            }
+        }
+
+        static Mesh Tube(int steps, int rows, bool reverse, int strips = 4)
         {
             var positions = new List<Vector3>();
             var uv = new List<Vector2>();
             var triangles = new List<int>();
-            for (int s = 0; s < 4; s++)
+            for (int s = 0; s < strips; s++)
             {
-                int strip = reverse ? 3 - s : s;
+                int strip = reverse ? strips - 1 - s : s;
                 for (int y = 0; y <= rows; y++)
                     for (int x = 0; x <= steps; x++)
                     {
                         float u = (float)x / steps, v = (float)y / rows;
-                        float angle = 2 * Mathf.PI * ((strip + u) % 4) / 4;
+                        float angle = 2 * Mathf.PI * ((strip + u) % strips) / strips;
                         positions.Add(new Vector3(Mathf.Cos(angle), 1.56f * v, Mathf.Sin(angle)));
-                        uv.Add(new Vector2((strip + .75f * u) / 4, .75f * v / 4));
+                        uv.Add(new Vector2((strip + .75f * u) / strips, .75f * v / strips));
                         if (x == 0 || y == 0) continue;
                         int c = positions.Count - 1, b = c - steps - 1, d = c - 1, a = b - 1;
                         triangles.AddRange(new[] { a, b, c, a, c, d });

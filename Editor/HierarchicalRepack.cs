@@ -856,7 +856,13 @@ namespace SashaRX.MeshLab
                 AddEdge(v0, v1, f); AddEdge(v1, v2, f); AddEdge(v2, v0, f);
             }
 
-            float thresholdCos = Mathf.Cos(thresholdDeg * Mathf.Deg2Rad);
+            // Equal dihedral angles on a regular tube can straddle the inclusive
+            // limit after normalisation in float. Bound the tolerance in degrees
+            // so near-flat faces do not get a much larger angular allowance.
+            const float angleSlackDeg = 0.0001f;
+            float limit = thresholdDeg > 0f && thresholdDeg < 180f
+                ? Mathf.Min(180f, thresholdDeg + angleSlackDeg) : thresholdDeg;
+            float thresholdCos = Mathf.Cos(limit * Mathf.Deg2Rad);
             var components = new DisjointSet(n);
             foreach (var kv in edgeFaces)
             {
