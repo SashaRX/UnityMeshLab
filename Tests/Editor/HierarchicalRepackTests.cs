@@ -318,6 +318,23 @@ namespace SashaRX.MeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
+        [Test]
+        public void AMeshWhoseFacesChangedDuringTheBuildIsLeftAsItIs()
+        {
+            var root = new GameObject("HierarchyChangedFacesTest");
+            var mesh = Plane();
+            try
+            {
+                var result = new HierarchicalRepack.Result {
+                    source = HierarchicalRepack.ReadSourceAsync("test", Group(root, mesh).GetLODs(), interactive: false).Result,
+                    finalUv2 = new[] { new Vector2[6] }, finalFaceSource = new[] { new[] { 0, 1 } } };
+                mesh.triangles = new[] { 0, 1, 3, 1, 2, 3 };
+                HierarchicalRepack.BuildFinalMeshes(result);
+                Assert.IsNull(result.finalMeshes[0]);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
         static Mesh Plane()
         {
             var mesh = new Mesh { name = "SharedPlane" };
@@ -378,11 +395,6 @@ namespace SashaRX.MeshLab.Tests
             return mesh;
         }
 
-        static void RequireNativeXatlas()
-        {
-            try { XatlasNative.xatlasCreate(); XatlasNative.xatlasDestroy(); }
-            catch (DllNotFoundException) { Assert.Ignore("xatlas native plugin not available"); }
-            catch (EntryPointNotFoundException) { Assert.Ignore("xatlas native plugin not available"); }
-        }
+        static void RequireNativeXatlas() => JointAtlasDensityTests.RequireNative();
     }
 }

@@ -361,9 +361,21 @@ namespace SashaRX.MeshLab
             => ChangeValues(text, guid, ids, ValueChange.GrownLodGroup(factor), unread);
 
         static string ChangeValues(string text, string guid, ICollection<long> ids, ValueChange change, List<string> unread)
-            => change.property.Replace(text, m =>
+        {
+            // The lines, once an override of these objects is met; the matches come in the order of the text.
+            TextLines lines = null;
+            int line = 0, at = 0;
+            return change.property.Replace(text, m =>
             {
                 if (m.Groups[3].Value != guid || !long.TryParse(m.Groups[2].Value, out long id) || !ids.Contains(id)) return m.Value;
+                lines ??= new TextLines(text);
+                for (int next = text.IndexOf('\n', at, m.Index - at); next >= 0; next = text.IndexOf('\n', at, m.Index - at))
+                {
+                    line++;
+                    at = next + 1;
+                }
+                // Text that reads like an override, inside a string.
+                if (lines.inString[line]) return m.Value;
                 string value = m.Groups[4].Value.Trim();
                 if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float number))
                 {
@@ -372,6 +384,7 @@ namespace SashaRX.MeshLab
                 }
                 return m.Groups[1].Value + FloatText(change.becomes(number));
             });
+        }
 
         // A float as Unity writes it: the shortest text that reads back to the same bits.
         static string FloatText(float value)

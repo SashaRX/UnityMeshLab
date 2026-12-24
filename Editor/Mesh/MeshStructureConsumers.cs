@@ -35,7 +35,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.MeshLab
 {
-    internal sealed class MeshStructureConsumers
+    internal sealed class MeshStructureConsumers : IDisposable
     {
         /// <summary>A split written into the file: the node's mesh leaves it, its parts are new meshes of these names.</summary>
         internal sealed class Split
@@ -122,6 +122,7 @@ namespace SashaRX.MeshLab
             public string prefab;
             public readonly List<Use> uses = new List<Use>();
             public readonly List<LodSlots> lods = new List<LodSlots>();
+            public readonly List<string> refusals = new List<string>();
         }
 
         const string UndoLabel = "Keep Objects Bound To The Saved FBX";
@@ -152,10 +153,12 @@ namespace SashaRX.MeshLab
         // another name, and an object holding it for itself (not through its prefab) loses it.
         readonly Dictionary<string, string> keeperOf = new Dictionary<string, string>(StringComparer.Ordinal);
         readonly List<Root> roots = new List<Root>();
-        readonly List<string> refusals = new List<string>();
+        // The roots of the open scenes that changed since the reading began, until ReadChanged reads them again.
+        readonly HashSet<GameObject> changed = new HashSet<GameObject>();
+        ChangeWatch watch;
 
         /// <summary>Why the save must not happen; empty when it may.</summary>
-        internal IReadOnlyList<string> Refusals => refusals;
+        internal IEnumerable<string> Refusals => roots.SelectMany(root => root.refusals);
 
         MeshStructureConsumers(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
         {
@@ -216,7 +219,7 @@ namespace SashaRX.MeshLab
         internal static MeshStructureConsumers Scan(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
         {
             var consumers = Begin(fbxPath, splits, merges);
-            UiJob.RunToEnd(consumers.Scanning());
+            using (consumers) UiJob.RunToEnd(consumers.Scanning());
             return consumers;
         }
 
@@ -229,6 +232,9 @@ namespace SashaRX.MeshLab
         internal IEnumerator<float> Scanning(Action beforeScene = null)
         {
             if (!roles.Values.Any(r => r == Role.SplitSource || r == Role.Absorbed)) yield break;
+            // The editor runs between the steps, here and until the file is written.
+            watch ??= new ChangeWatch(changed);
+            watch.Start();
             var scenes = CollisionConsumers.LoadedSceneRoots().ToList();
             for (int r = 0; r < scenes.Count; r++)
             {
@@ -245,6 +251,32 @@ namespace SashaRX.MeshLab
                 CollisionConsumers.WithContents(prefab, root => { ScanRoot(root, prefab); return false; });
                 yield return .7f + .3f * (p + 1) / prefabs.Count;
             }
+        }
+
+        /// <summary>
+        /// Before each step of the write that follows <see cref="Scanning"/>: what changed in the open scenes since is read
+        /// again (an object made meanwhile may show a mesh the save takes out). Answers why the save must not happen now;
+        /// null when it may. <paramref name="beforeScene"/> as for <see cref="Scanning"/>.
+        /// </summary>
+        internal string ReadChanged(Action beforeScene = null)
+        {
+            if (changed.Count == 0) return null;
+            var again = changed.Where(root => root != null).ToList();
+            changed.Clear();
+            // One destroyed, or put under another, is read where it is now.
+            roots.RemoveAll(root => root.prefab == null && (root.scene == null || again.Contains(root.scene.transform.root.gameObject)));
+            beforeScene?.Invoke();
+            int before = roots.Count;
+            foreach (var root in again) ScanRoot(root, null);
+            var refused = roots.Skip(before).SelectMany(root => root.refusals).ToList();
+            return refused.Count > 0 ? string.Join("; ", refused) : null;
+        }
+
+        /// <summary>The file is written, or will not be: what changes in the scenes from here on is not looked at.</summary>
+        public void Dispose()
+        {
+            watch?.Stop();
+            changed.Clear();
         }
 
         // Whether each mesh met is of the file: a level shows a few meshes many times, and the asset database is asked once a mesh.
@@ -294,23 +326,23 @@ namespace SashaRX.MeshLab
                 {
                     if (role == Role.SplitSource) ScanInheritedSplit(root, transform, filter, Where);
                     else if (InstanceChanged(filter))
-                        refusals.Add($"{Where(filter)} changes '{filter.sharedMesh.name}', which the merge takes into {KeptNames(filter)} (its place, object or renderer); the merged faces would lose that change, so revert it first");
+                        root.refusals.Add($"{Where(filter)} changes '{filter.sharedMesh.name}', which the merge takes into {KeptNames(filter)} (its place, object or renderer); the merged faces would lose that change, so revert it first");
                     // The kept node of the same instance may be the one changed (moved, hidden, ...).
                     else if (!TakenIn(filter, shownKept))
-                        refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', and its {KeptNames(filter)}, which takes those faces in, is changed there (its place, object or renderer); revert that change first");
+                        root.refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', and its {KeptNames(filter)}, which takes those faces in, is changed there (its place, object or renderer); revert that change first");
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it, shown, drawn alike and with its materials");
+                    root.refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it, shown, drawn alike and with its materials");
                 root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter, filter.sharedMesh, role), mesh = filter.sharedMesh.name });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
                 ScanCollider(root, transform, collider, Where);
             foreach (var skinned in gameObject.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                ScanSkinned(skinned, Where);
+                ScanSkinned(root, skinned, Where);
             foreach (var group in gameObject.GetComponentsInChildren<LODGroup>(true))
                 ScanLods(root, transform, group);
-            if (root.uses.Count > 0 || root.lods.Count > 0) roots.Add(root);
+            if (root.uses.Count > 0 || root.lods.Count > 0 || root.refusals.Count > 0) roots.Add(root);
         }
 
         // An instance's object of the split node whose renderer it changed (materials, settings):
@@ -355,11 +387,11 @@ namespace SashaRX.MeshLab
 
         // A skinned renderer of a mesh the save takes out cannot be moved onto parts or a kept
         // node (bones, weights): the save is refused unless it follows its prefab.
-        void ScanSkinned(SkinnedMeshRenderer skinned, Func<Component, string> where)
+        void ScanSkinned(Root root, SkinnedMeshRenderer skinned, Func<Component, string> where)
         {
             var role = RoleOf(skinned, skinned.sharedMesh);
             if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(skinned, skinned.sharedMesh)) return;
-            refusals.Add($"{where(skinned)} has a SkinnedMeshRenderer using '{skinned.sharedMesh.name}', which the save takes out of the file; skinned objects are not moved to its new meshes, so give it another mesh first");
+            root.refusals.Add($"{where(skinned)} has a SkinnedMeshRenderer using '{skinned.sharedMesh.name}', which the save takes out of the file; skinned objects are not moved to its new meshes, so give it another mesh first");
         }
 
         // The material slots the renderer's instance overrides (a cleared slot too); a slot it
@@ -414,7 +446,7 @@ namespace SashaRX.MeshLab
             }
             if (role == Role.Absorbed)
             {
-                refusals.Add($"{where(collider)} has a MeshCollider using '{collider.sharedMesh.name}', which the merge takes out of the file; give it the kept node's mesh first");
+                root.refusals.Add($"{where(collider)} has a MeshCollider using '{collider.sharedMesh.name}', which the merge takes out of the file; give it the kept node's mesh first");
                 return;
             }
             int index = Array.IndexOf(collider.GetComponents<MeshCollider>(), collider);

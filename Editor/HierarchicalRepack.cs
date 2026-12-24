@@ -698,7 +698,11 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>One mesh as the stages take it, a mesh with Read/Write off through a copy. On the main thread.</summary>
-        internal static SourceLod ReadLod(MeshFilter filter)
+        internal static SourceLod ReadLod(MeshFilter filter) => ReadLod(filter, filter.transform.localToWorldMatrix);
+
+        /// <summary>As <see cref="ReadLod(MeshFilter)"/>, the mesh where <paramref name="toWorld"/> puts it: the levels of one
+        /// group read in several steps stand as they did at the first.</summary>
+        internal static SourceLod ReadLod(MeshFilter filter, Matrix4x4 toWorld)
         {
             var mesh = filter.sharedMesh;
             var readable = MeshAccess.Readable(mesh, out bool isCopy);
@@ -707,7 +711,7 @@ namespace SashaRX.MeshLab
                 return new SourceLod
                 {
                     filter = filter, mesh = mesh,
-                    worldVerts = ToWorld(readable.vertices, filter.transform),
+                    worldVerts = ToWorld(readable.vertices, toWorld),
                     tris = readable.triangles, uv0 = readable.uv,
                 };
             }
@@ -1399,7 +1403,7 @@ namespace SashaRX.MeshLab
                     {
                         result.proxyUv2Clean   = packed;
                         result.proxyTrisClean  = clone.triangles;
-                        result.proxyWorldVertsClean = ToWorld(clone.vertices, deep.filter.transform);
+                        result.proxyWorldVertsClean = ToWorld(clone.vertices, deep.filter.transform.localToWorldMatrix);
                     }
                 }
                 catch (Exception ex)
@@ -1434,7 +1438,7 @@ namespace SashaRX.MeshLab
                             clone.GetUVs(1, uvOut);
                             result.proxyUv2Raw       = uvOut.ToArray();
                             result.proxyTrisRaw      = clone.triangles;
-                            result.proxyWorldVertsRaw = ToWorld(clone.vertices, deep.filter.transform);
+                            result.proxyWorldVertsRaw = ToWorld(clone.vertices, deep.filter.transform.localToWorldMatrix);
                         }
                     }
                     finally { UnityEngine.Object.DestroyImmediate(clone); }
@@ -1583,11 +1587,10 @@ namespace SashaRX.MeshLab
         /// sym-split (clean) and chart-seam splitting (auto) both rewrite
         /// the proxy vertex layout, so we can't reuse the original deep
         /// mesh's world verts.</summary>
-        static Vector3[] ToWorld(Vector3[] local, Transform xform)
+        static Vector3[] ToWorld(Vector3[] local, Matrix4x4 toWorld)
         {
             if (local == null) return null;
             var w = new Vector3[local.Length];
-            var toWorld = xform.localToWorldMatrix;
             for (int i = 0; i < local.Length; i++) w[i] = toWorld.MultiplyPoint3x4(local[i]);
             return w;
         }
@@ -2923,6 +2926,9 @@ namespace SashaRX.MeshLab
                         continue;
                     }
                     r.finalMeshes[li] = BuildFinalMesh(lod, r.finalUv2[li], r.finalFaceSource[li]);
+                    if (r.finalMeshes[li] == null)
+                        UvtLog.Warn(UvtLog.Category.Benchmark,
+                            $"[HierRepack] the faces of LOD{li} of '{r.source.name}' changed during the build — left as it is.");
                 }
             }
             catch
@@ -2933,6 +2939,7 @@ namespace SashaRX.MeshLab
             }
         }
 
+        // Null when the mesh no longer has the faces the build read.
         static Mesh BuildFinalMesh(SourceLod lod, Vector2[] uv2, int[] faceSource)
         {
             var cornerUv2 = new Vector2[lod.tris.Length];
@@ -2941,6 +2948,7 @@ namespace SashaRX.MeshLab
             var source = MeshAccess.Readable(lod.mesh, out bool isCopy, preserveVertexLayout: true);
             try
             {
+                if (!source.triangles.AsSpan().SequenceEqual(lod.tris)) return null;
                 var mesh = ReverseUvMesh.Copy(source, lod.tris, cornerUv2);
                 mesh.name = source.name + "_hierUv2";
                 // The scene's from now on: it is saved with the scene.

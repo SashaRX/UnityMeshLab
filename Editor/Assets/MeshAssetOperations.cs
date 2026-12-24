@@ -2146,7 +2146,21 @@ namespace SashaRX.MeshLab
                     using (var check = faces.Steps(kv.Key, kv.Value, withEdits: false))
                         while (check.MoveNext()) yield return (f + 0.1f * check.Current) / files.Count;
                 using (var users = FbxNodeRename.InSave.ReadAhead(kv.Key, kv.Value.Select(p => p.entry).ToList(), (float)f / files.Count))
-                    while (users.MoveNext()) yield return users.Current;
+                {
+                    bool read = true;
+                    while (read)
+                    {
+                        try { read = users.MoveNext(); }
+                        // A project file that cannot be read stops this file's plan below, as it would without the reading
+                        // ahead; the other files are looked at all the same.
+                        catch (Exception ex) when (!(ex is OperationCanceledException))
+                        {
+                            UvtLog.Verbose($"[FBX Export] '{kv.Key}': the project's files were not read ahead: {ex.Message}");
+                            read = false;
+                        }
+                        if (read) yield return users.Current;
+                    }
+                }
                 List<MeshEntry> entries;
                 bool structure, lods, collision;
                 string structureWords;
@@ -2386,7 +2400,7 @@ namespace SashaRX.MeshLab
             }
             // The objects beyond this model that show meshes a split or a merge takes out of the
             // file (other scenes' objects, prefab assets): read before the write, bound after it.
-            var consumers = isVariant ? null : StructureConsumers(sourceFbxPath, plan);
+            using var consumers = isVariant ? null : StructureConsumers(sourceFbxPath, plan);
             if (consumers != null)
             {
                 using (var read = consumers.Scanning(RestoreAllPreviews))
@@ -2475,7 +2489,12 @@ namespace SashaRX.MeshLab
                 while (true)
                 {
                     bool more;
-                    try { more = steps.MoveNext(); }
+                    try
+                    {
+                        if (!run.written && consumers?.ReadChanged(RestoreAllPreviews) is string why) throw new FbxStructureRefusalException(why);
+                        more = steps.MoveNext();
+                        if (run.written) consumers?.Dispose();
+                    }
                     catch (Exception ex) { failure = ex; break; }
                     if (!more) break;
                     if (sliced && UiJob.Current is { CancelHeld: true }) pastWrite.Take();

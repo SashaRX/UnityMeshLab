@@ -41,9 +41,20 @@ namespace SashaRX.MeshLab.Tests
             Call(tool, "AfterMeshEdit", (object)checks);
         }
 
+        WeldMode weldModeBefore;
+
+        // An editor preference, the machine's own: whoever runs the tests may have the other mode on.
+        [SetUp]
+        public void WeldOnlyFalseSeams()
+        {
+            weldModeBefore = WeldSettings.Mode;
+            WeldSettings.Mode = WeldMode.Strict;
+        }
+
         [TearDown]
         public void Cleanup()
         {
+            WeldSettings.Mode = weldModeBefore;
             tool?.OnDeactivate();
             foreach (var item in owned)
             {
@@ -376,19 +387,13 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void FixOfFalseSeamsKeepsTheSeamsOfOtherChannels()
         {
-            var mode = WeldSettings.Mode;
-            WeldSettings.Mode = WeldMode.Strict;
-            try
-            {
-                OpenMeshWithSeamsOutsideUv0();
-                Run("Weld", false);
-                Assert.IsTrue(OffersFix("Weld"));
-                Undo.IncrementCurrentGroup();
-                Run("Weld", true);
-                AssertSeamsOutsideUv0Kept();
-                Assert.IsFalse(HasIssues("Weld"));
-            }
-            finally { WeldSettings.Mode = mode; }
+            OpenMeshWithSeamsOutsideUv0();
+            Run("Weld", false);
+            Assert.IsTrue(OffersFix("Weld"));
+            Undo.IncrementCurrentGroup();
+            Run("Weld", true);
+            AssertSeamsOutsideUv0Kept();
+            Assert.IsFalse(HasIssues("Weld"));
         }
 
         [Test]

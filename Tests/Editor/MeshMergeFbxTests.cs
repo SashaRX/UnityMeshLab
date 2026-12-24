@@ -8,6 +8,7 @@ using System.Linq;
 using Autodesk.Fbx;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 
 namespace SashaRX.MeshLab.Tests
@@ -385,6 +386,31 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.That(consumers.Refusals, Has.Some.Contains("'Bolt' in '" + folder + "/Moved.prefab'"), "its faces would move with the kept object");
             Assert.That(consumers.Refusals, Has.None.Contains("InPlace.prefab"), "the kept object stands where the model puts it");
+        }
+
+        [Test]
+        public void AColliderOfAMergedAwayMeshInASceneOpenedDuringTheSaveRefusesIt()
+        {
+            var (path, _, _) = Scene(false);
+            var bolt = AssetDatabase.LoadAssetAtPath<GameObject>(path).transform.Find("Bolt").GetComponent<MeshFilter>().sharedMesh;
+            var later = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            new GameObject("Late").AddComponent<MeshCollider>().sharedMesh = bolt;
+            Assert.IsTrue(EditorSceneManager.SaveScene(later, folder + "/Later.unity"));
+            Assert.IsTrue(EditorSceneManager.SaveScene(EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single), folder + "/First.unity"));
+            try
+            {
+                using var consumers = MeshStructureConsumers.Begin(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+                UiJob.RunToEnd(consumers.Scanning());
+                Assert.IsEmpty(consumers.Refusals);
+                Assert.IsNull(consumers.ReadChanged());
+
+                EditorSceneManager.OpenScene(folder + "/Later.unity", OpenSceneMode.Additive);
+
+                StringAssert.Contains("'Late'", consumers.ReadChanged());
+                Assert.IsNull(consumers.ReadChanged(), "said once");
+                Assert.AreEqual(1, consumers.Refusals.Count());
+            }
+            finally { EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single); }
         }
 
         [Test]

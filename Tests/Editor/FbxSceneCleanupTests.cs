@@ -53,6 +53,18 @@ namespace SashaRX.MeshLab.Tests
             => graph.nodes.Where(n => plan.edit.models.Contains(n.id)).Select(n => n.name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
         [Test]
+        public void TheProjectIsAskedOnlyAboutWhatMayGo()
+        {
+            var graph = new FbxSceneGraph();
+            var root = Add(graph, 1, "Bench", "Null", attribute: "Null");
+            Add(graph, 2, "Seat", "Mesh", root, geometry: true);
+            Assert.IsFalse(FbxSceneCleanup.AsksOfNodes(graph, FbxSceneFaults.All), "a dummy that holds a mesh stays whoever uses it");
+            Add(graph, 3, "Cam", "Camera", root, attribute: "Camera");
+            Assert.IsTrue(FbxSceneCleanup.AsksOfNodes(graph, FbxSceneFaults.All));
+            Assert.IsFalse(FbxSceneCleanup.AsksOfNodes(graph, FbxSceneFaults.HiddenObjects));
+        }
+
+        [Test]
         public void TakesOutCamerasLightsHiddenObjectsAndEmptyDummies()
         {
             var graph = Scene(out _);

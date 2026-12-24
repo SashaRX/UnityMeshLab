@@ -292,15 +292,24 @@ namespace SashaRX.MeshLab
             return plan;
         }
 
-        // The model's GUID when the scene holds something the checks would take out, so that the plan asks what the project
-        // holds of it; null when there is nothing to ask.
+        // The model's GUID when the scene holds something that may go by the file alone, so that the plan asks what the
+        // project holds of it; null when there is nothing to ask.
         static string AskedOf(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults)
         {
             bool asks = graph != null && ((faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0
                 || (faults & FbxSceneFaults.EmbeddedMedia) != 0 && graph.embedded.Count > 0
-                || graph.nodes.Exists(n => FaultOf(n, faults) != FbxSceneFaults.None));
+                || AsksOfNodes(graph, faults));
             string guid = asks ? AssetDatabase.AssetPathToGUID(assetPath) : null;
             return string.IsNullOrEmpty(guid) ? null : guid;
+        }
+
+        // Whether the plan comes to ask about an object: one that something staying in the file holds or uses does not go anyway.
+        internal static bool AsksOfNodes(FbxSceneGraph graph, FbxSceneFaults faults)
+        {
+            if (!graph.nodes.Exists(n => FaultOf(n, faults) != FbxSceneFaults.None)) return false;
+            bool asked = false;
+            Plan(graph, faults, null, _ => { asked = true; return null; });
+            return asked;
         }
 
         // How long one main-thread step reads what binary files depend on.

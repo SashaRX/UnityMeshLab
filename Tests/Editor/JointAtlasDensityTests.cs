@@ -367,7 +367,8 @@ namespace SashaRX.MeshLab.Tests
             return options;
         }
 
-        static void RequireNative()
+        /// <summary>Ignores the test where the xatlas library is missing or a pack of the editor uses it: the check drops the atlas in hand.</summary>
+        internal static void RequireNative()
         {
             if (!XatlasRepack.TryAcquireNativeSession()) Assert.Ignore("xatlas native session is busy.");
             try { XatlasNative.xatlasCreate(); XatlasNative.xatlasDestroy(); }

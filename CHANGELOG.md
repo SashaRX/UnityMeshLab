@@ -288,6 +288,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - RepackOptions.blockSize, RepackOptions.perturbStrength and RepackResult.overlapGroupCount have no effect and go with them.
 
 ### Fixed
+- Save to FBX: an object added to an open scene, or a scene opened, while the file is being written is looked at too: one that uses a mesh the save takes out stops the save instead of losing its mesh.
+- Bake Collision to Origin and Move Pivot: a scene opened while they read the project stops them before the file is written.
 - UV2 Transfer: Make Lightmap UVs stopped with "Reverse UV supports triangle submeshes only" on a model imported with Keep Quads when Cut narrow junctions had something to cut. It runs now, and the result keeps the quads. Unfold mirrored halves and Sew cut pieces, which passed over such a model without a word, work on it too, and so does Reverse UV.
 - UV2 Transfer: a mesh with a submesh of lines no longer stops the run for all the others. It is packed without cuts and joins, and the Console names it; a mesh of lines alone is left out of the pack.
 - UV2 Transfer: no new lightmap UV seam runs along the diagonal of a quad on a model imported with Keep Quads, but where the quad is folded sharply along it or one half would get far less light otherwise. The cuts of collapsed and mirrored shells, the rescue of overlapped faces and the faces that share LOD0's lightmap took the two halves of a quad one by one; a quad that came apart that way turned its whole material into triangles.

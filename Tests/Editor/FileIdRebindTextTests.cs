@@ -284,6 +284,17 @@ MonoBehaviour:
 
         [TestCase("\n")]
         [TestCase("\r\n")]
+        public void ATextThatReadsLikeAnOverrideKeepsItsNumbers(string newline)
+        {
+            string target = $"{{fileID: 21, guid: {Model}, type: 3}}";
+            string Text(string value) => string.Join(newline, "%YAML 1.1", "--- !u!114 &9000", "MonoBehaviour:", "  m_Note: 'as in", "",
+                "    target: " + target, "    propertyPath: m_Size", "    value: 3", "", "    of the prefab'", "--- !u!1001 &1000", "PrefabInstance:", "  m_Modification:",
+                "    m_Modifications:", "    - target: " + target, "      propertyPath: m_Size", "      value: " + value, "      objectReference: {fileID: 0}", "");
+            Assert.AreEqual(Text("6"), FileIdRebind.GrowLodGroupValues(Text("3"), Model, new[] { 21L }, 2f, new List<string>()));
+        }
+
+        [TestCase("\n")]
+        [TestCase("\r\n")]
         public void AReferenceUnityBrokeOverTwoLinesIsDroppedWhole(string newline)
         {
             string expected = $@"%YAML 1.1

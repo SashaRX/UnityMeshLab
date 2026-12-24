@@ -12,12 +12,7 @@ namespace SashaRX.MeshLab.Tests
     /// <summary>What a repack promises of its atlas, on arrays alone (<see cref="XatlasRepack.PackMeshes"/>).</summary>
     public sealed class RepackAtlasTests
     {
-        static void RequireNative()
-        {
-            try { XatlasNative.xatlasCreate(); XatlasNative.xatlasDestroy(); }
-            catch (DllNotFoundException) { Assert.Ignore("xatlas native plugin unavailable"); }
-            catch (EntryPointNotFoundException) { Assert.Ignore("xatlas native entry point unavailable"); }
-        }
+        static void RequireNative() => JointAtlasDensityTests.RequireNative();
 
         // Square islands apart from one another, each of its side in metres and in UV units.
         static XatlasRepack.PackMesh Squares(string name, params float[] sides)

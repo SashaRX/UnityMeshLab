@@ -10,6 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEngine;
 using UnityEngine.SceneManagement;
 
 namespace SashaRX.MeshLab
@@ -29,6 +30,12 @@ namespace SashaRX.MeshLab
 
         // The temporary copies seen while the file is written, by GUID: one deleted has no path left to tell it by.
         readonly HashSet<GUID> temporary = new HashSet<GUID>();
+
+        // The roots of the open scenes whose objects changed; null when nobody asks for them.
+        readonly HashSet<GameObject> changedRoots;
+
+        /// <param name="changedRoots">Takes the root of every object of an open scene that changes, for a job that reads those again instead of stopping.</param>
+        internal ChangeWatch(HashSet<GameObject> changedRoots = null) => this.changedRoots = changedRoots;
 
         /// <summary>The prefabs under Assets/ imported or moved to, and those deleted or moved away, after each batch of imports.</summary>
         internal static event Action<List<string>, List<string>> PrefabsChanged;
@@ -54,6 +61,7 @@ namespace SashaRX.MeshLab
             ObjectChangeEvents.changesPublished += ObjectsChanged;
             EditorApplication.projectChanged += ProjectChanged;
             PrefabsChanged += PrefabsImported;
+            EditorSceneManager.sceneOpened += SceneOpened;
         }
 
         internal void Stop()
@@ -64,9 +72,18 @@ namespace SashaRX.MeshLab
             ObjectChangeEvents.changesPublished -= ObjectsChanged;
             EditorApplication.projectChanged -= ProjectChanged;
             PrefabsChanged -= PrefabsImported;
+            EditorSceneManager.sceneOpened -= SceneOpened;
         }
 
         public void Dispose() => Stop();
+
+        // A scene opened meanwhile: its objects were not there to be read.
+        void SceneOpened(Scene scene, OpenSceneMode mode)
+        {
+            if (EditorSceneManager.IsPreviewScene(scene)) return;
+            Changed = true;
+            if (changedRoots != null) NoteRoots(scene, 0);
+        }
 
         // An asset made, moved, duplicated, deleted or imported meanwhile (a prefab that may hold the model).
         void ProjectChanged()
@@ -83,8 +100,8 @@ namespace SashaRX.MeshLab
         // A change of an asset, or of an object in an open scene.
         void ObjectsChanged(ref ObjectChangeEventStream stream)
         {
-            for (int i = 0; i < stream.length && !Changed; i++)
-                Changed = IsAssetChange(stream.GetEventType(i)) ? !(WritingFile && Temporary(ref stream, i)) : InOpenScene(ref stream, i);
+            for (int i = 0; i < stream.length && (!Changed || changedRoots != null); i++)
+                Changed |= IsAssetChange(stream.GetEventType(i)) ? !(WritingFile && Temporary(ref stream, i)) : InOpenScene(ref stream, i);
         }
 
         static bool IsAssetChange(ObjectChangeKind kind)
@@ -115,21 +132,33 @@ namespace SashaRX.MeshLab
             => false;
 #endif
 
-        static bool InOpenScene(ref ObjectChangeEventStream stream, int i)
+        bool InOpenScene(ref ObjectChangeEventStream stream, int i)
         {
             Scene scene;
+            // The object that changed. 0: no one object that is still there, so any of the scene may have.
+            int of = 0;
             switch (stream.GetEventType(i))
             {
                 case ObjectChangeKind.ChangeScene: { stream.GetChangeSceneEvent(i, out var e); scene = e.scene; break; }
-                case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
-                case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); scene = e.scene; break; }
-                case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); scene = e.scene; break; }
-                case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); scene = e.newScene; break; }
-                case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); scene = e.scene; break; }
+                case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
+                case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
+                case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
+                case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); (scene, of) = (e.newScene, e.instanceId); break; }
+                case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
                 case ObjectChangeKind.DestroyGameObjectHierarchy: { stream.GetDestroyGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
                 default: return false;
             }
-            return scene.IsValid() && !EditorSceneManager.IsPreviewScene(scene);
+            if (!scene.IsValid() || EditorSceneManager.IsPreviewScene(scene)) return false;
+            if (changedRoots != null) NoteRoots(scene, of);
+            return true;
+        }
+
+        void NoteRoots(Scene scene, int of)
+        {
+            var changed = of != 0 ? EditorUtility.InstanceIDToObject(of) : null;
+            var transform = changed is GameObject gameObject ? gameObject.transform : (changed as Component)?.transform;
+            if (transform != null) changedRoots.Add(transform.root.gameObject);
+            else if (of == 0 && scene.isLoaded) changedRoots.UnionWith(scene.GetRootGameObjects());
         }
     }
 }

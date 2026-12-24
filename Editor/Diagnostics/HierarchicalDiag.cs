@@ -217,10 +217,12 @@ namespace SashaRX.MeshLab
                     continue;
                 }
                 var read = new HierarchicalRepack.SourceLod[lods.Length];
+                // Where every level stands now: they are compared, and one may be moved between the steps.
+                var toWorld = kv.Value.Select(r => r != null ? r.transform.localToWorldMatrix : Matrix4x4.identity).ToArray();
                 for (int li = levels.deepest; li >= 0; li--)
                 {
                     var filter = FilterOf(kv.Value[li]);
-                    if (filter != null) read[li] = HierarchicalRepack.ReadLod(filter);
+                    if (filter != null) read[li] = HierarchicalRepack.ReadLod(filter, toWorld[li]);
                     yield return (float)++done / total;
                 }
                 levels.groups.Add((kv.Key, read));

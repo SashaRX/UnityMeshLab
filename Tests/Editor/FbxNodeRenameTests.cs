@@ -2351,6 +2351,35 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ARenameThatWaitsForANameKeptElsewhereHoldsItsOwnToo()
+        {
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+            try
+            {
+                foreach (string name in new[] { "A", "B", "C" }) data.entries.Add(new MeshUv2Entry { meshName = name });
+                Assert.IsFalse(new FbxNodeRename.SidecarMeshNames(data).Take(data, new Dictionary<string, string> { { "A", "B" }, { "B", "C" } }));
+                CollectionAssert.AreEqual(new[] { "A", "B", "C" }, data.entries.Select(e => e.meshName));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(data); }
+        }
+
+        [Test]
+        public void ASidecarChangedBetweenTheRenamesKeepsEachEntryItsOwnName()
+        {
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+            try
+            {
+                foreach (string name in new[] { "Crate", "Lid" }) data.entries.Add(new MeshUv2Entry { meshName = name });
+                var names = new FbxNodeRename.SidecarMeshNames(data);
+                Assert.IsTrue(names.Take(data, new Dictionary<string, string> { { "Crate", "Box" } }));
+                data.entries.Reverse();
+                names.Take(data, new Dictionary<string, string> { { "Crate", "Chest" } });
+                CollectionAssert.AreEqual(new[] { "Lid", "Box" }, data.entries.Select(e => e.meshName));
+            }
+            finally { UnityEngine.Object.DestroyImmediate(data); }
+        }
+
+        [Test]
         public void PlacementOverrides_ReadsOnlyPlaceOverridesOfTheAsset()
         {
             const string guid = "0123456789abcdef0123456789abcdef";

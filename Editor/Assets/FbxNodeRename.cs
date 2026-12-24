@@ -2626,6 +2626,8 @@ namespace SashaRX.MeshLab
         {
             readonly List<string> uv2 = new List<string>();
             readonly List<(string mesh, string group)> collision = new List<(string, string)>();
+            // The names after the last Take; null before the first.
+            SidecarMeshNames given;
 
             /// <param name="data">The sidecar; null when the model has none.</param>
             internal SidecarMeshNames(Uv2DataAsset data)
@@ -2643,16 +2645,25 @@ namespace SashaRX.MeshLab
             internal bool Take(Uv2DataAsset data, Dictionary<string, string> meshNames)
             {
                 var had = new SidecarMeshNames(data);
-                // Entries that came or went meanwhile are not the ones read: what stands is renamed as it is.
-                if (uv2.Count == data.entries.Count && collision.Count == data.collisionEntries.Count)
-                {
-                    for (int i = 0; i < uv2.Count; i++) data.entries[i].meshName = uv2[i];
-                    for (int i = 0; i < collision.Count; i++) (data.collisionEntries[i].sourceMeshName, data.collisionEntries[i].meshGroupKey) = collision[i];
-                }
+                var last = given ?? this;
+                // An entry that does not bear what it was given last at its place is not the one read (the sidecar changed
+                // meanwhile): it is renamed as it is.
+                for (int i = 0; i < Math.Min(uv2.Count, Math.Min(had.uv2.Count, last.uv2.Count)); i++)
+                    if (had.uv2[i] == last.uv2[i]) data.entries[i].meshName = uv2[i];
+                for (int i = 0; i < Math.Min(collision.Count, Math.Min(had.collision.Count, last.collision.Count)); i++)
+                    if (had.collision[i] == last.collision[i]) (data.collisionEntries[i].sourceMeshName, data.collisionEntries[i].meshGroupKey) = collision[i];
                 var kept = new HashSet<string>(data.entries.Select(e => e.meshName).Concat(data.collisionEntries.Select(e => e.sourceMeshName))
                     .Where(name => name != null && !meshNames.ContainsKey(name)));
-                RenameMeshes(data, meshNames.Where(names => !kept.Contains(names.Value)).ToDictionary(names => names.Key, names => names.Value));
+                var takes = new Dictionary<string, string>(meshNames);
+                // A mesh that keeps its name for this keeps it from another in turn.
+                while (takes.FirstOrDefault(names => kept.Contains(names.Value)).Key is string stays)
+                {
+                    takes.Remove(stays);
+                    kept.Add(stays);
+                }
+                RenameMeshes(data, takes);
                 var now = new SidecarMeshNames(data);
+                given = now;
                 return !had.uv2.SequenceEqual(now.uv2) || !had.collision.SequenceEqual(now.collision);
             }
         }
