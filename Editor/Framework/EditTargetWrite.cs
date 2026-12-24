@@ -60,7 +60,9 @@ namespace SashaRX.UnityMeshLab
                         backup.Discard();
                         throw new InvalidOperationException($"{undoLabel}: '{target.AssetPath}' could not be saved.");
                     }
+                    // Without a copy (the log says so) the one of an edit before is not this prefab as it just was.
                     if (backup.Any) SessionState.SetString(BackupKey + target.AssetPath, backup.Folder);
+                    else SessionState.EraseString(BackupKey + target.AssetPath);
                     UvtLog.Info($"{undoLabel}: saved in {target.Kind.ToLowerInvariant()} '{target.AssetPath}'.");
                 }
                 return changed;
