@@ -449,10 +449,11 @@ namespace SashaRX.UnityMeshLab
             if (sliced) yield return 0.6f;
             if (regenerate.Count > 0)
             {
-                using (var unwrap = WriteRegeneratedUv1(document, sourceFbxPath, swapUv, regenerate, channelsWritten, sliced,
+                using (var unwrap = WriteRegeneratedUv1(document, sourceFbxPath, swapUv, regenerate, written, sliced,
                     (corners, splits) => { cornersWritten += corners; splitPolygons += splits; }))
                     while (unwrap.MoveNext()) if (sliced) yield return unwrap.Current;
                 meshesWritten += regenerate.Count;
+                channelsWritten.Add("UV1");
             }
 
             // After the channels: new nodes take the UV sets their source has by now, the ones
@@ -823,13 +824,17 @@ namespace SashaRX.UnityMeshLab
         /// imported lightmap UVs could not be paired with the file's corners. Their corners
         /// come from an uncompressed tagged import, welded by position, UV0 and normal as
         /// Unity's import welds them, so the unwrap sees the import's connectivity; a polygon
-        /// a chart seam runs through is split along the import's triangles. <paramref name="done"/> gets
+        /// a chart seam runs through is split along the import's triangles. An FBX mesh several Unity
+        /// meshes come from holds one UV1: it is refused when the save has written it already
+        /// (<paramref name="taken"/>, by ordinal), or when the unwrap splits it. <paramref name="done"/> gets
         /// the corners written and the polygons split. In steps when <paramref name="sliced"/>: the import, one mesh's
         /// unwrap a step (Unity's, main thread only), then the file's polygons split in one pass and the values written on a worker.
         /// </summary>
         static IEnumerator<float> WriteRegeneratedUv1(FbxSourceDocument document, string sourceFbxPath, bool swapUv,
-            Dictionary<string, string> reasons, HashSet<string> channelsWritten, bool sliced, Action<int, int> done)
+            Dictionary<string, string> reasons, HashSet<int> taken, bool sliced, Action<int, int> done)
         {
+            InvalidOperationException TakenTwice(int ordinal) => new InvalidOperationException(
+                $"FBX mesh '{document.Meshes[ordinal].GetName()}' is instanced by several Unity meshes; it cannot take the lightmap UVs of more than one.");
             var importer = AssetImporter.GetAtPath(sourceFbxPath) as ModelImporter;
             // Without Mesh Compression this is the import this save's tags came from, which the cache still holds.
             bool uncompressed = importer != null && importer.meshCompression != ModelImporterMeshCompression.Off;
@@ -845,6 +850,7 @@ namespace SashaRX.UnityMeshLab
                 if (!tagged.TryGetValue(pair.Key, out var tag) || tag.ambiguous)
                     throw new InvalidOperationException(
                         $"'{pair.Key}': its lightmap UVs could not be carried into the file ({pair.Value}), and its corners cannot be told apart to unwrap it again; nothing was written.");
+                if (taken.Contains(tag.ordinal)) throw TakenTwice(tag.ordinal);
                 var topology = new FbxLayerChannels.Topology(document.Meshes[tag.ordinal]);
                 var triangles = tag.TriangleCorners();
                 var triangleUvs = UnwrapTriangles(pair.Key, tag, topology.CornerCount, triangles, settings);
@@ -858,10 +864,12 @@ namespace SashaRX.UnityMeshLab
                     else if (first[c].Value != triangleUvs[i]) conflicts[c] = true;
                 }
                 var plan = FbxPolygonSplit.Plan(topology.polygonSizes, conflicts, triangles);
-                if (plan.splitCount > 0 && !plans.TryAdd(tag.ordinal, plan))
-                    throw new InvalidOperationException($"FBX mesh '{document.Meshes[tag.ordinal].GetName()}' is instanced by several Unity meshes; it cannot take the lightmap UVs of more than one.");
+                if (plan.splitCount > 0) plans[tag.ordinal] = plan;
                 unwrapped.Add((pair.Key, tag, plan, triangles, triangleUvs, first));
             }
+            // A split numbers the mesh's corners anew: the unwrap of another Unity mesh of it, made on the old corners, no longer fits.
+            foreach (int split in plans.Keys)
+                if (unwrapped.Count(u => u.tag.ordinal == split) > 1) throw TakenTwice(split);
 
             int written = 0;
             void WriteUnwrapped()
@@ -873,7 +881,6 @@ namespace SashaRX.UnityMeshLab
                     var topology = new FbxLayerChannels.Topology(mesh);
                     var values = SplitCornerUvs(plan, triangles, uvs, first, topology);
                     written += FbxLayerChannels.WriteUv(mesh, FbxUvSet(1, swapUv), topology, values, Enumerable.Repeat(true, topology.CornerCount).ToArray());
-                    channelsWritten.Add("UV1");
                     UvtLog.Warn($"[FBX Export] '{name}' (not loaded here): its imported lightmap UVs could not be carried into the file ({reasons[name]}); " +
                         "Unity's lightmap unwrap of the file's own corners, with this model's unwrap settings, was written instead. Rebake its lightmap if it was baked.");
                 }
