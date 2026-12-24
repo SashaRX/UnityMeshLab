@@ -246,7 +246,7 @@ There is no **Overwrite FBX** button in this tab: **Apply** writes the files its
 What the usual checks ask of the model:
 
 - **Node scale**: apply (freeze) the scale of the objects in the 3D program.
-- **Units**: the step Fix converts the file to metres, if **Convert to Metres** is on in the recipe. The model in Unity and the prefabs made of it stay as they are. When a file cannot be converted, the line of Fix says why: export it in metres.
+- **Units**: the step Fix converts the file to metres, if **Convert to Metres** is on in the recipe. The model in Unity and the prefabs made of it stay as they are. If the result warns of a lightmap UV laid out anew, bake the light again. When a file cannot be converted, the line of Fix says why: export it in metres.
 - **Missing lightmap UV**: make it in UV2 Transfer, turn on step 6, or tick Generate Lightmap UVs in the model's import settings. Not needed when nothing is baked.
 - **Lightmap UV outside [0,1]**: up to 0.02 the step Fix moves it in. Farther out, make a new layout with **Make Lightmap UVs** in UV2 Transfer.
 - **LOD not reduced**: a level has as many triangles as the one before it, or more. Make it lighter in LOD Gen, or remove it.
