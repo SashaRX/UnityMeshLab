@@ -56,8 +56,10 @@ namespace SashaRX.UnityMeshLab
             int face = 0;
             for (int sub = 0; sub < parts.Length; ++sub)
             {
-                if (mesh.GetTopology(sub) != MeshTopology.Triangles)
-                    throw new InvalidOperationException("Reverse UV supports triangle submeshes only.");
+                var topology = mesh.GetTopology(sub);
+                if (!SubmeshTopology.IsFaces(topology))
+                    throw new InvalidOperationException($"Reverse UV input '{source.key ?? mesh.name}' LOD{lod}: submesh {sub} is {topology}, which has no faces to unwrap.");
+                // Two per quad on a model imported with Keep Quads.
                 var indices = mesh.GetTriangles(sub);
                 var kept = new List<int>(indices.Length);
                 for (int t = 0; t < indices.Length; t += 3, ++face)
@@ -69,6 +71,8 @@ namespace SashaRX.UnityMeshLab
                     if (!MeshGeometry.HasArea(positions[a], positions[b], positions[c])) { removed.Add(face); continue; }
                     retained.Add(face); kept.Add(a); kept.Add(b); kept.Add(c);
                 }
+                // Quads that all stay are left as they are in the copy; one lost triangle makes the submesh triangles.
+                if (topology == MeshTopology.Quads && kept.Count == indices.Length) continue;
                 int baseVertex = checked((int)mesh.GetBaseVertex(sub));
                 parts[sub] = kept.Select(index => index - baseVertex).ToArray();
             }
@@ -81,7 +85,8 @@ namespace SashaRX.UnityMeshLab
             copy.hideFlags = HideFlags.HideAndDontSave;
             copy.name = source.mesh.name + "_reverseInput";
             for (int sub = 0; sub < parts.Length; ++sub)
-                copy.SetTriangles(parts[sub], sub, false, checked((int)mesh.GetBaseVertex(sub)));
+                if (parts[sub] != null)
+                    copy.SetTriangles(parts[sub], sub, false, checked((int)mesh.GetBaseVertex(sub)));
             copy.bounds = source.mesh.bounds;
             MeshUvState.SetDraft(copy, MeshUvState.IsDraft(source.mesh));
             var reference=source.forwardReference;

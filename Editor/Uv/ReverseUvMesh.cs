@@ -10,14 +10,15 @@ namespace SashaRX.UnityMeshLab
     /// Triangle order, material submeshes and all non-UV2 corner attributes survive.</summary>
     internal static class ReverseUvMesh
     {
+        /// <summary>
+        /// A Quads submesh (a model imported with Keep Quads) keeps its quads where both triangles of
+        /// every quad keep its corners, and becomes triangles where they do not (<see cref="SubmeshTopology"/>).
+        /// </summary>
         /// <param name="triangles">Every submesh's <see cref="Mesh.GetTriangles(int)"/>, concatenated, with vertices remapped.</param>
-        /// <param name="keepQuads">
-        /// Accept Quads submeshes: each keeps its quads where both triangles of a quad keep its
-        /// corners, and becomes triangles where they do not (<see cref="SubmeshTopology"/>).
-        /// Without it any submesh that is not triangles throws.
-        /// </param>
-        internal static Mesh Copy(Mesh source, int[] triangles, Vector2[] cornerUv, bool keepQuads = false)
+        internal static Mesh Copy(Mesh source, int[] triangles, Vector2[] cornerUv)
         {
+            var topology = SubmeshTopology.Capture(source)
+                ?? throw new InvalidOperationException($"'{source.name}' has a submesh of lines or points, which has no faces to unwrap.");
             var remap = new Dictionary<(int, Vector2), int>();
             var vertices = new List<int>(); var uv = new List<Vector2>();
             var indices = new int[triangles.Length];
@@ -48,9 +49,7 @@ namespace SashaRX.UnityMeshLab
                         output.SetVertexBufferData(bytes, 0, 0, bytes.Length, stream);
                     }
                 }
-                var topology = keepQuads ? SubmeshTopology.Capture(source) : null;
-                if (topology != null) topology.Apply(output, indices);
-                else SetTriangleSubmeshes(source, output, indices);
+                topology.Apply(output, indices);
                 output.bindposes = source.bindposes;
                 for (int shape = 0; shape < source.blendShapeCount; ++shape)
                     for (int frame = 0; frame < source.GetBlendShapeFrameCount(shape); ++frame)
@@ -68,20 +67,6 @@ namespace SashaRX.UnityMeshLab
                 return output;
             }
             catch { UnityEngine.Object.DestroyImmediate(output); throw; }
-        }
-
-        static void SetTriangleSubmeshes(Mesh source, Mesh output, int[] indices)
-        {
-            output.subMeshCount = source.subMeshCount;
-            int offset = 0;
-            for (int sub = 0; sub < source.subMeshCount; ++sub)
-            {
-                if (source.GetTopology(sub) != MeshTopology.Triangles)
-                    throw new InvalidOperationException("Reverse UV supports triangle submeshes only.");
-                int count = source.GetTriangles(sub).Length;
-                var part = new int[count]; Array.Copy(indices, offset, part, 0, count);
-                output.SetTriangles(part, sub, false); offset += count;
-            }
         }
 
         static void CopySkinWeights(Mesh source, Mesh output, List<int> vertices)

@@ -214,10 +214,12 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// A copy of <paramref name="source"/> with each cut piece on vertices of its own, for the
         /// repack (vertices split along the cuts, every channel kept, a Quads submesh kept as quads
-        /// where no cut parts a quad's two triangles); null when nothing is cut.
+        /// where no cut parts a quad's two triangles); null when nothing is cut, or when a submesh is
+        /// lines or points, which no copy carries.
         /// </summary>
         internal static Mesh CopyForRepack(Mesh source)
         {
+            if (!SubmeshTopology.OnlyFaces(source)) return null;
             var uv = source.uv;
             if (uv == null || uv.Length != source.vertexCount) return null;
             var triangles = source.triangles;
@@ -225,8 +227,7 @@ namespace SashaRX.UnityMeshLab
             if (plan.cuts == 0) return null;
             var tags = new Vector2[triangles.Length];
             for (int i = 0; i < tags.Length; ++i) tags[i] = new Vector2(plan.regions[i / 3], 0);
-            // keepQuads: a model whose FBX the tool re-saves is imported with its quads.
-            var copy = ReverseUvMesh.Copy(source, triangles, tags, keepQuads: true);
+            var copy = ReverseUvMesh.Copy(source, triangles, tags);
             copy.name = source.name;
             UvtLog.Info(UvtLog.Category.Repack,
                 $"[CollapsedCuts] '{source.name}': {plan.shells} shell(s) cut into {plan.shells + plan.cuts} piece(s): collapsed shells facing more than one way, " +
