@@ -1439,6 +1439,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, off, new List<ProbeCandidate>(), ProbeRun.OutdoorZone));
         }
 
+        // Five places whose light together is just enough, the one in the middle in an Exclude area: its light still counts and
+        // the probe goes to another of them.
+        [Test]
+        public void AGroupsPlaceWhereNoProbeCanStandStillCounts()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var surface = ProbeOutdoorSurface.Build(Ground(out _).Build(), Region, null, null, settings, CancellationToken.None,
+                new List<ProbeTurnedBox> { new ProbeTurnedBox(new Vector3(20f, 1.5f, 20f), new Vector3(.1f, 3f, .1f)) });
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            foreach (float x in new[] { 20f, 16.5f, 18f, 22f, 23.5f })
+            {
+                var place = new ProbeReceiver { position = new Vector3(x, 1.4f, 20f), zone = "Market" };
+                quality.Problems.Add((place, true, .21f, 3));
+                quality.Behind[place] = new List<(Vector3, float)> { (new Vector3(20f, 1f, 26f), .21f) };
+            }
+            var candidates = new List<ProbeCandidate>();
+
+            Assert.AreEqual(0, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone), "the ends reach four of the five");
+            var wide = new ProbeStructurePlacementSettings { RefereeSpacing = 6f };
+            Assert.AreEqual(1, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, wide, candidates, ProbeRun.OutdoorZone));
+            Assert.AreNotEqual(20f, candidates[0].position.x);
+        }
+
         // A column by a wall, lit from behind it: a probe beside the column, out of its model, on its own side of the wall. One
         // lit a little gets none, and neither does one an earlier column's probe stands beside.
         [Test]

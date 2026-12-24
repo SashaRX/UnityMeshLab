@@ -34,17 +34,18 @@ namespace SashaRX.UnityMeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 places.RemoveAll(place => Covered(put, structure.RefereeSpacing, settings.LevelGap, place.problem.receiver.position, geometry));
-                while (places.Count > 0)
+                // Where no probe can stand the place is no middle, but its light still counts for the group.
+                var closed = new HashSet<Vector3>(ExactVector3Comparer.Instance);
+                while (closed.Count < places.Count)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    var (middle, light) = Middle(places, geometry, settings, structure);
+                    var (middle, light) = Middle(places, closed, geometry, settings, structure);
                     if (light < structure.GroupLeak)
                         break;
                     var problem = places[middle].problem;
-                    // Where no probe can stand the place is no middle: the next best of the group is tried.
                     if (!RefereeProbe(problem, air, geometry, settings, candidates, (problem.receiver.position.y, ProbeCandidatePurpose.OutdoorLow), problem.receiver.zone != zone))
                     {
-                        places.RemoveAt(middle);
+                        closed.Add(problem.receiver.position);
                         continue;
                     }
                     var added = candidates[candidates.Count - 1];
@@ -52,6 +53,7 @@ namespace SashaRX.UnityMeshLab
                     added.check = $"Light from behind a wall: {light:0.##} of a place's light together, all from one probe";
                     File(put, structure.RefereeSpacing, problem.receiver.position);
                     places.RemoveAll(place => Covered(put, structure.RefereeSpacing, settings.LevelGap, place.problem.receiver.position, geometry));
+                    closed.RemoveWhere(place => !places.Exists(other => ExactVector3Comparer.Instance.Equals(other.problem.receiver.position, place)));
                 }
             }
             return candidates.Count - before;
@@ -78,15 +80,17 @@ namespace SashaRX.UnityMeshLab
             return lit;
         }
 
-        // The place with the most of the group's light within the spacing and in its sight, and that light; the first of equals.
+        // The place with the most of the group's light within the spacing and in its sight, and that light; the first of equals, none of `closed`.
         private static (int index, float light) Middle(List<((ProbeReceiver receiver, bool inside, float leak, int wall) problem, float weight)> places,
-            ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure)
+            HashSet<Vector3> closed, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, ProbeStructurePlacementSettings structure)
         {
             (int index, float light) best = (0, -1f);
             float reach = structure.RefereeSpacing * structure.RefereeSpacing;
             for (int i = 0; i < places.Count; i++)
             {
                 var at = places[i].problem.receiver.position;
+                if (closed.Contains(at))
+                    continue;
                 float light = 0f;
                 foreach (var (problem, weight) in places)
                 {
@@ -94,7 +98,7 @@ namespace SashaRX.UnityMeshLab
                     if (Mathf.Abs(way.y) <= settings.LevelGap && way.x * way.x + way.z * way.z <= reach && Sees(geometry, at, problem.receiver.position))
                         light += weight;
                 }
-                if (light > best.light + 1e-5f)
+                if (light > best.light)
                     best = (i, light);
             }
             return best;
