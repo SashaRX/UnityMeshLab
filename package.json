@@ -4,6 +4,7 @@
   "displayName": "Mesh Lab",
   "description": "Unity Editor tool suite: UV2 lightmap transfer, LOD generation, collision meshes, Remesh & Bake (voxel remesh, new UV0, material and lighting bakes), vertex colour baking, prefab building and mesh cleanup, with a shared UV / 3D canvas and FBX export.",
   "unity": "6000.0",
+  "unityRelease": "0f1",
   "author": {
     "name": "SashaRX",
     "url": "https://github.com/SashaRX"
