@@ -26,7 +26,7 @@ namespace SashaRX.UnityMeshLab
     internal sealed class LodStep : ISlicedImporterStep
     {
         internal const string StepName = "LOD";
-        const string Check = "LOD";
+        const string Check = "LOD", NamesCheck = "LOD0 name";
 
         /// <summary>Makes a model's levels by its settings, in steps; <see cref="ModelLods.Make"/> unless a test gives another.</summary>
         internal delegate IEnumerator<float> Maker(string modelPath, LodPipelineOps.Options options, bool sliced, Action<ModelLods> over);
@@ -34,6 +34,8 @@ namespace SashaRX.UnityMeshLab
         readonly int count;
         readonly Maker make;
         readonly Func<string, int> levelsOf;
+        // Why the plan says that no levels can be made; null when it promises them.
+        string refused;
 
         /// <param name="count">The levels made after LOD0, 1 to 4.</param>
         /// <param name="make">The making; LOD Gen's when null. One given (a test's) also runs in one call in the editor.</param>
@@ -61,7 +63,7 @@ namespace SashaRX.UnityMeshLab
 #endif
         }
 
-        public void Plan(PrepareContext context, PrepareReport report) => Needed(context.Target.ModelPath, report, true);
+        public void Plan(PrepareContext context, PrepareReport report) => Needed(context, report, true);
 
         public void Apply(PrepareContext context, PrepareReport report)
         {
@@ -69,7 +71,7 @@ namespace SashaRX.UnityMeshLab
             if (make == null && !Application.isBatchMode)
             {
                 string model = context.Target.ModelPath;
-                if (Needed(model, report, false))
+                if (Needed(context, report, false))
                     report.Add(PrepareLevel.Warning, Subject(model), Check,
                         "not made here: making LODs takes seconds, and this run is one call that would hold the editor for them. "
                         + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make them in the background, or in a batch run");
@@ -82,12 +84,21 @@ namespace SashaRX.UnityMeshLab
         public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => Run(context, report, true);
 
         // Whether the model takes levels, or false with the line that says why not. planned: also the line that says what will be made.
-        bool Needed(string model, PrepareReport report, bool planned)
+        bool Needed(PrepareContext context, PrepareReport report, bool planned)
         {
+            string model = context.Target.ModelPath;
             int has = levelsOf(model);
             if (has > 1)
             {
                 report.Add(PrepareLevel.Unchanged, Subject(model), Check, $"the model has {has} LODs: it stays as it is");
+                return false;
+            }
+            // Said before the run as a warning, not after it as a promise that was not kept. The run keeps to it, also when a
+            // step before it has changed the model so that levels could be made: nobody was told that the file is written.
+            if (planned) refused = ModelLods.Refusal(model, context.RootMeshGetsNode);
+            if (refused != null)
+            {
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs yet, and none can be made: {refused}");
                 return false;
             }
             if (planned)
@@ -99,7 +110,7 @@ namespace SashaRX.UnityMeshLab
         IEnumerator<float> Run(PrepareContext context, PrepareReport report, bool sliced)
         {
             string model = context.Target.ModelPath;
-            if (!Needed(model, report, false)) yield break;
+            if (!Needed(context, report, false)) yield break;
             // What the steps before changed in the importer is imported first: the levels are made of the model as it is then.
             context.ImportPending();
             // Renaming the source nodes rebinds and reopens a scene that uses them: the scene object is found again after.
@@ -117,8 +128,12 @@ namespace SashaRX.UnityMeshLab
             finally
             {
                 if (!over)
+                {
+                    Renamed(model, made, report);
                     report.Add(PrepareLevel.Warning, Subject(model), Check,
-                        "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
+                        "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, "
+                        + (made == null || made.renamed.Count == 0 ? "the model is as it was" : "only its source nodes were renamed"));
+                }
             }
             Report(model, made, report);
         }
@@ -130,6 +145,8 @@ namespace SashaRX.UnityMeshLab
                 report.Add(PrepareLevel.Warning, Subject(model), Check, "no LODs were made (see the Console); the model is as it was");
                 return;
             }
+            // Also when no level was written: the file, and what uses the model, hold the new names then.
+            Renamed(model, made, report);
             var lines = made.levels.Select(Line).ToList();
             int levels = made.levels.Select(level => level.lodLevel).Distinct().Count();
             if (made.written)
@@ -138,15 +155,19 @@ namespace SashaRX.UnityMeshLab
             else
                 report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs were written: {made.refusal ?? "see the Console"}; "
                     + (made.renamed.Count == 0 ? "the model is as it was" : $"only its source nodes were renamed ({string.Join(", ", made.renamed)})"), lines);
-            if (made.written && made.renamed.Count > 0)
-                report.Add(PrepareLevel.Changed, Subject(model), Check,
-                    $"the source {(made.renamed.Count == 1 ? "node" : "nodes")} took the LOD0 name the levels are grouped by: {string.Join(", ", made.renamed)}");
             if (made.written && made.ungrouped)
                 report.Add(PrepareLevel.Warning, Subject(model), Check,
                     "the FBX holds the LODs, but LOD0's node has not taken its _LOD0 name yet (see the Console: an open scene that uses the model "
                     + "has unsaved changes), so the import makes no LOD Group and every LOD shows at once. Save the scene, then save the model from LOD Gen");
             foreach (var level in made.levels.Where(level => level.targetNotReached && !string.IsNullOrEmpty(level.reductionNote)))
                 report.Add(PrepareLevel.Warning, $"'{level.meshName}'", Check, level.reductionNote);
+        }
+
+        static void Renamed(string model, ModelLods made, PrepareReport report)
+        {
+            if (made == null || made.renamed.Count == 0) return;
+            report.Add(PrepareLevel.Changed, Subject(model), NamesCheck,
+                $"the source {(made.renamed.Count == 1 ? "node" : "nodes")} took the LOD0 name the levels are grouped by: {string.Join(", ", made.renamed)}");
         }
 
         // "SM_Bench_LOD1: 1 200 → 380 triangles (32%)".

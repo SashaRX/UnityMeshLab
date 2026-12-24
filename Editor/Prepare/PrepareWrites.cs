@@ -1,8 +1,11 @@
 // PrepareWrites.cs — which files an Apply writes, worked out from its plan: the FBX (Fix, LOD, Collision), the
-// import settings beside it (Preset, Materials), its sidecar (UV2) and the prefab (Colliders, Prefab). None of
-// these has Undo, so the Prepare tab says the counts beside its buttons, and it and the Apply menu item ask once
-// (Agreed), with the FBX files in a list, before the first of them is replaced. A scene object is the one thing a run
-// changes with Undo.
+// import settings beside it (Preset, Materials, UV2), its sidecar (UV2; with LOD and Collision what is kept of them) and
+// the prefab (Colliders, Prefab). None of these has Undo, so the Prepare tab says the counts beside its buttons, and it
+// and the Apply menu item ask once (Agreed), with the FBX files in a list, before the first of them is replaced. A scene
+// object is the one thing a run changes with Undo.
+//
+// A plan is made of the model as it is: what the steps after a change of the model find new in it (a collider for the
+// collision just made) stands in no plan. The prefabs and objects those steps may change so are told apart (following).
 //
 // Reads a target's model path (an asset look-up): made once a run is over, never while drawing.
 
@@ -18,10 +21,15 @@ namespace SashaRX.UnityMeshLab
         internal readonly SortedDictionary<string, List<string>> fbx = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         /// <summary>The models whose import settings (.meta) change.</summary>
         internal readonly SortedSet<string> settings = new SortedSet<string>(StringComparer.Ordinal);
+        /// <summary>The models that get a lightmap UV.</summary>
+        internal readonly SortedSet<string> lightmapUvs = new SortedSet<string>(StringComparer.Ordinal);
+        /// <summary>The sidecars written: with the lightmap UV, or with what is kept of the levels and the collision made.</summary>
         internal readonly SortedSet<string> sidecars = new SortedSet<string>(StringComparer.Ordinal);
         internal readonly SortedSet<string> prefabs = new SortedSet<string>(StringComparer.Ordinal);
-        /// <summary>The scene objects changed, with Undo.</summary>
-        internal readonly SortedSet<string> objects = new SortedSet<string>(StringComparer.Ordinal);
+        /// <summary>The scene objects changed, with Undo: the objects themselves, since two may have one path.</summary>
+        internal readonly HashSet<PrepareTarget> objects = new HashSet<PrepareTarget>();
+        /// <summary>The targets no step plans a change of yet, whose steps come after a change of their model: they may find something to do then.</summary>
+        internal readonly HashSet<PrepareTarget> following = new HashSet<PrepareTarget>();
 
         /// <summary>How many targets errors stop before anything is written.</summary>
         internal int stopped;
@@ -29,7 +37,7 @@ namespace SashaRX.UnityMeshLab
         internal bool Any => Files || objects.Count > 0;
 
         /// <summary>Whether a file is written: what Undo does not take back.</summary>
-        internal bool Files => fbx.Count + settings.Count + sidecars.Count + prefabs.Count > 0;
+        internal bool Files => fbx.Count + settings.Count + lightmapUvs.Count + prefabs.Count > 0;
 
         /// <summary>What an Apply writes that comes out as these plans say; a target its errors stop writes nothing.</summary>
         internal static PrepareWrites Of(IEnumerable<PrepareResult> plans)
@@ -41,16 +49,24 @@ namespace SashaRX.UnityMeshLab
                 if (plan.BlocksApply || !plan.Changes) continue;
                 string model = plan.Target.ModelPath;
                 foreach (var step in plan.Steps.Where(s => s.Changes)) writes.Add(plan.Target, model, step.Step);
+                bool HierarchyStep(PrepareStepResult s) => !(s.Step is IImporterStep) && !(s.Step is ICheckStep) && s.Skipped == null;
+                if (model != null && !plan.Steps.Any(s => HierarchyStep(s) && s.Changes) && plan.Steps.Any(HierarchyStep)
+                    && plan.Steps.Any(s => s.Changes && s.Step is IImporterStep)) writes.following.Add(plan.Target);
             }
             return writes;
         }
+
+        /// <summary>The prefab a run over the target changes: a model's own beside it, or the target itself; null for a scene object.</summary>
+        internal static string PrefabOf(PrepareTarget target)
+            => target.Kind == PrepareTargetKind.SceneObject ? null
+                : target.Kind == PrepareTargetKind.ModelAsset ? PrefabStep.VariantPath(target.AssetPath) : target.AssetPath;
 
         void Add(PrepareTarget target, string model, IPrepareStep step)
         {
             if (!(step is IImporterStep))
             {
-                if (target.Kind == PrepareTargetKind.SceneObject) objects.Add(target.Display);
-                else prefabs.Add(target.Kind == PrepareTargetKind.ModelAsset ? PrefabStep.VariantPath(target.AssetPath) : target.AssetPath);
+                if (PrefabOf(target) is string prefab) prefabs.Add(prefab);
+                else objects.Add(target);
                 return;
             }
             if (model == null) return;
@@ -59,8 +75,15 @@ namespace SashaRX.UnityMeshLab
                 case ModelPart.File:
                     if (!fbx.TryGetValue(model, out var steps)) fbx[model] = steps = new List<string>();
                     if (!steps.Contains(step.Name)) steps.Add(step.Name);
+                    // The save that writes levels or collision into the FBX keeps what it made of them beside it.
+                    if (step.Name != FixStep.StepName && (ModelUv2.Kept || SidecarStore.Exists(model))) sidecars.Add(SidecarStore.PathFor(model));
                     break;
-                case ModelPart.LightmapUv: sidecars.Add(Uv2DataAsset.GetSidecarPath(model)); break;
+                case ModelPart.LightmapUv:
+                    // The import settings the UV needs are set with it, also where no sidecar keeps it.
+                    lightmapUvs.Add(model);
+                    settings.Add(model);
+                    if (ModelUv2.Kept) sidecars.Add(SidecarStore.PathFor(model));
+                    break;
                 default: settings.Add(model); break;
             }
         }
@@ -148,7 +171,7 @@ namespace SashaRX.UnityMeshLab
         {
             var parts = new List<string>();
             if (withFbx && fbx.Count > 0) parts.Add(MeshValidation.Plural(fbx.Count, "FBX file", "FBX files"));
-            if (sidecars.Count > 0) parts.Add(MeshValidation.Plural(sidecars.Count, "lightmap UV", "lightmap UVs"));
+            if (lightmapUvs.Count > 0) parts.Add(MeshValidation.Plural(lightmapUvs.Count, "lightmap UV", "lightmap UVs"));
             if (prefabs.Count > 0) parts.Add(MeshValidation.Plural(prefabs.Count, "prefab", "prefabs"));
             // Last: whatever stood after "of 1 model" would read as that model's too.
             if (settings.Count > 0) parts.Add($"the import settings of {MeshValidation.Plural(settings.Count, "model", "models")}");

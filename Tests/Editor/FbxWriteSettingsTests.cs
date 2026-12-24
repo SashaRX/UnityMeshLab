@@ -290,6 +290,57 @@ namespace SashaRX.UnityMeshLab.Tests
             protected override void Dispose(bool disposing) { if (disposing) source.Dispose(); base.Dispose(disposing); }
         }
 
+        [Test]
+        public void ASaveWaitsForTheTemporaryFileOfOneThatWasStopped()
+        {
+            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
+            using var stop = new System.Threading.CancellationTokenSource();
+            FbxExport.WriteTemporary(temporary, path =>
+            {
+                File.WriteAllText(path, "half written");
+                Assert.IsTrue(FbxExport.StillWritten(target));
+                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, _ => Assert.Fail("two saves would write one temporary file")));
+                stop.Cancel();
+            }, stop.Token);
+            Assert.IsFalse(File.Exists(temporary), "a stopped save's file goes once it is written");
+            Assert.IsFalse(FbxExport.StillWritten(target));
+        }
+
+        // The stop can come between the worker's look for one and its write. The next save has begun by then and writes that file.
+        [Test]
+        public void ASaveStoppedJustBeforeItsWriteLeavesTheNextSavesTemporaryFileAlone()
+        {
+            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
+            File.WriteAllText(temporary, "of the next save");
+            FbxExport.WriteTemporary(temporary, _ => Assert.Fail("two saves would write one temporary file"), new System.Threading.CancellationToken(true));
+            Assert.AreEqual("of the next save", File.ReadAllText(temporary));
+            Assert.IsFalse(FbxExport.StillWritten(target));
+        }
+
+        // The editor is free between the steps of a write: only what the write itself does to the .meta is put back.
+        [Test]
+        public void ImportSettingsAppliedWhileTheFileIsWrittenInStepsAreKept()
+        {
+            const string applied = "guid: 1\nglobalScale: 2";
+            string target = Path.Combine(folder, "output.fbx"), meta = target + ".meta";
+            File.WriteAllText(target, "; FBX 7.4.0 project file\noriginal");
+            File.WriteAllText(meta, "guid: 1");
+            IEnumerator<float> Write(string temporary)
+            {
+                yield return .5f;
+                File.WriteAllText(temporary, "; FBX 7.4.0 project file\nreplaced");
+                File.WriteAllText(meta, "of the exporter");
+            }
+            using (var steps = FbxExport.ReplaceAtomicallySteps(target, Write))
+            {
+                Assert.IsTrue(steps.MoveNext());
+                File.WriteAllText(meta, applied);
+                Assert.IsFalse(steps.MoveNext());
+            }
+            StringAssert.EndsWith("replaced", File.ReadAllText(target));
+            Assert.AreEqual(applied, File.ReadAllText(meta));
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
         public void MissingForeignAbsoluteMediaReferencesRemainAuthored()
@@ -486,13 +537,14 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             string source = Source(true, embedded: true), output = Path.Combine(folder, "output.fbx");
             File.Delete(Path.Combine(folder, "map.png"));
+            var made = new FbxSourceDocument.MediaOwnership();
             using (var document = FbxSourceDocument.Load(source))
             {
                 document.SplitPolygons(new Dictionary<int, FbxPolygonSplit>
                     { [0] = new FbxPolygonSplit { sizes = new[] { 3, 3 }, corners = new[] { 0, 1, 2, 0, 2, 3 }, polygons = new[] { 0, 0 }, splitCount = 1 } });
                 if (twice) document.SmoothFromNormals(document.Meshes.ToList());
                 Assert.AreEqual(2, document.Meshes[0].GetPolygonCount());
-                document.SaveAtomic(output);
+                document.SaveAtomic(output, made);
             }
             var references = FbxUvSetNames.ReadMediaReferences(output);
             Assert.IsNotEmpty(references);
@@ -503,6 +555,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 StringAssert.Contains("output.fbm", filename + relative);
             }
             Assert.AreEqual(1, Directory.GetFiles(Path.Combine(folder, "output.fbm"), "*", SearchOption.AllDirectories).Length, "one map, one file");
+            Assert.AreEqual(1, made.files.Count, "made once, so a rollback removes it once");
         }
 
         [Test]
@@ -517,9 +570,6 @@ namespace SashaRX.UnityMeshLab.Tests
             var maps = FbxExternalMedia.EmbeddedMaps(scratch, output);
             CollectionAssert.AreEquivalent(new[] { "input.fbm", "split.fbm" }, maps.Select(map => Path.GetFileName(Path.GetDirectoryName(map.file))));
             Assert.AreEqual(1, maps.Select(map => map.output).Distinct().Count());
-            var made = new List<string>();
-            foreach (var map in maps) FbxExternalMedia.Externalize(map, made, new List<string>());
-            CollectionAssert.AreEqual(new[] { maps[0].output }, made, "made once, so a rollback removes it once");
         }
 
         [TestCase(false, false)]
@@ -812,8 +862,8 @@ namespace SashaRX.UnityMeshLab.Tests
         static string[] FilesUnder(string path) => Directory.GetFiles(path, "*", SearchOption.AllDirectories)
             .Select(file => Path.GetRelativePath(path, file)).OrderBy(file => file, StringComparer.Ordinal).ToArray();
 
-        // Cancel at any moment before the file is replaced: while the maps are taken out, once they are imported, and while
-        // a worker still writes the new file. That worker takes its temporary file away, and never that of the next save.
+        // Cancel at any moment before the file is replaced: while a worker copies the maps out, once they are imported, and
+        // while a worker still writes the new file. That worker takes its temporary file away, and never that of the next save.
         [TestCase(.1f)]
         [TestCase(.4f)]
         [TestCase(.5f)]
@@ -831,7 +881,12 @@ namespace SashaRX.UnityMeshLab.Tests
                 while (!reached && steps.MoveNext()) reached = steps.Current >= at;
                 Assert.IsTrue(reached, "the save has a step there");
             }
-            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => !FbxExport.StillWritten(target), 10000), "the worker ends on its own");
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
+            {
+                UiJob.WatchLeftBehind();
+                return UiJob.LeftBehind == 0;
+            }, 10000), "the worker ends on its own");
+            Assert.IsFalse(FbxExport.StillWritten(target));
 
             CollectionAssert.AreEqual(before, File.ReadAllBytes(target));
             CollectionAssert.AreEqual(new[] { "output.fbx" }, FilesUnder(Path.GetDirectoryName(target)));
@@ -839,22 +894,6 @@ namespace SashaRX.UnityMeshLab.Tests
 
             using (var document = FbxSourceDocument.Load(source)) document.SaveAtomic(target);
             Assert.AreEqual(2, FilesUnder(Path.GetDirectoryName(target)).Length, "the next save writes the file and its map");
-        }
-
-        [Test]
-        public void ASaveWaitsForTheTemporaryFileOfOneThatWasStopped()
-        {
-            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
-            using var stop = new System.Threading.CancellationTokenSource();
-            FbxExport.WriteTemporary(temporary, path =>
-            {
-                File.WriteAllText(path, "half written");
-                Assert.IsTrue(FbxExport.StillWritten(target));
-                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, _ => Assert.Fail("two saves would write one temporary file")));
-                stop.Cancel();
-            }, stop.Token);
-            Assert.IsFalse(File.Exists(temporary), "a stopped save's file goes once it is written");
-            Assert.IsFalse(FbxExport.StillWritten(target));
         }
 
         [Test]

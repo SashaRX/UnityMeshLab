@@ -126,9 +126,9 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// <see cref="SaveAtomic"/> in the steps of a job (<paramref name="sliced"/>): what only reads the document and the FBX
-        /// SDK's export are on a worker, the maps taken out of the file, their import and the swap of the file on the main
-        /// thread, the swap in the last step. A save that stops before it leaves the file on disk as it was, no temporary file
-        /// beside it and none of the maps made for it. The progress yielded goes from 0 to 1.
+        /// SDK's export are on a worker, and so are the copies of the maps taken out of the file; their import and the swap of
+        /// the file are on the main thread, the swap in the last step. A save that stops before it leaves the file on disk as it
+        /// was, no temporary file beside it and none of the maps made for it. The progress yielded goes from 0 to 1.
         /// </summary>
         internal IEnumerator<float> SaveAtomicSteps(string path, MediaOwnership ownership, bool sliced)
             => SaveSteps(path, FbxWriteSettings.FromProject(), true, null, null, ownership, sliced);
@@ -251,11 +251,8 @@ namespace SashaRX.UnityMeshLab
                 {
                     using (var read = Work("Reading the maps inside " + file, () => maps = FbxExternalMedia.EmbeddedMaps(scratch, path), 0f, sliced))
                         while (read.MoveNext()) yield return read.Current;
-                    foreach (var map in maps)
-                    {
-                        FbxExternalMedia.Externalize(map, made.files, made.folders);
-                        if (sliced) yield return 0.1f;
-                    }
+                    using (var takenOut = TakeOutSteps(maps, path, made, sliced))
+                        while (takenOut.MoveNext()) yield return takenOut.Current;
                 }
                 // The wrapper cannot downcast an imported FbxObject to FbxFileTexture.
                 // Use a temporary SDK Binary document to relocate only media filenames,
@@ -292,6 +289,27 @@ namespace SashaRX.UnityMeshLab
             {
                 // A worker still at it (the steps were stopped) leaves it to the document's release.
                 if (prepared != null && prepared != Scene && !AtWork()) prepared.Destroy();
+            }
+        }
+
+        // The maps put beside the saved file, each unless it is there. One may be a layered picture or a video of hundreds of
+        // megabytes: a worker copies it to a temporary file, and the main thread only moves that to its place.
+        IEnumerator<float> TakeOutSteps(List<FbxExternalMedia.EmbeddedMap> maps, string path, MediaOwnership made, bool sliced)
+        {
+            string folder = Path.GetDirectoryName(Path.GetFullPath(path));
+            foreach (var map in maps)
+            {
+                if (File.Exists(map.output)) continue;
+                // A name of its own: the worker of a stopped save may still be at its copy of the same map.
+                string temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + FbxExport.TemporaryExtension);
+                try
+                {
+                    using (var copy = Work("Taking the maps out of " + Path.GetFileName(path),
+                               stopped => FbxExport.WriteTemporary(temporary, to => File.Copy(map.file, to), stopped), 0.1f, sliced))
+                        while (copy.MoveNext()) yield return copy.Current;
+                    FbxExternalMedia.PutInPlace(map, temporary, made.files, made.folders);
+                }
+                finally { FbxExport.DropLeftover(temporary); }
             }
         }
 

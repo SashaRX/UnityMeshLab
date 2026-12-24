@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab
     {
         const string MetaExtension = ".meta";
         // Unity imports no file of this extension.
-        const string TemporaryExtension = ".tmp";
+        internal const string TemporaryExtension = ".tmp";
         const string RelinkUndoLabel = "Relink Mesh";
 
         /// <summary>Explicit shading edits on selected submeshes of an FBX document.</summary>
@@ -848,7 +848,8 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// <see cref="ReplaceAtomically"/> with the write in steps (<paramref name="write"/>'s, run to their end before the
-        /// file is checked and replaced); the replace and what follows it in the last step.
+        /// file is checked and replaced); the replace and what follows it in the last step. What changes the `.meta` between
+        /// the steps (import settings the user applies) stays.
         /// </summary>
         internal static IEnumerator<float> ReplaceAtomicallySteps(string targetFbxPath, Func<string, IEnumerator<float>> write, Action committed = null)
         {
@@ -859,21 +860,29 @@ namespace SashaRX.UnityMeshLab
             if (StillWritten(targetFbxPath))
                 throw new IOException($"A save of '{Path.GetFileName(targetFbxPath)}' that was stopped is still ending. Save it again in a moment.");
             if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); // leftover from a crashed run
-            // A copy of its own for every write, so one left behind never stands in the way of the next save.
-            string metaBak = File.Exists(metaPath)
-                ? Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".meta.bak") : null;
-            string fbxBak = null;
+            string metaBak = null, fbxBak = null;
             bool installed = false;
+            void KeepMeta()
+            {
+                if (!File.Exists(metaPath)) return;
+                // A copy of its own for every write, so one left behind never stands in the way of the next save.
+                metaBak ??= Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".meta.bak");
+                File.Copy(metaPath, metaBak, true);
+                // The copy of a read-only .meta is read-only too, and could not be deleted.
+                File.SetAttributes(metaBak, FileAttributes.Normal);
+            }
             try
             {
-                if (metaBak != null)
-                {
-                    File.Copy(metaPath, metaBak);
-                    // The copy of a read-only .meta is read-only too, and could not be deleted.
-                    File.SetAttributes(metaBak, FileAttributes.Normal);
-                }
+                KeepMeta();
                 using (var steps = write(tmpRelPath))
-                    while (steps.MoveNext()) yield return steps.Current;
+                    while (steps.MoveNext())
+                    {
+                        // The editor is the user's between the steps: import settings applied then are kept, not taken for
+                        // the write's own change of the .meta.
+                        var left = FbxPolygonSplitFile.SourceFingerprint(metaPath);
+                        yield return steps.Current;
+                        if (FbxPolygonSplitFile.SourceFingerprint(metaPath) != left) KeepMeta();
+                    }
                 RequireFbxFile(tmpRelPath);
 
                 // File.Replace needs an existing target (overwrite + backup); a fresh path
@@ -976,11 +985,18 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// Writes the temporary file at <paramref name="fullPath"/> with <paramref name="write"/>, on any thread. A save
-        /// <paramref name="stopped"/> meanwhile has no use for it any more, and could not delete it while it was written.
+        /// <paramref name="stopped"/> meanwhile has no use for it any more, and could not delete it while it was written;
+        /// one stopped before its worker came to the write writes nothing.
         /// </summary>
         internal static void WriteTemporary(string fullPath, Action<string> write, CancellationToken stopped)
         {
-            lock (Temporaries) Temporaries.Add(fullPath);
+            // Looked at together with the note that the file is written: the save after a stopped one either sees that note
+            // (StillWritten) or was let through before it, and then the stop is seen here.
+            lock (Temporaries)
+            {
+                if (stopped.IsCancellationRequested) return;
+                Temporaries.Add(fullPath);
+            }
             try { write(fullPath); }
             finally
             {
@@ -990,7 +1006,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Best effort, for a write that failed or was stopped: its own error is what the caller must hear.
-        static void DropLeftover(string path)
+        internal static void DropLeftover(string path)
         {
             try { if (path != null && File.Exists(path)) File.Delete(path); }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { UvtLog.Verbose($"[FBX Export] '{path}' is left behind: {ex.Message}"); }

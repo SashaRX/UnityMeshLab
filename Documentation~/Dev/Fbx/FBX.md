@@ -204,9 +204,9 @@ Read this before changing any code that writes an FBX.
    into the file. A save of single channels (`FbxExport.WriteChannels`) takes the UV, colour, normal and tangent flags;
    an intent that also names `Materials`, `Collision`, `Hierarchy` or `LodGroup` is refused in the log.
 3. The file is replaced whole or not at all: written to `<file>.tmp`, its header checked, swapped in. The `.meta`
-   survives byte for byte, and with it the GUID. A failure after the swap is a `PostCommitException` that says what is
-   left to do by hand; it is never reported as "not written". A save stopped before the swap leaves the old file, no
-   `.tmp` and none of the maps it made.
+   survives byte for byte, and with it the GUID; import settings the user applies while the file is written stay. A
+   failure after the swap is a `PostCommitException` that says what is left to do by hand; it is never reported as "not
+   written". A save stopped before the swap leaves the old file, no `.tmp` and none of the maps it made.
 4. The answer is an `FbxWriteOutcome`. A caller that keeps records of the file (the sidecar) follows
    `WrittenUnconfigured` as it follows `Written`.
 

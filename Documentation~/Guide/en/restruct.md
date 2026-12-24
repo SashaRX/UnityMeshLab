@@ -22,7 +22,7 @@ Words like *node*, *pivot*, *piece* and *instance* are explained in [Words](word
 
 ## What you need first
 
-- **A copy of the model in a scene.** Click it in the Scene view or in the Hierarchy. Any object inside the model will do. An FBX picked in the Project window is not enough: drag it into a scene first.
+- **A copy of the model in a scene.** Click it in the Scene view or in the Hierarchy. Any object inside the model will do. An FBX picked in the Project window is not enough: press **Find in Open Scenes**, or drag it into a scene.
 - **The copy still linked to its FBX.** An unpacked object has lost the link.
 - **The package FBX Exporter.** Unity's Package Manager installs it. Without it you can look, but every button that writes is off.
 - **No prefab open in Prefab Mode.** Save and close it.
@@ -44,6 +44,20 @@ The most common job: put the pivot of a prop at the middle of its bottom.
 The model looks the same as before and stands in the same place. What moved is the point it turns around and is placed by.
 
 > Do not skip Ctrl+S. The file already holds the new pivot. If you close the scene without saving, its copies of the model are shifted when you open it again.
+
+## An object made of several models
+
+A car can be a prefab of many FBX files: the body, each door, a wheel. The tab changes one file at a time, so it asks which:
+
+1. Select the object. The tab says "Choose a model", and the fold **Target** over the tab opens.
+2. In Target click a row that says Model. Its object is selected in the scene, and the tools for that FBX come up.
+3. For another part of the car click its row. The list stays while you work on the car.
+
+The row of the model you work on is highlighted. A click on a part in the Scene view or in the Hierarchy does the same.
+
+If the object holds only one model, the tab takes it by itself. If the object shows meshes of a file and holds no copy of the model, a click on that row looks for a copy in the open scenes and selects it.
+
+An object with more than 100 models or 4,000 objects in it, a whole level for example, gets no such list. Select one of the objects in it.
 
 ## The three parts of the tab
 
@@ -143,6 +157,13 @@ On the top row it takes the scale that the prefab or the scene gives the model. 
 | **Pivot** | Shows what places a new pivot. "(placed)" after the name: a new pivot is placed and not written yet. |
 | **Names & Tree** | Shows what renames, regroups, adds and deletes nodes. A number after the name: so many edits are not written yet. |
 | **Meshes** | Shows what splits, merges, scales and straightens meshes. Each orange button there writes the FBX at once. |
+
+### Choose the model
+
+| Control | What it does |
+|---|---|
+| **Target** | The fold over the tab. A click on a Model row picks the FBX to work on. A click on the highlighted row shows the file in the Project window. |
+| **Find in Open Scenes** | There while an FBX or a prefab is picked in the Project window. Looks for its copy in the open scenes and selects it. |
 
 ### Edits that wait in another model
 
@@ -272,6 +293,8 @@ The folder Library is usually not in version control, so the backups are on your
 When a button is off, hold the pointer over it: the reason comes first.
 
 - "No model selected": click a copy of the model in a scene. The line under it says what is wrong with the present choice.
+- "Choose a model": the object is made of several FBX files. Click a Model row in **Target** over the tab.
+- "No copy of 'X' stands in the open scenes": drag the file from the Project window into a scene, then select it there.
 - "Writing into an FBX needs the package FBX Exporter": install it in Unity's Package Manager.
 - "'X' is skinned: its points follow its bones, not its node": a model with bones cannot be changed here. Change it in the 3D editor.
 - "'X' has changes from another tab that are not in the FBX yet": press **Overwrite FBX** at the bottom of the window, then try again. If there is no such button, click a row that has a mesh.

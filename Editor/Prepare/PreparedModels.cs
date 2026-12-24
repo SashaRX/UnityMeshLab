@@ -68,7 +68,9 @@ namespace SashaRX.UnityMeshLab
             Write(note);
         }
 
-        static bool Wrote(PrepareResult result, string step) => result.Steps.Any(s => s.Step.Name == step && s.Changes && s.Made);
+        // The part itself: a LOD step that was stopped once it had named the source nodes changed the file and made no LODs.
+        static bool Wrote(PrepareResult result, string step)
+            => result.Steps.Any(s => s.Step.Name == step && s.Made && s.Report.Lines.Any(l => l.level == PrepareLevel.Changed && l.check == step));
 
         /// <summary>
         /// In the main editor, after imports: a noted model that was moved keeps its note, a deleted one loses it, and one

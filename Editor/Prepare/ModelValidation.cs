@@ -134,14 +134,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var (node, mesh, collider) in Meshes(root))
             {
                 if (collider || mesh == null || MeshNaming.IsCollision(node.name) || MeshNaming.IsCollision(mesh.name)) continue;
-                long triangles = 0;
-                for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                {
-                    var topology = mesh.GetTopology(sub);
-                    if (topology == MeshTopology.Triangles) triangles += mesh.GetIndexCount(sub) / 3;
-                    else if (topology == MeshTopology.Quads) triangles += mesh.GetIndexCount(sub) / 2;   // two triangles per quad
-                }
-                yield return (node.name, (int)triangles);
+                yield return (node.name, (int)MeshValidation.TriangleCount(mesh));
             }
         }
 

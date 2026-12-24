@@ -7,7 +7,7 @@ What holds for the whole project: which tabs are shown, how files are saved, the
 
 Press **Settings** at the top right of the Mesh Lab window, or open **Edit > Project Settings > Mesh Lab**.
 
-The page has eight parts. The header of a closed part says what is set in it. When a tab opens the page (for example with **Edit Recipes…** in Prepare), the part it is about is open and the others are closed. Click a header to open a part.
+The page has nine parts. The header of a closed part says what is set in it. When a tab opens the page (for example with **Edit Recipes…** in Prepare), the part it is about is open and the others are closed. Click a header to open a part.
 
 A change is saved at once, into `ProjectSettings/MeshLabSettings.asset`. There is no Save button and no Undo. The file belongs to the project: commit it, and the whole team works by the same settings. Two of them, **Log Level** and **Fast Ray Queries**, are yours alone.
 
@@ -196,6 +196,14 @@ A line under the three names says whether they were found in the project. **−*
 
 The list is empty at first. **−** takes a line off it. Prefabs that have the component keep it.
 
+### AI Agents
+
+For an AI agent that works in the project, such as Codex or Claude Code. The page [AI agents](agents.md) says what one can do and how to connect it.
+
+| Control | What it does |
+|---|---|
+| **Add Agent Instructions** | Writes the file that tells an agent how to work with Mesh Lab into two folders of the project, `.claude/skills/mesh-lab` and `.agents/skills/mesh-lab`. Off while the files are there as this version of Mesh Lab has them. When they are another version's or were edited, it asks and replaces them. |
+
 ### Debug
 
 | Control | What it does |
@@ -270,6 +278,8 @@ Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLa
 - `-prepareTable`: the table of the tab as a CSV file.
 
 Unity ends with the code 1 when a model was not applied (in a preview: would be stopped by an error) or a folder does not exist, else with 0. Models no recipe takes are counted and do not fail the run.
+
+To run a part of this, or to read the result as JSON, use the commands of the page [AI agents](agents.md).
 
 ## If something is off
 
