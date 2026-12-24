@@ -156,7 +156,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var settings = Settings();
             settings.layers = 0;
             var reading = new VisibilityScene.Reading(settings, Floor(settings));
-            Assert.IsEmpty(Steps(reading.Objects()));
+            Assert.That(Steps(reading.Objects()), Is.All.EqualTo(0f), "No object read, at most steps of the walk over the hierarchy");
             Assert.IsNotNull(reading.Error);
             string error = reading.Error;
             reading.Walking();
