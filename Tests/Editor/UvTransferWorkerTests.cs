@@ -12,7 +12,7 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         const int Columns = 6;
 
-        // A strip of quads, each with its four corners to itself: every edge between two quads is a false seam. With
+        // A strip of quads, each with its four corners to itself: every edge between two quads of one submesh is a false seam. With
         // everyChannel the other channels differ from corner to corner, so that a weld has values to average and to choose
         // between.
         static Mesh Strip(bool everyChannel)
@@ -49,7 +49,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 var expected = Uv0Analyzer.Analyze(mesh);
                 var actual = OnWorker(Uv0Analyzer.Analyzing(mesh));
-                Assert.AreEqual((Columns - 1) * 2, expected.falseSeamPairs, "Every edge between two quads is a false seam.");
+                Assert.AreEqual((Columns - 2) * 2, expected.falseSeamPairs, "Every edge between two quads is a false seam but the border of the two submeshes.");
                 Assert.AreEqual(expected, actual);
             }
             finally { Object.DestroyImmediate(mesh); }

@@ -60,6 +60,9 @@ namespace SashaRX.UnityMeshLab
             if (!lods && !collision) return;
             string path = result.Target.ModelPath;
             if (path == null) return;
+            // The LOD step's change may be the names of the source nodes alone: LODs it did not write cannot be lost.
+            lods = lods && ModelLods.Has(path, out _);
+            if (!lods && !collision) return;
             var note = Read(FileOf(path)) ?? new Note { path = path };
             note.lods |= lods;
             note.collision |= collision;

@@ -91,7 +91,7 @@ To bring the whole model to one form, press **Normalize**. It does this in one U
 - a mesh on the root moves into a child of its own, named `_LOD0`;
 - children without an ending like `_LOD0` get one. If a mesh of the levels has it, the others get the level they stand in. One that stands in no level keeps its name and is drawn at every distance, except a `Wall` beside a `Wall_LOD1`: it becomes `Wall_LOD0`. If none has it, all are named after the root by the number of triangles: the heaviest becomes `_LOD0`, the next `_LOD1`;
 - position, rotation and scale go into the meshes and their mesh colliders, and every scale becomes 1;
-- the levels of one part come under one object;
+- the levels of one part come under one object. In an instance of a prefab or a model they stay side by side: Unity gives its objects no other parent in the scene. [reStruct](restruct.md) changes the hierarchy inside the FBX;
 - the LODGroup is filled by the names.
 
 Look at the model and at the distances after it. If the number of levels changed, the distances are new: 50, 25, 12.5 % and so on, and the model is hidden below 1 %.
@@ -118,7 +118,7 @@ The fold **Collision** puts a mesh that is already there on the model's root.
 3. Tick **Convex** if the object moves by physics (it has a Rigidbody).
 4. If the collision meshes are seen in the scene, press **Hide Collision Meshes**.
 
-If the model has no collision mesh, make one in [Collision](collision.md). **Use LOD0 as Collider** is for a quick try: physics then counts with the full mesh.
+If the model has no collision mesh, make one in [Collision](collision.md). **Use LOD0 as Collider** is for a quick try: physics then counts with the full mesh. It is off when LOD0 has several meshes, since one collider takes one of them.
 
 ## See edges and faults on the model
 
@@ -128,7 +128,7 @@ If the model has no collision mesh, make one in [Collision](collision.md). **Use
 - Edges: open edges white, UV seams yellow, hard edges blue, edges shared by three or more faces red, edges split although their UVs agree magenta. **Edges Found** counts them for each mesh.
 - Problems: faces without area red, tiny faces orange, short edges magenta, false seams cyan, unused vertices as yellow dots, the rest green. **Problems Found** counts them.
 
-The lines of Edges and the yellow dots are drawn for one level at a time, the one chosen over the canvas (LOD0, LOD1). The numbers are there for every mesh.
+The lines of Edges and the yellow dots are drawn for one level at a time, the one chosen over the canvas (LOD0, LOD1). The numbers are there for every mesh. On a heavy model Edges and Problems take a moment: they work in the background, with their progress and Cancel in the strip at the bottom of the window.
 
 **Open Cleanup** leads to the repairs. Tiny faces and short edges have none: only you know if they are meant.
 
@@ -159,8 +159,8 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | **Show on Model** | What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back. Only a view: nothing is saved. |
 | **Edges Found** | With Edges on: for each mesh, how many edges of each kind it has. A yellow line: edges shared by three or more faces, or split although their UVs agree. |
 | **Problems Found** | With Problems on: for each mesh, what was found. |
-| **Tiny face ≤ (m²)** | A face with less area counts as tiny. At first 0.00000001. Raise it to mark more faces. Kept for you in every project. |
-| **Short edge ≤ (m)** | An edge shorter than this counts as short. At first 0.0001, a tenth of a millimetre. Raise it to mark more edges. Kept for you in every project. |
+| **Tiny face ≤ (m²)** | A face with less area counts as tiny. At first 0.00000001. Raise it to mark more faces. Applied when you press Enter or leave the field. Kept for you in every project. |
+| **Short edge ≤ (m)** | An edge shorter than this counts as short. At first 0.0001, a tenth of a millimetre. Raise it to mark more edges. Applied when you press Enter or leave the field. Kept for you in every project. |
 | **Colours** | What each colour on the model means. |
 | **Open Cleanup** | Opens the tab Cleanup with this model, where these faults can be repaired. The same button stands under **Check before Saving**. |
 
@@ -208,7 +208,7 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | **Show collision mesh** | The tick beside a mesh of this list. It shows the mesh in the scene. The mesh is for physics only, so the tick is normally off. One Undo step. |
 | **Assign** | Puts this mesh on the collider of the root. If the root has none, it gets one. |
 | **Add MeshCollider to Root** | Adds a collider with the first mesh of the list. Only while the root has none. |
-| **Use LOD0 as Collider** | Adds a collider with the full mesh. Only while the model has no collision mesh. Slow for physics on a heavy model. |
+| **Use LOD0 as Collider** | Adds a collider with the full mesh. Only while the model has no collision mesh. Off when LOD0 has several meshes: one collider takes one. Slow for physics on a heavy model. |
 | **Hide Collision Meshes** | Stops drawing the collision meshes. The colliders work as before. |
 | **Move Collision to Model Origin in FBX** | For a collision mesh that stands away from the origin of the model: moves its origin there in the FBX, the shape stays in place. Asks first, tries the new file, then replaces the old one. No Undo. |
 | **Move Collision to Model Origin on Import** | The same without touching the FBX: a list beside the file, used at every import. In place of the button above while Sidecar UV2 Mode is on in Project Settings. |

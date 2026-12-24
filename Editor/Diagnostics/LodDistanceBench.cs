@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Threading;
@@ -232,7 +233,7 @@ namespace SashaRX.UnityMeshLab
                     });
                     result.levelsSame = levelsSame;
                     result.measured.Add(new Measured { name = "LOD Gen core", pair = pair });
-                    Line(text, $"LOD Gen core, 3 levels of {2 * settings.lodGenGrid * settings.lodGenGrid:N0}-triangle grid", pair,
+                    Line(text, $"LOD Gen core, 3 levels of {UiNumber.Count(2L * settings.lodGenGrid * settings.lodGenGrid)}-triangle grid", pair,
                         levelsSame ? " levels identical:" + string.Concat(firstLevels.Select(l => $" {l.triangles}")) : " levels DIFFERENT");
                 }
             }
@@ -340,10 +341,13 @@ namespace SashaRX.UnityMeshLab
             double speed = pair.burst.Median > 0 ? pair.csharp.Median / pair.burst.Median : 0;
             text.Append($"{name}: C# median {pair.csharp.Median:0} p95 {pair.csharp.P95:0} min {pair.csharp.Min:0} ms, {Kb(pair.csharp)}; ")
                 .Append($"{kernel} median {pair.burst.Median:0} p95 {pair.burst.P95:0} min {pair.burst.Min:0} ms, {Kb(pair.burst)}; ")
-                .Append($"×{speed:0.00}; ")
-                .Append(pair.same ? "same to the bit." : $"DIFFERENT {BitConverter.Int32BitsToSingle(pair.csharp.bits):R} vs {BitConverter.Int32BitsToSingle(pair.burst.bits):R}{(pair.csharp.varied || pair.burst.varied ? " (varied between samples)" : "")}.")
+                .Append($"×{UiNumber.Of(speed, "0.00")}; ")
+                .Append(pair.same ? "same to the bit." : $"DIFFERENT {Exact(pair.csharp.bits)} vs {Exact(pair.burst.bits)}{(pair.csharp.varied || pair.burst.varied ? " (varied between samples)" : "")}.")
                 .Append(tail).Append('\n');
         }
+
+        // The value a sample ended with, as the shortest text that reads back to the same bits.
+        static string Exact(int bits) => BitConverter.Int32BitsToSingle(bits).ToString("R", CultureInfo.InvariantCulture);
 
         // Bytes allocated by every thread over a sample (the editor's own allocations meanwhile included), where the runtime
         // counts them (GC.GetTotalAllocatedBytes, not in every profile Unity compiles against: looked up once); else the

@@ -84,9 +84,11 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// The record of every part of a split of <paramref name="entry"/>'s renderer into the FBX its
         /// mesh is imported from; empty when the mesh is not an FBX's. <paramref name="parts"/> are the
-        /// created parts with their submeshes and the submeshes' material.
+        /// created parts with their submeshes and the submeshes' material, <paramref name="contents"/> what each part holds
+        /// when <see cref="KeepsContent"/>.
         /// </summary>
-        internal static List<Record> ForSplit(MeshEntry entry, IReadOnlyList<(Mesh mesh, List<int> submeshes, Material material)> parts, bool underSource)
+        internal static List<Record> ForSplit(MeshEntry entry, IReadOnlyList<(Mesh mesh, List<int> submeshes, Material material)> parts, bool underSource,
+            IReadOnlyDictionary<Mesh, string> contents)
         {
             var records = new List<Record>();
             string fbxPath = entry?.fbxMesh != null ? AssetDatabase.GetAssetPath(entry.fbxMesh) : null;
@@ -94,17 +96,20 @@ namespace SashaRX.UnityMeshLab
             var source = MeshMergeRecords.PartOf(entry, fbxPath);
             string refusal = Refusal(entry, fbxPath, source);
             source ??= new MeshMergeRecords.Part { meshName = entry.fbxMesh.name, nodeName = entry.renderer.name };
-            bool untouched = MeshMergeRecords.FileInputUntouched(entry);
             string splitId = Guid.NewGuid().ToString("N");
             foreach (var (mesh, submeshes, material) in parts)
                 records.Add(new Record
                 {
                     part = mesh, fbxPath = fbxPath, source = source, submesh = submeshes[0], submeshes = submeshes.ToArray(), name = mesh.name,
                     material = material, underSource = underSource, refusal = refusal,
-                    made = untouched ? MeshMergeRecords.Content(mesh) : "", splitId = splitId,
+                    made = contents.TryGetValue(mesh, out string content) ? content : "", splitId = splitId,
                 });
             return records;
         }
+
+        /// <summary>Whether the parts of the entry's mesh are the file's own polygons, which a record knows by what they hold.</summary>
+        internal static bool KeepsContent(MeshEntry entry)
+            => entry?.fbxMesh != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(entry.fbxMesh)) && MeshMergeRecords.FileInputUntouched(entry);
 
         // Why a split of the entry's node cannot be written into its file, or null when it can.
         static string Refusal(MeshEntry entry, string fbxPath, MeshMergeRecords.Part source)

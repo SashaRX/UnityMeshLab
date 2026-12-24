@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab
             var asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
             if (asset == null) return null;
             int groups = asset.GetComponentsInChildren<LODGroup>(true).Length;
-            if (groups > 1) return SeveralGroups(groups);
+            if (groups > 1) return ModelInstance.SeveralGroups(groups, "a collider");
             // The FBX's only top-level node is the model's root itself: the write puts no node beside it (FbxStructureWrite).
             if (!rootMeshGetsNode && !MeshNaming.IsCollision(asset.name) && asset.GetComponent<MeshRenderer>() != null
                 && asset.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null
@@ -75,8 +75,5 @@ namespace SashaRX.UnityMeshLab
                     + "Turn on Preserve Hierarchy in the FBX's import settings, which makes the mesh a node of its own";
             return null;
         }
-
-        /// <summary>Why the collision of a model with <paramref name="groups"/> LOD groups is not made without the tab.</summary>
-        internal static string SeveralGroups(int groups) => $"the model has {groups} LOD groups; a batch makes the collision of a model with one or none";
     }
 }

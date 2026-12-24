@@ -84,6 +84,44 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // The making of a model whose source node had to be renamed first, and whose levels the file then did not take.
+        static IEnumerator<float> OnlyRenamed(string model, LodPipelineOps.Options options, bool sliced, Action<ModelLods> over)
+        {
+            var made = new ModelLods();
+            made.renamed.Add("Crate_LOD0");
+            over(made);
+            yield return .1f;
+            made.refusal = "the FBX was not written (see the Console)";
+            over(made);
+        }
+
+        [Test]
+        public void SourceNodesRenamedInTheFile_AreAChange_AlsoWithNoLevelWritten_AndStoppedAfterThem()
+        {
+            var root = new GameObject("SM_Crate");
+            try
+            {
+                var target = PrepareTarget.ForSceneObject(root);
+                var context = new PrepareContext(target, root, true);
+                var step = new LodStep(make: OnlyRenamed, levelsOf: _ => 1);
+                var refused = new PrepareReport("SM_Crate");
+                step.Apply(context, refused);
+                var stopped = new PrepareReport("SM_Crate");
+                using (var run = step.ApplySteps(context, stopped)) Assert.IsTrue(run.MoveNext());
+
+                foreach (var (report, why) in new[] { (refused, "the FBX was not written"), (stopped, "stopped before its end") })
+                {
+                    string warning = report.Lines.Single(line => line.level == PrepareLevel.Warning).message;
+                    StringAssert.Contains(why, warning);
+                    StringAssert.Contains("only its source nodes were renamed", warning);
+                    StringAssert.Contains("Crate_LOD0", report.Lines.Single(line => line.level == PrepareLevel.Changed).message);
+                    var result = new PrepareResult(target, new List<PrepareStepResult> { new PrepareStepResult(step, null, report, made: true) }, true);
+                    Assert.IsTrue(result.ChangesMade, "the run is not told as having changed nothing");
+                }
+            }
+            finally { Object.DestroyImmediate(root); }
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         readonly List<Object> owned = new List<Object>();
         string folder;
@@ -250,6 +288,19 @@ namespace SashaRX.UnityMeshLab.Tests
             var warning = held.Lines.Single(l => l.level == PrepareLevel.Warning);
             Assert.AreEqual("'Crate_LOD3'", warning.subject);
             StringAssert.Contains("held by UV0 seams", warning.message);
+        }
+
+        [Test]
+        public void AModelWhoseSourceNodesWereOnlyRenamed_IsNotNotedAsHavingLods()
+        {
+            var report = Applied(new LodStep(make: OnlyRenamed, levelsOf: _ => 1));
+            try
+            {
+                PreparedModels.Applied(new PrepareResult(PrepareTarget.ForAsset(Model),
+                    new List<PrepareStepResult> { new PrepareStepResult(new LodStep(), null, report, made: true) }, true));
+                CollectionAssert.DoesNotContain(PreparedModels.Lost, Model, "it never had LODs to lose");
+            }
+            finally { PreparedModels.Forget(Model); }
         }
 
         [Test]
