@@ -495,7 +495,7 @@ namespace SashaRX.MeshLab.Tests
             var error = Assert.Catch(() => FbxUnits.ReplaceAndImport(model, next, old, stamp, Import));
             if (fault == "concurrent" || fault == "reimport")
             {
-                Assert.IsInstanceOf<FbxUnits.RecoveryFailure>(error);
+                Assert.IsInstanceOf<FbxUnits.RecoveryFailedException>(error);
                 StringAssert.Contains(old, error.Message);
             }
             else Assert.IsInstanceOf<IOException>(error);

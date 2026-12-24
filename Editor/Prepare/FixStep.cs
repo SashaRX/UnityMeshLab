@@ -358,7 +358,8 @@ namespace SashaRX.MeshLab
                 while (true)
                 {
                     try { if (!steps.MoveNext()) break; }
-                    catch (Exception ex) when (IsOfTheFile(ex))
+                    // Past a failed recovery the file may be another one: the run stops there.
+                    catch (Exception ex) when (IsOfTheFile(ex) && !(ex is FbxUnits.RecoveryFailedException))
                     {
                         UvtLog.Warn($"[Prepare] Fix: '{model}' was not converted to metres: {ex.Message}");
                         failure = ex.Message;

@@ -177,7 +177,7 @@ namespace SashaRX.MeshLab
                     ReplaceAndImport(full, converted, original, stamp, changed =>
                         ImportChecked(assetPath, guid, changed ? 1f : scale, clips, changed && !errs));
                 }
-                catch (RecoveryFailure) { keepOriginal = true; throw; }
+                catch (RecoveryFailedException) { keepOriginal = true; throw; }
                 note?.Invoke(notes);
                 UvtLog.Info($"[FBX Units] '{assetPath}' converted to metres; its size and places in Unity are as they were.");
                 done(null);
@@ -191,16 +191,16 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>The model's file may not be what it was; the message says where its original is kept.</summary>
-        internal sealed class RecoveryFailure : Exception
+        internal sealed class RecoveryFailedException : InvalidOperationException
         {
-            internal RecoveryFailure(string message, Exception cause) : base(message, cause) { }
+            internal RecoveryFailedException(string message, Exception cause) : base(message, cause) { }
         }
 
         /// <summary>
         /// Puts <paramref name="converted"/> in the place of the model's file at <paramref name="full"/>, last seen as
         /// <paramref name="stamp"/>, and imports it (<paramref name="import"/>, given true). When the import throws,
         /// <paramref name="original"/> takes its place back and is imported (given false), unless something else saved the
-        /// file since. Throws in both cases: a <see cref="RecoveryFailure"/> when the original could not be put back.
+        /// file since. Throws in both cases: a <see cref="RecoveryFailedException"/> when the original could not be put back.
         /// </summary>
         internal static void ReplaceAndImport(string full, string converted, string original, (long, long) stamp, Action<bool> import)
         {
@@ -219,7 +219,7 @@ namespace SashaRX.MeshLab
             {
                 // On Windows a swap that fails half way can leave the file renamed away.
                 try { File.Copy(original, full); }
-                catch (Exception lost) { throw new RecoveryFailure($"The write failed ({failed.Message}) and the model's file is missing ({lost.Message}). Original FBX: {original}", lost); }
+                catch (Exception lost) { throw new RecoveryFailedException($"The write failed ({failed.Message}) and the model's file is missing ({lost.Message}). Original FBX: {original}", lost); }
                 throw new IOException($"the file could not be replaced and the original was put back ({failed.Message})", failed);
             }
             try { import(true); }
@@ -235,7 +235,7 @@ namespace SashaRX.MeshLab
                 }
                 catch (Exception recovery)
                 {
-                    throw new RecoveryFailure($"Import failed ({failed.Message}). Recovery needs checking ({recovery.Message}). Original FBX: {original}", recovery);
+                    throw new RecoveryFailedException($"Import failed ({failed.Message}). Recovery needs checking ({recovery.Message}). Original FBX: {original}", recovery);
                 }
                 throw new IOException($"the import failed and the original FBX was restored ({failed.Message})", failed);
             }
@@ -303,31 +303,16 @@ namespace SashaRX.MeshLab
                 found(gone != 0 ? $"'{before[gone].name}' would be another object to the prefabs and scenes that use it" : "it would hold more objects");
                 yield break;
             }
-            var clips = before.Where(p => p.Value is AnimationClip).ToArray();
-            for (int c = 0; c < clips.Length; c++)
-            {
-                var clip = (AnimationClip)clips[c].Value;
-                var other = (AnimationClip)after[clips[c].Key];
-                foreach (string error in ClipChecks(clip, other))
-                {
-                    if (error != null)
-                    {
-                        found($"the clip '{clip.name}' {error}");
-                        yield break;
-                    }
-                    yield return .5f * c / clips.Length;
-                }
-                yield return .5f * (c + 1) / clips.Length;
-            }
             float reach = Reach(before.Values.OfType<Mesh>());
-            foreach (var pair in before)
-                if (pair.Value is GameObject at && (Moved(at.transform, ((GameObject)after[pair.Key]).transform, reach)
-                    ?? Viewpoint(at, (GameObject)after[pair.Key]) ?? Rig(at, (GameObject)after[pair.Key])) is string moved)
-                {
-                    // The root takes the name of its file, which differs for the two copies; its place does not.
-                    found($"'{at.name}' {moved}");
-                    yield break;
-                }
+            string seen = null;
+            using (var clips = ClipSteps(before, after, d => seen = d))
+                while (clips.MoveNext()) yield return .5f * clips.Current;
+            seen ??= Placed(before, after, reach);
+            if (seen != null)
+            {
+                found(seen);
+                yield break;
+            }
             var meshes = before.Where(p => p.Value is Mesh).ToList();
             for (int m = 0; m < meshes.Count; m++)
             {
@@ -340,6 +325,38 @@ namespace SashaRX.MeshLab
                 }
                 if (notes != FbxUnitsNotes.None) note?.Invoke(notes);
             }
+        }
+
+        // The clips compared, some curves a step; found hears of the first difference.
+        static IEnumerator<float> ClipSteps(Dictionary<long, UnityEngine.Object> before, Dictionary<long, UnityEngine.Object> after, Action<string> found)
+        {
+            var clips = before.Where(p => p.Value is AnimationClip).ToArray();
+            for (int c = 0; c < clips.Length; c++)
+            {
+                yield return (float)c / clips.Length;
+                foreach (string error in ClipChecks((AnimationClip)clips[c].Value, (AnimationClip)after[clips[c].Key]))
+                {
+                    if (error != null)
+                    {
+                        found($"the clip '{clips[c].Value.name}' {error}");
+                        yield break;
+                    }
+                    yield return (float)c / clips.Length;
+                }
+            }
+        }
+
+        // The first object that would stand, show or be bound otherwise; null for none.
+        static string Placed(Dictionary<long, UnityEngine.Object> before, Dictionary<long, UnityEngine.Object> after, float reach)
+        {
+            foreach (var pair in before)
+            {
+                if (!(pair.Value is GameObject at)) continue;
+                var now = (GameObject)after[pair.Key];
+                // The root takes the name of its file, which differs for the two copies; its place does not.
+                if ((Moved(at.transform, now.transform, reach) ?? Viewpoint(at, now) ?? Rig(at, now)) is string moved) return $"'{at.name}' {moved}";
+            }
+            return null;
         }
 
         static Dictionary<long, UnityEngine.Object> ById(string path)
@@ -375,19 +392,14 @@ namespace SashaRX.MeshLab
                 : "a copy of it does not import with the model's animation clips, so its movement cannot be checked";
         }
 
-        // Null yields give long clips back to the editor between groups of bindings. Compare the keys themselves:
-        // four samples miss short excursions, and a tangent alone can move everything between unchanged keys.
+        /// <summary>
+        /// What of <paramref name="b"/> differs from <paramref name="a"/>, in words; a null gives a long clip back to the editor between
+        /// groups of curves. The keys themselves are compared: samples miss what happens between them, and a tangent alone can move
+        /// everything between unchanged keys.
+        /// </summary>
         internal static IEnumerable<string> ClipChecks(AnimationClip a, AnimationClip b)
         {
-            if (a.name != b.name || a.legacy != b.legacy || a.wrapMode != b.wrapMode || a.frameRate != b.frameRate
-                || a.length != b.length || a.isLooping != b.isLooping || a.humanMotion != b.humanMotion)
-                yield return "would have a different name, duration or playback settings";
-            if (a.hasRootCurves != b.hasRootCurves || a.hasMotionCurves != b.hasMotionCurves
-                || a.hasMotionFloatCurves != b.hasMotionFloatCurves || a.hasGenericRootTransform != b.hasGenericRootTransform
-                || !Near(a.averageSpeed, b.averageSpeed, SlopeTolerance(a.averageSpeed.magnitude, a.length))
-                || Mathf.Abs(a.averageAngularSpeed - b.averageAngularSpeed) > SlopeTolerance(a.averageAngularSpeed, a.length))
-                yield return "would have different root motion";
-            if (a.hasMotionCurves && !a.hasMotionFloatCurves) yield return "has a root motion that cannot be read";
+            if ((Playback(a, b) ?? RootMotion(a, b)) is string settings) yield return settings;
             var left = AnimationUtility.GetCurveBindings(a);
             var right = new HashSet<EditorCurveBinding>(AnimationUtility.GetCurveBindings(b));
             if (left.Length != right.Count) yield return "would have different curve bindings";
@@ -398,29 +410,55 @@ namespace SashaRX.MeshLab
                     yield return $"would change the curve '{key.path}' ({key.propertyName})";
                 if ((i & 31) == 31) yield return null;
             }
-            var objects = new HashSet<EditorCurveBinding>(AnimationUtility.GetObjectReferenceCurveBindings(b));
-            foreach (var key in AnimationUtility.GetObjectReferenceCurveBindings(a))
+            if ((ObjectCurves(a, b) ?? Events(a, b)) is string objects) yield return objects;
+        }
+
+        static string Playback(AnimationClip a, AnimationClip b)
+            => a.name != b.name || a.legacy != b.legacy || a.wrapMode != b.wrapMode || !Exact(a.frameRate, b.frameRate)
+                || !Exact(a.length, b.length) || a.isLooping != b.isLooping || a.humanMotion != b.humanMotion
+                ? "would have a different name, duration or playback settings" : null;
+
+        static string RootMotion(AnimationClip a, AnimationClip b)
+        {
+            if (a.hasRootCurves != b.hasRootCurves || a.hasMotionCurves != b.hasMotionCurves
+                || a.hasMotionFloatCurves != b.hasMotionFloatCurves || a.hasGenericRootTransform != b.hasGenericRootTransform
+                || !Near(a.averageSpeed, b.averageSpeed, SlopeTolerance(a.averageSpeed.magnitude, a.length))
+                || Mathf.Abs(a.averageAngularSpeed - b.averageAngularSpeed) > SlopeTolerance(a.averageAngularSpeed, a.length))
+                return "would have different root motion";
+            return a.hasMotionCurves && !a.hasMotionFloatCurves ? "has a root motion that cannot be read" : null;
+        }
+
+        static string ObjectCurves(AnimationClip a, AnimationClip b)
+        {
+            var left = AnimationUtility.GetObjectReferenceCurveBindings(a);
+            var right = new HashSet<EditorCurveBinding>(AnimationUtility.GetObjectReferenceCurveBindings(b));
+            if (left.Length != right.Count) return "would lose or gain an object curve";
+            foreach (var key in left)
             {
-                if (!objects.Remove(key)) { yield return "would lose an object curve"; yield break; }
                 var x = AnimationUtility.GetObjectReferenceCurve(a, key);
-                var y = AnimationUtility.GetObjectReferenceCurve(b, key);
-                if (x == null || y == null || x.Length != y.Length || x.Where((k, i) => k.time != y[i].time || !SameReference(a, b, k.value, y[i].value)).Any())
-                    yield return $"would change the object curve '{key.propertyName}'";
+                var y = right.Contains(key) ? AnimationUtility.GetObjectReferenceCurve(b, key) : null;
+                if (x == null || y == null || x.Length != y.Length
+                    || x.Where((k, i) => !Exact(k.time, y[i].time) || !SameReference(a, b, k.value, y[i].value)).Any())
+                    return $"would change the object curve '{key.propertyName}'";
             }
-            if (objects.Count != 0) yield return "would gain an object curve";
+            return null;
+        }
+
+        static string Events(AnimationClip a, AnimationClip b)
+        {
             var events = AnimationUtility.GetAnimationEvents(a);
             var other = AnimationUtility.GetAnimationEvents(b);
-            if (events.Length != other.Length) { yield return "would change the number of animation events"; yield break; }
-            for (int i = 0; i < events.Length; i++)
-            {
-                var x = events[i];
-                var y = other[i];
-                if (x.time != y.time || x.functionName != y.functionName || x.stringParameter != y.stringParameter
-                    || x.floatParameter != y.floatParameter || x.intParameter != y.intParameter || x.messageOptions != y.messageOptions
-                    || !SameReference(a, b, x.objectReferenceParameter, y.objectReferenceParameter))
-                    yield return "would change an animation event";
-            }
+            if (events.Length != other.Length) return "would change the number of animation events";
+            return events.Where((x, i) => !SameEvent(a, b, x, other[i])).Any() ? "would change an animation event" : null;
         }
+
+        static bool SameEvent(AnimationClip a, AnimationClip b, AnimationEvent x, AnimationEvent y)
+            => Exact(x.time, y.time) && x.functionName == y.functionName && x.stringParameter == y.stringParameter
+                && Exact(x.floatParameter, y.floatParameter) && x.intParameter == y.intParameter && x.messageOptions == y.messageOptions
+                && SameReference(a, b, x.objectReferenceParameter, y.objectReferenceParameter);
+
+        // The very same number: what no unit goes into comes out of both imports alike.
+        static bool Exact(float a, float b) => a.Equals(b);
 
         static bool SameReference(AnimationClip a, AnimationClip b, UnityEngine.Object x, UnityEngine.Object y)
             => x == y || x != null && y != null && x.GetType() == y.GetType()
@@ -435,7 +473,7 @@ namespace SashaRX.MeshLab
 
         // Infinite tangents are legal stepped keys. NaNs, non-finite times and non-finite values are never a match.
         static bool SameSlope(float a, float b, float size, float time)
-            => a == b || Finite(a) && Finite(b) && Mathf.Abs(a - b) <= Mathf.Max(SlopeTolerance(size, time), PlaceTolerance * Mathf.Abs(a));
+            => float.IsInfinity(a) && Exact(a, b) || Finite(a) && Finite(b) && Mathf.Abs(a - b) <= Mathf.Max(SlopeTolerance(size, time), PlaceTolerance * Mathf.Abs(a));
 
         static bool SameCurve(AnimationCurve a, AnimationCurve b)
         {
@@ -449,9 +487,9 @@ namespace SashaRX.MeshLab
             {
                 var x = first[i];
                 var y = second[i];
-                if (!Finite(x.time) || x.time != y.time || !Close(x.value, y.value) || x.weightedMode != y.weightedMode
+                if (!Finite(x.time) || !Exact(x.time, y.time) || !Close(x.value, y.value) || x.weightedMode != y.weightedMode
                     || !SameSlope(x.inTangent, y.inTangent, size, Gap(i)) || !SameSlope(x.outTangent, y.outTangent, size, Gap(i + 1))
-                    || x.inWeight != y.inWeight || x.outWeight != y.outWeight) return false;
+                    || !Exact(x.inWeight, y.inWeight) || !Exact(x.outWeight, y.outWeight)) return false;
             }
             return true;
         }
@@ -700,7 +738,7 @@ namespace SashaRX.MeshLab
                 {
                     was.GetBlendShapeFrameVertices(shape, frame, moves, normals, tangents);
                     now.GetBlendShapeFrameVertices(shape, frame, movesNow, normalsNow, tangentsNow);
-                    if (was.GetBlendShapeFrameWeight(shape, frame) != now.GetBlendShapeFrameWeight(shape, frame)
+                    if (!Exact(was.GetBlendShapeFrameWeight(shape, frame), now.GetBlendShapeFrameWeight(shape, frame))
                         || Enumerable.Range(0, moves.Length).Any(v => !Near(moves[v], movesNow[v], reach)
                             || !Near(normals[v], normalsNow[v], ValueTolerance) || !Near(tangents[v], tangentsNow[v], ValueTolerance)))
                         return $"would have another blend shape '{was.GetBlendShapeName(shape)}'";

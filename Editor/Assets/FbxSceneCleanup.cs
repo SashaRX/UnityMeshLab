@@ -163,15 +163,7 @@ namespace SashaRX.MeshLab
                         "removed" + (under > 0 ? $" with the {MeshValidation.Plural(under, "object", "objects")} under it" : "") + $", from '{model}'"));
                     continue;
                 }
-                string why = blocked.TryGetValue(node.id, out string reason) ? reason
-                    : keepAnimation && node.animated ? "an animation that stays in the file moves it"
-                    : node.bound ? "a skin is bound to it, or a bind pose holds it"
-                    : node.usedElsewhere ? "another object of the file uses it"
-                    : node.users.Any(u => u != node.id && !going.Contains(u)) ? "an object that stays uses it (a constraint, a look-at target)"
-                    // A dummy holding what stays is no empty dummy: nothing to say.
-                    : fault == FbxSceneFaults.EmptyDummies ? null
-                    : fault == FbxSceneFaults.HiddenObjects ? "objects that are shown are under it: hide them too, or show it"
-                    : "objects that stay are under it";
+                string why = blocked.TryGetValue(node.id, out string reason) ? reason : WhyItStays(node, fault, going, keepAnimation);
                 if (why != null) plan.kept.Add((subject, CheckOf(fault), "left in the file: " + why));
             }
 
@@ -200,6 +192,18 @@ namespace SashaRX.MeshLab
                         $"the copy embedded in '{model}' removed; a material that used it finds the map as a file"));
                 }
             return plan;
+        }
+
+        // Why an object that a check would take out stays; null when there is nothing to say.
+        static string WhyItStays(FbxSceneNode node, FbxSceneFaults fault, HashSet<long> going, bool keepAnimation)
+        {
+            if (keepAnimation && node.animated) return "an animation that stays in the file moves it";
+            if (node.bound) return "a skin is bound to it, or a bind pose holds it";
+            if (node.usedElsewhere) return "another object of the file uses it";
+            if (node.users.Any(u => u != node.id && !going.Contains(u))) return "an object that stays uses it (a constraint, a look-at target)";
+            // A dummy holding what stays is no empty dummy.
+            if (fault == FbxSceneFaults.EmptyDummies) return null;
+            return fault == FbxSceneFaults.HiddenObjects ? "objects that are shown are under it: hide them too, or show it" : "objects that stay are under it";
         }
 
         /// <summary>The scene of the FBX at <paramref name="fullPath"/>; null for an ASCII FBX. Pure: safe on a worker.</summary>
