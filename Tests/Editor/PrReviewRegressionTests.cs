@@ -552,7 +552,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 lods[li] = new LOD(.5f / (li + 1), new Renderer[] { child.AddComponent<MeshRenderer>() });
             }
             var group = root.AddComponent<LODGroup>(); group.SetLODs(lods);
-            var options = HierarchicalRepack.Options.Default; options.atlasResolutionPx = 64;
+            var options = HierarchicalRepack.Options.Default; options.atlasResolutionPx = 64; options.diagnosticLayouts = true;
             UvProgress.Begin("Review in-flight cancellation", true);
             try {
                 var task = HierarchicalRepack.BuildAsync(group, options);
@@ -578,10 +578,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 lods[li] = new LOD(.5f / (li + 1), new Renderer[] { child.AddComponent<MeshRenderer>() });
             }
             var group = root.AddComponent<LODGroup>(); group.SetLODs(lods);
+            var options = HierarchicalRepack.Options.Default; options.diagnosticLayouts = true;
             UvProgress.Begin("Review cancellation", true);
             try {
                 UvProgress.RequestCancel();
-                var result = HierarchicalRepack.Build(group, HierarchicalRepack.Options.Default);
+                var result = HierarchicalRepack.Build(group, options);
                 Assert.AreEqual("Cancelled", result.error);
                 Assert.IsNull(result.proxyUv2Clean); Assert.IsNull(result.proxyUv2Auto); Assert.IsNull(result.domainAtlasUv);
             }
@@ -605,10 +606,11 @@ namespace SashaRX.UnityMeshLab.Tests
                     var group = root.AddComponent<LODGroup>();
                     group.SetLODs(new[] { new LOD(.5f, new Renderer[] { renderer }) });
                     result = new HierarchicalRepack.Result {
+                        source = HierarchicalRepack.ReadSourceAsync("test", group.GetLODs(), false).Result,
                         groups = new[] { new HierarchicalRepack.LightingDomainGroup { groupId = 0, canonicalLod = 0, canonicalShellId = 0 } },
                         perLodShells = new[] { new[] { new HierarchicalRepack.Shell3D { faceIndices = new List<int> { 0, 1 }, totalArea = 1 } } }
                     };
-                    args = new object[] { group, HierarchicalRepack.Options.Default, 1f, result, false };
+                    args = new object[] { HierarchicalRepack.Options.Default, result, false };
                 }
                 var task = (System.Threading.Tasks.Task)method.Invoke(null, args);
                 if (result == null) Assert.Throws<InvalidOperationException>(() => task.GetAwaiter().GetResult());

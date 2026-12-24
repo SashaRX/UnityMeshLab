@@ -11,14 +11,15 @@
 //      of LOD0 vs a 2-tri box-face of LOD3 trivially gives ratio>1 and
 //      arbitrary angle picks.
 //
-//   2. shell-level (v2 main signal): extract 3D shells on the deepest LOD
-//      via face-adjacency + normal threshold (≤30°), then for every fine
-//      face pick the K=10 nearest shells by centroid and choose the one
-//      with the smallest normal angle. Reported angle is to the shell's
-//      area-weighted dominant normal; reported area-ratio is against
-//      TOTAL shell area (not a single triangle). This matches what the
-//      real HierarchicalRepack would do (LOD3 packs at shell granularity,
-//      not at triangle granularity).
+//   2. shell-level (v2 main signal): the 3D shells HierarchicalRepack finds
+//      on the deepest LOD, by its own code and default options, then for
+//      every fine face pick the K=10 nearest shells by centroid and choose
+//      the one with the smallest normal angle. Reported angle is to the
+//      shell's area-weighted dominant normal; reported area-ratio is against
+//      TOTAL shell area (not a single triangle), since the repack packs the
+//      deepest LOD at shell granularity.
+//
+// A face without area is no parent and is not counted, as the repack skips it.
 //
 // CSV gets both columns side-by-side. Console summary reports both. The
 // shell-level numbers are the ones that map to the GO/STOP decision in
@@ -29,6 +30,8 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
@@ -43,11 +46,6 @@ namespace SashaRX.UnityMeshLab
         // isometric — that band is the "safe" containment zone.
         static readonly float[] kThetaSamples = { 15f, 30f, 45f, 60f, 90f };
 
-        // Adjacency-based shell extraction on the deepest LOD: two adjacent
-        // faces belong to the same shell if their normals differ by less
-        // than this. Matches xatlas hard-edge analysis convention.
-        const float kShellNormalThresholdDeg = 30f;
-
         // K-nearest shells to consider when picking the best parent for a
         // fine face. The 1st-nearest by centroid often isn't the best by
         // angle on tessellated / curved deepest LODs — searching K=10
@@ -58,7 +56,7 @@ namespace SashaRX.UnityMeshLab
         [MenuItem(MenuPath, true)]
         static bool Validate()
         {
-            if (!DebugUi.Enabled) return false;
+            if (!DebugUi.Enabled || UiJob.BusyReason != null) return false;
             var go = Selection.activeGameObject;
             return go != null && go.GetComponentInParent<LODGroup>() != null;
         }
@@ -68,48 +66,121 @@ namespace SashaRX.UnityMeshLab
         {
             var lg = Selection.activeGameObject?.GetComponentInParent<LODGroup>();
             if (lg == null) return;
-            var (path, error) = ProbeAndTell(lg);
-            UiDialogs.Ask("Hierarchical Probe", error == null
+            ProbeAndTell(lg, (path, error) => UiDialogs.Ask("Hierarchical Probe", error == null
                 ? $"Done. The Console has the summary, this file every face:\n{path}"
-                : "The probe failed:\n" + error, "OK");
-        }
-
-        /// <summary>The probe of one LODGroup with its end told in the Diagnostics tab: the CSV it wrote, or why there is none.</summary>
-        internal static (string path, string error) ProbeAndTell(LODGroup lg)
-        {
-            try
-            {
-                string path = ProbeLodGroup(lg);
-                DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Ok, "Hierarchical probe of " + lg.name + ": done. The Console has the summary.", path);
-                return (path, null);
-            }
-            catch (System.Exception ex)
-            {
-                UvtLog.Error(UvtLog.Category.Benchmark, $"[HierDiag] Probe failed: {ex.Message}\n{ex.StackTrace}");
-                DiagnosticResults.Failed(DiagnosticGroup.Reports, "The hierarchical probe failed", ex.Message);
-                return (null, ex.Message);
-            }
+                : "The probe failed:\n" + error, "OK"));
         }
 
         /// <summary>
-        /// Probe a single LODGroup. Writes a per-face CSV under
-        /// <c>BenchmarkReports/hierdiag_&lt;ts&gt;_&lt;lgName&gt;.csv</c> and
-        /// logs a summary block to the console. Returns the CSV path.
+        /// The probe of one LODGroup as a job, its end told in the Diagnostics tab. <paramref name="told"/> gets the
+        /// CSV it wrote or, with no CSV, why there is none; it is not called after a Cancel.
         /// </summary>
-        // Standalone-menu entry — writes to BenchmarkReports/hierdiag_*.csv.
-        public static string ProbeLodGroup(LODGroup lg) => ProbeLodGroup(lg, null);
+        internal static void ProbeAndTell(LODGroup lg, System.Action<string, string> told = null)
+        {
+            if (UiJob.BusyReason is string busy) { UvtLog.Warn(UvtLog.Category.Benchmark, "[HierDiag] " + busy); return; }
+            string name = lg.name, path = null;
+            new UiJob("Hierarchical probe of " + name)
+                .InSlices("Comparing the LODs", () => Probing(lg, null, written => path = written))
+                .Then((outcome, error) =>
+                {
+                    if (outcome == UiJobOutcome.Cancelled)
+                    {
+                        DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Warning, "Hierarchical probe of " + name + ": stopped.");
+                        return;
+                    }
+                    if (error == null)
+                        DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Ok, "Hierarchical probe of " + name + ": done. The Console has the summary.", path);
+                    else
+                    {
+                        UvtLog.Error(UvtLog.Category.Benchmark, $"[HierDiag] Probe failed: {error.Message}\n{error.StackTrace}");
+                        DiagnosticResults.Failed(DiagnosticGroup.Reports, "The hierarchical probe failed", error.Message);
+                    }
+                    told?.Invoke(path, error?.Message);
+                })
+                .Start();
+        }
 
-        /// <summary>Run the probe and write its CSV. If <paramref name="outputDir"/>
-        /// is non-null the report lands as <c>{outputDir}/hier_probe.csv</c>
-        /// (used by the unified benchmark orchestrator). Null falls back to the
-        /// timestamped BenchmarkReports/ layout for standalone runs.</summary>
-        public static string ProbeLodGroup(LODGroup lg, string outputDir)
+        // The part of the probe's progress its read of the meshes takes.
+        const float kReadShare = 0.2f;
+
+        /// <summary>
+        /// The probe of a LODGroup as the steps of a job's sliced stage: a mesh read a step, then every face compared
+        /// and the CSV written on a worker. The summary goes to the Console, the CSV's path to <paramref name="written"/>.
+        /// With <paramref name="outputDir"/> it is <c>probe.csv</c> there (a benchmark's case), without one a file of
+        /// its own under <c>BenchmarkReports/hierdiag_&lt;stamp&gt;/</c>. Throws where there is nothing to compare.
+        /// </summary>
+        internal static IEnumerator<float> Probing(LODGroup lg, string outputDir, System.Action<string> written)
+        {
+            string path = ReportPath(lg.name, outputDir);
+            var levels = new Levels { name = lg.name };
+            using (var read = Reading(lg, levels))
+                while (read.MoveNext()) yield return kReadShare * read.Current;
+
+            (string text, bool any) summary = default;
+            using (var compare = UiJob.Wait("Comparing the LODs", token =>
+                {
+                    var records = levels.Compare(token);
+                    WriteReport(path, records, token);
+                    return (Summary(levels, records), records.Count > 0);
+                }, found => summary = found, kReadShare))
+                while (compare.MoveNext()) yield return Mathf.Lerp(kReadShare, 1f, levels.Compared);
+
+            if (summary.any) UvtLog.Info(UvtLog.Category.Benchmark, summary.text);
+            else UvtLog.Warn(UvtLog.Category.Benchmark, summary.text);
+            written(path);
+        }
+
+        /// <summary>A LODGroup as the probe reads it: the meshes of each group it can compare.</summary>
+        internal sealed class Levels
+        {
+            internal string name;
+            internal int deepest, probed, skipped;
+            /// <summary>A mesh group with its mesh by LOD level, null where a level has none; the deepest has one.</summary>
+            internal readonly List<(string key, HierarchicalRepack.SourceLod[] lods)> groups = new List<(string, HierarchicalRepack.SourceLod[])>();
+            int facesCompared;
+
+            /// <summary>How much of the comparison is over, 0..1. From any thread.</summary>
+            internal float Compared
+            {
+                get
+                {
+                    long faces = 0;
+                    foreach (var (_, lods) in groups)
+                        for (int li = 0; li < deepest; li++) faces += (lods[li]?.tris.Length ?? 0) / 3;
+                    return faces == 0 ? 1f : (float)Volatile.Read(ref facesCompared) / faces;
+                }
+            }
+
+            /// <summary>Every face of every finer LOD against its group's deepest one. No Unity object: for a worker.</summary>
+            internal List<FaceProbeRecord> Compare(CancellationToken token)
+            {
+                var records = new List<FaceProbeRecord>();
+                foreach (var (key, lods) in groups)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var parents = new DeepestLod(lods[deepest]);
+                    if (!parents.Any) { skipped++; continue; }
+                    bool any = false;
+                    for (int li = 0; li < deepest; li++)
+                    {
+                        if (lods[li] == null) continue;
+                        records.AddRange(parents.Match(key, li, lods[li], token, () => Interlocked.Increment(ref facesCompared)));
+                        any = true;
+                    }
+                    if (any) probed++;
+                }
+                return records;
+            }
+        }
+
+        // A mesh a step.
+        static IEnumerator<float> Reading(LODGroup lg, Levels levels)
         {
             var lods = lg.GetLODs();
             if (lods.Length < 2)
                 throw new System.InvalidOperationException(
                     "LODGroup needs at least 2 LOD levels for hierarchical probe.");
-            int deepestIdx = lods.Length - 1;
+            levels.deepest = lods.Length - 1;
 
             // Group renderers across LODs by MeshGroupKey so each fine renderer
             // is paired with its deepest-LOD counterpart even when there are
@@ -136,58 +207,34 @@ namespace SashaRX.UnityMeshLab
                 throw new System.InvalidOperationException(
                     "No renderers found under LODGroup.");
 
-            var allRecords = new List<FaceProbeRecord>();
-            int groupsProbed = 0, groupsSkipped = 0;
+            int done = 0, total = groups.Count * lods.Length;
             foreach (var kv in groups)
             {
-                var arr = kv.Value;
-                if (arr[deepestIdx] == null) { groupsSkipped++; continue; }
-                var deepMesh = arr[deepestIdx].GetComponent<MeshFilter>()?.sharedMesh;
-                if (deepMesh == null) { groupsSkipped++; continue; }
-
-                // World-space mesh diagonal first so canonicalization (used
-                // by ExtractShells to dedup seam-split verts) and per-fine
-                // probing share the same scale reference.
-                float meshDiag = HierarchicalRepack.ComputeMeshDiagonal(deepMesh, arr[deepestIdx].transform);
-                if (meshDiag < 1e-6f) meshDiag = 1f; // safety: avoid div-by-zero
-
-                var deepFaces  = BuildFaceData(deepMesh, arr[deepestIdx].transform);
-                var deepCanonical = BuildCanonicalTris(deepMesh, arr[deepestIdx].transform, meshDiag);
-                var deepShells = ExtractShells(deepFaces, deepCanonical, deepMesh.vertexCount);
-                bool any = false;
-                for (int li = 0; li < deepestIdx; li++)
+                if (FilterOf(kv.Value[levels.deepest]) == null)
                 {
-                    if (arr[li] == null) continue;
-                    var fineMesh = arr[li].GetComponent<MeshFilter>()?.sharedMesh;
-                    if (fineMesh == null) continue;
-                    var fineFaces = BuildFaceData(fineMesh, arr[li].transform);
-                    ProbeFineAgainstDeep(kv.Key, li, fineFaces, deepFaces, deepShells, meshDiag, allRecords);
-                    any = true;
+                    levels.skipped++;
+                    done += lods.Length;
+                    continue;
                 }
-                if (any) groupsProbed++;
+                var read = new HierarchicalRepack.SourceLod[lods.Length];
+                for (int li = levels.deepest; li >= 0; li--)
+                {
+                    var filter = FilterOf(kv.Value[li]);
+                    if (filter != null) read[li] = HierarchicalRepack.ReadLod(filter);
+                    yield return (float)++done / total;
+                }
+                levels.groups.Add((kv.Key, read));
             }
-
-            string outPath = WriteReport(lg.name, allRecords, outputDir);
-            LogSummary(lg.name, allRecords, groupsProbed, groupsSkipped, deepestIdx);
-            return outPath;
         }
 
-        struct FaceData
+        // The renderer's filter when it holds a mesh.
+        static MeshFilter FilterOf(Renderer renderer)
         {
-            public Vector3 centroid;   // world-space
-            public Vector3 normal;     // world-space, unit length
-            public float   area;       // world-space triangle area
+            var filter = renderer != null ? renderer.GetComponent<MeshFilter>() : null;
+            return filter != null && filter.sharedMesh != null ? filter : null;
         }
 
-        struct ShellData
-        {
-            public Vector3 centroid;       // area-weighted world-space
-            public Vector3 dominantNormal; // area-weighted world-space, unit length
-            public float   totalArea;
-            public int     faceCount;
-        }
-
-        struct FaceProbeRecord
+        internal struct FaceProbeRecord
         {
             public string groupKey;
             public int    lodIndex;             // fine LOD level (0 = LOD0)
@@ -213,255 +260,102 @@ namespace SashaRX.UnityMeshLab
             public float  fineArea;
         }
 
-        /// <summary>Quantize world-space vertex positions onto a grid
-        /// (cell = meshDiag × 1e-5) and rewrite the mesh's triangle index
-        /// array so each corner references its canonical (grid-cell) ID.
-        /// Mirrors <c>HierarchicalRepack.BuildCanonicalIndices</c> so the
-        /// probe's shell counts agree with the repack pipeline's — without
-        /// dedup, Unity UV/normal seam splits fragment continuous surfaces
-        /// into many single-tri shells and distort the GO/STOP signal.</summary>
-        static int[] BuildCanonicalTris(Mesh mesh, Transform xform, float meshDiag)
-        {
-            var localVerts = mesh.vertices;
-            var tris = mesh.triangles;
-            int vn = localVerts.Length;
-            var canonical = new int[vn];
-            for (int i = 0; i < vn; i++) canonical[i] = -1;
-
-            float cell = Mathf.Max(meshDiag, 1f) * 1e-5f;
-            float invCell = 1f / cell;
-            var grid = new Dictionary<(long, long, long), int>(vn);
-            int next = 0;
-            for (int t = 0; t < tris.Length; t++)
-            {
-                int vi = tris[t];
-                if (canonical[vi] >= 0) continue;
-                var p = xform.TransformPoint(localVerts[vi]);
-                var key = ((long)Mathf.Floor(p.x * invCell),
-                           (long)Mathf.Floor(p.y * invCell),
-                           (long)Mathf.Floor(p.z * invCell));
-                if (!grid.TryGetValue(key, out int id))
-                {
-                    id = next++;
-                    grid[key] = id;
-                }
-                canonical[vi] = id;
-            }
-            var rewritten = new int[tris.Length];
-            for (int t = 0; t < tris.Length; t++)
-                rewritten[t] = canonical[tris[t]];
-            return rewritten;
-        }
-
         /// <summary>
-        /// Read mesh.vertices once, transform to world space, derive per-tri
-        /// centroid/normal/area. Returns a flat array indexed by tri index.
+        /// The deepest LOD's mesh of a group as the faces of the finer ones are held against it: its faces and the
+        /// shells the repack finds on it. Plain data, safe on a worker.
         /// </summary>
-        static FaceData[] BuildFaceData(Mesh mesh, Transform xform)
+        internal sealed class DeepestLod
         {
-            var localVerts = mesh.vertices;
-            var verts = new Vector3[localVerts.Length];
-            for (int i = 0; i < localVerts.Length; i++)
-                verts[i] = xform.TransformPoint(localVerts[i]);
-            var tris = mesh.triangles;
-            int n = tris.Length / 3;
-            var data = new FaceData[n];
-            for (int f = 0; f < n; f++)
-            {
-                var a = verts[tris[f * 3]];
-                var b = verts[tris[f * 3 + 1]];
-                var c = verts[tris[f * 3 + 2]];
-                data[f].centroid = (a + b + c) / 3f;
-                var cross = Vector3.Cross(b - a, c - a);
-                float mag = cross.magnitude;
-                data[f].normal = mag > 1e-12f ? cross / mag : Vector3.up;
-                data[f].area   = mag * 0.5f;
-            }
-            return data;
-        }
+            readonly HierarchicalRepack.Face3D[] faces;
+            readonly HierarchicalRepack.Shell3D[] shells;
+            readonly Vector3[] faceCentroids, shellCentroids;
+            readonly float diagonal;
 
-        /// <summary>
-        /// Extract "3D shells" from the deepest LOD: connected groups of faces
-        /// whose adjacent-pair normal angle is below
-        /// <see cref="kShellNormalThresholdDeg"/>. Adjacency = shared edge
-        /// (two vertex indices in common). For each shell, compute area-weighted
-        /// dominant normal and centroid + total area. The shell index for each
-        /// face is returned in <paramref name="faceToShell"/>.
-        /// <paramref name="canonicalTris"/> must reference position-deduplicated
-        /// vertex IDs (see <see cref="BuildCanonicalTris"/>) so seam-split
-        /// vertices in Unity meshes don't fragment a single physical surface.
-        /// </summary>
-        static ShellData[] ExtractShells(FaceData[] faces, int[] canonicalTris, int vertexCount)
-        {
-            int n = faces.Length;
-            if (n == 0) return new ShellData[0];
-
-            // Build edge → list-of-faces map for adjacency.
-            // Key = (minVi, maxVi) packed as long.
-            var edgeFaces = new Dictionary<long, List<int>>(n * 3, PackedKeyComparer.Instance);
-            void AddEdge(int va, int vb, int face)
+            internal DeepestLod(HierarchicalRepack.SourceLod lod)
             {
-                long key = va < vb
-                    ? ((long)va << 32) | (uint)vb
-                    : ((long)vb << 32) | (uint)va;
-                if (!edgeFaces.TryGetValue(key, out var list))
+                faces = lod.Faces();
+                faceCentroids = Centroids(lod);
+                diagonal = HierarchicalRepack.Diagonal(lod.worldVerts);
+                if (diagonal < 1e-6f) diagonal = 1f; // no division by zero
+                var options = HierarchicalRepack.Options.Default;
+                shells = HierarchicalRepack.ExtractShells(faces,
+                    HierarchicalRepack.BuildCanonicalIndices(lod.worldVerts, lod.tris, diagonal),
+                    options.shellNormalThresholdDeg, options.shellMergeAngleDeg, new int[faces.Length]);
+                shellCentroids = new Vector3[shells.Length];
+                for (int si = 0; si < shells.Length; si++)
                 {
-                    list = new List<int>(2);
-                    edgeFaces[key] = list;
+                    foreach (int f in shells[si].faceIndices)
+                        shellCentroids[si] += faceCentroids[f] * faces[f].area;
+                    shellCentroids[si] /= shells[si].totalArea;
                 }
-                list.Add(face);
-            }
-            for (int f = 0; f < n; f++)
-            {
-                int v0 = canonicalTris[f * 3], v1 = canonicalTris[f * 3 + 1], v2 = canonicalTris[f * 3 + 2];
-                AddEdge(v0, v1, f); AddEdge(v1, v2, f); AddEdge(v2, v0, f);
             }
 
-            float thresholdCos = Mathf.Cos(kShellNormalThresholdDeg * Mathf.Deg2Rad);
+            /// <summary>Whether any face has area, and so there is a parent to find.</summary>
+            internal bool Any => shells.Length > 0;
 
-            // Union-find over faces by adjacency + normal compatibility.
-            var components = new DisjointSet(n);
-
-            foreach (var kv in edgeFaces)
+            /// <summary>
+            /// A record per face with area of a finer LOD, in the order of its triangles: the nearest single face by
+            /// centroid (face-level reference), and of the K nearest shells the one with the best angle (shell-level
+            /// main signal). Every face against every face, O(N×M), on all cores but one; each finds its parents alone,
+            /// so the records do not depend on their number. <paramref name="compared"/> is called after each face, on
+            /// any of them.
+            /// </summary>
+            internal List<FaceProbeRecord> Match(string groupKey, int lodIndex, HierarchicalRepack.SourceLod lod,
+                CancellationToken token = default, System.Action compared = null)
             {
-                var list = kv.Value;
-                if (list.Count < 2) continue;
-                for (int i = 0; i < list.Count; i++)
-                    for (int j = i + 1; j < list.Count; j++)
+                var fine = lod.Faces();
+                var centroids = Centroids(lod);
+                var found = new FaceProbeRecord[fine.Length];
+                var cores = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Mathf.Max(1, System.Environment.ProcessorCount - 1) };
+                // A core's nearest shells, sorted by distance, nearest first: (distSq, shellIndex).
+                Parallel.For(0, fine.Length, cores, () => new (float dsq, int si)[Mathf.Min(kShellSearchK, shells.Length)], (f, _, nearest) =>
+                {
+                    if (fine[f].area > 0f)
                     {
-                        float d = Vector3.Dot(faces[list[i]].normal, faces[list[j]].normal);
-                        if (d >= thresholdCos) components.Union(list[i], list[j]);
+                        var record = Match(centroids[f], fine[f], nearest);
+                        record.groupKey = groupKey;
+                        record.lodIndex = lodIndex;
+                        record.faceIndex = f;
+                        found[f] = record;
                     }
+                    compared?.Invoke();
+                    return nearest;
+                }, _ => { });
+                var records = new List<FaceProbeRecord>(fine.Length);
+                for (int f = 0; f < fine.Length; f++)
+                    if (fine[f].area > 0f) records.Add(found[f]);
+                return records;
             }
 
-            // Materialise shells.
-            var shellOf = new int[n];
-            var rootToShell = new Dictionary<int, int>();
-            var accumNormal = new List<Vector3>();
-            var accumCentroid = new List<Vector3>();
-            var accumArea = new List<float>();
-            var accumCount = new List<int>();
-            for (int f = 0; f < n; f++)
+            FaceProbeRecord Match(Vector3 centroid, HierarchicalRepack.Face3D face, (float dsq, int si)[] nearest)
             {
-                int r = components.Find(f);
-                if (!rootToShell.TryGetValue(r, out int si))
-                {
-                    si = accumNormal.Count;
-                    rootToShell[r] = si;
-                    accumNormal.Add(Vector3.zero);
-                    accumCentroid.Add(Vector3.zero);
-                    accumArea.Add(0f);
-                    accumCount.Add(0);
-                }
-                shellOf[f] = si;
-                float a = faces[f].area;
-                accumNormal[si]  = accumNormal[si]  + faces[f].normal * a;
-                accumCentroid[si] = accumCentroid[si] + faces[f].centroid * a;
-                accumArea[si]    = accumArea[si]    + a;
-                accumCount[si]   = accumCount[si]   + 1;
-            }
-            var shells = new ShellData[accumNormal.Count];
-            for (int si = 0; si < shells.Length; si++)
-            {
-                float ta = accumArea[si];
-                shells[si].totalArea = ta;
-                shells[si].faceCount = accumCount[si];
-                if (ta > 1e-12f)
-                {
-                    shells[si].centroid = accumCentroid[si] / ta;
-                    var n2 = accumNormal[si] / ta;
-                    float m = n2.magnitude;
-                    shells[si].dominantNormal = m > 1e-12f ? n2 / m : Vector3.up;
-                }
-                else
-                {
-                    shells[si].dominantNormal = Vector3.up;
-                }
-            }
-            return shells;
-        }
-
-        /// <summary>
-        /// For each fine face: brute-force nearest deepest-LOD triangle (face-level
-        /// reference), plus K-nearest deepest-LOD shells + best-angle pick
-        /// (shell-level main signal). O(N×M) per LOD pair — fine for diag on
-        /// &lt;30k face meshes.
-        /// </summary>
-        static void ProbeFineAgainstDeep(string groupKey, int lodIndex,
-            FaceData[] fine, FaceData[] deep, ShellData[] shells, float meshDiagonal,
-            List<FaceProbeRecord> sink)
-        {
-            if (deep.Length == 0) return;
-            // Reusable K-nearest buffer for shell search: (distSq, shellIndex).
-            int K = Mathf.Min(kShellSearchK, shells.Length);
-            var topShells = new (float dsq, int si)[K];
-
-            for (int f = 0; f < fine.Length; f++)
-            {
-                Vector3 fc = fine[f].centroid;
-
                 // (A) face-level: nearest single deepest-LOD triangle by centroid.
                 int   bestFace = -1;
                 float bestFaceDistSq = float.MaxValue;
-                for (int g = 0; g < deep.Length; g++)
+                for (int g = 0; g < faces.Length; g++)
                 {
-                    float dsq = (fc - deep[g].centroid).sqrMagnitude;
+                    if (faces[g].area <= 0f) continue;
+                    float dsq = (centroid - faceCentroids[g]).sqrMagnitude;
                     if (dsq < bestFaceDistSq) { bestFaceDistSq = dsq; bestFace = g; }
                 }
 
                 // (B) shell-level: K nearest shells by centroid, then pick the
                 //     one with the smallest angle to the fine face's normal.
-                //     Initialize buffer with +∞.
-                for (int k = 0; k < K; k++) topShells[k] = (float.MaxValue, -1);
-                for (int si = 0; si < shells.Length; si++)
-                {
-                    float dsq = (fc - shells[si].centroid).sqrMagnitude;
-                    // Insertion into sorted top-K (smallest distSq first).
-                    if (dsq >= topShells[K - 1].dsq) continue;
-                    int pos = K - 1;
-                    while (pos > 0 && topShells[pos - 1].dsq > dsq)
-                    {
-                        topShells[pos] = topShells[pos - 1];
-                        pos--;
-                    }
-                    topShells[pos] = (dsq, si);
-                }
+                NearestShells(centroid, nearest);
                 int   bestShell = -1;
                 float bestShellAngle = float.MaxValue;
                 float bestShellDistSq = float.MaxValue;
-                for (int k = 0; k < K; k++)
+                foreach (var (dsq, si) in nearest)
                 {
-                    int si = topShells[k].si;
                     if (si < 0) break;
-                    float dot = Vector3.Dot(fine[f].normal, shells[si].dominantNormal);
-                    if (dot >  1f) dot =  1f;
-                    if (dot < -1f) dot = -1f;
-                    float ang = Mathf.Acos(dot) * Mathf.Rad2Deg;
-                    if (ang < bestShellAngle)
+                    float angle = AngleDeg(face.normal, shells[si].dominantNormal);
+                    if (angle < bestShellAngle)
                     {
-                        bestShellAngle  = ang;
+                        bestShellAngle  = angle;
                         bestShell       = si;
-                        bestShellDistSq = topShells[k].dsq;
+                        bestShellDistSq = dsq;
                     }
                 }
-
-                // Record both modes.
-                float faceAngle, faceRatio;
-                if (bestFace >= 0)
-                {
-                    float dot = Vector3.Dot(fine[f].normal, deep[bestFace].normal);
-                    if (dot >  1f) dot =  1f;
-                    if (dot < -1f) dot = -1f;
-                    faceAngle = Mathf.Acos(dot) * Mathf.Rad2Deg;
-                    faceRatio = deep[bestFace].area > 1e-12f
-                        ? fine[f].area / deep[bestFace].area
-                        : float.PositiveInfinity;
-                }
-                else { faceAngle = 0f; faceRatio = 0f; }
-
-                float shellRatio = (bestShell >= 0 && shells[bestShell].totalArea > 1e-12f)
-                    ? fine[f].area / shells[bestShell].totalArea
-                    : float.PositiveInfinity;
 
                 // Perpendicular distance from fine-face centroid to the parent
                 // shell's mean plane. Normalized by the deepest-LOD mesh
@@ -471,66 +365,66 @@ namespace SashaRX.UnityMeshLab
                 // how far ALONG the shell's normal the fine face sits.
                 float perpNorm = 0f;
                 if (bestShell >= 0)
-                {
-                    var s = shells[bestShell];
-                    float perp = Mathf.Abs(Vector3.Dot(fine[f].centroid - s.centroid, s.dominantNormal));
-                    perpNorm = perp / meshDiagonal;
-                }
+                    perpNorm = Mathf.Abs(Vector3.Dot(centroid - shellCentroids[bestShell], shells[bestShell].dominantNormal)) / diagonal;
 
-                sink.Add(new FaceProbeRecord
+                return new FaceProbeRecord
                 {
-                    groupKey               = groupKey,
-                    lodIndex               = lodIndex,
-                    faceIndex              = f,
                     parentFaceIndex        = bestFace,
                     faceCentroidDistance   = Mathf.Sqrt(bestFaceDistSq),
-                    faceAngleDeg           = faceAngle,
-                    faceAreaRatio          = faceRatio,
+                    faceAngleDeg           = bestFace >= 0 ? AngleDeg(face.normal, faces[bestFace].normal) : 0f,
+                    faceAreaRatio          = bestFace >= 0 ? face.area / faces[bestFace].area : 0f,
                     parentShellIndex       = bestShell,
                     shellCentroidDistance  = Mathf.Sqrt(bestShellDistSq),
-                    shellAngleDeg          = bestShellAngle == float.MaxValue ? 0f : bestShellAngle,
-                    shellAreaRatio         = shellRatio,
+                    shellAngleDeg          = bestShell >= 0 ? bestShellAngle : 0f,
+                    shellAreaRatio         = bestShell >= 0 ? face.area / shells[bestShell].totalArea : float.PositiveInfinity,
                     shellPerpDistanceNorm  = perpNorm,
-                    fineArea               = fine[f].area,
-                });
+                    fineArea               = face.area,
+                };
+            }
+
+            void NearestShells(Vector3 centroid, (float dsq, int si)[] nearest)
+            {
+                for (int k = 0; k < nearest.Length; k++) nearest[k] = (float.MaxValue, -1);
+                for (int si = 0; si < shells.Length; si++)
+                {
+                    float dsq = (centroid - shellCentroids[si]).sqrMagnitude;
+                    // Insertion into the sorted nearest ones.
+                    if (dsq >= nearest[nearest.Length - 1].dsq) continue;
+                    int pos = nearest.Length - 1;
+                    while (pos > 0 && nearest[pos - 1].dsq > dsq)
+                    {
+                        nearest[pos] = nearest[pos - 1];
+                        pos--;
+                    }
+                    nearest[pos] = (dsq, si);
+                }
+            }
+
+            static float AngleDeg(Vector3 a, Vector3 b) => Mathf.Acos(Mathf.Clamp(Vector3.Dot(a, b), -1f, 1f)) * Mathf.Rad2Deg;
+
+            static Vector3[] Centroids(HierarchicalRepack.SourceLod lod)
+            {
+                var centroids = new Vector3[lod.tris.Length / 3];
+                for (int f = 0; f < centroids.Length; f++)
+                    centroids[f] = (lod.worldVerts[lod.tris[f * 3]] + lod.worldVerts[lod.tris[f * 3 + 1]] + lod.worldVerts[lod.tris[f * 3 + 2]]) / 3f;
+                return centroids;
             }
         }
 
-        // Default write — used when the probe is invoked standalone (no
-        // unified benchmark output directory). Writes to BenchmarkReports/.
-        static string WriteReport(string lgName, List<FaceProbeRecord> records)
-            => WriteReport(lgName, records, null);
-
-        /// <summary>Write the probe report. If <paramref name="outputDir"/> is
-        /// non-null the CSV lands under it as <c>probe.csv</c> (fixed
-        /// name — one probe per case, subfolder identifies the technique).
-        /// Otherwise falls back to the legacy
-        /// BenchmarkReports/hierdiag_&lt;stamp&gt;_&lt;name&gt;.csv layout for
-        /// standalone runs.</summary>
-        static string WriteReport(string lgName, List<FaceProbeRecord> records,
-            string outputDir)
+        // The CSV of a run, not made yet. The main thread's: it asks where the project is.
+        static string ReportPath(string lgName, string outputDir)
         {
-            string dir;
-            string path;
-            if (!string.IsNullOrEmpty(outputDir))
-            {
-                dir = outputDir;
-                Directory.CreateDirectory(dir);
-                path = Path.Combine(dir, "probe.csv");
-            }
-            else
-            {
-                string projectRoot = Directory.GetParent(Application.dataPath)?.FullName
-                                     ?? Application.dataPath;
-                // Never write into the BenchmarkReports/ root — every run gets its
-                // own dated subfolder, matching the unified benchmark layout.
-                string stamp = System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff",
-                    CultureInfo.InvariantCulture);
-                dir = Path.Combine(projectRoot, "BenchmarkReports", $"hierdiag_{stamp}");
-                Directory.CreateDirectory(dir);
-                path = Path.Combine(dir, $"hierdiag_{stamp}_{Sanitize(lgName)}.csv");
-            }
+            // One probe per case: the subfolder identifies the technique.
+            if (!string.IsNullOrEmpty(outputDir)) return Path.Combine(outputDir, "probe.csv");
+            // Never write into the BenchmarkReports/ root — every run gets its
+            // own dated subfolder, matching the unified benchmark layout.
+            string stamp = System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
+            return Path.Combine(SweepRunner.ReportsRoot(), $"hierdiag_{stamp}",
+                $"hierdiag_{stamp}_{SweepRunner.SanitizeForPath(string.IsNullOrEmpty(lgName) ? "unnamed" : lgName)}.csv");
+        }
 
+        static void WriteReport(string path, List<FaceProbeRecord> records, CancellationToken token)
+        {
             var sb = new StringBuilder();
             sb.AppendLine("groupKey,lodIndex,faceIndex," +
                           "parentFaceIndex,faceCentroidDistance,faceAngleDeg,faceAreaRatio," +
@@ -539,7 +433,7 @@ namespace SashaRX.UnityMeshLab
             var inv = CultureInfo.InvariantCulture;
             foreach (var r in records)
             {
-                sb.Append(CsvField(r.groupKey)).Append(',');
+                sb.Append(CsvUtil.Escape(r.groupKey)).Append(',');
                 sb.Append(r.lodIndex.ToString(inv)).Append(',');
                 sb.Append(r.faceIndex.ToString(inv)).Append(',');
                 sb.Append(r.parentFaceIndex.ToString(inv)).Append(',');
@@ -554,26 +448,21 @@ namespace SashaRX.UnityMeshLab
                 sb.Append(r.fineArea.ToString("R", inv));
                 sb.AppendLine();
             }
-            File.WriteAllText(path, sb.ToString(), new UTF8Encoding(false));
-            return path;
+            token.ThrowIfCancellationRequested();
+            WholeFile.WriteAllText(path, sb.ToString());
         }
 
-        static void LogSummary(string lgName, List<FaceProbeRecord> records,
-            int groupsProbed, int groupsSkipped, int deepestIdx)
+        static string Summary(Levels levels, List<FaceProbeRecord> records)
         {
             if (records.Count == 0)
-            {
-                UvtLog.Warn(UvtLog.Category.Benchmark,
-                    $"[HierDiag] {lgName}: 0 face records " +
-                    $"(groups probed={groupsProbed}, skipped={groupsSkipped}).");
-                return;
-            }
+                return $"[HierDiag] {levels.name}: 0 face records " +
+                    $"(groups probed={levels.probed}, skipped={levels.skipped}).";
 
             var sb = new StringBuilder();
             sb.AppendLine();
-            sb.AppendLine($"[HierDiag] '{lgName}' — {records.Count} fine faces " +
-                $"probed against deepest LOD (idx={deepestIdx}). " +
-                $"groups: {groupsProbed} probed, {groupsSkipped} skipped.");
+            sb.AppendLine($"[HierDiag] '{levels.name}' — {records.Count} fine faces " +
+                $"probed against deepest LOD (idx={levels.deepest}). " +
+                $"groups: {levels.probed} probed, {levels.skipped} skipped.");
 
             // Mode A: face-level (naive v1 baseline)
             sb.AppendLine("  FACE-LEVEL (v1: nearest deepest triangle):");
@@ -622,7 +511,7 @@ namespace SashaRX.UnityMeshLab
                     $"perp mean={mPerp,6:F3}  <1%: {100f * p1 / n:F1}%  <5%: {100f * p5 / n:F1}%");
             }
 
-            UvtLog.Info(UvtLog.Category.Benchmark, sb.ToString());
+            return sb.ToString();
         }
 
         static void EmitPerpStats(StringBuilder sb, List<FaceProbeRecord> records, string indent)
@@ -635,19 +524,12 @@ namespace SashaRX.UnityMeshLab
             }
             if (vals.Count == 0) return;
             vals.Sort();
-            float Pct(double p)
-            {
-                int i = (int)System.Math.Round(p * (vals.Count - 1));
-                if (i < 0) i = 0;
-                if (i >= vals.Count) i = vals.Count - 1;
-                return vals[i];
-            }
             int total = vals.Count;
             int under1pct  = 0; foreach (var x in vals) if (x < 0.01f) under1pct++;
             int under5pct  = 0; foreach (var x in vals) if (x < 0.05f) under5pct++;
             int under15pct = 0; foreach (var x in vals) if (x < 0.15f) under15pct++;
-            sb.AppendLine($"{indent}distribution: p50={Pct(0.50):F4}  p90={Pct(0.90):F4}  " +
-                $"p99={Pct(0.99):F4}  max={vals[vals.Count - 1]:F4}");
+            sb.AppendLine($"{indent}distribution: p50={Percentile(vals, 0.50):F4}  p90={Percentile(vals, 0.90):F4}  " +
+                $"p99={Percentile(vals, 0.99):F4}  max={vals[vals.Count - 1]:F4}");
             sb.AppendLine($"{indent}  <1% mesh diag (glued):   {under1pct,7} / {total} ({100f * under1pct / total:F1}%)");
             sb.AppendLine($"{indent}  <5% mesh diag (attached):{under5pct,7} / {total} ({100f * under5pct / total:F1}%)");
             sb.AppendLine($"{indent}  <15% mesh diag (close):  {under15pct,7} / {total} ({100f * under15pct / total:F1}%)");
@@ -679,35 +561,15 @@ namespace SashaRX.UnityMeshLab
             }
             if (ratios.Count == 0) return;
             ratios.Sort();
-            float Pct(double p)
-            {
-                int i = (int)System.Math.Round(p * (ratios.Count - 1));
-                if (i < 0) i = 0;
-                if (i >= ratios.Count) i = ratios.Count - 1;
-                return ratios[i];
-            }
             int over = 0; foreach (var x in ratios) if (x > 1.0f) over++;
             sb.AppendLine($"{indent}area ratio (fine/parent): " +
-                $"p50={Pct(0.50):F3}  p90={Pct(0.90):F3}  p99={Pct(0.99):F3}  " +
+                $"p50={Percentile(ratios, 0.50):F3}  p90={Percentile(ratios, 0.90):F3}  p99={Percentile(ratios, 0.99):F3}  " +
                 $"max={ratios[ratios.Count - 1]:F3}");
             sb.AppendLine($"{indent}  fine LARGER than parent (ratio>1): " +
                 $"{over}/{ratios.Count} ({100f * over / ratios.Count:F1}%) → promotion candidates");
         }
 
-        static string CsvField(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            if (s.IndexOfAny(new[] { ',', '"', '\n', '\r' }) < 0) return s;
-            return "\"" + s.Replace("\"", "\"\"") + "\"";
-        }
-
-        static string Sanitize(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "unnamed";
-            var sb = new StringBuilder(s.Length);
-            foreach (char c in s)
-                sb.Append(char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
-            return sb.ToString();
-        }
+        static float Percentile(List<float> sorted, double share)
+            => sorted[(int)System.Math.Round(share * (sorted.Count - 1))];
     }
 }

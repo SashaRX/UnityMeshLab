@@ -1,9 +1,10 @@
 // HierarchicalRepack.cs — builder for the hierarchical UV2 atlas: the shells
 // of all LODs are grouped into lighting domains first, then packed once.
 //
-// Build() runs, in this order:
+// Build() runs, in this order (1, B, 2 and 3 only with Options.diagnosticLayouts:
+// they make the layouts of the benchmark's pictures, and nothing after them reads those):
 //   1  proxy UV2 variants of the deepest LOD
-//   B  classical unwrap of each finer LOD (a diagnostic)
+//   B  classical unwrap of each finer LOD
 //   2  Poisson samples on the active proxy
 //   3  those samples projected onto each finer LOD
 //   C  3D shells per LOD, one group seeded per shell of the deepest LOD
@@ -17,8 +18,8 @@
 //   • Build / BuildAsync(LODGroup, Options) → Result
 //   • BuildAndWriteForCaseAsync(LODGroup, Options, string) → Result
 //   • BuildStageDSweepAsync — stage D's thresholds swept, scored by E3
-//   • BuildFinalMeshes(LODGroup, Result) — stage F, meshes from finalUv2 /
-//     finalTris / finalSourceVertexIdx (applied by HierarchicalApply)
+//   • BuildFinalMeshes(Result) — stage F, meshes from finalUv2 /
+//     finalFaceSource (applied by HierarchicalApply)
 //
 // The architecture, its non-goals and how to judge a run:
 // Documentation~/Dev/Transfer/HIERARCHICAL_CASCADE.md.
@@ -28,6 +29,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -91,10 +93,16 @@ namespace SashaRX.UnityMeshLab
             /// own domain.</summary>
             public int skipMaxFaceCount;
 
-            /// <summary>Which proxy UV2 variant drives the downstream
-            /// per-shell projection. All three variants are still emitted
-            /// as diagnostic PNGs (proxy_uv2_clean/raw/auto.png) regardless
-            /// — this only picks which one Stage 2+ actually consumes.</summary>
+            /// <summary>Also makes the layouts of the diagnostic PNGs (stages 1, B,
+            /// 2 and 3): two to three packs of the deepest LOD, one of each finer
+            /// LOD, and the proxy samples. The final UV2 does not depend on them,
+            /// so only <see cref="BuildAndWriteForCaseAsync"/>, which writes the
+            /// PNGs, turns this on.</summary>
+            public bool diagnosticLayouts;
+
+            /// <summary>Which proxy UV2 variant Stage 2 samples. All three
+            /// variants are emitted as diagnostic PNGs
+            /// (proxy_uv2_clean/raw/auto.png) regardless.</summary>
             public ProxyMode proxyMode;
 
             /// <summary>Stage 2 Poisson sampling rate: samples per unit
@@ -139,7 +147,7 @@ namespace SashaRX.UnityMeshLab
             };
         }
 
-        /// <summary>Which UV2 layout drives Stage 2+ per-shell projection.</summary>
+        /// <summary>Which UV2 layout of the deepest LOD Stage 2 samples.</summary>
         public enum ProxyMode
         {
             /// <summary>UV0 → sym-split → ARAP → xatlas pack. Preserves
@@ -162,10 +170,13 @@ namespace SashaRX.UnityMeshLab
 
         public class Result
         {
+            /// <summary>What the build read of the LODGroup: every stage, picture and final
+            /// mesh takes a LOD's renderer and mesh from here. Null until it is read.</summary>
+            internal Source source;
             /// <summary>PR-3 stage 1: clean UV2 layout for the deepest LOD,
-            /// produced by xatlas auto-pack on its existing UV0. Diagnostic /
-            /// reference for fine-LOD shell projection in subsequent stages.
-            /// Null if the deepest LOD has no UV0 or xatlas couldn't pack.</summary>
+            /// produced by xatlas auto-pack on its existing UV0. Null, as all
+            /// of stages 1, B, 2 and 3, without <see cref="Options.diagnosticLayouts"/>,
+            /// and if the deepest LOD has no UV0 or xatlas couldn't pack.</summary>
             public Vector2[] proxyUv2;
             /// <summary>Companion to <see cref="proxyUv2"/> — the deepest LOD's
             /// triangle indices (mesh.triangles) so the UV2 array can be
@@ -198,17 +209,14 @@ namespace SashaRX.UnityMeshLab
             public Vector3[] proxyWorldVertsAuto;
             /// <summary>PR-3 Stage 2: Poisson-style samples drawn uniformly
             /// across the active proxy's 3D surface, each carrying the
-            /// proxy UV2 it lands on. Drives Stage 3+ projection onto fine
-            /// LOD shells. Null until Stage 2 runs.</summary>
+            /// proxy UV2 it lands on. Null until Stage 2 runs.</summary>
             public ProxySample[] proxySamples;
 
-            /// <summary>PR-3 Stage 3: per-fine-LOD projection of proxy
-            /// samples onto the LOD's 3D surface. Indexed by LOD; entries
-            /// for the deepest LOD or for LODs that don't have a renderer
-            /// are null. Lets Stage 4 ask "which proxy shell dominates
-            /// this fine face" and "how many samples hit this region" in
-            /// O(1) per query.</summary>
-            public FineLodProjection[] lodProjections;
+            /// <summary>PR-3 Stage 3: per fine LOD, how many proxy samples
+            /// landed within the overlay distance on each face. Indexed by
+            /// LOD; null for the deepest LOD and for LODs that don't have a
+            /// renderer. Drives the heat-map (lod{N}_proxy_hits.png).</summary>
+            public int[][] proxyHitsPerFace;
             /// <summary>PR-3 Stage 5 output: final UV2 per vertex, per fine
             /// LOD. Indexed by LOD; entries for the deepest LOD or for
             /// LODs that didn't get a Stage 5 pass are null. Inner array
@@ -224,20 +232,12 @@ namespace SashaRX.UnityMeshLab
             /// vertex set (NOT the original mesh.triangles).</summary>
             public int[][]     finalTris;
             /// <summary>PR-3 Stage 5: for each output vertex, the index
-            /// into the original mesh.vertices it was duplicated from.
-            /// Stage 6 (mesh rebuild) will use this to copy positions,
-            /// normals, tangents, UV0, etc. onto the duplicated mesh.
-            /// </summary>
+            /// into the original mesh.vertices it was duplicated from:
+            /// Stage E3 tells faces that share a vertex by it.</summary>
             public int[][]     finalSourceVertexIdx;
-            /// <summary>PR-3 Stage 5: total V extent of the final atlas
-            /// after promotion strip is appended. 1.0 if every fine shell
-            /// overlaid cleanly; higher when shells needed promotion.
-            /// </summary>
-            public float finalAtlasV;
-            /// <summary>PR-3 Stage 6: cloned fine-LOD meshes with the
-            /// new uv2 baked in (and vertex attributes duplicated to
-            /// match the seam-vertex split). Indexed by LOD; null for
-            /// the deepest LOD and for LODs whose projection failed.
+            /// <summary>PR-3 Stage 6: copies of the LOD meshes with the
+            /// new uv2 baked in, vertices split where it has a seam.
+            /// Indexed by LOD; null for LODs without a final UV2.
             /// Built on demand by <see cref="BuildFinalMeshes"/>; the
             /// menu-driven Apply step swaps these into the renderers'
             /// MeshFilters via Undo.</summary>
@@ -245,9 +245,7 @@ namespace SashaRX.UnityMeshLab
             /// <summary>PR-3 Stage B: classical xatlas unwrap (sym-split
             /// + ARAP + pack) of each FINE LOD independently. Indexed
             /// by LOD; null for deepest and for LODs without UV0.
-            /// Diagnostic-only at this stage -- Stage D's cascade
-            /// projection will read these to seed unmatched-shell
-            /// repacking. PNG output: lod{N}_classical_uv2.png.
+            /// PNG output: lod{N}_classical_uv2.png.
             /// </summary>
             public Vector2[][] fineClassicalUv2;
             /// <summary>PR-3 Stage B: triangle index buffer for the
@@ -299,14 +297,6 @@ namespace SashaRX.UnityMeshLab
             /// <see cref="domainAtlasUv"/>. xatlas may split vertices at
             /// chart seams, so this is its own buffer.</summary>
             public int[] domainAtlasTris;
-            /// <summary>Stage E (slice E1): packed atlas rect (normalised
-            /// [0,1]) of each lighting-domain group, indexed by groupId.
-            /// This is the SHARED layout: slice E2 maps every LOD's member
-            /// shells into their group's rect so the whole lighting domain
-            /// occupies the same atlas region across all LODs. Null entries
-            /// (zero-size rect) mean the group contributed no packable
-            /// geometry.</summary>
-            public Rect[] domainAtlasRects;
             /// <summary>Stage E: per-group affine that maps a point's
             /// canonical-plane coordinate (in WORLD units: dot(worldPos −
             /// canonCentroid, canonBasisU/V)) to packed atlas UV —
@@ -325,6 +315,11 @@ namespace SashaRX.UnityMeshLab
             /// id (parallel to finalTris/3). Lets Stage E3 tell legitimate
             /// same-shell seam ties from genuine UV overlaps.</summary>
             public int[][] finalFaceShell;
+            /// <summary>Stage E2: per LOD, per emitted face → its face in the
+            /// source mesh (three corners of mesh.triangles). Faces are emitted
+            /// shell by shell and degenerate ones not at all, so the submesh and
+            /// the attributes of a face are found through this.</summary>
+            public int[][] finalFaceSource;
             /// <summary>Stage E2: per LOD, per emitted face → lighting-domain
             /// group id (-1 when the shell had no group).</summary>
             public int[][] finalFaceGroup;
@@ -462,62 +457,12 @@ namespace SashaRX.UnityMeshLab
             public List<(int lod, int shellId)> members;
         }
 
-        /// <summary>PR-3 Stage 3 output: for one fine LOD, how the proxy
-        /// samples landed on its surface. Per-face aggregates feed Stage 4
-        /// (per-shell affine fit, residual cluster) and the diagnostic
-        /// heat-map (lod{N}_proxy_hits.png).</summary>
-        public struct FineLodProjection
-        {
-            /// <summary>For each face: number of proxy samples whose
-            /// closest-point-on-fine-mesh landed within the overlay
-            /// distance threshold on this face.</summary>
-            public int[]   perFaceHitCount;
-            /// <summary>For each face: proxy shell that contributed the
-            /// most hits, or -1 if no hits.</summary>
-            public int[]   perFaceDominantProxyShell;
-            /// <summary>For each face: mean closest-point distance across
-            /// the samples that hit it (world units). 0 if no hits.</summary>
-            public float[] perFaceAvgDist;
-            /// <summary>Total samples that hit any face on this LOD.</summary>
-            public int     totalHits;
-            /// <summary>Samples whose closest-point distance exceeded the
-            /// overlay threshold for this LOD — i.e. proxy regions with no
-            /// counterpart on this fine LOD (rare; usually means proxy has
-            /// extra geometry the fine LOD doesn't, or vice versa).</summary>
-            public int     missedSamples;
-            /// <summary>PR-3 Stage 3 bookkeeping: for each face, indices
-            /// into <see cref="Result.proxySamples"/> of every sample that
-            /// landed on it. Variable-length arrays (null if no hits).
-            /// Currently only used to wire perFaceDominantProxyShell;
-            /// retained because the diagnostic PNGs read it directly.</summary>
-            public int[][] perFaceHitSampleIdx;
-        }
-
-        /// <summary>A Poisson-distributed point on the proxy surface paired
-        /// with the metadata Stage 3+ needs to make per-shell decisions.
-        /// Storing direction + chart + ID upfront avoids re-derivation in
-        /// later stages and lets the projection trace carry richer signal
-        /// (e.g. orientation-filtered shell vote, per-chart residual fit).</summary>
+        /// <summary>A Poisson-distributed point on the proxy surface with the
+        /// proxy UV2 it lands on (the dots of proxy_samples.png).</summary>
         public struct ProxySample
         {
             public Vector3 worldPos;
-            /// <summary>Outward face normal of the proxy triangle this sample
-            /// sits on, in world space. Stage 4 can reject candidate fine
-            /// shells whose normal disagrees by &gt; threshold.</summary>
-            public Vector3 worldNormal;
             public Vector2 uv2;
-            /// <summary>Index of the proxy triangle this sample sits inside —
-            /// lets Stage 3 group samples by proxy face / chart when needed.</summary>
-            public int     proxyFaceIdx;
-            /// <summary>Index of the proxy UV chart (shell) this sample's
-            /// face belongs to. Two faces share a chart iff their UV2 is
-            /// continuous across the shared edge — extracted via
-            /// UvShellExtractor on the active proxy (proxyUv2 + proxyTris).</summary>
-            public int     proxyShellId;
-            /// <summary>Sequential ID assigned at sampling time. Stable
-            /// because the LCG seed is fixed; lets later stages refer to
-            /// specific samples (e.g. for debug picking).</summary>
-            public int     sampleId;
         }
 
         // ─── Public entry ────────────────────────────────────────────
@@ -532,11 +477,11 @@ namespace SashaRX.UnityMeshLab
         /// Single-renderer-per-LOD only in PR-2. Multi-renderer support
         /// deferred to PR-3 or later.
         /// </summary>
-        // Inline entry — each native xatlas pack runs in the call (tests). With
+        // Inline entry — every stage and native xatlas pack runs in the call (tests). With
         // interactive off every awaited stage is over when it returns, so the
         // build's task is complete here and is read without a wait. The editor
         // (the Apply menu, the benchmark) uses <see cref="BuildAsync"/> so the
-        // main thread keeps repainting and Cancel stays reachable while packs run.
+        // main thread keeps repainting and Cancel stays reachable while it runs.
         public static Result Build(LODGroup lg, Options opts)
         {
             var build = BuildCoreAsync(lg, opts, interactive: false);
@@ -545,7 +490,9 @@ namespace SashaRX.UnityMeshLab
             return build.Result;
         }
 
-        /// <summary>Async variant — main thread free during xatlas native packs.</summary>
+        /// <summary>Async variant — the LODs are read on the main thread, the stages and
+        /// the native packs run off it. Only the benchmark's own layouts
+        /// (<see cref="Options.diagnosticLayouts"/>) cut and read meshes in between.</summary>
         public static Task<Result> BuildAsync(LODGroup lg, Options opts)
             => BuildCoreAsync(lg, opts, interactive: true);
 
@@ -560,219 +507,262 @@ namespace SashaRX.UnityMeshLab
                 return result;
             }
 
-            // Pick a single renderer per LOD (first valid). Multi-renderer
-            // LODs cause a warning but the pipeline still runs with the
-            // first one — full multi-mesh support is a separate PR.
-            int lodCount = lods.Length;
-            var meshes = new Mesh[lodCount];
-            var xforms = new Transform[lodCount];
-            CollectPrimaryLodMeshes(lods, meshes, xforms);
-
-            int deepest = lodCount - 1;
-            while (deepest > 0 && meshes[deepest] == null) deepest--;
-            if (deepest <= 0 || meshes[deepest] == null)
-            {
-                result.error = "No usable deepest-LOD mesh";
-                return result;
-            }
-            if (meshes[0] == null)
-            {
-                result.error = "No usable LOD0 mesh";
-                return result;
-            }
-
             // Mesh diagonal — reference scale for sampling density,
             // distance thresholds and canonical-vertex deduplication.
             // Legacy PR-2 deepest-LOD shell extraction / promote-overlay
             // classifier was removed; cascade architecture (plan v2)
             // does per-LOD shell work inside its own stages.
-            float meshDiag = ComputeMeshDiagonal(meshes[deepest], xforms[deepest]);
-            if (meshDiag < 1e-6f) meshDiag = 1f;
+            Source source;
+            try { source = await ReadSourceAsync(lg.name, lods, interactive); }
+            // A mesh the editor gives no data of: the message says what to turn on.
+            catch (InvalidOperationException ex) { result.error = ex.Message; return result; }
+            if (source.deepest <= 0)
+            {
+                result.error = "No usable deepest-LOD mesh";
+                return result;
+            }
+            if (source.lods[0] == null)
+            {
+                result.error = "No usable LOD0 mesh";
+                return result;
+            }
+            result.source = source;
 
-            // PR-3 Stage 1 (proxy UV2 generation): produce up to three
-            // candidate UV2 layouts for the deepest LOD so the operator can
-            // compare visually:
-            //   • clean — UV0 → sym-split → xatlas pack (ARAP on by default)
-            //   • raw   — UV0 → xatlas pack only (no sym-split, no ARAP).
-            //             Diagnostic: shows what those steps contribute.
-            //   • auto  — TRUE auto-unwrap: positions + normals → xatlas
-            //             builds charts from scratch (no UV0 input). Needs
-            //             the native bridge's xatlasAddMesh export.
-            // All variants run on clones of the deepest mesh so the
-            // operator's scene assets are untouched. The "clean" variant
-            // is the one that will drive subsequent stages; the others are
-            // diagnostic-only.
-            await RunBuildStageAsync(() => ComputeProxyUv2VariantsAsync(meshes[deepest], xforms[deepest], opts, lg.name, result, interactive), lg.name, "proxy UV2 stage 1 failed");
-            // PR-3 Stage B: classical xatlas unwrap of each non-deepest
-            // LOD independently. Diagnostic only at this stage; Stage D
-            // will use these to seed the cascade repack.
-            await RunBuildStageAsync(() => ComputeFineClassicalUnwrapsAsync(lg, opts, result, interactive), lg.name, "fine classical unwrap stage B failed");
-            // PR-3 Stage 2: Poisson samples on the active proxy.
-            RunBuildStage(() => GenerateProxySamples(opts, meshDiag, result), lg.name, "proxy sampling stage 2 failed");
-            // PR-3 Stage 3: project samples onto each fine LOD.
-            RunBuildStage(() => ProjectProxySamplesOntoFineLods(lg, opts, meshDiag, result), lg.name, "proxy projection stage 3 failed");
+            if (opts.diagnosticLayouts)
+                await BuildDiagnosticLayoutsAsync(opts, result, interactive);
             // Stage C: per-LOD 3D shell extract + seed deepest-LOD
             // groups. No matching / no UV here — only segmentation +
             // data-model seed. Stage D consumes perLodShells +
             // perLodShellToGroup + groups.
-            RunBuildStage(() => ExtractPerLodShellsAndSeedGroups(lg, opts, meshDiag, result), lg.name, "stage C shells/groups failed");
-            // Stage D: cascade grouping deep→fine. Walks each (li_proxy,
-            // li_proxy-1) transition, samples the deeper LOD's surface
+            await RunWorkerStageAsync("Finding islands", token => ExtractPerLodShellsAndSeedGroups(opts, result, token), interactive, source.name, "stage C shells/groups failed");
+            // Stage D: cascade grouping deep→fine. Walks each pair of
+            // neighbouring levels with shells, samples the deeper LOD's surface
             // tagged with the deeper LOD's shell id, projects samples onto
             // the finer LOD via closest-face, and votes per finer shell
             // whether to join the parent's group (matchedFrac >= 0.5) or
             // open a new group. Membership only — UV is Stage E's job.
-            RunBuildStage(() => CascadeGroupShells(lg, opts, meshDiag, result), lg.name, "stage D cascade grouping failed");
+            await RunWorkerStageAsync("Matching the LODs", token => CascadeGroupShells(opts, result, token), interactive, source.name, "stage D cascade grouping failed");
             // Stage E (slice E1): parameterise each lighting-domain group's
             // canonical shell planarly and pack the charts into one shared
             // atlas via xatlas (faceMaterial = groupId forces a chart
             // boundary per group). Produces the per-group atlas rects that
             // slice E2 will map every LOD's member shells into. Layout only
             // — no per-LOD UV2 / mesh writing here.
-            await RunBuildStageAsync(() => PackDomainChartsAsync(lg, opts, meshDiag, result, interactive), lg.name, "stage E domain pack failed");
+            await RunBuildStageAsync(() => PackDomainChartsAsync(opts, result, interactive), source.name, "stage E domain pack failed");
             // Stage E (slice E2): the cascade — every LOD's shells project into
             // their group's atlas rect so matched shells share the region
             // across LODs (one bake valid everywhere) and unmatched shells use
             // their repacked slot. Produces per-LOD finalUv2/finalTris/
             // finalSourceVertexIdx.
-            RunBuildStage(() => BuildCascadedUv2(lg, opts, meshDiag, result), lg.name, "stage E cascade uv2 failed");
+            await RunWorkerStageAsync("Placing islands", token => BuildCascadedUv2(result, token), interactive, source.name, "stage E cascade uv2 failed");
             // Stage E (slice E3): objective atlas quality metrics — overlap
             // texels/pairs, inverted/degenerate faces, texel-density spread,
             // cross-LOD containment. The scalar that threshold sweeps
             // optimise and the reliability gate the Apply menu reports.
-            RunBuildStage(() => ComputeStageEMetrics(lg, opts, result), lg.name, "stage E3 metrics failed");
+            await RunWorkerStageAsync("Checking the atlas", token => ComputeStageEMetrics(opts, result, token), interactive, source.name, "stage E3 metrics failed");
             if (UvProgress.CancelRequested) result.error = "Cancelled";
             return result;
         }
 
-        static void CollectPrimaryLodMeshes(LOD[] lods, Mesh[] meshes, Transform[] xforms)
+        /// <summary>The stages behind the benchmark's pictures (<see cref="Options.diagnosticLayouts"/>).
+        /// Everything runs on clones, so the operator's scene assets are untouched.</summary>
+        static async Task BuildDiagnosticLayoutsAsync(Options opts, Result result, bool interactive)
         {
-            int lodCount = lods.Length;
-            for (int li = 0; li < lodCount; li++)
+            string name = result.source.name;
+            // PR-3 Stage 1 (proxy UV2 generation): produce up to three
+            // candidate UV2 layouts for the deepest LOD so the operator can
+            // compare visually:
+            //   • clean — UV0 → sym-split → xatlas pack (ARAP on by default)
+            //   • raw   — UV0 → xatlas pack only (no sym-split, no ARAP).
+            //             Shows what those steps contribute.
+            //   • auto  — TRUE auto-unwrap: positions + normals → xatlas
+            //             builds charts from scratch (no UV0 input). Needs
+            //             the native bridge's xatlasAddMesh export.
+            await RunBuildStageAsync(() => ComputeProxyUv2VariantsAsync(opts, result, interactive), name, "proxy UV2 stage 1 failed");
+            // PR-3 Stage B: classical xatlas unwrap of each non-deepest
+            // LOD independently.
+            await RunBuildStageAsync(() => ComputeFineClassicalUnwrapsAsync(opts, result, interactive), name, "fine classical unwrap stage B failed");
+            // PR-3 Stage 2: Poisson samples on the active proxy.
+            await RunWorkerStageAsync("Sampling the deepest LOD", token => GenerateProxySamples(opts, result, token), interactive, name, "proxy sampling stage 2 failed");
+            // PR-3 Stage 3: project samples onto each fine LOD.
+            await RunWorkerStageAsync("Projecting the samples", token => ProjectProxySamplesOntoFineLods(opts, result, token), interactive, name, "proxy projection stage 3 failed");
+        }
+
+        /// <summary>One LOD as the build read it: the renderer all of the build works with and
+        /// the data of its mesh, so that the stages need no Unity object.</summary>
+        internal sealed class SourceLod
+        {
+            internal MeshFilter filter;
+            /// <summary>The mesh the filter held: the final mesh is a copy of it.</summary>
+            internal Mesh mesh;
+            internal Vector3[] worldVerts;
+            /// <summary>mesh.triangles: every face index of the build counts in these.</summary>
+            internal int[] tris;
+            /// <summary>As long as <see cref="worldVerts"/>, or empty without UV0.</summary>
+            internal Vector2[] uv0;
+            Face3D[] faces;
+            internal Face3D[] Faces() => faces ?? (faces = BuildFaceData());
+
+            /// <summary>Normal and area of each triangle, in the order of <see cref="tris"/>. A
+            /// degenerate one has area 0, which callers skip instead of making a shell of no area.</summary>
+            Face3D[] BuildFaceData()
             {
-                int found = CollectPrimaryLodRenderer(lods[li], out meshes[li], out xforms[li]);
+                var data = new Face3D[tris.Length / 3];
+                for (int f = 0; f < data.Length; f++)
+                {
+                    var a = worldVerts[tris[f * 3]];
+                    var b = worldVerts[tris[f * 3 + 1]];
+                    var c = worldVerts[tris[f * 3 + 2]];
+                    var cross = Vector3.Cross(b - a, c - a);
+                    float mag = cross.magnitude;
+                    if (mag > 1e-12f)
+                    {
+                        data[f].normal = cross / mag;
+                        data[f].area   = mag * 0.5f;
+                    }
+                    else
+                    {
+                        data[f].normal = Vector3.up;
+                        data[f].area   = 0f;
+                    }
+                }
+                return data;
+            }
+        }
+
+        /// <summary>A LODGroup as the build read it.</summary>
+        internal sealed class Source
+        {
+            internal string name;
+            /// <summary>By LOD level; null for a level with no renderer that has a mesh with triangles.</summary>
+            internal SourceLod[] lods;
+            /// <summary>The last level that is not null, -1 without one.</summary>
+            internal int deepest = -1;
+            /// <summary>World-space AABB diagonal of the deepest mesh, 1 where it has no extent.</summary>
+            internal float meshDiag = 1f;
+        }
+
+        /// <summary>Reads the first renderer with a mesh of each LOD, once for the whole build, a
+        /// mesh with Read/Write off through a copy. A LOD with more of them is told in the log.
+        /// Throws where the editor gives no data of a mesh.</summary>
+        internal static async Task<Source> ReadSourceAsync(string name, LOD[] lods, bool interactive)
+        {
+            var source = new Source { name = name, lods = new SourceLod[lods.Length] };
+            var slice = System.Diagnostics.Stopwatch.StartNew();
+            for (int li = 0; li < lods.Length; li++)
+            {
+                // The editor gets its frame back between two large meshes.
+                if (interactive && slice.Elapsed.TotalSeconds > UiJob.StepBudgetSeconds / 2)
+                {
+                    await Task.Yield();
+                    slice.Restart();
+                }
+                var filter = PrimaryLodFilter(lods[li], out int found);
                 if (found > 1)
                     UvtLog.Warn(UvtLog.Category.Benchmark,
                         $"[HierRepack] LOD{li}: {found} renderers — using first only (multi-mesh deferred).");
+                if (filter == null) continue;
+                var lod = ReadLod(filter);
+                if (lod.tris.Length < 3) continue;
+                source.lods[li] = lod;
+                source.deepest = li;
             }
-
+            if (source.deepest >= 0)
+            {
+                float diagonal = Diagonal(source.lods[source.deepest].worldVerts);
+                if (diagonal >= 1e-6f) source.meshDiag = diagonal;
+            }
+            return source;
         }
 
-        static int CollectPrimaryLodRenderer(LOD lod, out Mesh mesh, out Transform xform)
+        static MeshFilter PrimaryLodFilter(LOD lod, out int found)
         {
-            mesh = null; xform = null;
-            var rs = lod.renderers;
-            if (rs == null) return 0;
-            int found = 0;
-            foreach (var r in rs)
+            MeshFilter first = null;
+            found = 0;
+            if (lod.renderers == null) return null;
+            foreach (var r in lod.renderers)
             {
                 if (r == null) continue;
                 var mf = r.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null) continue;
-                if (found == 0) { mesh = mf.sharedMesh; xform = r.transform; }
+                if (first == null) first = mf;
                 found++;
             }
-            return found;
+            return first;
         }
 
-        static void RunBuildStage(Action stage, string groupName, string failureLabel)
+        /// <summary>One mesh as the stages take it, a mesh with Read/Write off through a copy. On the main thread.</summary>
+        internal static SourceLod ReadLod(MeshFilter filter)
         {
-            if (UvProgress.CancelRequested) return;
-            try { stage(); }
-            catch (Exception ex) { LogBuildStageFailure(groupName, failureLabel, ex); }
+            var mesh = filter.sharedMesh;
+            var readable = MeshAccess.Readable(mesh, out bool isCopy);
+            try
+            {
+                return new SourceLod
+                {
+                    filter = filter, mesh = mesh,
+                    worldVerts = ToWorld(readable.vertices, filter.transform),
+                    tris = readable.triangles, uv0 = readable.uv,
+                };
+            }
+            finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
         }
+
+        /// <summary>A readable copy of a mesh for a layout to be made on; the caller destroys it.</summary>
+        static Mesh WorkingCopy(Mesh mesh, string suffix)
+        {
+            var copy = mesh.isReadable ? UnityEngine.Object.Instantiate(mesh) : MeshAccess.ReadableCopy(mesh);
+            copy.name = mesh.name + suffix;
+            return copy;
+        }
+
+        /// <summary>A stage over what the build has read, no Unity object in it: on a worker while the
+        /// editor runs, its token tripped by Cancel, and in the call for <see cref="Build"/>.</summary>
+        static Task RunWorkerStageAsync(string phase, Action<CancellationToken> stage, bool interactive, string groupName, string failureLabel)
+            => RunBuildStageAsync(() =>
+            {
+                UvProgress.SetPhase(phase, fraction: -1f);
+                return XatlasRepack.OffMainThread(interactive, stage);
+            }, groupName, failureLabel);
 
         static async Task RunBuildStageAsync(Func<Task> stage, string groupName, string failureLabel)
         {
             if (UvProgress.CancelRequested) return;
             try { await stage(); }
-            catch (Exception ex) { LogBuildStageFailure(groupName, failureLabel, ex); }
+            catch (Exception ex)
+            {
+                // A cancel is no failure of the stage: the result of the build says it.
+                if (ex is OperationCanceledException && UvProgress.CancelRequested) return;
+                UvtLog.Warn(UvtLog.Category.Benchmark, $"[HierRepack] {failureLabel} on '{groupName}': {ex.Message}");
+            }
         }
-
-        static void LogBuildStageFailure(string groupName, string failureLabel, Exception ex)
-            => UvtLog.Warn(UvtLog.Category.Benchmark, $"[HierRepack] {failureLabel} on '{groupName}': {ex.Message}");
 
         // ─── Internal types ──────────────────────────────────────────
 
-        struct Face3D
+        internal struct Face3D
         {
-            public Vector3 centroid;
             public Vector3 normal;     // unit
             public float   area;
         }
 
         public struct Shell3D
         {
-            public Vector3 centroid;       // area-weighted
             public Vector3 dominantNormal; // area-weighted, unit
             public float   totalArea;
             public int     faceCount;
             public List<int> faceIndices;  // into the source mesh's tris[] (faces, not verts)
-            public Vector3 basisU;
-            public Vector3 basisV;
-            public float   extentU;        // half-extent along basisU (centred at centroid)
-            public float   extentV;
         }
 
-        // ─── Face data + diagonal ────────────────────────────────────
-
-        /// <summary>Build per-face data for one mesh. Out-params:
-        /// <paramref name="worldVerts"/> = world-space copy of mesh.vertices
-        /// (needed for vertex-based extent computation and per-vertex
-        /// projection in the new classifier). <paramref name="rawTris"/> =
-        /// mesh.triangles as-is (indexes worldVerts). <paramref name="canonicalTris"/>
-        /// rewrites mesh.triangles using position-deduplicated vertex indices
-        /// (epsilon = meshDiag × 1e-5) so adjacent triangles split by Unity
-        /// UV/normal seams still share edges — without this, ExtractShells sees
-        /// ~3× too many shells on curved geometry. <paramref name="degenerateCount"/>
-        /// reports tris dropped (their Face3D.area is set to 0 so callers can
-        /// skip them via a sentinel marker instead of producing zero-area
-        /// shells).</summary>
-        static Face3D[] BuildFaceData(Mesh mesh, Transform xform, float meshDiag,
-            out Vector3[] worldVerts, out int[] rawTris, out int[] canonicalTris,
-            out int degenerateCount)
-        {
-            var localVerts = mesh.vertices;
-            worldVerts = new Vector3[localVerts.Length];
-            for (int i = 0; i < localVerts.Length; i++)
-                worldVerts[i] = xform.TransformPoint(localVerts[i]);
-            rawTris = mesh.triangles;
-            canonicalTris = BuildCanonicalIndices(worldVerts, rawTris, meshDiag);
-
-            int n = rawTris.Length / 3;
-            var data = new Face3D[n];
-            int degenerate = 0;
-            for (int f = 0; f < n; f++)
-            {
-                var a = worldVerts[rawTris[f * 3]];
-                var b = worldVerts[rawTris[f * 3 + 1]];
-                var c = worldVerts[rawTris[f * 3 + 2]];
-                data[f].centroid = (a + b + c) / 3f;
-                var cross = Vector3.Cross(b - a, c - a);
-                float mag = cross.magnitude;
-                if (mag > 1e-12f)
-                {
-                    data[f].normal = cross / mag;
-                    data[f].area   = mag * 0.5f;
-                }
-                else
-                {
-                    data[f].normal = Vector3.up;
-                    data[f].area   = 0f;
-                    degenerate++;
-                }
-            }
-            degenerateCount = degenerate;
-            return data;
-        }
+        // ─── Canonical indices + diagonal ────────────────────────────
 
         /// <summary>Quantize world-space vertex positions onto a grid of cell
         /// size (meshDiag × 1e-5) and return a rewritten triangle-index array
         /// where each corner references the canonical ID of its grid cell.
         /// Adjacent triangles that share a 3D edge but reference different
         /// mesh.vertices entries (UV/normal seam duplicates) collapse onto
-        /// the same canonical edge. Output length == tris.Length.</summary>
-        static int[] BuildCanonicalIndices(Vector3[] worldVerts, int[] tris, float meshDiag)
+        /// the same canonical edge — without this, ExtractShells sees ~3× too
+        /// many shells on curved geometry. Output length == tris.Length.</summary>
+        internal static int[] BuildCanonicalIndices(Vector3[] worldVerts, int[] tris, float meshDiag)
         {
             int vn = worldVerts.Length;
             // Per-vertex canonical ID; -1 until assigned.
@@ -812,19 +802,13 @@ namespace SashaRX.UnityMeshLab
             return rewritten;
         }
 
-        /// <summary>
-        /// World-space AABB diagonal of <paramref name="mesh"/>: the scale reference for
-        /// normalizing perpendicular fine→shell distances (also used by HierarchicalDiag).
-        /// </summary>
-        internal static float ComputeMeshDiagonal(Mesh mesh, Transform xform)
+        /// <summary>Diagonal of the box around <paramref name="points"/>, 0 without any.</summary>
+        internal static float Diagonal(Vector3[] points)
         {
-            var verts = mesh.vertices;
-            if (verts == null || verts.Length == 0) return 0f;
-            var p0 = xform.TransformPoint(verts[0]);
-            Vector3 lo = p0, hi = p0;
-            for (int i = 1; i < verts.Length; i++)
+            if (points == null || points.Length == 0) return 0f;
+            Vector3 lo = points[0], hi = points[0];
+            foreach (var p in points)
             {
-                var p = xform.TransformPoint(verts[i]);
                 lo = Vector3.Min(lo, p);
                 hi = Vector3.Max(hi, p);
             }
@@ -833,29 +817,15 @@ namespace SashaRX.UnityMeshLab
 
         // ─── Shell extraction (union-find on face adjacency) ─────────
 
-        static Shell3D[] ExtractShells(Face3D[] faces, Vector3[] worldVerts, int[] rawTris,
-            int[] canonicalTris, float thresholdDeg, float shellMergeAngleDeg)
-        {
-            var faceToShell = new int[faces.Length];
-            return ExtractShells(faces, worldVerts, rawTris, canonicalTris, thresholdDeg,
-                shellMergeAngleDeg, faceToShell, null);
-        }
-
-        /// <summary>Variant that also fills <paramref name="faceToShellOut"/> with the
-        /// shell index per face (or -1 for degenerate faces / faces excluded by
-        /// <paramref name="participateMask"/>). The array must be pre-allocated
-        /// to faces.Length. <paramref name="canonicalTris"/> must contain
+        /// <summary>Groups the faces into shells and fills <paramref name="faceToShellOut"/>
+        /// with the shell index per face, -1 for degenerate faces. The array must be
+        /// pre-allocated to faces.Length. <paramref name="canonicalTris"/> must contain
         /// position-deduplicated vertex indices (see <see cref="BuildCanonicalIndices"/>).
-        /// <paramref name="participateMask"/> (optional, may be null): only faces
-        /// with mask[f] == true participate in shell formation; the rest get
-        /// faceToShellOut[f] = -1. Used to cluster the subset of fine-LOD faces
-        /// flagged for promotion by the projective classifier.
         /// <paramref name="shellMergeAngleDeg"/> (≤0 disables) controls the
         /// second-pass merge of adjacent shells whose dominant normals agree
         /// within this many degrees — see <see cref="MergeAdjacentShells"/>.</summary>
-        static Shell3D[] ExtractShells(Face3D[] faces, Vector3[] worldVerts, int[] rawTris,
-            int[] canonicalTris, float thresholdDeg, float shellMergeAngleDeg,
-            int[] faceToShellOut, bool[] participateMask)
+        internal static Shell3D[] ExtractShells(Face3D[] faces, int[] canonicalTris,
+            float thresholdDeg, float shellMergeAngleDeg, int[] faceToShellOut)
         {
             int n = faces.Length;
             if (n == 0) return new Shell3D[0];
@@ -878,7 +848,6 @@ namespace SashaRX.UnityMeshLab
             for (int f = 0; f < n; f++)
             {
                 if (faces[f].area <= 0f) continue;
-                if (participateMask != null && !participateMask[f]) continue;
                 int v0 = canonicalTris[f * 3], v1 = canonicalTris[f * 3 + 1], v2 = canonicalTris[f * 3 + 2];
                 AddEdge(v0, v1, f); AddEdge(v1, v2, f); AddEdge(v2, v0, f);
             }
@@ -897,19 +866,15 @@ namespace SashaRX.UnityMeshLab
                     }
             }
 
-            // Materialise shells with area-weighted centroid + normal, plus
-            // a local 2D basis derived from the dominant normal (used by
-            // InverseTransfer to project 3D verts into the domain's atlas rect).
+            // Materialise shells with their area-weighted normal.
             var rootToShell = new Dictionary<int, int>();
             var faces_ = new List<List<int>>();
             var accumNormal = new List<Vector3>();
-            var accumCentroid = new List<Vector3>();
             var accumArea = new List<float>();
 
             for (int f = 0; f < n; f++)
             {
-                if (faces[f].area <= 0f ||
-                    (participateMask != null && !participateMask[f]))
+                if (faces[f].area <= 0f)
                 {
                     faceToShellOut[f] = -1;
                     continue;
@@ -921,15 +886,13 @@ namespace SashaRX.UnityMeshLab
                     rootToShell[r] = si;
                     faces_.Add(new List<int>());
                     accumNormal.Add(Vector3.zero);
-                    accumCentroid.Add(Vector3.zero);
                     accumArea.Add(0f);
                 }
                 faceToShellOut[f] = si;
                 faces_[si].Add(f);
                 float a = faces[f].area;
-                accumNormal[si]   = accumNormal[si]   + faces[f].normal   * a;
-                accumCentroid[si] = accumCentroid[si] + faces[f].centroid * a;
-                accumArea[si]     = accumArea[si]     + a;
+                accumNormal[si] = accumNormal[si] + faces[f].normal * a;
+                accumArea[si]   = accumArea[si]   + a;
             }
 
             var shells = new Shell3D[faces_.Count];
@@ -941,28 +904,18 @@ namespace SashaRX.UnityMeshLab
                 shells[si].totalArea   = ta;
                 if (ta > 1e-12f)
                 {
-                    shells[si].centroid = accumCentroid[si] / ta;
                     var nn = accumNormal[si] / ta;
                     float m = nn.magnitude;
                     shells[si].dominantNormal = m > 1e-12f ? nn / m : Vector3.up;
                 }
-                else
-                {
-                    shells[si].dominantNormal = Vector3.up;
-                    shells[si].centroid       = Vector3.zero;
-                }
-                ComputePlaneBasis(shells[si].dominantNormal, out shells[si].basisU, out shells[si].basisV);
-                ComputeExtents(worldVerts, rawTris, faces_[si], shells[si].centroid,
-                    shells[si].basisU, shells[si].basisV,
-                    out shells[si].extentU, out shells[si].extentV);
+                else shells[si].dominantNormal = Vector3.up;
             }
 
             // Optional Step 2 merge: collapse adjacent shells whose dominant
             // normals are within shellMergeAngleDeg. The caller passes a
-            // negative or zero threshold (or omits the overload) to disable.
+            // negative or zero threshold to disable.
             if (shellMergeAngleDeg > 0f && shells.Length > 1)
-                shells = MergeAdjacentShells(shells, faces, worldVerts, rawTris,
-                    canonicalTris, faceToShellOut, shellMergeAngleDeg);
+                shells = MergeAdjacentShells(shells, faces, canonicalTris, faceToShellOut, shellMergeAngleDeg);
 
             return shells;
         }
@@ -979,8 +932,7 @@ namespace SashaRX.UnityMeshLab
         /// same direction (floor and table top both normal=+Y, but never
         /// share an edge).</summary>
         static Shell3D[] MergeAdjacentShells(Shell3D[] shells, Face3D[] faces,
-            Vector3[] worldVerts, int[] rawTris, int[] canonicalTris,
-            int[] faceToShellOut, float mergeAngleDeg)
+            int[] canonicalTris, int[] faceToShellOut, float mergeAngleDeg)
         {
             // Build shell-adjacency set via canonical edges. An edge belongs
             // to a shell if any of its incident faces does; two shells are
@@ -1053,18 +1005,17 @@ namespace SashaRX.UnityMeshLab
                 newFaceLists[ns].Add(f);
             }
 
-            // Re-aggregate centroid / normal / extent for each merged shell.
+            // Re-aggregate area and normal for each merged shell.
             var merged = new Shell3D[newFaceLists.Count];
             for (int ni = 0; ni < merged.Length; ni++)
             {
                 var faceIdx = newFaceLists[ni];
-                Vector3 nAccum = Vector3.zero, cAccum = Vector3.zero;
+                Vector3 nAccum = Vector3.zero;
                 float aAccum = 0f;
                 foreach (int f in faceIdx)
                 {
                     float a = faces[f].area;
-                    nAccum += faces[f].normal   * a;
-                    cAccum += faces[f].centroid * a;
+                    nAccum += faces[f].normal * a;
                     aAccum += a;
                 }
                 merged[ni].faceIndices = faceIdx;
@@ -1072,21 +1023,11 @@ namespace SashaRX.UnityMeshLab
                 merged[ni].totalArea   = aAccum;
                 if (aAccum > 1e-12f)
                 {
-                    merged[ni].centroid = cAccum / aAccum;
                     var nn = nAccum / aAccum;
                     float m = nn.magnitude;
                     merged[ni].dominantNormal = m > 1e-12f ? nn / m : Vector3.up;
                 }
-                else
-                {
-                    merged[ni].dominantNormal = Vector3.up;
-                    merged[ni].centroid       = Vector3.zero;
-                }
-                ComputePlaneBasis(merged[ni].dominantNormal,
-                    out merged[ni].basisU, out merged[ni].basisV);
-                ComputeExtents(worldVerts, rawTris, faceIdx, merged[ni].centroid,
-                    merged[ni].basisU, merged[ni].basisV,
-                    out merged[ni].extentU, out merged[ni].extentV);
+                else merged[ni].dominantNormal = Vector3.up;
             }
             return merged;
         }
@@ -1141,6 +1082,7 @@ namespace SashaRX.UnityMeshLab
         /// dedicated menu — the unified benchmark covers that workflow.</summary>
         public static async Task<Result> BuildAndWriteForCaseAsync(LODGroup lg, Options opts, string outputDir)
         {
+            opts.diagnosticLayouts = true;
             var result = await BuildAsync(lg, opts);
             if (!string.IsNullOrEmpty(result.error)) return result;
             // Diagnostic PNG outputs:
@@ -1148,20 +1090,20 @@ namespace SashaRX.UnityMeshLab
             //  • Stage B   — lodN_classical_uv2.png (per fine LOD)
             //  • Stage 2/3 — proxy_samples.png + lodN_proxy_hits.png
             WriteProxyUv2Png(outputDir, result);
-            WriteFineClassicalUv2Pngs(outputDir, lg, result);
+            WriteFineClassicalUv2Pngs(outputDir, result);
             WriteProxySamplesPng(outputDir, result);
-            WriteProxyHitsPngs(outputDir, lg, result);
+            WriteProxyHitsPngs(outputDir, result);
             // Stage C: per-LOD 3D shell partition iso views.
-            WritePerLodShellsPngs(outputDir, lg, result);
+            WritePerLodShellsPngs(outputDir, result);
             // Stage D: per-LOD lighting-domain groups (same colour across
             // LODs when cascade matched; new colours for unmatched detail).
-            WritePerLodGroupsPngs(outputDir, lg, result);
+            WritePerLodGroupsPngs(outputDir, result);
             // Stage E (slice E1): the packed shared domain atlas — one chart
             // per lighting-domain group, laid out by xatlas.
             WriteDomainAtlasPng(outputDir, result);
             // Stage E (slice E2): per-LOD cascaded uv2 — same domain → same
             // atlas region across LODs. lod{N}_final_uv2.png.
-            WriteFinalUv2Pngs(outputDir, lg, result);
+            WriteFinalUv2Pngs(outputDir, result);
             // Stage E (slice E3): objective metrics CSV + coverage/overlap
             // rasters (stage_e_metrics.csv, lod{N}_overlap.png).
             WriteStageEMetricsCsv(outputDir, result);
@@ -1187,10 +1129,8 @@ namespace SashaRX.UnityMeshLab
         /// dive (cells × LODs PNGs).
         ///
         /// Each cell is a full <see cref="BuildAsync"/> on a fresh
-        /// <see cref="Result"/>, so there is zero cross-cell contamination;
-        /// the cost is that the cascade-independent stages (xatlas unwraps,
-        /// sampling) re-run per cell — acceptable for an opt-in diagnostic on
-        /// a small grid. Returns the last cell's Result (or the error Result
+        /// <see cref="Result"/>, so there is zero cross-cell contamination.
+        /// Returns the last cell's Result (or the error Result
         /// if the very first cell failed).</summary>
         public static async Task<Result> BuildStageDSweepAsync(LODGroup lg, Options baseOpts,
             float[] matchFracGrid, int[] minHitsGrid, string outputDir,
@@ -1240,7 +1180,7 @@ namespace SashaRX.UnityMeshLab
                 if (emitPerCellPngs)
                 {
                     string suffix = $"_mf{mf.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture).Replace('.', 'p')}_mh{mh}";
-                    WritePerLodGroupsPngs(outputDir, lg, r, suffix);
+                    WritePerLodGroupsPngs(outputDir, r, suffix);
                 }
 
                 int groupCount = r.groups?.Length ?? 0;
@@ -1327,7 +1267,7 @@ namespace SashaRX.UnityMeshLab
         /// uv2 to lod{N}_final_uv2.png. Same lighting domain → same atlas
         /// region across LODs, so the colour/region of a domain should line up
         /// from LOD0 down to the deepest.</summary>
-        static void WriteFinalUv2Pngs(string outputDir, LODGroup lg, Result r)
+        static void WriteFinalUv2Pngs(string outputDir, Result r)
         {
             if (r.finalUv2 == null || r.finalTris == null) return;
             for (int li = 0; li < r.finalUv2.Length; li++)
@@ -1407,29 +1347,27 @@ namespace SashaRX.UnityMeshLab
         /// <see cref="WriteProxyUv2Png"/>. Each populates a pair of
         /// (proxyUv2*, proxyTris*) fields on the Result. Variants that
         /// fail individually log a warning but don't abort the others.</summary>
-        static async Task ComputeProxyUv2VariantsAsync(Mesh deepMesh, Transform deepXform,
-            Options opts, string lgName, Result result, bool interactive)
+        static async Task ComputeProxyUv2VariantsAsync(Options opts, Result result, bool interactive)
         {
-            if (deepMesh == null || UvProgress.CancelRequested) return;
-
-            await ComputeCleanProxyAsync(deepMesh, deepXform, opts, lgName, result, interactive);
+            var deep = result.source.lods[result.source.deepest];
+            await ComputeCleanProxyAsync(deep, opts, result, interactive);
             if (UvProgress.CancelRequested) return;
-            await ComputeRawProxyAsync(deepMesh, deepXform, opts, lgName, result, interactive);
+            await ComputeRawProxyAsync(deep, opts, result, interactive);
             if (UvProgress.CancelRequested) return;
-            await ComputeAutoProxyAsync(deepMesh, deepXform, opts, lgName, result, interactive);
+            await ComputeAutoProxyAsync(deep, opts, result, interactive);
             SelectActiveProxy(opts, result);
         }
 
-        static async Task ComputeCleanProxyAsync(Mesh deepMesh, Transform deepXform,
-            Options opts, string lgName, Result result, bool interactive)
+        static async Task ComputeCleanProxyAsync(SourceLod deep, Options opts, Result result, bool interactive)
         {
+            string lgName = result.source.name;
             // ── Variant 1: clean (sym-split + ARAP + pack) ──
-            if (deepMesh.uv != null && deepMesh.uv.Length > 0)
+            if (deep.uv0.Length > 0)
             {
-                var clone = UnityEngine.Object.Instantiate(deepMesh);
-                clone.name = deepMesh.name + "_proxy_clean";
+                Mesh clone = null;
                 try
                 {
+                    clone = WorkingCopy(deep.mesh, "_proxy_clean");
                     var shells = UvShellExtractor.Extract(clone.uv, clone.triangles);
                     if (shells != null && shells.Count > 0)
                     {
@@ -1455,7 +1393,7 @@ namespace SashaRX.UnityMeshLab
                     {
                         result.proxyUv2Clean   = packed;
                         result.proxyTrisClean  = clone.triangles;
-                        result.proxyWorldVertsClean = ToWorld(clone.vertices, deepXform);
+                        result.proxyWorldVertsClean = ToWorld(clone.vertices, deep.filter.transform);
                     }
                 }
                 catch (Exception ex)
@@ -1468,12 +1406,10 @@ namespace SashaRX.UnityMeshLab
 
         }
 
-        static async Task ComputeRawProxyAsync(Mesh deepMesh, Transform deepXform,
-            Options opts, string lgName, Result result, bool interactive)
+        static async Task ComputeRawProxyAsync(SourceLod deep, Options opts, Result result, bool interactive)
         {
-            if (UvProgress.CancelRequested) return;
             // ── Variant 2: raw (UV0 → pack only) ──
-            if (deepMesh.uv != null && deepMesh.uv.Length > 0)
+            if (deep.uv0.Length > 0)
             {
                 try
                 {
@@ -1482,8 +1418,7 @@ namespace SashaRX.UnityMeshLab
                     rawOpts.padding                      = (uint)opts.interDomainPaddingPx;
                     rawOpts.reparameterizeStretchedShells = false; // disable ARAP
                     rawOpts.rotateCharts                 = false;  // preserve orientation
-                    var clone = UnityEngine.Object.Instantiate(deepMesh);
-                    clone.name = deepMesh.name + "_proxy_raw";
+                    var clone = WorkingCopy(deep.mesh, "_proxy_raw");
                     try
                     {
                         var res = await RepackSingleByMode(clone, rawOpts, interactive);
@@ -1493,7 +1428,7 @@ namespace SashaRX.UnityMeshLab
                             clone.GetUVs(1, uvOut);
                             result.proxyUv2Raw       = uvOut.ToArray();
                             result.proxyTrisRaw      = clone.triangles;
-                            result.proxyWorldVertsRaw = ToWorld(clone.vertices, deepXform);
+                            result.proxyWorldVertsRaw = ToWorld(clone.vertices, deep.filter.transform);
                         }
                     }
                     finally { UnityEngine.Object.DestroyImmediate(clone); }
@@ -1501,20 +1436,21 @@ namespace SashaRX.UnityMeshLab
                 catch (Exception ex)
                 {
                     UvtLog.Warn(UvtLog.Category.Benchmark,
-                        $"[HierRepack] proxy raw variant failed on '{lgName}': {ex.Message}");
+                        $"[HierRepack] proxy raw variant failed on '{result.source.name}': {ex.Message}");
                 }
             }
 
         }
 
-        static async Task ComputeAutoProxyAsync(Mesh deepMesh, Transform deepXform,
-            Options opts, string lgName, Result result, bool interactive)
+        static async Task ComputeAutoProxyAsync(SourceLod deep, Options opts, Result result, bool interactive)
         {
-            if (UvProgress.CancelRequested) return;
+            string lgName = result.source.name;
             // ── Variant 3: true auto-unwrap (positions + normals) ──
+            Mesh clone = null;
             try
             {
-                var auto = await AutoUnwrapDeepMeshAsync(deepMesh, deepXform, opts, interactive);
+                clone = WorkingCopy(deep.mesh, "_proxy_auto");
+                var auto = await AutoUnwrapDeepMeshAsync(clone, deep.filter.transform, opts, interactive);
                 if (auto.uv != null && auto.tris != null && auto.worldVerts != null)
                 {
                     result.proxyUv2Auto        = auto.uv;
@@ -1535,12 +1471,12 @@ namespace SashaRX.UnityMeshLab
                 UvtLog.Warn(UvtLog.Category.Benchmark,
                     $"[HierRepack] proxy auto-unwrap unavailable on '{lgName}': {ex.GetType().Name} ({ex.Message})");
             }
-
+            finally { UnityEngine.Object.DestroyImmediate(clone); }
         }
 
         static void SelectActiveProxy(Options opts, Result result)
         {
-            // ── Select the active proxy that Stage 2+ will consume ──
+            // ── Select the active proxy that Stage 2 samples ──
             // All three variants are still emitted as diagnostic PNGs;
             // this just decides which pair the downstream sampler reads.
             // Fall back to Clean if the selected variant didn't produce
@@ -1579,43 +1515,30 @@ namespace SashaRX.UnityMeshLab
         /// pairs on Result.fineClassicalUv2 / fineClassicalTris.
         /// Diagnostic-only at this stage — gives the operator a
         /// side-by-side view of how the fine LOD would unwrap if it
-        /// were unwrapped without any inheritance from the proxy.
-        /// Stage D's cascade projection will use these layouts as the
-        /// seed for repacking unmatched shells.</summary>
-        static async Task ComputeFineClassicalUnwrapsAsync(LODGroup lg, Options opts, Result r, bool interactive)
+        /// were unwrapped without any inheritance from the proxy.</summary>
+        static async Task ComputeFineClassicalUnwrapsAsync(Options opts, Result r, bool interactive)
         {
-            if (lg == null) return;
-            var lods = lg.GetLODs();
+            var lods = r.source.lods;
             int lodCount = lods.Length;
-            int deepest = lodCount - 1;
-            while (deepest > 0 && (lods[deepest].renderers == null
-                || lods[deepest].renderers.Length == 0
-                || lods[deepest].renderers[0] == null)) deepest--;
-
             r.fineClassicalUv2  = new Vector2[lodCount][];
             r.fineClassicalTris = new int[lodCount][];
 
             for (int li = 0; li < lodCount; li++)
             {
                 if (UvProgress.CancelRequested) break;
-                if (li == deepest) continue;
-                await ComputeClassicalLodUnwrapAsync(lods[li], li, lg.name, opts, r, interactive);
+                if (li == r.source.deepest || lods[li] == null) continue;
+                await ComputeClassicalLodUnwrapAsync(lods[li], li, opts, r, interactive);
             }
         }
 
-        static async Task ComputeClassicalLodUnwrapAsync(LOD lod, int li, string lgName, Options opts, Result r, bool interactive)
+        static async Task ComputeClassicalLodUnwrapAsync(SourceLod lod, int li, Options opts, Result r, bool interactive)
         {
-            var rs = lod.renderers;
-            if (rs == null || rs.Length == 0 || rs[0] == null) return;
-            var mf = rs[0].GetComponent<MeshFilter>();
-            var src = mf != null ? mf.sharedMesh : null;
-            if (src == null) return;
-            if (src.uv == null || src.uv.Length == 0) return;
-
-            var clone = UnityEngine.Object.Instantiate(src);
-            clone.name = src.name + "_lod" + li + "_classical";
+            if (lod.uv0.Length == 0) return;
+            string lgName = r.source.name;
+            Mesh clone = null;
             try
             {
+                clone = WorkingCopy(lod.mesh, "_lod" + li + "_classical");
                 // Same pipeline as the proxy's clean variant:
                 // sym-split mirror-flipped shells, then pack via
                 // xatlas at the operator-configured resolution and
@@ -1669,35 +1592,19 @@ namespace SashaRX.UnityMeshLab
         /// triangle (a close-enough Poisson approximation for the
         /// diagnostic; true blue-noise can replace this later without
         /// changing call sites). Each sample carries the world position
-        /// and the proxy UV2 it inherits — Stage 3 will project these
-        /// onto each fine LOD's surface and use the {3D, UV2} pairs to
-        /// fit a per-fine-shell affine transform.</summary>
-        static void GenerateProxySamples(Options opts, float meshDiag, Result r)
+        /// and the proxy UV2 it inherits; Stage 3 projects these onto
+        /// each fine LOD's surface.</summary>
+        static void GenerateProxySamples(Options opts, Result r, CancellationToken token)
         {
             if (r.proxyUv2 == null || r.proxyTris == null || r.proxyWorldVerts == null)
                 return;
             if (r.proxyTris.Length < 3) return;
 
-            // Per-face proxy-shell membership via UV2-edge connectivity.
-            // UvShellExtractor was written for UV0 input, but the partition
-            // rule (two faces share a shell iff their shared canonical edge
-            // has matching UV on both sides) is the same on UV2.
-            var uvShells = UvShellExtractor.Extract(r.proxyUv2, r.proxyTris);
             int faceCount = r.proxyTris.Length / 3;
-            var faceToShell = new int[faceCount];
-            for (int i = 0; i < faceCount; i++) faceToShell[i] = -1;
-            if (uvShells != null)
-            {
-                for (int si = 0; si < uvShells.Count; si++)
-                    foreach (int f in uvShells[si].faceIndices)
-                        if (f >= 0 && f < faceCount)
-                            faceToShell[f] = si;
-            }
-
+            float meshDiag = r.source.meshDiag;
             float diagSq = Mathf.Max(meshDiag * meshDiag, 1e-6f);
             float densityPerSqMeshDiag = Mathf.Max(opts.proxySampleDensity, 1);
             var samples = new List<ProxySample>(faceCount * 6);
-            int nextSampleId = 0;
             // Use a deterministic LCG so re-runs on the same mesh produce
             // identical sample sets — keeps the visual diagnostic stable.
             uint rng = 0x9E3779B9u;
@@ -1727,6 +1634,7 @@ namespace SashaRX.UnityMeshLab
 
             for (int f = 0; f < faceCount; f++)
             {
+                token.ThrowIfCancellationRequested();
                 int ia = r.proxyTris[f * 3];
                 int ib = r.proxyTris[f * 3 + 1];
                 int ic = r.proxyTris[f * 3 + 2];
@@ -1750,12 +1658,8 @@ namespace SashaRX.UnityMeshLab
                 const float kUvSeamBboxAbs = 0.35f;
                 if (triUvBboxMax[f] > kUvSeamBboxAbs) continue;
 
-                Vector3 cross = Vector3.Cross(B - A, C - A);
-                float crossMag = cross.magnitude;
-                float triArea = 0.5f * crossMag;
+                float triArea = 0.5f * Vector3.Cross(B - A, C - A).magnitude;
                 if (triArea <= 0f) continue;
-                Vector3 faceNormal = cross / crossMag;
-                int shellId = faceToShell[f];
 
                 int n = Mathf.Max(3, Mathf.CeilToInt(densityPerSqMeshDiag * triArea / diagSq));
 
@@ -1771,12 +1675,8 @@ namespace SashaRX.UnityMeshLab
                     float w = 1f - u - v;
                     samples.Add(new ProxySample
                     {
-                        worldPos     = A * w + B * u + C * v,
-                        worldNormal  = faceNormal,
-                        uv2          = uvA * w + uvB * u + uvC * v,
-                        proxyFaceIdx = f,
-                        proxyShellId = shellId,
-                        sampleId     = nextSampleId++,
+                        worldPos = A * w + B * u + C * v,
+                        uv2      = uvA * w + uvB * u + uvC * v,
                     });
                 }
             }
@@ -1843,156 +1743,61 @@ namespace SashaRX.UnityMeshLab
         // ─── PR-3 Stage 3: project proxy samples onto each fine LOD ───
 
         /// <summary>For every fine LOD: closest-point each proxy sample
-        /// onto its mesh surface, bin hits per face. Stage 4 will read
-        /// the per-face dominant proxy shell + hit count to fit a
-        /// per-fine-shell affine (overlay candidate) or fall through to
-        /// promote when coverage is sparse. Skipped for the deepest LOD
-        /// (proxy ≡ deepest, no projection needed) and for LODs without
-        /// a renderer.</summary>
-        static void ProjectProxySamplesOntoFineLods(LODGroup lg, Options opts,
-            float meshDiag, Result r)
+        /// onto its mesh surface, count hits per face. Skipped for the
+        /// deepest LOD (proxy ≡ deepest, no projection needed) and for
+        /// LODs without a renderer.</summary>
+        static void ProjectProxySamplesOntoFineLods(Options opts, Result r, CancellationToken token)
         {
             if (r.proxySamples == null || r.proxySamples.Length == 0) return;
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
-            int deepest = lodCount - 1;
-            while (deepest > 0 && (lods[deepest].renderers == null
-                || lods[deepest].renderers.Length == 0
-                || lods[deepest].renderers[0] == null)) deepest--;
+            var lods = r.source.lods;
+            r.proxyHitsPerFace = new int[lods.Length][];
+            float distAbsThreshold = opts.overlayDistNorm * r.source.meshDiag;
 
-            r.lodProjections = new FineLodProjection[lodCount];
-            float distAbsThreshold = opts.overlayDistNorm * meshDiag;
-
-            for (int li = 0; li < lodCount; li++)
+            for (int li = 0; li < lods.Length; li++)
             {
-                if (li == deepest) continue;
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-                var xform = rs[0].transform;
+                var lod = lods[li];
+                if (li == r.source.deepest || lod == null) continue;
+                var fineIndex = new DeepMeshIndex(lod.Faces(), lod.worldVerts, lod.tris);
 
-                var fineFaces = BuildFaceData(mesh, xform, meshDiag,
-                    out Vector3[] fineWorldVerts, out int[] fineRawTris,
-                    out _, out _);
-                int faceCount = fineFaces.Length;
-                if (faceCount == 0) continue;
-                var fineIndex = new DeepMeshIndex(fineFaces, fineWorldVerts, fineRawTris);
-
-                var proj = new FineLodProjection
+                var hits = new int[lod.tris.Length / 3];
+                foreach (var sm in r.proxySamples)
                 {
-                    perFaceHitCount           = new int[faceCount],
-                    perFaceDominantProxyShell = new int[faceCount],
-                    perFaceAvgDist            = new float[faceCount],
-                    perFaceHitSampleIdx       = new int[faceCount][],
-                };
-                for (int f = 0; f < faceCount; f++)
-                    proj.perFaceDominantProxyShell[f] = -1;
-
-                // Per-face tally of (sampleIdx, proxyShellId) hits. Sample
-                // indices are persisted in proj.perFaceHitSampleIdx so
-                // Stage 4 can re-walk them per fine shell without redoing
-                // the closest-face search; shell IDs are kept locally for
-                // the dominant-shell vote.
-                var hitsByFace      = new List<int>[faceCount]; // sample indices
-                var shellsByFace    = new List<int>[faceCount]; // proxy shell ids per hit
-
-                for (int sIdx = 0; sIdx < r.proxySamples.Length; sIdx++)
-                {
-                    var sm = r.proxySamples[sIdx];
+                    token.ThrowIfCancellationRequested();
                     int closestFace = fineIndex.Nearest(sm.worldPos, out float dist);
-                    if (closestFace < 0 || dist > distAbsThreshold)
-                    {
-                        proj.missedSamples++;
-                        continue;
-                    }
-                    proj.perFaceHitCount[closestFace]++;
-                    proj.perFaceAvgDist[closestFace] += dist;
-                    if (hitsByFace[closestFace] == null)
-                    {
-                        hitsByFace[closestFace]   = new List<int>(4);
-                        shellsByFace[closestFace] = new List<int>(4);
-                    }
-                    hitsByFace[closestFace].Add(sIdx);
-                    shellsByFace[closestFace].Add(sm.proxyShellId);
-                    proj.totalHits++;
+                    if (closestFace >= 0 && dist <= distAbsThreshold) hits[closestFace]++;
                 }
-
-                // Resolve dominant proxy shell per face + finalize avg dist
-                // + freeze the per-face sample list as an int[] (cheaper
-                // than retaining the List<int> for the lifetime of Result).
-                var shellTally = new Dictionary<int, int>();
-                for (int f = 0; f < faceCount; f++)
-                {
-                    if (proj.perFaceHitCount[f] == 0) continue;
-                    proj.perFaceAvgDist[f] /= proj.perFaceHitCount[f];
-                    proj.perFaceHitSampleIdx[f] = hitsByFace[f].ToArray();
-                    var shells = shellsByFace[f];
-                    shellTally.Clear();
-                    foreach (int sh in shells)
-                    {
-                        shellTally.TryGetValue(sh, out int v);
-                        shellTally[sh] = v + 1;
-                    }
-                    int bestShell = -1, bestCount = 0;
-                    foreach (var kv in shellTally)
-                        if (kv.Value > bestCount) { bestCount = kv.Value; bestShell = kv.Key; }
-                    proj.perFaceDominantProxyShell[f] = bestShell;
-                }
-                r.lodProjections[li] = proj;
+                r.proxyHitsPerFace[li] = hits;
             }
         }
 
         // ─── Stage C: per-LOD 3D shell extract + group seed ──────────
 
-        /// <summary>For each LOD in the LODGroup, run BuildFaceData +
-        /// ExtractShells with the same parameters (so shells across
+        /// <summary>For each LOD in the LODGroup, run ExtractShells with
+        /// the same parameters (so shells across
         /// LODs come out comparable). Fills <c>r.perLodShells</c> and
         /// <c>r.perLodFaceToShell</c>. Then seeds <c>r.groups</c>: each
-        /// shell on the deepest LOD becomes its own LightingDomainGroup
+        /// shell on the deepest LOD that has any becomes its own LightingDomainGroup
         /// with canonicalLod = deepest. Finer LODs' shells are left
         /// unassigned (perLodShellToGroup[li] = all -1) — Stage D's
         /// cascade matcher fills them in.</summary>
-        static void ExtractPerLodShellsAndSeedGroups(LODGroup lg, Options opts,
-            float meshDiag, Result r)
+        static void ExtractPerLodShellsAndSeedGroups(Options opts, Result r, CancellationToken token)
         {
-            if (lg == null) return;
-            var lods = lg.GetLODs();
+            var lods = r.source.lods;
             int lodCount = lods.Length;
             r.perLodShells = new Shell3D[lodCount][];
             r.perLodFaceToShell = new int[lodCount][];
             r.perLodShellToGroup = new int[lodCount][];
 
-            // Pick deepest LOD (last that has a renderer + mesh).
-            int deepest = lodCount - 1;
-            while (deepest > 0)
-            {
-                var rs = lods[deepest].renderers;
-                if (rs != null && rs.Length > 0 && rs[0] != null
-                    && rs[0].GetComponent<MeshFilter>()?.sharedMesh != null) break;
-                deepest--;
-            }
-
             for (int li = 0; li < lodCount; li++)
             {
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-                var xform = rs[0].transform;
-
-                int faceCount = mesh.triangles.Length / 3;
-                if (faceCount == 0) continue;
-
-                var faces = BuildFaceData(mesh, xform, meshDiag,
-                    out Vector3[] worldVerts, out int[] rawTris,
-                    out int[] canonicalTris, out _);
+                var lod = lods[li];
+                if (lod == null) continue;
+                token.ThrowIfCancellationRequested();
+                var faces = lod.Faces();
+                var canonicalTris = BuildCanonicalIndices(lod.worldVerts, lod.tris, r.source.meshDiag);
                 var faceToShell = new int[faces.Length];
-                var shells = ExtractShells(faces, worldVerts, rawTris,
-                    canonicalTris, opts.shellNormalThresholdDeg,
-                    opts.shellMergeAngleDeg, faceToShell, null);
+                var shells = ExtractShells(faces, canonicalTris, opts.shellNormalThresholdDeg,
+                    opts.shellMergeAngleDeg, faceToShell);
 
                 r.perLodShells[li] = shells;
                 r.perLodFaceToShell[li] = faceToShell;
@@ -2001,16 +1806,18 @@ namespace SashaRX.UnityMeshLab
                     r.perLodShellToGroup[li][s] = -1;
 
                 UvtLog.Info(UvtLog.Category.Benchmark,
-                    $"[HierRepack] Stage C: LOD{li} '{lg.name}' → {shells.Length} shells");
+                    $"[HierRepack] Stage C: LOD{li} '{r.source.name}' → {shells.Length} shells");
             }
 
-            // Seed groups from deepest LOD's shells.
-            var deepShells = r.perLodShells[deepest];
-            if (deepShells == null || deepShells.Length == 0)
+            // Seed groups from the shells of the deepest LOD that has any.
+            var levels = LevelsWithShells(r);
+            if (levels.Count == 0)
             {
                 r.groups = new LightingDomainGroup[0];
                 return;
             }
+            int deepest = levels[0];
+            var deepShells = r.perLodShells[deepest];
             var groups = new LightingDomainGroup[deepShells.Length];
             var deepShellToGroup = r.perLodShellToGroup[deepest];
             for (int si = 0; si < deepShells.Length; si++)
@@ -2027,15 +1834,25 @@ namespace SashaRX.UnityMeshLab
             r.groups = groups;
 
             UvtLog.Info(UvtLog.Category.Benchmark,
-                $"[HierRepack] Stage C: '{lg.name}' seeded {groups.Length} groups "
+                $"[HierRepack] Stage C: '{r.source.name}' seeded {groups.Length} groups "
                 + $"(canonical=LOD{deepest}); finer LOD shells await Stage D matching");
+        }
+
+        /// <summary>The levels the cascade walks, deepest first. A level without shells (no mesh,
+        /// or only faces without area) has no part in it: the levels on its two sides meet.</summary>
+        static List<int> LevelsWithShells(Result r)
+        {
+            var levels = new List<int>();
+            for (int li = r.perLodShells.Length - 1; li >= 0; li--)
+                if (r.perLodShells[li] != null && r.perLodShells[li].Length > 0) levels.Add(li);
+            return levels;
         }
 
         // ─── Stage D: cascade grouping deep → fine ─────────────────────
 
         /// <summary>
         /// Stage D — cascade grouping deepest → LOD0. Walks each LOD
-        /// transition (li_proxy, li_proxy-1) deep-side-first, Poisson-
+        /// transition (li_proxy, the next finer level with shells) deep-side-first, Poisson-
         /// samples the deeper LOD's surface tagged with the deeper LOD's
         /// SHELL id, projects the samples onto the finer LOD's geometry
         /// (closest-point-on-face), and uses the per-shell vote tally to
@@ -2048,7 +1865,7 @@ namespace SashaRX.UnityMeshLab
         /// <c>r.groups</c>.
         ///
         /// Match rule: per finer shell, look up
-        /// <c>perLodFaceToShell[li_proxy-1][f]</c> for every face that
+        /// <c>perLodFaceToShell[li_fine][f]</c> for every face that
         /// received hits, weighted by hit count → modal proxy shell +
         /// its hit fraction. If the modal fraction ≥ <c>kMatchFrac</c>
         /// AND there are at least <c>kMinHits</c> total hits, join the
@@ -2056,26 +1873,14 @@ namespace SashaRX.UnityMeshLab
         /// member is the finer shell itself (cluster of detail geometry
         /// missing from the deeper LOD — windows, screws, trim).
         /// </summary>
-        static void CascadeGroupShells(LODGroup lg, Options opts,
-            float meshDiag, Result r)
+        static void CascadeGroupShells(Options opts, Result r, CancellationToken token)
         {
-            if (lg == null || r == null) return;
             if (r.perLodShells == null || r.perLodFaceToShell == null
                 || r.perLodShellToGroup == null || r.groups == null) return;
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
-
-            // Same deepest-LOD picker as Stage C — must agree so the
-            // seed groups Stage C wrote line up with our cascade start.
-            int deepest = lodCount - 1;
-            while (deepest > 0)
-            {
-                var rs = lods[deepest].renderers;
-                if (rs != null && rs.Length > 0 && rs[0] != null
-                    && rs[0].GetComponent<MeshFilter>()?.sharedMesh != null) break;
-                deepest--;
-            }
-            if (deepest <= 0) return;
+            // The same list as Stage C's seeds come from: the cascade starts where they are.
+            var levels = LevelsWithShells(r);
+            if (levels.Count < 2) return;
+            float meshDiag = r.source.meshDiag;
 
             // Stage E will read r.groups as an array — but cascade may add
             // unmatched groups for finer LODs as we descend, so work on a
@@ -2091,37 +1896,22 @@ namespace SashaRX.UnityMeshLab
             int   kMinHits   = Mathf.Max(1, opts.cascadeMinHits);
             float distAbsThreshold = opts.overlayDistNorm * meshDiag;
 
-            for (int liProxy = deepest; liProxy >= 1; liProxy--)
+            for (int level = 1; level < levels.Count; level++)
             {
-                int liFine = liProxy - 1;
-
-                var proxyShells     = r.perLodShells[liProxy];
-                var fineShells      = r.perLodShells[liFine];
+                int liProxy = levels[level - 1], liFine = levels[level];
                 var proxyFaceToShell = r.perLodFaceToShell[liProxy];
+                var fineShells       = r.perLodShells[liFine];
                 var fineFaceToShell  = r.perLodFaceToShell[liFine];
-                if (proxyShells == null || fineShells == null
-                    || proxyFaceToShell == null || fineFaceToShell == null) continue;
-
-                var rsProxy = lods[liProxy].renderers;
-                var rsFine  = lods[liFine].renderers;
-                if (rsProxy == null || rsProxy.Length == 0 || rsProxy[0] == null) continue;
-                if (rsFine  == null || rsFine .Length == 0 || rsFine [0] == null) continue;
-                var mfProxy = rsProxy[0].GetComponent<MeshFilter>();
-                var mfFine  = rsFine [0].GetComponent<MeshFilter>();
-                var proxyMesh = mfProxy != null ? mfProxy.sharedMesh : null;
-                var fineMesh  = mfFine  != null ? mfFine .sharedMesh : null;
-                if (proxyMesh == null || fineMesh == null) continue;
 
                 // 1) Sample the deeper LOD's surface, tagged with deeper-LOD
                 //    SHELL id (not UV-derived). Uses the same density knob
                 //    as the existing GenerateProxySamples — that one drives
                 //    UV-aware projection on the deepest LOD only, this one
                 //    drives shell-membership voting between adjacent LODs.
-                var proxyFaces = BuildFaceData(proxyMesh, rsProxy[0].transform,
-                    meshDiag, out Vector3[] proxyWorld, out int[] proxyRawTris,
-                    out _, out _);
+                var proxyWorld = r.source.lods[liProxy].worldVerts;
+                var proxyTris = r.source.lods[liProxy].tris;
+                var proxyFaces = r.source.lods[liProxy].Faces();
                 int proxyFaceCount = proxyFaces.Length;
-                if (proxyFaceCount == 0) continue;
 
                 float diagSq = Mathf.Max(meshDiag * meshDiag, 1e-6f);
                 float densityPerSqMeshDiag = Mathf.Max(opts.proxySampleDensity, 1);
@@ -2130,13 +1920,14 @@ namespace SashaRX.UnityMeshLab
 
                 for (int f = 0; f < proxyFaceCount; f++)
                 {
+                    token.ThrowIfCancellationRequested();
                     if (proxyFaces[f].area <= 0f) continue;
                     int shellId = (f < proxyFaceToShell.Length) ? proxyFaceToShell[f] : -1;
                     if (shellId < 0) continue;
 
-                    Vector3 A = proxyWorld[proxyRawTris[f * 3]];
-                    Vector3 B = proxyWorld[proxyRawTris[f * 3 + 1]];
-                    Vector3 C = proxyWorld[proxyRawTris[f * 3 + 2]];
+                    Vector3 A = proxyWorld[proxyTris[f * 3]];
+                    Vector3 B = proxyWorld[proxyTris[f * 3 + 1]];
+                    Vector3 C = proxyWorld[proxyTris[f * 3 + 2]];
 
                     int n = Mathf.Max(3, Mathf.CeilToInt(
                         densityPerSqMeshDiag * proxyFaces[f].area / diagSq));
@@ -2151,17 +1942,13 @@ namespace SashaRX.UnityMeshLab
                         samples.Add((A * w + B * u + C * v, shellId));
                     }
                 }
-                if (samples.Count == 0) continue;
 
                 // 2) Project samples onto the finer LOD's geometry. For each
                 //    fine face, tally per-deeper-shell hit count so we can
                 //    later aggregate per fine SHELL.
-                var fineFaces = BuildFaceData(fineMesh, rsFine[0].transform,
-                    meshDiag, out Vector3[] fineWorld, out int[] fineRawTris,
-                    out _, out _);
-                int fineFaceCount = fineFaces.Length;
-                if (fineFaceCount == 0) continue;
-                var fineIndex = new DeepMeshIndex(fineFaces, fineWorld, fineRawTris);
+                var fine = r.source.lods[liFine];
+                int fineFaceCount = fine.tris.Length / 3;
+                var fineIndex = new DeepMeshIndex(fine.Faces(), fine.worldVerts, fine.tris);
 
                 // perFineFace[shellId → hits]. List of dicts keeps total
                 // memory proportional to "faces that got any hits".
@@ -2170,6 +1957,7 @@ namespace SashaRX.UnityMeshLab
                 int totalHits = 0, totalMissed = 0;
                 foreach (var sm in samples)
                 {
+                    token.ThrowIfCancellationRequested();
                     int closest = fineIndex.Nearest(sm.pos, out float dist);
                     if (closest < 0 || dist > distAbsThreshold)
                     {
@@ -2294,7 +2082,7 @@ namespace SashaRX.UnityMeshLab
                 });
 
                 UvtLog.Info(UvtLog.Category.Benchmark,
-                    $"[HierRepack] Stage D: '{lg.name}' LOD{liProxy}→LOD{liFine} "
+                    $"[HierRepack] Stage D: '{r.source.name}' LOD{liProxy}→LOD{liFine} "
                     + $"samples={samples.Count} hits={totalHits} missed={totalMissed} "
                     + $"| joined={joined} tinyJoined={tinyJoined} new={fresh} "
                     + $"(tinyOrphan={tinyOrphan}) reused={alreadyAssigned} "
@@ -2304,8 +2092,8 @@ namespace SashaRX.UnityMeshLab
 
             r.groups = groups.ToArray();
             UvtLog.Info(UvtLog.Category.Benchmark,
-                $"[HierRepack] Stage D: '{lg.name}' final group count = {r.groups.Length} "
-                + $"(seeded={r.perLodShells[deepest]?.Length ?? 0} from deepest LOD{deepest})");
+                $"[HierRepack] Stage D: '{r.source.name}' final group count = {r.groups.Length} "
+                + $"(seeded={r.perLodShells[levels[0]].Length} from deepest LOD{levels[0]})");
         }
 
         // ─── Stage E (slice E1): pack lighting-domain canonical charts ──
@@ -2323,8 +2111,9 @@ namespace SashaRX.UnityMeshLab
         /// group's placed verts we least-squares-fit the affine
         /// inU→atlasU / inV→atlasV (<c>r.domainPlacements[groupId]</c>); the
         /// canonical reproduces its own placement and <see cref="BuildCascadedUv2"/>
-        /// reuses the affine for every finer member. (<c>r.domainAtlasRects</c>
-        /// keeps the bbox for the diagnostic.)
+        /// reuses the affine for every finer member. The atlas takes what the
+        /// charts and their padding need at that density; the layout stands in
+        /// the square asked for, or in the smallest one that holds it.
         ///
         /// This is layout only. The cascade payoff — every LOD's matched
         /// shells PROJECTING into their group's rect so one bake is valid
@@ -2333,12 +2122,15 @@ namespace SashaRX.UnityMeshLab
         /// normalised [0,1] in this native build (confirmed against
         /// proxy_uv2_auto.png). <c>r.domainAtlasUv</c> / <c>r.domainAtlasTris</c>
         /// back the domains_atlas.png diagnostic.</summary>
-        static async Task PackDomainChartsAsync(LODGroup lg, Options opts, float meshDiag, Result r, bool interactive)
+        static async Task PackDomainChartsAsync(Options opts, Result r, bool interactive)
         {
             if (r.groups == null || r.groups.Length == 0) return;
             if (r.perLodShells == null) return;
 
-            var input = BuildDomainPackInput(lg.GetLODs(), meshDiag, r);
+            string name = r.source.name;
+            DomainPackInput input = null;
+            UvProgress.SetPhase("Preparing islands", fraction: -1f);
+            await XatlasRepack.OffMainThread(interactive, token => input = BuildDomainPackInput(r, token));
             // Fixed texel density: with each shell's UV scaled so UV-area ==
             // 3D-area, the input UV is effectively in world units, so sizing the
             // pack by total canonical 3D area gives every chart the SAME
@@ -2354,13 +2146,9 @@ namespace SashaRX.UnityMeshLab
             if (vc == 0 || ic == 0 || fc == 0)
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark,
-                    $"[HierRepack] Stage E: '{lg.name}' no canonical chart geometry — skipped");
+                    $"[HierRepack] Stage E: '{name}' no canonical chart geometry — skipped");
                 return;
             }
-
-            var uvArr = input.uvList.ToArray();
-            var idxArr = input.idxList.ToArray();
-            var faceMatArr = input.faceMatList.ToArray();
 
             if (!XatlasRepack.TryAcquireNativeSession()) {
                 r.error = "An xatlas repack operation is already in progress.";
@@ -2368,30 +2156,40 @@ namespace SashaRX.UnityMeshLab
             }
             try
             {
-                XatlasNative.xatlasCreate();
-                int addErr = XatlasNative.xatlasAddUvMesh(uvArr, (uint)vc, idxArr,
-                    (uint)ic, faceMatArr, (uint)fc);
+                int addErr = 0;
+                await XatlasRepack.OffMainThread(interactive, _ =>
+                {
+                    XatlasNative.xatlasCreate();
+                    addErr = XatlasNative.xatlasAddUvMesh(input.uvList.ToArray(), (uint)vc, input.idxList.ToArray(),
+                        (uint)ic, input.faceMatList.ToArray(), (uint)fc);
+                });
                 if (addErr != 0)
                 {
                     UvtLog.Warn(UvtLog.Category.Benchmark,
-                        $"[HierRepack] Stage E: '{lg.name}' xatlasAddUvMesh err={addErr}");
+                        $"[HierRepack] Stage E: '{name}' xatlasAddUvMesh err={addErr}");
                     return;
                 }
-                // fc = one chart per lighting-domain group (faceMaterial), so the
-                // cost preflight sees the real chart count.
+                uint padding = (uint)opts.interDomainPaddingPx, asked = (uint)opts.atlasResolutionPx;
+                // The work is measured on the side the charts are expected to fill.
+                uint side = Math.Max(asked, XatlasRepack.ExpectedSide(texelsPerUnit, padding, input.chartCount, input.totalCanonArea));
+                int bruteForce = XatlasRepack.ResolvePackBruteForce(1, 1, input.chartCount, side, out string bruteDisabledReason);
+                if (bruteForce == 0)
+                    UvtLog.Info(UvtLog.Category.Benchmark, $"[HierRepack] Stage E: '{name}' brute force pack disabled — {bruteDisabledReason}");
                 bool packed = await XatlasRepack.RunNativePackAsync(
-                    fc, (uint)opts.atlasResolutionPx,
+                    input.chartCount, side,
                     () =>
                     {
                         XatlasNative.xatlasComputeCharts();
                         XatlasNative.xatlasPackCharts(
                             maxChartSize: 0,
-                            padding: (uint)opts.interDomainPaddingPx,
+                            padding: padding,
                             texelsPerUnit: texelsPerUnit,   // fixed → identical texel density
-                            resolution: (uint)opts.atlasResolutionPx,
+                            // Never both: xatlas would lay what does not fit into a second
+                            // atlas, which comes back on top of the first.
+                            resolution: texelsPerUnit > 0f ? 0u : asked,
                             bilinear: 1,
                             blockAlign: 0,
-                            bruteForce: 1,
+                            bruteForce: bruteForce,
                             rotateCharts: 0,
                             rotateChartsToAxis: 0);
                     },
@@ -2399,46 +2197,14 @@ namespace SashaRX.UnityMeshLab
                 if (!packed)
                 {
                     UvtLog.Warn(UvtLog.Category.Benchmark,
-                        $"[HierRepack] Stage E: '{lg.name}' domain pack cancelled or over the cost budget — skipped");
+                        $"[HierRepack] Stage E: '{name}' domain pack cancelled or over the cost budget — skipped");
                     return;
                 }
 
-                ReadDomainPackOutput(lg.name, opts, r, input, texelsPerUnit);
+                await XatlasRepack.OffMainThread(interactive, _ => ReadDomainPackOutput(name, opts, r, input, texelsPerUnit));
             }
             finally {
                 XatlasRepack.EndNativeSession();
-            }
-        }
-
-        sealed class DomainLodGeometry
-        {
-            readonly LOD[] lods;
-            readonly float meshDiag;
-            readonly bool[] builtLod;
-            internal readonly int[][] rawTrisByLod;
-            internal readonly Vector2[][] uv0ByLod;
-            internal int LodCount => lods.Length;
-            internal DomainLodGeometry(LOD[] lods, float meshDiag)
-            {
-                this.lods = lods; this.meshDiag = meshDiag;
-                builtLod = new bool[lods.Length];
-                rawTrisByLod = new int[lods.Length][];
-                uv0ByLod = new Vector2[lods.Length][];
-            }
-            internal void Ensure(int li)
-            {
-                if (builtLod[li]) return;
-                builtLod[li] = true;
-                if (li < 0 || li >= LodCount) return;
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) return;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) return;
-                BuildFaceData(mesh, rs[0].transform, meshDiag,
-                    out _, out int[] rt, out _, out _);
-                rawTrisByLod[li] = rt;
-                uv0ByLod[li] = mesh.uv;   // Vector2[] sized to vertexCount, or empty
             }
         }
 
@@ -2454,6 +2220,8 @@ namespace SashaRX.UnityMeshLab
             internal readonly float[] pendingScale;
             internal uint vCounter;
             internal double totalCanonArea;
+            /// <summary>The charts xatlas makes of these faces: a group's islands in UV0.</summary>
+            internal int chartCount;
             internal DomainPackInput(int groupCount)
             {
                 pendingUvc = new Vector2[groupCount];
@@ -2461,23 +2229,22 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static DomainPackInput BuildDomainPackInput(LOD[] lods, float meshDiag, Result r)
+        static DomainPackInput BuildDomainPackInput(Result r, CancellationToken token)
         {
             var input = new DomainPackInput(r.groups.Length);
-            var geometry = new DomainLodGeometry(lods, meshDiag);
-            int lodCount = lods.Length;
+            int lodCount = r.source.lods.Length;
             for (int g = 0; g < r.groups.Length; g++)
             {
+                token.ThrowIfCancellationRequested();
                 var grp = r.groups[g];
                 int cl = grp.canonicalLod;
                 if (cl < 0 || cl >= lodCount) continue;
                 var shellsAtCl = r.perLodShells[cl];
                 if (shellsAtCl == null || grp.canonicalShellId < 0
                     || grp.canonicalShellId >= shellsAtCl.Length) continue;
-                geometry.Ensure(cl);
-                var rt = geometry.rawTrisByLod[cl];
-                var uv0 = geometry.uv0ByLod[cl];
-                if (rt == null || uv0 == null || uv0.Length == 0) continue;
+                var rt = r.source.lods[cl].tris;
+                var uv0 = r.source.lods[cl].uv0;
+                if (uv0.Length == 0) continue;
 
                 var sh = shellsAtCl[grp.canonicalShellId];
                 if (sh.faceIndices == null || sh.faceIndices.Count == 0) continue;
@@ -2487,11 +2254,29 @@ namespace SashaRX.UnityMeshLab
                 input.pendingScale[grp.groupId] = S;
                 input.totalCanonArea += sh.totalArea;
 
+                int firstFace = input.faceMatList.Count;
                 AppendDomainCanonicalFaces(input, grp.groupId, sh, rt, uv0, uvc, S);
+                input.chartCount += CountIslands(input, firstFace);
             }
 
-
             return input;
+        }
+
+        /// <summary>The islands of the faces from <paramref name="firstFace"/> on, all of one group:
+        /// xatlas joins the faces of a group that share the UV of a corner into a chart.</summary>
+        static int CountIslands(DomainPackInput input, int firstFace)
+        {
+            int count = input.faceMatList.Count - firstFace;
+            var islands = new DisjointSet(count);
+            var faceAt = new Dictionary<Vector3, int>(count * 3, ExactVector3Comparer.Instance);
+            for (int vertex = firstFace * 3; vertex < input.inputVertU.Count; vertex++)
+            {
+                int face = vertex / 3 - firstFace;
+                var uv = new Vector3(input.inputVertU[vertex], input.inputVertV[vertex]);
+                if (!faceAt.TryGetValue(uv, out int other)) faceAt.Add(uv, face);
+                else if (islands.Union(other, face)) count--;
+            }
+            return count;
         }
 
         internal static bool TryCanonicalUvFrame(Shell3D sh, int[] rt, Vector2[] uv0, out Vector2 uvc, out float S)
@@ -2555,38 +2340,40 @@ namespace SashaRX.UnityMeshLab
             var outIndsU = new uint[outIc];
             XatlasNative.xatlasGetOutputIndices(0, outIndsU, outIc);
 
+            // The bridge's UVs fill the packed atlas on each axis. The layout stands in
+            // a square instead, one scale for both axes: the side asked for where it
+            // fits, so its density is the one the pack was made for.
+            uint aw = XatlasNative.xatlasGetAtlasWidth(), ah = XatlasNative.xatlasGetAtlasHeight();
+            uint asked = (uint)opts.atlasResolutionPx, side = Math.Max(asked, Math.Max(aw, ah));
+            var place = new Vector2((float)aw / side, (float)ah / side);
+            if (side > asked)
+                UvtLog.Warn(UvtLog.Category.Benchmark,
+                    $"[HierRepack] Stage E: '{lgName}' the charts with {opts.interDomainPaddingPx} px padding take {side} px, over the {asked} px asked for: "
+                    + $"in a lightmap of {asked} px the layout is scaled ×{(float)asked / side:F2}, padding with it.");
+
             // Read placed UV ([0,1]) and, per group, fit the affine
             // inU→atlasU and inV→atlasV by least squares over the canonical
             // chart's output verts (exact: xatlas applied a uniform scale +
             // translation, rotateCharts:0 so no rotation; LSQ is robust to
             // any axis flip). xref[i] maps an output vert back to our input
-            // vert, whose group + (inU,inV) we recorded. Also keep the bbox
-            // rect for the diagnostic.
+            // vert, whose group + (inU,inV) we recorded.
             int nG = r.groups.Length;
             var domUv = new Vector2[outVc];
             var fit = new DomainPlacementFit(nG);
             for (int i = 0; i < outVc; i++)
             {
-                var uv = new Vector2(outUvFlat[i * 2], outUvFlat[i * 2 + 1]);
+                var uv = Vector2.Scale(new Vector2(outUvFlat[i * 2], outUvFlat[i * 2 + 1]), place);
                 domUv[i] = uv;
                 fit.Add((int)xref[i], uv, input);
             }
 
-            var rects = new Rect[nG];
             var placements = new DomainPlacement[nG];
             int packedGroups = 0;
             for (int g = 0; g < nG; g++)
             {
-                if (fit.rectMax[g].x < fit.rectMin[g].x)
-                {
-                    rects[g] = new Rect(0f, 0f, 0f, 0f); // group contributed nothing
-                    continue;
-                }
-                rects[g] = new Rect(fit.rectMin[g].x, fit.rectMin[g].y,
-                    fit.rectMax[g].x - fit.rectMin[g].x, fit.rectMax[g].y - fit.rectMin[g].y);
-
-                placements[g] = fit.Placement(g, input, texelsPerUnit, (uint)opts.atlasResolutionPx);
-                packedGroups++;
+                // Not valid for a group that contributed nothing.
+                placements[g] = fit.Placement(g, input, texelsPerUnit, side);
+                if (placements[g].valid) packedGroups++;
             }
 
             var domTris = new int[outIc];
@@ -2594,11 +2381,8 @@ namespace SashaRX.UnityMeshLab
 
             r.domainAtlasUv = domUv;
             r.domainAtlasTris = domTris;
-            r.domainAtlasRects = rects;
             r.domainPlacements = placements;
 
-            uint aw = XatlasNative.xatlasGetAtlasWidth();
-            uint ah = XatlasNative.xatlasGetAtlasHeight();
             uint charts = XatlasNative.xatlasGetChartCount();
             UvtLog.Info(UvtLog.Category.Benchmark,
                 $"[HierRepack] Stage E: '{lgName}' packed {packedGroups}/{r.groups.Length} "
@@ -2609,23 +2393,15 @@ namespace SashaRX.UnityMeshLab
 
         internal sealed class DomainPlacementFit
         {
-            internal readonly Vector2[] rectMin, rectMax;
             readonly double[] aN, aSi, aSoU, aSii, aSioU, aSiV, aSoV, aSiiV, aSioV;
             internal DomainPlacementFit(int nG)
             {
-                rectMin = new Vector2[nG];
-                rectMax = new Vector2[nG];
                 // LSQ accumulators per group, per axis: n, Σin, Σout, Σin², Σin·out
                 aN = new double[nG];
                 aSi = new double[nG]; aSoU = new double[nG];
                 aSii = new double[nG]; aSioU = new double[nG];
                 aSiV = new double[nG]; aSoV = new double[nG];
                 aSiiV = new double[nG]; aSioV = new double[nG];
-                for (int g = 0; g < nG; g++)
-                {
-                    rectMin[g] = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
-                    rectMax[g] = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
-                }
             }
             internal void Add(int myVert, Vector2 uv, DomainPackInput input)
             {
@@ -2638,11 +2414,6 @@ namespace SashaRX.UnityMeshLab
                 aSii[gid] += inU * inU; aSioU[gid] += inU * uv.x;
                 aSiV[gid] += inV;  aSoV[gid] += uv.y;
                 aSiiV[gid]+= inV * inV; aSioV[gid] += inV * uv.y;
-                if (uv.x < rectMin[gid].x) rectMin[gid].x = uv.x;
-                if (uv.y < rectMin[gid].y) rectMin[gid].y = uv.y;
-                if (uv.x > rectMax[gid].x) rectMax[gid].x = uv.x;
-                if (uv.y > rectMax[gid].y) rectMax[gid].y = uv.y;
-
             }
             internal DomainPlacement Placement(int g, DomainPackInput input, float texelsPerUnit, uint resolution)
             {
@@ -2715,21 +2486,21 @@ namespace SashaRX.UnityMeshLab
         /// its own fresh group and uses the placement for its repacked slot.
         ///
         /// Fills <c>r.finalUv2</c> / <c>r.finalTris</c> /
-        /// <c>r.finalSourceVertexIdx</c> per LOD (output verts are one per face
-        /// corner — no dedup; Stage F copies attributes from the source vertex
-        /// each one points at). Rendered by lod{N}_final_uv2.png.</summary>
-        static void BuildCascadedUv2(LODGroup lg, Options opts, float meshDiag, Result r)
+        /// <c>r.finalSourceVertexIdx</c> / <c>r.finalFaceSource</c> per LOD (output
+        /// verts are one per face corner — no dedup; Stage F puts the UV2 on the
+        /// corners of the source face each one came from). Rendered by lod{N}_final_uv2.png.</summary>
+        static void BuildCascadedUv2(Result r, CancellationToken token)
         {
             if (r.groups == null || r.groups.Length == 0) return;
             if (r.perLodShells == null || r.perLodShellToGroup == null) return;
             if (r.domainPlacements == null) return;
 
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
+            int lodCount = r.source.lods.Length;
             r.finalUv2 = new Vector2[lodCount][];
             r.finalTris = new int[lodCount][];
             r.finalSourceVertexIdx = new int[lodCount][];
             r.finalFaceShell = new int[lodCount][];
+            r.finalFaceSource = new int[lodCount][];
             r.finalFaceGroup = new int[lodCount][];
             r.finalUnplacedFaces = new int[lodCount];
 
@@ -2738,26 +2509,21 @@ namespace SashaRX.UnityMeshLab
                 var shells = r.perLodShells[li];
                 var shellToGroup = r.perLodShellToGroup[li];
                 if (shells == null || shellToGroup == null) continue;
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-
-                BuildFaceData(mesh, rs[0].transform, meshDiag,
-                    out Vector3[] _, out int[] rt, out _, out _);
-                var uv0 = mesh.uv;
-                if (uv0 == null || uv0.Length == 0) continue;
+                var rt = r.source.lods[li].tris;
+                var uv0 = r.source.lods[li].uv0;
+                if (uv0.Length == 0) continue;
 
                 var uvOut  = new List<Vector2>(rt.Length);
                 var triOut = new List<int>(rt.Length);
                 var srcOut = new List<int>(rt.Length);
                 var shellOut = new List<int>(rt.Length / 3);  // per emitted face
                 var groupOut = new List<int>(rt.Length / 3);
+                var faceOut = new List<int>(rt.Length / 3);
                 int unplacedShells = 0, unplacedFaces = 0;
 
                 for (int s = 0; s < shells.Length; s++)
                 {
+                    token.ThrowIfCancellationRequested();
                     int gid = (s < shellToGroup.Length) ? shellToGroup[s] : -1;
                     bool placed = gid >= 0 && gid < r.groups.Length
                         && gid < r.domainPlacements.Length
@@ -2802,6 +2568,7 @@ namespace SashaRX.UnityMeshLab
                         }
                         shellOut.Add(s);
                         groupOut.Add(gid);
+                        faceOut.Add(f);
                     }
                 }
 
@@ -2810,15 +2577,16 @@ namespace SashaRX.UnityMeshLab
                 r.finalSourceVertexIdx[li] = srcOut.ToArray();
                 r.finalFaceShell[li] = shellOut.ToArray();
                 r.finalFaceGroup[li] = groupOut.ToArray();
+                r.finalFaceSource[li] = faceOut.ToArray();
                 r.finalUnplacedFaces[li] = unplacedFaces;
 
                 if (unplacedFaces > 0)
                     UvtLog.Warn(UvtLog.Category.Benchmark,
-                        $"[HierRepack] Stage E2: '{lg.name}' LOD{li} — {unplacedShells} shells "
+                        $"[HierRepack] Stage E2: '{r.source.name}' LOD{li} — {unplacedShells} shells "
                         + $"({unplacedFaces} faces) had no valid domain placement; emitted at "
                         + "uv2 (0,0) so the final mesh keeps its geometry. Check Stage E1 warnings.");
                 UvtLog.Info(UvtLog.Category.Benchmark,
-                    $"[HierRepack] Stage E2: '{lg.name}' LOD{li} cascaded uv2 "
+                    $"[HierRepack] Stage E2: '{r.source.name}' LOD{li} cascaded uv2 "
                     + $"verts={uvOut.Count} tris={triOut.Count / 3} shells={shells.Length}");
             }
         }
@@ -2870,14 +2638,13 @@ namespace SashaRX.UnityMeshLab
         ///     would NOT be valid across LODs.
         /// Pure readback — no mesh/UV mutation. Also fills the
         /// lod{N}_overlap.png raster buffers.</summary>
-        static void ComputeStageEMetrics(LODGroup lg, Options opts, Result r)
+        static void ComputeStageEMetrics(Options opts, Result r, CancellationToken token)
         {
             if (r.finalUv2 == null || r.finalTris == null) return;
             if (r.groups == null || r.finalFaceShell == null || r.finalFaceGroup == null) return;
 
             int res = Mathf.Clamp(opts.atlasResolutionPx, 64, 2048);
-            var lods = lg.GetLODs();
-            int lodCount = Mathf.Min(lods.Length, r.finalUv2.Length);
+            int lodCount = r.finalUv2.Length;
             r.stageEMetricsRes = res;
             r.stageEMetrics = new StageEMetrics[lodCount];
             r.stageEOverlapPx = new Color32[lodCount][];
@@ -2899,23 +2666,10 @@ namespace SashaRX.UnityMeshLab
                 var fShell = (li < r.finalFaceShell.Length) ? r.finalFaceShell[li] : null;
                 if (uv == null || tris == null || fShell == null) continue;
 
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-
-                // World-space verts once per LOD — density needs 3D areas.
-                var localVerts = mesh.vertices;
-                var xform = rs[0].transform;
-                var wv = new Vector3[localVerts.Length];
-                for (int i = 0; i < localVerts.Length; i++)
-                    wv[i] = xform.TransformPoint(localVerts[i]);
-
-                int srcFaces = (int)MeshFaces.TriangleCount(mesh);
-
+                // Density needs 3D areas.
+                var wv = r.source.lods[li].worldVerts;
                 int faceCount = tris.Length / 3;
-                m.srcFaces = srcFaces;
+                m.srcFaces = r.source.lods[li].tris.Length / 3;
                 m.faces = faceCount;
                 m.unplacedFaces = (r.finalUnplacedFaces != null
                     && li < r.finalUnplacedFaces.Length)
@@ -2938,6 +2692,7 @@ namespace SashaRX.UnityMeshLab
 
                 for (int f = 0; f < faceCount; f++)
                 {
+                    token.ThrowIfCancellationRequested();
                     int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
                     Vector2 a = uv[i0], b = uv[i1], c = uv[i2];
                     float signed = 0.5f * ((b.x - a.x) * (c.y - a.y)
@@ -3078,6 +2833,7 @@ namespace SashaRX.UnityMeshLab
                 for (int y = 0; y < res; y++)
                 for (int x = 0; x < res; x++)
                 {
+                    token.ThrowIfCancellationRequested();
                     int f = ownerFace[y * res + x];
                     if (f < 0 || f >= fGroup.Length) continue;
                     int g = fGroup[f];
@@ -3121,7 +2877,7 @@ namespace SashaRX.UnityMeshLab
                 r.stageEMetrics[li] = mm;
 
                 UvtLog.Info(UvtLog.Category.Benchmark,
-                    $"[HierRepack] Stage E3: '{lg.name}' LOD{li} — "
+                    $"[HierRepack] Stage E3: '{r.source.name}' LOD{li} — "
                     + $"faces={mm.faces}/{mm.srcFaces} unplaced={mm.unplacedFaces} "
                     + $"inverted={mm.invertedFaces} degenUv={mm.degenUvFaces} "
                     + $"oobVerts={mm.oobVerts} | util={mm.utilizationPct:F1}% "
@@ -3135,161 +2891,68 @@ namespace SashaRX.UnityMeshLab
 
         // ─── PR-3 Stage 6: bake the new uv2 into cloned LOD meshes ────
 
-        /// <summary>Pick two orthonormal vectors in the plane normal to <paramref name="n"/>.
-        /// Algorithm: take any axis not parallel to n, cross to get basisU, cross again for basisV.
-        /// Used by <see cref="ExtractShells"/> when materialising 3D shells with a local basis.</summary>
-        static void ComputePlaneBasis(Vector3 n, out Vector3 u, out Vector3 v)
+        /// <summary>For every LOD that produced a final UV2, a copy of its mesh
+        /// with that UV2 (<see cref="ReverseUvMesh.Copy"/>): the material submeshes,
+        /// every vertex stream in its own format, blend shapes and skin weights stay,
+        /// and a vertex is split only where its faces need different UV2. A face that
+        /// was in no shell (a degenerate one) keeps its place at uv2 (0,0). The copies
+        /// land on <c>r.finalMeshes[li]</c>. In memory only: the Apply step swaps them
+        /// into the renderers' MeshFilters via Undo.</summary>
+        public static void BuildFinalMeshes(Result r)
         {
-            Vector3 helper = Mathf.Abs(n.x) < 0.9f ? Vector3.right : Vector3.up;
-            u = Vector3.Cross(n, helper).normalized;
-            v = Vector3.Cross(n, u).normalized;
-        }
-
-        /// <summary>Project every CORNER VERTEX of every face in the shell onto
-        /// (u,v) basis centred at <paramref name="origin"/>; max abs value along
-        /// each axis becomes the half-extent. Vertex-based (not centroid-based)
-        /// because the projector will project the SAME vertices into the
-        /// atlas rect; a centroid-based extent under-shoots long thin triangles
-        /// (corner verts spill outside the rect → wrap-around bleeding in the
-        /// baked lightmap).</summary>
-        static void ComputeExtents(Vector3[] worldVerts, int[] rawTris,
-            List<int> faceIndices, Vector3 origin,
-            Vector3 u, Vector3 v, out float extU, out float extV)
-        {
-            float maxU = 0f, maxV = 0f;
-            foreach (int f in faceIndices)
+            if (r.finalUv2 == null || r.finalFaceSource == null) return;
+            r.finalMeshes = new Mesh[r.finalUv2.Length];
+            try
             {
-                for (int k = 0; k < 3; k++)
+                for (int li = 0; li < r.finalMeshes.Length; li++)
                 {
-                    Vector3 d = worldVerts[rawTris[f * 3 + k]] - origin;
-                    float pu = Mathf.Abs(Vector3.Dot(d, u));
-                    float pv = Mathf.Abs(Vector3.Dot(d, v));
-                    if (pu > maxU) maxU = pu;
-                    if (pv > maxV) maxV = pv;
+                    if (r.finalUv2[li] == null || r.finalFaceSource[li] == null) continue;
+                    var lod = r.source.lods[li];
+                    // The build let the editor go on meanwhile.
+                    if (lod.mesh == null || lod.filter == null || lod.filter.sharedMesh != lod.mesh)
+                    {
+                        UvtLog.Warn(UvtLog.Category.Benchmark,
+                            $"[HierRepack] LOD{li} of '{r.source.name}' got another mesh during the build — left as it is.");
+                        continue;
+                    }
+                    r.finalMeshes[li] = BuildFinalMesh(lod, r.finalUv2[li], r.finalFaceSource[li]);
                 }
             }
-            // Small floor — degenerate shells (1-2 tiny triangles) would otherwise
-            // have zero extent and divide-by-zero in any downstream projector.
-            const float kMinExtent = 1e-4f;
-            extU = Mathf.Max(maxU, kMinExtent);
-            extV = Mathf.Max(maxV, kMinExtent);
+            catch
+            {
+                foreach (var mesh in r.finalMeshes) UnityEngine.Object.DestroyImmediate(mesh);
+                r.finalMeshes = null;
+                throw;
+            }
         }
 
-        /// <summary>For every fine LOD that produced a Stage-5 final UV2,
-        /// clone the source mesh with the seam-vertex split applied:
-        /// each output vertex copies positions / normals / tangents /
-        /// uv0..uv7 / colors from <c>mesh.vertices[finalSourceVertexIdx[i]]</c>,
-        /// uv2 from <c>finalUv2[li]</c>, triangles from <c>finalTris[li]</c>.
-        /// Bounds are recomputed; normals / tangents are NOT recalculated
-        /// when the source had them (we keep the authored values, just
-        /// duplicated). Output meshes land on <c>r.finalMeshes[li]</c>.
-        /// In-memory only — the menu-driven Apply step swaps them into
-        /// renderers via Undo; without Apply they're orphaned and the
-        /// next GC cycle reclaims them.</summary>
-        public static void BuildFinalMeshes(LODGroup lg, Result r)
+        static Mesh BuildFinalMesh(SourceLod lod, Vector2[] uv2, int[] faceSource)
         {
-            if (lg == null) return;
-            if (r.finalUv2 == null || r.finalTris == null || r.finalSourceVertexIdx == null)
-                return;
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
-            r.finalMeshes = new Mesh[lodCount];
-
-            var uvBuf = new List<Vector2>();
-            for (int li = 0; li < lodCount; li++)
+            var cornerUv2 = new Vector2[lod.tris.Length];
+            for (int f = 0; f < faceSource.Length; f++)
+                for (int k = 0; k < 3; k++) cornerUv2[faceSource[f] * 3 + k] = uv2[f * 3 + k];
+            var source = MeshAccess.Readable(lod.mesh, out bool isCopy, preserveVertexLayout: true);
+            try
             {
-                if (li >= r.finalUv2.Length) break;
-                var newUv2 = r.finalUv2[li];
-                var newTris = r.finalTris[li];
-                var srcIdx = r.finalSourceVertexIdx[li];
-                if (newUv2 == null || newTris == null || srcIdx == null) continue;
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var src = mf != null ? mf.sharedMesh : null;
-                if (src == null) continue;
-
-                int outVc = srcIdx.Length;
-                var clone = new Mesh
-                {
-                    name = src.name + "_hierUv2",
-                    indexFormat = outVc >= 65000
-                        ? UnityEngine.Rendering.IndexFormat.UInt32
-                        : src.indexFormat,
-                };
-
-                // vertices — required, drives output vertex count.
-                var srcVerts = src.vertices;
-                var newVerts = new Vector3[outVc];
-                for (int i = 0; i < outVc; i++) newVerts[i] = srcVerts[srcIdx[i]];
-                clone.vertices = newVerts;
-
-                // Optional attributes — only copy when the source has
-                // them sized to the source vertex count (skinned meshes
-                // with extra channels are caller's problem; we don't
-                // touch boneWeights / bindposes here).
-                var srcNormals = src.normals;
-                if (srcNormals != null && srcNormals.Length == srcVerts.Length)
-                {
-                    var newN = new Vector3[outVc];
-                    for (int i = 0; i < outVc; i++) newN[i] = srcNormals[srcIdx[i]];
-                    clone.normals = newN;
-                }
-
-                var srcTangents = src.tangents;
-                if (srcTangents != null && srcTangents.Length == srcVerts.Length)
-                {
-                    var newT = new Vector4[outVc];
-                    for (int i = 0; i < outVc; i++) newT[i] = srcTangents[srcIdx[i]];
-                    clone.tangents = newT;
-                }
-
-                var srcColors = src.colors32;
-                if (srcColors != null && srcColors.Length == srcVerts.Length)
-                {
-                    var newC = new Color32[outVc];
-                    for (int i = 0; i < outVc; i++) newC[i] = srcColors[srcIdx[i]];
-                    clone.colors32 = newC;
-                }
-
-                // UV channels 0, 2..7 (1 == uv2 is replaced below).
-                for (int ch = 0; ch < 8; ch++)
-                {
-                    if (ch == 1) continue;
-                    uvBuf.Clear();
-                    src.GetUVs(ch, uvBuf);
-                    if (uvBuf.Count == 0 || uvBuf.Count != srcVerts.Length) continue;
-                    var newUv = new List<Vector2>(outVc);
-                    for (int i = 0; i < outVc; i++) newUv.Add(uvBuf[srcIdx[i]]);
-                    clone.SetUVs(ch, newUv);
-                }
-
-                // The new lightmap UV.
-                clone.uv2 = newUv2;
-
-                // Triangles last (indexFormat / vertex count must be
-                // set before this call).
-                clone.triangles = newTris;
-                clone.RecalculateBounds();
-
-                r.finalMeshes[li] = clone;
+                var mesh = ReverseUvMesh.Copy(source, lod.tris, cornerUv2);
+                mesh.name = source.name + "_hierUv2";
+                // The scene's from now on: it is saved with the scene.
+                mesh.hideFlags = HideFlags.None;
+                return mesh;
             }
+            finally { if (isCopy) UnityEngine.Object.DestroyImmediate(source); }
         }
 
         /// <summary>PR-3 Stage B visualisation: render the classical
         /// xatlas unwrap of each non-deepest LOD as a standalone layout
         /// PNG. Side-by-side with proxy_uv2_active.png the operator
         /// can confirm each LOD unwraps into a clean layout with the
-        /// expected shell orientation; Stage D's cascade projection
-        /// will fold these into the per-LOD final UV.</summary>
-        static void WriteFineClassicalUv2Pngs(string outputDir, LODGroup lg, Result r)
+        /// expected shell orientation.</summary>
+        static void WriteFineClassicalUv2Pngs(string outputDir, Result r)
         {
             if (r.fineClassicalUv2 == null || r.fineClassicalTris == null) return;
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
-            for (int li = 0; li < lodCount; li++)
+            for (int li = 0; li < r.fineClassicalUv2.Length; li++)
             {
-                if (li >= r.fineClassicalUv2.Length) break;
                 var uv = r.fineClassicalUv2[li];
                 var tr = r.fineClassicalTris[li];
                 if (uv == null || tr == null || tr.Length < 3) continue;
@@ -3306,86 +2969,66 @@ namespace SashaRX.UnityMeshLab
         /// with strong proxy backing). The eye picks out promote zones
         /// (pink blobs) vs overlay zones (green) without staring at CSV
         /// numbers.</summary>
-        static void WriteProxyHitsPngs(string outputDir, LODGroup lg, Result r)
+        static void WriteProxyHitsPngs(string outputDir, Result r)
         {
-            if (r.lodProjections == null) return;
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
-            for (int li = 0; li < lodCount; li++)
+            if (r.proxyHitsPerFace == null) return;
+            for (int li = 0; li < r.proxyHitsPerFace.Length; li++)
             {
-                var proj = r.lodProjections[li];
-                if (proj.perFaceHitCount == null) continue;
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-
-                var localVerts = mesh.vertices;
-                var tris = mesh.triangles;
-                int faceCount = tris.Length / 3;
-                if (faceCount == 0 || faceCount != proj.perFaceHitCount.Length) continue;
-                var xform = rs[0].transform;
-
-                var worldVerts = new Vector3[localVerts.Length];
-                Vector3 mn = xform.TransformPoint(localVerts[0]);
-                Vector3 mx = mn;
-                worldVerts[0] = mn;
-                for (int i = 1; i < localVerts.Length; i++)
-                {
-                    var p = xform.TransformPoint(localVerts[i]);
-                    worldVerts[i] = p;
-                    mn = Vector3.Min(mn, p); mx = Vector3.Max(mx, p);
-                }
-
-                // Saturate the ramp at the per-LOD 95th-percentile hit
-                // count so a single hotspot doesn't wash out the rest.
-                int maxHits = 0;
-                for (int f = 0; f < faceCount; f++)
-                    if (proj.perFaceHitCount[f] > maxHits) maxHits = proj.perFaceHitCount[f];
-                int ramp = Mathf.Max(1, maxHits);
-
-                Vector3 isoR = new Vector3( 0.7071f, 0f, -0.7071f);
-                Vector3 isoU = new Vector3(-0.4082f, 0.8165f, -0.4082f);
-                float umin = float.MaxValue, umax = float.MinValue;
-                float vmin = float.MaxValue, vmax = float.MinValue;
-                for (int cx = 0; cx < 2; cx++)
-                for (int cy = 0; cy < 2; cy++)
-                for (int cz = 0; cz < 2; cz++)
-                {
-                    Vector3 corner = new Vector3(
-                        cx == 0 ? mn.x : mx.x,
-                        cy == 0 ? mn.y : mx.y,
-                        cz == 0 ? mn.z : mx.z);
-                    float cu = Vector3.Dot(corner, isoR);
-                    float cv = Vector3.Dot(corner, isoU);
-                    if (cu < umin) umin = cu; if (cu > umax) umax = cu;
-                    if (cv < vmin) vmin = cv; if (cv > vmax) vmax = cv;
-                }
-                int size = 1024;
-                float du = umax - umin, dv = vmax - vmin;
-                float scale = (size * 0.92f) / Mathf.Max(Mathf.Max(du, dv), 1e-6f);
-                float midU = (umin + umax) * 0.5f, midV = (vmin + vmax) * 0.5f;
-                float half = size * 0.5f;
-
-                var pixels = new Color32[size * size];
-                var bg = new Color32(244, 244, 248, 255);
-                for (int i = 0; i < pixels.Length; i++) pixels[i] = bg;
-
-                for (int f = 0; f < faceCount; f++)
-                {
-                    Color32 col = HitColor(proj.perFaceHitCount[f], ramp);
-                    Vector2 a = IsoProject(worldVerts[tris[f * 3]],     isoR, isoU, midU, midV, scale, half);
-                    Vector2 b = IsoProject(worldVerts[tris[f * 3 + 1]], isoR, isoU, midU, midV, scale, half);
-                    Vector2 c = IsoProject(worldVerts[tris[f * 3 + 2]], isoR, isoU, midU, midV, scale, half);
-                    RasterizeTrianglePx(pixels, size, a, b, c, col);
-                }
-
-                string path = Path.Combine(outputDir, $"lod{li}_proxy_hits.png");
-                EncodePng(pixels, size, size, path);
+                var hits = r.proxyHitsPerFace[li];
+                if (hits == null) continue;
+                // The ramp ends at the largest hit count of the LOD.
+                int ramp = 1;
+                foreach (int count in hits) ramp = Mathf.Max(ramp, count);
+                WriteIsoPng(r.source.lods[li], f => HitColor(hits[f], ramp),
+                    Path.Combine(outputDir, $"lod{li}_proxy_hits.png"));
             }
         }
 
+        /// <summary>Renders a LOD as a 3D isometric view, a flat colour per face, and writes it.
+        /// Faces are painted in the order of the index buffer, not by depth.</summary>
+        static void WriteIsoPng(SourceLod lod, Func<int, Color32> colourOf, string path)
+        {
+            var tris = lod.tris;
+            var worldVerts = lod.worldVerts;
+            // AABB for the iso viewport.
+            Vector3 mn = worldVerts[0], mx = mn;
+            foreach (var p in worldVerts) { mn = Vector3.Min(mn, p); mx = Vector3.Max(mx, p); }
+
+            Vector3 isoR = new Vector3( 0.7071f, 0f, -0.7071f);
+            Vector3 isoU = new Vector3(-0.4082f, 0.8165f, -0.4082f);
+            float umin = float.MaxValue, umax = float.MinValue;
+            float vmin = float.MaxValue, vmax = float.MinValue;
+            for (int c = 0; c < 8; c++)
+            {
+                Vector3 corner = new Vector3(
+                    (c & 4) == 0 ? mn.x : mx.x,
+                    (c & 2) == 0 ? mn.y : mx.y,
+                    (c & 1) == 0 ? mn.z : mx.z);
+                float cu = Vector3.Dot(corner, isoR);
+                float cv = Vector3.Dot(corner, isoU);
+                umin = Mathf.Min(umin, cu); umax = Mathf.Max(umax, cu);
+                vmin = Mathf.Min(vmin, cv); vmax = Mathf.Max(vmax, cv);
+            }
+            const int size = 1024;
+            float du = umax - umin, dv = vmax - vmin;
+            float scale = (size * 0.92f) / Mathf.Max(Mathf.Max(du, dv), 1e-6f);
+            float midU = (umin + umax) * 0.5f, midV = (vmin + vmax) * 0.5f;
+            const float half = size * 0.5f;
+
+            var pixels = new Color32[size * size];
+            var bg = new Color32(244, 244, 248, 255);
+            for (int i = 0; i < pixels.Length; i++) pixels[i] = bg;
+
+            for (int f = 0; f < tris.Length / 3; f++)
+            {
+                Vector2 a = IsoProject(worldVerts[tris[f * 3]],     isoR, isoU, midU, midV, scale, half);
+                Vector2 b = IsoProject(worldVerts[tris[f * 3 + 1]], isoR, isoU, midU, midV, scale, half);
+                Vector2 c = IsoProject(worldVerts[tris[f * 3 + 2]], isoR, isoU, midU, midV, scale, half);
+                RasterizeTrianglePx(pixels, size, a, b, c, colourOf(f));
+            }
+
+            EncodePng(pixels, size, size, path);
+        }
 
         /// <summary>Heatmap ramp: 0 hits → pink (no proxy support), then
         /// pale-green at low counts ramping to saturated green at <c>ramp</c>
@@ -3423,81 +3066,17 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>Stage C visualisation: render each LOD as a 3D
-        /// isometric view with faces shaded by their shellId. Same
-        /// projector + rasterizer used by WriteProxyHitsPngs. One PNG
+        /// isometric view with faces shaded by their shellId. One PNG
         /// per LOD: <c>lod{N}_shells.png</c>.</summary>
-        static void WritePerLodShellsPngs(string outputDir, LODGroup lg, Result r)
+        static void WritePerLodShellsPngs(string outputDir, Result r)
         {
-            if (r.perLodShells == null || r.perLodFaceToShell == null) return;
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
-            for (int li = 0; li < lodCount; li++)
+            if (r.perLodFaceToShell == null) return;
+            for (int li = 0; li < r.perLodFaceToShell.Length; li++)
             {
-                if (li >= r.perLodShells.Length) break;
                 var faceToShell = r.perLodFaceToShell[li];
                 if (faceToShell == null) continue;
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-
-                var localVerts = mesh.vertices;
-                var tris = mesh.triangles;
-                int faceCount = tris.Length / 3;
-                if (faceCount == 0 || faceCount != faceToShell.Length) continue;
-                var xform = rs[0].transform;
-
-                // World-space vertex transform + AABB for iso viewport.
-                var worldVerts = new Vector3[localVerts.Length];
-                Vector3 mn = xform.TransformPoint(localVerts[0]);
-                Vector3 mx = mn;
-                worldVerts[0] = mn;
-                for (int i = 1; i < localVerts.Length; i++)
-                {
-                    var p = xform.TransformPoint(localVerts[i]);
-                    worldVerts[i] = p;
-                    mn = Vector3.Min(mn, p); mx = Vector3.Max(mx, p);
-                }
-
-                Vector3 isoR = new Vector3( 0.7071f, 0f, -0.7071f);
-                Vector3 isoU = new Vector3(-0.4082f, 0.8165f, -0.4082f);
-                float umin = float.MaxValue, umax = float.MinValue;
-                float vmin = float.MaxValue, vmax = float.MinValue;
-                for (int cx = 0; cx < 2; cx++)
-                for (int cy = 0; cy < 2; cy++)
-                for (int cz = 0; cz < 2; cz++)
-                {
-                    Vector3 corner = new Vector3(
-                        cx == 0 ? mn.x : mx.x,
-                        cy == 0 ? mn.y : mx.y,
-                        cz == 0 ? mn.z : mx.z);
-                    float cu = Vector3.Dot(corner, isoR);
-                    float cv = Vector3.Dot(corner, isoU);
-                    if (cu < umin) umin = cu; if (cu > umax) umax = cu;
-                    if (cv < vmin) vmin = cv; if (cv > vmax) vmax = cv;
-                }
-                int size = 1024;
-                float du = umax - umin, dv = vmax - vmin;
-                float scale = (size * 0.92f) / Mathf.Max(Mathf.Max(du, dv), 1e-6f);
-                float midU = (umin + umax) * 0.5f, midV = (vmin + vmax) * 0.5f;
-                float half = size * 0.5f;
-
-                var pixels = new Color32[size * size];
-                var bg = new Color32(244, 244, 248, 255);
-                for (int i = 0; i < pixels.Length; i++) pixels[i] = bg;
-
-                for (int f = 0; f < faceCount; f++)
-                {
-                    Color32 col = LabelColor(faceToShell[f]);
-                    Vector2 a = IsoProject(worldVerts[tris[f * 3]],     isoR, isoU, midU, midV, scale, half);
-                    Vector2 b = IsoProject(worldVerts[tris[f * 3 + 1]], isoR, isoU, midU, midV, scale, half);
-                    Vector2 c = IsoProject(worldVerts[tris[f * 3 + 2]], isoR, isoU, midU, midV, scale, half);
-                    RasterizeTrianglePx(pixels, size, a, b, c, col);
-                }
-
-                string path = Path.Combine(outputDir, $"lod{li}_shells.png");
-                EncodePng(pixels, size, size, path);
+                WriteIsoPng(r.source.lods[li], f => LabelColor(faceToShell[f]),
+                    Path.Combine(outputDir, $"lod{li}_shells.png"));
             }
         }
 
@@ -3509,82 +3088,21 @@ namespace SashaRX.UnityMeshLab
         /// the visual cue that confirms the cascade converged. Unmatched
         /// finer shells get fresh colours that don't appear on the deeper
         /// PNGs. Written to lod{N}_groups.png.</summary>
-        static void WritePerLodGroupsPngs(string outputDir, LODGroup lg, Result r,
-            string fileSuffix = "")
+        static void WritePerLodGroupsPngs(string outputDir, Result r, string fileSuffix = "")
         {
-            if (r.perLodShells == null || r.perLodFaceToShell == null
-                || r.perLodShellToGroup == null) return;
-            var lods = lg.GetLODs();
-            int lodCount = lods.Length;
-            for (int li = 0; li < lodCount; li++)
+            if (r.perLodFaceToShell == null || r.perLodShellToGroup == null) return;
+            for (int li = 0; li < r.perLodFaceToShell.Length; li++)
             {
-                if (li >= r.perLodShells.Length) break;
                 var faceToShell  = r.perLodFaceToShell[li];
                 var shellToGroup = r.perLodShellToGroup[li];
                 if (faceToShell == null || shellToGroup == null) continue;
-                var rs = lods[li].renderers;
-                if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                var mf = rs[0].GetComponent<MeshFilter>();
-                var mesh = mf != null ? mf.sharedMesh : null;
-                if (mesh == null) continue;
-
-                var localVerts = mesh.vertices;
-                var tris = mesh.triangles;
-                int faceCount = tris.Length / 3;
-                if (faceCount == 0 || faceCount != faceToShell.Length) continue;
-                var xform = rs[0].transform;
-
-                var worldVerts = new Vector3[localVerts.Length];
-                Vector3 mn = xform.TransformPoint(localVerts[0]);
-                Vector3 mx = mn;
-                worldVerts[0] = mn;
-                for (int i = 1; i < localVerts.Length; i++)
-                {
-                    var p = xform.TransformPoint(localVerts[i]);
-                    worldVerts[i] = p;
-                    mn = Vector3.Min(mn, p); mx = Vector3.Max(mx, p);
-                }
-
-                Vector3 isoR = new Vector3( 0.7071f, 0f, -0.7071f);
-                Vector3 isoU = new Vector3(-0.4082f, 0.8165f, -0.4082f);
-                float umin = float.MaxValue, umax = float.MinValue;
-                float vmin = float.MaxValue, vmax = float.MinValue;
-                for (int cx = 0; cx < 2; cx++)
-                for (int cy = 0; cy < 2; cy++)
-                for (int cz = 0; cz < 2; cz++)
-                {
-                    Vector3 corner = new Vector3(
-                        cx == 0 ? mn.x : mx.x,
-                        cy == 0 ? mn.y : mx.y,
-                        cz == 0 ? mn.z : mx.z);
-                    float cu = Vector3.Dot(corner, isoR);
-                    float cv = Vector3.Dot(corner, isoU);
-                    if (cu < umin) umin = cu; if (cu > umax) umax = cu;
-                    if (cv < vmin) vmin = cv; if (cv > vmax) vmax = cv;
-                }
-                int size = 1024;
-                float du = umax - umin, dv = vmax - vmin;
-                float scale = (size * 0.92f) / Mathf.Max(Mathf.Max(du, dv), 1e-6f);
-                float midU = (umin + umax) * 0.5f, midV = (vmin + vmax) * 0.5f;
-                float half = size * 0.5f;
-
-                var pixels = new Color32[size * size];
-                var bg = new Color32(244, 244, 248, 255);
-                for (int i = 0; i < pixels.Length; i++) pixels[i] = bg;
-
-                for (int f = 0; f < faceCount; f++)
+                Color32 GroupColor(int f)
                 {
                     int sh = faceToShell[f];
-                    int gid = (sh >= 0 && sh < shellToGroup.Length) ? shellToGroup[sh] : -1;
-                    Color32 col = LabelColor(gid);
-                    Vector2 a = IsoProject(worldVerts[tris[f * 3]],     isoR, isoU, midU, midV, scale, half);
-                    Vector2 b = IsoProject(worldVerts[tris[f * 3 + 1]], isoR, isoU, midU, midV, scale, half);
-                    Vector2 c = IsoProject(worldVerts[tris[f * 3 + 2]], isoR, isoU, midU, midV, scale, half);
-                    RasterizeTrianglePx(pixels, size, a, b, c, col);
+                    return LabelColor(sh >= 0 && sh < shellToGroup.Length ? shellToGroup[sh] : -1);
                 }
-
-                string path = Path.Combine(outputDir, $"lod{li}_groups{fileSuffix}.png");
-                EncodePng(pixels, size, size, path);
+                WriteIsoPng(r.source.lods[li], GroupColor,
+                    Path.Combine(outputDir, $"lod{li}_groups{fileSuffix}.png"));
             }
         }
 

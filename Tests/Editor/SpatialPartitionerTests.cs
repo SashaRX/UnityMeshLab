@@ -133,6 +133,38 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Zero-area triangles and shared edges do not have positive overlap area");
         }
 
+        [TestCase(1f)] [TestCase(1e-4f)]
+        public void PartitionShells_MirroredSheetIsCutAtTheMirrorAtAnyChartSize(float chart)
+        {
+            // A flat sheet of 48 x 12 quads whose UV0 is folded over at its third quarter: no edge to
+            // cut at, and beyond the mirror the quads are three times as long, so that the middle of
+            // the faces that overlap is not the mirror.
+            const int columns = 48, rows = 12, mirror = 36;
+            var positions = new List<Vector3>(); var uv = new List<Vector2>(); var triangles = new List<int>();
+            for (int y = 0; y <= rows; y++)
+                for (int x = 0; x <= columns; x++)
+                {
+                    positions.Add(new Vector3(x + 2 * Mathf.Max(0, x - mirror), 0, y));
+                    uv.Add(new Vector2(Mathf.Abs(x - mirror) / (float)mirror, y / (float)rows) * chart);
+                    if (x == columns || y == rows) continue;
+                    int i = y * (columns + 1) + x;
+                    triangles.AddRange(new[] { i, i + columns + 1, i + 1, i + 1, i + columns + 1, i + columns + 2 });
+                }
+            var tris = triangles.ToArray(); var uv0 = uv.ToArray();
+            var shells = UvShellExtractor.Extract(uv0, tris);
+            Assert.AreEqual(1, shells.Count);
+
+            var result = SpatialPartitioner.PartitionShells(shells, uv0, tris, positions.ToArray())[0];
+
+            Assert.AreEqual(2, result.partitionCount);
+            for (int f = 0; f < tris.Length / 3; f++)
+            {
+                bool beyond = f / 2 % columns >= mirror;
+                Assert.AreEqual(result.facePartitionId[beyond ? mirror * 2 : 0], result.facePartitionId[f], $"Face {f}");
+            }
+            Assert.AreNotEqual(result.facePartitionId[0], result.facePartitionId[mirror * 2]);
+        }
+
         static Vector2[] BuildFullBoundsUvs(int faceCount)
         {
             var uv = new Vector2[faceCount * 2 + 2];

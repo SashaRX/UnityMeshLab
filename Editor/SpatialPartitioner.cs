@@ -112,7 +112,7 @@ namespace SashaRX.UnityMeshLab
                     // Step 5: Approach C — split by UV0 winding direction (mirrored UV)
                     if (split == null || split.Count != 2)
                         split = ForceSplitByUv0Winding(
-                            shell, overlappingFaces, adjacency, uv0, triangles, vertices);
+                            shell, overlappingFaces, adjacency, uv0, triangles);
 
                     // Step 6: Approach D — split by 3D position K-means
                     if (split == null || split.Count != 2)
@@ -327,7 +327,8 @@ namespace SashaRX.UnityMeshLab
         // ════════════════════════════════════════════════════════════
 
         static List<List<int>> FloodFillComponents(
-            List<int> faceIndices, Dictionary<int, List<int>> adjacency)
+            List<int> faceIndices, Dictionary<int, List<int>> adjacency,
+            System.Func<int, int, bool> crosses = null)
         {
             var visited = new HashSet<int>(faceIndices.Count);
             var components = new List<List<int>>();
@@ -350,11 +351,10 @@ namespace SashaRX.UnityMeshLab
                     {
                         foreach (int n in neighbors)
                         {
-                            if (!visited.Contains(n))
-                            {
-                                visited.Add(n);
-                                queue.Enqueue(n);
-                            }
+                            if (visited.Contains(n)) continue;
+                            if (crosses != null && !crosses(f, n)) continue;
+                            visited.Add(n);
+                            queue.Enqueue(n);
                         }
                     }
                 }
@@ -404,42 +404,8 @@ namespace SashaRX.UnityMeshLab
             // Two adjacent faces are "smooth-connected" if dot(nrm_A, nrm_B) >= kSharpEdgeDot.
             // This separates front/back of belts even when the belt curves,
             // because the front-to-back edge always has a sharp normal change.
-            var visited = new HashSet<int>(shell.faceIndices.Count);
-            var components = new List<List<int>>();
-
-            foreach (int startFace in shell.faceIndices)
-            {
-                if (visited.Contains(startFace)) continue;
-
-                var component = new List<int>();
-                var queue = new Queue<int>();
-                queue.Enqueue(startFace);
-                visited.Add(startFace);
-
-                while (queue.Count > 0)
-                {
-                    int f = queue.Dequeue();
-                    component.Add(f);
-
-                    if (!adjacency.TryGetValue(f, out var neighbors)) continue;
-
-                    Vector3 nrmF = faceNormals[f];
-                    foreach (int nb in neighbors)
-                    {
-                        if (visited.Contains(nb)) continue;
-
-                        // Only cross if edge is smooth (normals agree)
-                        Vector3 nrmN = faceNormals[nb];
-                        if (Vector3.Dot(nrmF, nrmN) >= kSharpEdgeDot)
-                        {
-                            visited.Add(nb);
-                            queue.Enqueue(nb);
-                        }
-                    }
-                }
-
-                components.Add(component);
-            }
+            var components = FloodFillComponents(shell.faceIndices, adjacency,
+                (f, nb) => Vector3.Dot(faceNormals[f], faceNormals[nb]) >= kSharpEdgeDot);
 
             // Need exactly 2 components for front/back split.
             // If we got more (e.g., belt with side panels), merge smallest into nearest.
@@ -488,17 +454,22 @@ namespace SashaRX.UnityMeshLab
         static List<List<int>> ForceSplitByUv0Winding(
             UvShell shell, HashSet<int> overlappingFaces,
             Dictionary<int, List<int>> adjacency,
-            Vector2[] uv0, int[] triangles, Vector3[] vertices)
+            Vector2[] uv0, int[] triangles)
         {
             if (overlappingFaces.Count < 2) return null;
+
+            // An area counts in the shell's own box, as in DetectOverlap: the faces of a
+            // chart of a trim sheet's few texels are no slivers. A chart as large as the
+            // unit square or larger keeps the plain limit.
+            float limit = 1e-10f * Mathf.Min(1f, shell.bboxArea);
 
             // Classify overlapping faces by UV0 winding
             int posCount = 0, negCount = 0;
             foreach (int f in overlappingFaces)
             {
                 float area = Uv0SignedArea(f, uv0, triangles);
-                if (area > 1e-10f) posCount++;
-                else if (area < -1e-10f) negCount++;
+                if (area > limit) posCount++;
+                else if (area < -limit) negCount++;
             }
 
             // Need both positive and negative winding faces for a valid split
@@ -509,50 +480,13 @@ namespace SashaRX.UnityMeshLab
             foreach (int f in overlappingFaces)
             {
                 float area = Uv0SignedArea(f, uv0, triangles);
-                if (area > 1e-10f) faceCluster[f] = 0;
-                else if (area < -1e-10f) faceCluster[f] = 1;
+                if (area > limit) faceCluster[f] = 0;
+                else if (area < -limit) faceCluster[f] = 1;
                 // degenerate faces (area ≈ 0) left unassigned, filled by flood
             }
 
-            // Flood-fill remaining faces from seeded overlapping faces
-            var queue = new Queue<int>();
-            foreach (var kv in faceCluster)
-                queue.Enqueue(kv.Key);
-
-            while (queue.Count > 0)
-            {
-                int f = queue.Dequeue();
-                int cl = faceCluster[f];
-                if (!adjacency.TryGetValue(f, out var neighbors)) continue;
-                foreach (int n in neighbors)
-                {
-                    if (!faceCluster.ContainsKey(n))
-                    {
-                        faceCluster[n] = cl;
-                        queue.Enqueue(n);
-                    }
-                }
-            }
-
-            // Build partition lists
-            var part0 = new List<int>();
-            var part1 = new List<int>();
-            foreach (int f in shell.faceIndices)
-            {
-                if (faceCluster.TryGetValue(f, out int cl))
-                {
-                    if (cl == 0) part0.Add(f);
-                    else part1.Add(f);
-                }
-                else
-                {
-                    // Unassigned (isolated degenerate) — put in partition 0
-                    part0.Add(f);
-                }
-            }
-
-            if (part0.Count == 0 || part1.Count == 0) return null;
-            return new List<List<int>> { part0, part1 };
+            // An isolated degenerate face goes to partition 0.
+            return SpreadToTwoParts(shell, faceCluster, adjacency, _ => 0);
         }
 
         // Fallback: 3D position K-means (for cases where normals are uniform)
@@ -619,24 +553,37 @@ namespace SashaRX.UnityMeshLab
             }
             if (cnt0 == 0 || cnt1 == 0) return null;
 
-            var faceCluster = new Dictionary<int, int>(assignment);
-            var queue = new Queue<int>();
-            foreach (var kv in assignment)
-                queue.Enqueue(kv.Key);
+            // A face no seed reaches goes to the nearer of the two centres.
+            return SpreadToTwoParts(shell, assignment, adjacency, f =>
+            {
+                int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
+                if (i0 >= vertices.Length || i1 >= vertices.Length || i2 >= vertices.Length) return 0;
+                Vector3 fc = (vertices[i0] + vertices[i1] + vertices[i2]) / 3f;
+                return (fc - c0).sqrMagnitude <= (fc - c1).sqrMagnitude ? 0 : 1;
+            });
+        }
 
+        /// <summary>The seeded faces' clusters (0 or 1) spread over the adjacency to
+        /// the rest of the shell, each part in the shell's own order of faces. The
+        /// seeds are walked in the order they were put in: the first to reach a face
+        /// keeps it. <paramref name="unreached"/> names the part of a face no seed
+        /// reaches. Null when one part is empty.</summary>
+        static List<List<int>> SpreadToTwoParts(
+            UvShell shell, Dictionary<int, int> faceCluster,
+            Dictionary<int, List<int>> adjacency, System.Func<int, int> unreached)
+        {
+            var queue = new Queue<int>(faceCluster.Keys);
             while (queue.Count > 0)
             {
                 int f = queue.Dequeue();
                 int cl = faceCluster[f];
-                if (adjacency.TryGetValue(f, out var neighbors))
+                if (!adjacency.TryGetValue(f, out var neighbors)) continue;
+                foreach (int n in neighbors)
                 {
-                    foreach (int n in neighbors)
+                    if (!faceCluster.ContainsKey(n))
                     {
-                        if (!faceCluster.ContainsKey(n))
-                        {
-                            faceCluster[n] = cl;
-                            queue.Enqueue(n);
-                        }
+                        faceCluster[n] = cl;
+                        queue.Enqueue(n);
                     }
                 }
             }
@@ -645,27 +592,8 @@ namespace SashaRX.UnityMeshLab
             var part1 = new List<int>();
             foreach (int f in shell.faceIndices)
             {
-                if (faceCluster.TryGetValue(f, out int cl))
-                {
-                    if (cl == 0) part0.Add(f);
-                    else part1.Add(f);
-                }
-                else
-                {
-                    int i0 = triangles[f * 3], i1 = triangles[f * 3 + 1], i2 = triangles[f * 3 + 2];
-                    if (i0 < vertices.Length && i1 < vertices.Length && i2 < vertices.Length)
-                    {
-                        Vector3 fc = (vertices[i0] + vertices[i1] + vertices[i2]) / 3f;
-                        if ((fc - c0).sqrMagnitude <= (fc - c1).sqrMagnitude)
-                            part0.Add(f);
-                        else
-                            part1.Add(f);
-                    }
-                    else
-                    {
-                        part0.Add(f);
-                    }
-                }
+                if (!faceCluster.TryGetValue(f, out int cl)) cl = unreached(f);
+                (cl == 0 ? part0 : part1).Add(f);
             }
 
             if (part0.Count == 0 || part1.Count == 0) return null;

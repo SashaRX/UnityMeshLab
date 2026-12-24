@@ -1839,7 +1839,6 @@ namespace SashaRX.UnityMeshLab
             opts.maxChartSize = ctx.XatlasMaxChartSize;
             opts.bilinear = ctx.XatlasBilinear;
             opts.blockAlign = ctx.XatlasBlockAlign;
-            opts.blockSize = ctx.XatlasBlockSize;
             opts.texelsPerUnit = ctx.XatlasTexelsPerUnit;
             opts.densityResolution = (float)densityResolution;
 

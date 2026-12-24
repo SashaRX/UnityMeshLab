@@ -228,6 +228,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (atDensity) options.densityResolution = (float)needed;
                 var result = XatlasRepack.RepackMulti(new[] { mesh }, options)[0];
                 Assert.IsTrue(result.ok, result.error);
+                Assert.AreEqual(tiles, (int)result.chartCount);
                 SourceTextureUvMetric.NormalizePackedLightmap(mesh, result.atlasWidth, result.atlasHeight);
                 // The UVs are normalized by the packed atlas: a side past the reported one scales it down.
                 double scale = result.resolution * (double)options.internalOversample / Math.Max(result.atlasWidth, result.atlasHeight);

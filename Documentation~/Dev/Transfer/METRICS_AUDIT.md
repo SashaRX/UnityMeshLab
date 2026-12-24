@@ -195,7 +195,7 @@ furniture corpus (`report.py --baseline … --require-no-regressions`).
 
 ## Multi-agent audit of 2026-07-18
 
-Status: a partial audit of both transfer generations, kept for what is still in the code. Most findings were fixed on 2026-08-06 (PRs #156, #183, #171, #186, #128, #180). Still there on 2026-12-23: the `groupId` gate on both paths of `SymmetrySplitShells` (lines 380 and 400), the absolute `1e-10` area in `CountShellIssues` (`GroupedShellTransfer.cs:5288`), and in `HierarchicalRepack` the five separate pickers of the deepest LOD, the `0.35` UV-bbox cap (line 1759), stage D stopping at a null middle LOD and voting without a normal gate (a thin panel's two sides mix), the floor of 3 samples per face, and a mesh without UV0 that never falls from `ProxyMode.Clean` to Auto; `BboxOverlapRatio` giving 0 for a degenerate box and `DetectFoldCount` taking its thresholds without a mesh. Check any other finding against the code before taking it as fixed. Line numbers below are those of 2026-07-18.
+Status: a partial audit of both transfer generations, kept for what is still in the code. Most findings were fixed on 2026-08-06 (PRs #156, #183, #171, #186, #128, #180). Still there on 2026-12-23: the `groupId` gate on both paths of `SymmetrySplitShells` (lines 380 and 400), the absolute `1e-10` area in `CountShellIssues` (`GroupedShellTransfer.cs:5288`), and in `HierarchicalRepack` the `0.35` UV-bbox cap (`GenerateProxySamples`), stage D voting without a normal gate (a thin panel's two sides mix), the floor of 3 samples per face, and a mesh without UV0 that never falls from `ProxyMode.Clean` to Auto; `BboxOverlapRatio` giving 0 for a degenerate box and `DetectFoldCount` taking its thresholds without a mesh. Check any other finding against the code before taking it as fixed. Line numbers below are those of 2026-07-18.
 
 > Multi-agent audit of BOTH transfer generations. 4 of 9 subsystem
 > reviewers completed (classic core, classic repack, SymSplit,
@@ -336,8 +336,6 @@ many concrete places:
 - `UvShellExtractor.cs:319` — `BboxOverlapRatio` returns 0 for degenerate
   (zero-area/width) shell bboxes → stacked degenerate shells never join
   overlap groups.
-- `XatlasRepack.cs:1517` — **✅ VERIFIED**: `chartCount = outVertCount`
-  (mislabels vertex count as chart count).
 
 ### Hierarchical-cascade-specific
 

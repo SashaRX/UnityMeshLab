@@ -418,28 +418,3 @@ MESHLAB_RAYS_API int meshLabRaysNearest1(const void* scene, const V3* point, flo
     *nearest = Nearest(*static_cast<const Scene*>(scene), *point, maxDistance);
     return 1;
 }
-
-// Batches: count rays (points) in, count answers out; one call for a block of a worker's queries.
-MESHLAB_RAYS_API int meshLabRaysOccluded(const void* scene, const Ray* rays, int count, uint8_t* blocked)
-{
-    if (!scene || !rays || !blocked || count < 0) return 0;
-    const auto& s = *static_cast<const Scene*>(scene);
-    for (int i = 0; i < count; i++) blocked[i] = Occluded(s, rays[i]) ? 1 : 0;
-    return 1;
-}
-
-MESHLAB_RAYS_API int meshLabRaysIntersect(const void* scene, const Ray* rays, int count, Hit* hits)
-{
-    if (!scene || !rays || !hits || count < 0) return 0;
-    const auto& s = *static_cast<const Scene*>(scene);
-    for (int i = 0; i < count; i++) hits[i] = Intersect(s, rays[i]);
-    return 1;
-}
-
-MESHLAB_RAYS_API int meshLabRaysNearest(const void* scene, const V3* points, const float* maxDistance, int count, Near* nearest)
-{
-    if (!scene || !points || !nearest || count < 0) return 0;
-    const auto& s = *static_cast<const Scene*>(scene);
-    for (int i = 0; i < count; i++) nearest[i] = Nearest(s, points[i], maxDistance ? maxDistance[i] : 0);
-    return 1;
-}

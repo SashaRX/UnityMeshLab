@@ -267,11 +267,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Cleanup: while new UV2 from UV2 Transfer is not saved, the fixes that change meshes are off and say why. A fix made then was missing from the FBX after Overwrite FBX.
 - Cleanup: Optimize Mesh leaves a mesh with lines or points as it is and says so in the Console; it emptied them before.
 - Overwrite FBX after a split spends less time in large scenes: data that can hold no reference is no longer read element by element.
+- UV2 Transfer: stretched islands are flattened on all processor cores but one, about twice as fast on four cores.
+- Hierarchical UV2: the editor stays usable while it runs, Cancel works in every stage, and applying it no longer makes the layouts only a benchmark's pictures need.
+- Hierarchical Probe: runs as a job with progress and Cancel at the bottom of the window.
+- Remesh & Bake, Collision Wrap: the voxel stage takes a fifth to two fifths less time, and a model just under the triangle budget is no longer refused.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - Project Settings: Fast Ray Queries is not shown in a package made without its library, as the one for the Unity Asset Store is.
 
 ### Deprecated
 - For scripts that call Mesh Lab: public members nothing in Mesh Lab uses are marked `[Obsolete]`, still work, and go all together in 2.0. Whole types: `BorderPrimitiveDetector`, `UvMetricCalculator`, `SampleType`, `RegionSignature`, `UvShellData`, `TriangleMetrics`, `SourceMeshData`, `PointBinding`, `BorderPair`, `TriangleTransferResult`, `TargetTransferState`, `ShellColorModelPreview.PreviewShellCache` with its `Apply`. Of the saves: `ExportVertexColorsToFbx` of `MeshAssetOperations`, and the export and `ApplyUv2Public` methods of `UvTransferWorkflow` that only pass a call on to `MeshAssetOperations`. Of the geometry and UV classes: `CoverageSplitSolver.Solve` and `UpgradePoorCoverageToMerged`, `GroupedShellTransfer.TransferAsync` and the `Transfer` of source infos, `StripParameterization.Transfer`, `EdgeAnalyzer.FindHardEdgeVertices` and `FindBorderVertices`, `Uv0Analyzer.WeldUv0`, `WeldInPlace(Mesh)` and `SourceGuidedWeld`, `XatlasRepack.RepackUv` and `ApplyBorderInset`, `MeshoptNative.meshoptSimplify` with its two flags. The rest are single members of the window's view classes, of `VertexAOBaker`, `ValidationReport`, `MeshEntry`, `UvToolContext`, `TexturePackingFiles` and `UvProgress`; the compiler names each where it is used.
+- RepackOptions.blockSize, RepackOptions.perturbStrength and RepackResult.overlapGroupCount have no effect and go with them.
 
 ### Fixed
 - UV2 Transfer: Make Lightmap UVs stopped with "Reverse UV supports triangle submeshes only" on a model imported with Keep Quads when Cut narrow junctions had something to cut. It runs now, and the result keeps the quads. Unfold mirrored halves and Sew cut pieces, which passed over such a model without a word, work on it too, and so does Reverse UV.
@@ -583,6 +588,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Cleanup: removing unused vertices keeps quads, line and point submeshes, and the size of the UVs and colours; before, quads became triangles and the mesh could get larger. The fix of false seams keeps quads too.
 - Cleanup: Fix Colliders no longer takes the normals, UVs and colours off a mesh that another object is drawn with; the collision object gets a copy of its own, and Undo takes that copy away again.
 - Cleanup: checking the colliders of a level with hundreds of collision meshes no longer holds the editor for seconds.
+- UV2 Transfer: a mesh without triangles no longer closes Unity during the repack; it is left out and named with "no triangles".
+- UV2 Transfer: Cancel stops a repack while its islands are still being prepared, and the strip says which island it is at.
+- UV2 Transfer: Largest island (px) is measured in pixels of the lightmap; at the default packing precision an island was cut to a quarter of the length typed. Changes the layout of a model that has the limit set.
+- UV2 Transfer: Pixels per UV unit gives the pixels asked for at every packing precision, and islands that do not fit no longer land on one another: the layout takes the next lightmap size that holds them, with a warning. Changes the layout of a model that has the setting on.
+- UV2 Transfer: a mirrored part whose texture UV island is tiny is cut along its mirror instead of through its middle.
+- UV2 Transfer: a source mesh without normals no longer fails the transfer when the log level is Verbose.
+- UV2 Transfer: the chart count of a repack of several meshes is each mesh's own.
+- Remesh & Bake: the xatlas unwrap works again after a UV2 pack was cancelled or ran out of time.
+- Hierarchical UV2: applying it keeps the material slots, all UV channels, skin weights and blend shapes of a mesh.
+- Hierarchical UV2: a LOD whose first renderer slot is empty, LODs above an empty level and models with Read/Write off get their UV2.
+- Hierarchical UV2: islands no longer lie on one another when there are more than the atlas holds; the layout is made smaller to fit, with a warning. Dense models are no longer refused.
+- Hierarchical Probe: it reports on the shells the repack itself finds, and faces without area no longer count as parents. On curved models its shells are fewer and larger than in older reports.
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.

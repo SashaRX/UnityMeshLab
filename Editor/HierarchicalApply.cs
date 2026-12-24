@@ -52,11 +52,10 @@ namespace SashaRX.UnityMeshLab
                 UiDialogs.Ask("Hier UV2", busy, "OK");
                 return;
             }
-            // A job: the xatlas packs inside the build run off the main thread
-            // (XatlasRepack.RunNativePackAsync) and its step waits for them a frame
-            // at a time, so the editor keeps repainting and the strip's Cancel stays
-            // reachable. The meshes are swapped in one step at the end, under one
-            // Undo group.
+            // A job: the build reads the meshes and works on what it read off the main
+            // thread, and the job's step waits for it a frame at a time, so the editor
+            // keeps repainting and the strip's Cancel stays reachable. The meshes are
+            // swapped in one step at the end, under one Undo group.
             new UiJob($"Hier UV2 ({lg.name})")
                 .InSlices("Building the atlas", () => Applying(lg))
                 .Start();
@@ -111,7 +110,7 @@ namespace SashaRX.UnityMeshLab
                     return;
                 }
 
-                HierarchicalRepack.BuildFinalMeshes(lg, result);
+                HierarchicalRepack.BuildFinalMeshes(result);
                 int applyCount = ApplyFinalMeshesToLodGroup(lg, result);
 
                 if (applyCount == 0)
@@ -176,7 +175,6 @@ namespace SashaRX.UnityMeshLab
             HierarchicalRepack.Result result)
         {
             if (lg == null || result.finalMeshes == null) return 0;
-            var lods = lg.GetLODs();
 
             Undo.IncrementCurrentGroup();
             int undoGroup = Undo.GetCurrentGroup();
@@ -185,14 +183,12 @@ namespace SashaRX.UnityMeshLab
             int applied = 0;
             try
             {
-                for (int li = 0; li < lods.Length && li < result.finalMeshes.Length; li++)
+                for (int li = 0; li < result.finalMeshes.Length; li++)
                 {
                     var clone = result.finalMeshes[li];
                     if (clone == null) continue;
-                    var rs = lods[li].renderers;
-                    if (rs == null || rs.Length == 0 || rs[0] == null) continue;
-                    var mf = rs[0].GetComponent<MeshFilter>();
-                    if (mf == null) continue;
+                    // The renderer the UV2 was built for, not another of the same LOD.
+                    var mf = result.source.lods[li].filter;
 
                     // Register the new mesh first — RegisterCreatedObjectUndo
                     // attaches it to the current undo group so Ctrl+Z
