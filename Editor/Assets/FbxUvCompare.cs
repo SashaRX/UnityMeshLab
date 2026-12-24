@@ -57,14 +57,7 @@ namespace SashaRX.UnityMeshLab
         {
             if ((mesh.uv0 == null) != (file.uv0 == null)) return false;
             var corners = new Dictionary<Corner, int>();
-            var left = new Dictionary<(int, int, int, int), int>();
-            int count = 0;
-            foreach (var face in Faces(file, v => IdOf(corners, new Corner(file, v))))
-            {
-                if (Repeats(face)) continue;
-                left[face] = left.TryGetValue(face, out int n) ? n + 1 : 1;
-                count++;
-            }
+            var left = CountFaces(file, corners, out int count);
             foreach (var face in Faces(mesh, v => corners.TryGetValue(new Corner(mesh, v), out int id) ? id : Unknown))
             {
                 // A corner the file does not have comes first: the smallest of the ids.
@@ -76,6 +69,20 @@ namespace SashaRX.UnityMeshLab
             return count == 0;
         }
 
+        // How many times the file holds each of its faces, those with an area; its corners get their ids.
+        static Dictionary<(int, int, int, int), int> CountFaces(Side file, Dictionary<Corner, int> corners, out int count)
+        {
+            var times = new Dictionary<(int, int, int, int), int>();
+            count = 0;
+            foreach (var face in Faces(file, v => IdOf(corners, new Corner(file, v))))
+            {
+                if (Repeats(face)) continue;
+                times[face] = times.TryGetValue(face, out int n) ? n + 1 : 1;
+                count++;
+            }
+            return times;
+        }
+
         // The id of a corner of the mesh that the file does not have.
         const int Unknown = -1;
 
@@ -84,7 +91,9 @@ namespace SashaRX.UnityMeshLab
 
         static int IdOf(Dictionary<Corner, int> corners, Corner corner)
         {
-            if (!corners.TryGetValue(corner, out int id)) corners.Add(corner, id = corners.Count);
+            if (corners.TryGetValue(corner, out int id)) return id;
+            id = corners.Count;
+            corners.Add(corner, id);
             return id;
         }
 
@@ -118,7 +127,11 @@ namespace SashaRX.UnityMeshLab
             foreach (int c in file.faces)
             {
                 var point = file.Point(c);
-                if (!valuesAt.TryGetValue(point, out var values)) valuesAt.Add(point, values = new List<Vector2>(2));
+                if (!valuesAt.TryGetValue(point, out var values))
+                {
+                    values = new List<Vector2>(2);
+                    valuesAt.Add(point, values);
+                }
                 if (!values.Contains(file.values[c])) values.Add(file.values[c]);
             }
             var seen = new bool[mesh.values.Length];
@@ -153,7 +166,7 @@ namespace SashaRX.UnityMeshLab
             public bool Equals(Corner other)
                 => point.Equals(other.point) && u0 == other.u0 && v0 == other.v0 && u == other.u && v == other.v;
 
-            public override bool Equals(object other) => other is Corner corner && Equals(corner);
+            public override bool Equals(object obj) => obj is Corner corner && Equals(corner);
 
             public override int GetHashCode() => HashCode.Combine(point.Item1, point.Item2, point.Item3, u0, v0, u, v);
         }

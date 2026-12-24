@@ -333,18 +333,10 @@ namespace SashaRX.UnityMeshLab
             // The temporary copy deleted and the tags kept for the next save are the last mesh's step; what follows is its own.
             if (sliced) yield return 0.49f;
             FbxSavePhases.Mark("reading the tags");
+            // It may leave no donor: a source is then left as it is further down, and a variant is written all the same.
             if (againstTags)
-            {
                 using (var compare = AgainstTagsSteps(document, sourceFbxPath, entryList, capture, skip, tagged, donors, sliced, d => donors = d))
                     while (compare.MoveNext()) if (sliced) yield return compare.Current;
-                if (donors.Count == 0 && !hasStructure)
-                {
-                    LogNothingToWrite(sourceFbxPath, entries, intent);
-                    run.outcome = FbxWriteOutcome.NotWritten;
-                    run.over = true;
-                    yield break;
-                }
-            }
             LeaveOutUnplaceableUvs(document, donors, tagged, swapUv, file);
             // A Weld by position keeps hard edges. Read here: the setting is an editor preference, out of a worker's reach.
             bool weldKeepsHardEdges = hasStructure && WeldSettings.Mode == WeldMode.ByPosition;
@@ -1175,7 +1167,7 @@ namespace SashaRX.UnityMeshLab
             bool swapUv = AssetImporter.GetAtPath(sourceFbxPath) is ModelImporter { swapUVChannels: true };
             string unsure = null;
             using (var compare = document.Work("Comparing the UVs with " + Path.GetFileName(sourceFbxPath),
-                () => unsure = LeaveOutKeptUvs(document, donors, tagged, swapUv), 0.49f, sliced))
+                () => unsure = LeaveOutKeptUvs(document, donors, tagged, swapUv, capture.replayed), 0.49f, sliced))
                 while (compare.MoveNext()) yield return compare.Current;
             FbxSavePhases.Mark("comparing the UVs");
             if (unsure == null)
@@ -1190,7 +1182,7 @@ namespace SashaRX.UnityMeshLab
 
         // Takes out of the donors the UVs that are the file's, and the donors left with nothing to write. The first UV that
         // the tags cannot tell, in words, and the donors as they were; else null. No Unity object: safe on a worker.
-        static string LeaveOutKeptUvs(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged, bool swapUv)
+        static string LeaveOutKeptUvs(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged, bool swapUv, ICollection<string> replayed)
         {
             var kept = new List<(Donor donor, int channel)>();
             foreach (var donor in donors)
@@ -1198,7 +1190,7 @@ namespace SashaRX.UnityMeshLab
                 // A channel the tool says it wrote is an edit, whatever the file holds.
                 foreach (int ch in Enumerable.Range(0, 8).Where(c => donor.uvs[c] != null && !donor.written.IncludesUv(c)))
                 {
-                    var answer = AgainstTags(document, donor, ch, tagged, swapUv);
+                    var answer = AgainstTags(document, donor, ch, tagged, swapUv, replayed);
                     if (answer == FbxUvCompare.Answer.Unsure) return $"'{donor.name}': UV{ch} cannot be told from the file's by the corner tags";
                     if (answer == FbxUvCompare.Answer.Kept) kept.Add((donor, ch));
                 }
@@ -1212,11 +1204,16 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv)
+        static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv, ICollection<string> replayed)
         {
             if (!tagged.TryGetValue(donor.name, out var tag) || tag.ambiguous) return FbxUvCompare.Answer.Unsure;
-            // A set the file does not have was added in Unity.
-            if (FbxUvSet(ch, swapUv) >= FbxLayerChannels.UvElements(document.Meshes[tag.ordinal]).Count) return FbxUvCompare.Answer.Edited;
+            if (FbxUvSet(ch, swapUv) >= FbxLayerChannels.UvElements(document.Meshes[tag.ordinal]).Count)
+            {
+                // A set the file does not have was added in Unity: an edit, unless the project's own postprocessor gives it
+                // to every import. A sidecar's UV1 is known to be none of the file's.
+                bool fromSidecar = ch == 1 && replayed != null && replayed.Contains(donor.name);
+                return donor.importedUvs[ch] && !fromSidecar ? FbxUvCompare.Answer.Unsure : FbxUvCompare.Answer.Edited;
+            }
             var mesh = new FbxUvCompare.Side
             {
                 positions = donor.positions, faces = donor.faces, faceSizes = donor.faceSizes,

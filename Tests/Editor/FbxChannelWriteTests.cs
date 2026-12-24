@@ -2038,6 +2038,75 @@ namespace SashaRX.UnityMeshLab.Tests
             foreach (var uv in saved.uv2) Assert.IsTrue(expected.Any(e => Vector2.Distance(e, uv) < 1e-5f), $"{uv}");
         }
 
+        // UVs that are all the file's own leave the source as it is, and a file asked for beside it is made all the same.
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_TheFilesOwnUvsAreNoEditAndStillMakeANewFile(bool newFile)
+        {
+            using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
+            // A file never saved in this session, whose lightmap UVs are those of its working mesh.
+            using var asset = new PreviewMaterialAsset(first.Path);
+            var before = File.ReadAllBytes(asset.Path);
+            Assert.AreEqual(newFile ? FbxWriteOutcome.Written : FbxWriteOutcome.Unchanged, FbxChannelWrite.WriteOutcome(asset.Path,
+                new[] { asset.entry }, FbxExportIntent.UV1, newFile ? asset.Output : null, null));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path));
+            Assert.AreEqual(newFile, File.Exists(asset.Output));
+            if (newFile) CollectionAssert.AreEqual(asset.entry.originalMesh.uv2, AssetDatabase.LoadAllAssetsAtPath(asset.Output).OfType<Mesh>().Single().uv2);
+        }
+
+        // A project's own postprocessor gives every import a UV3 that is in no file. A mesh with another vertex count cannot be
+        // held against its import vertex by vertex: only an untagged copy, which gets that UV3 too, shows it is no edit.
+        [Test]
+        public void ChannelWrite_AUvThatAPostprocessorAddsIsNoEditOfAWeldedMesh()
+        {
+            using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
+            MeshAccessImportWatch.EveryModel = root =>
+            {
+                foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true)) filter.sharedMesh.SetUVs(3, filter.sharedMesh.uv);
+            };
+            try
+            {
+                using var asset = new PreviewMaterialAsset(first.Path);
+                var imported = asset.entry.fbxMesh;
+                Assert.IsTrue(imported.HasVertexAttribute(VertexAttribute.TexCoord3));
+                var working = asset.Own(WithItsFirstVertexTwice(imported));
+                working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+
+                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
+                    new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxChannelWrite.ChannelsOnly, null, null));
+
+                using var document = FbxSourceDocument.Load(Path.GetFullPath(asset.Path));
+                Assert.AreEqual(2, FbxLayerChannels.UvElements(document.Meshes.Single()).Count, "UV0 and the lightmap UVs, nothing of the postprocessor's.");
+                Assert.IsTrue(AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single().colors.All(color => color == Color.red));
+            }
+            finally { MeshAccessImportWatch.EveryModel = null; }
+        }
+
+        // The mesh with a copy of its first corner's vertex for that corner alone: the same faces, another vertex count.
+        static Mesh WithItsFirstVertexTwice(Mesh source)
+        {
+            var mesh = UnityEngine.Object.Instantiate(source);
+            mesh.name = source.name;
+            var triangles = source.triangles;
+            int twice = triangles[0], count = source.vertexCount;
+            T[] And<T>(T[] values) => values.Append(values[twice]).ToArray();
+            var uvs = Enumerable.Range(0, 4).Select(ch =>
+            {
+                var uv = new List<Vector2>();
+                source.GetUVs(ch, uv);
+                return uv.Count == count ? And(uv.ToArray()) : null;
+            }).ToArray();
+            mesh.vertices = And(source.vertices);
+            mesh.normals = And(source.normals);
+            mesh.tangents = And(source.tangents);
+            mesh.colors = And(source.colors);
+            for (int ch = 0; ch < uvs.Length; ch++) if (uvs[ch] != null) mesh.SetUVs(ch, uvs[ch]);
+            triangles[0] = count;
+            mesh.triangles = triangles;
+            return mesh;
+        }
+
         static void AssertPersistentMaterial(Material expected, Material actual)
         {
             Assert.IsNotNull(expected);

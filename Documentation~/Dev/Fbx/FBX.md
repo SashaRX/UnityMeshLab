@@ -274,7 +274,8 @@ Read this before changing any code that writes an FBX.
     copy's folder is made on disk and comes in with the copy.
 25. Whether a UV of a working mesh is an edit is read from the tagged copy (`FbxUvCompare`). An untagged copy is imported
     for that only where the tags cannot tell: a value within 0.004 of the file's that is not equal to it, which may be
-    two that Unity joined (rule 9), and lightmap UVs that Unity generates, which are in no file.
+    two that Unity joined (rule 9); lightmap UVs that Unity generates, which are in no file; and a UV of the import that
+    the file has no set for, which a postprocessor of the project may add to every import.
 26. One model is imported in the editor's own process, also with Parallel Import on: the editor waits for the import
     worker either way. Several models go to the workers together.
 

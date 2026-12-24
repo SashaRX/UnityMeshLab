@@ -51,12 +51,12 @@ namespace SashaRX.UnityMeshLab
                 released = true;
                 Release();
             }
-        }
 
-        static void Release()
-        {
-            holds--;
-            if (holds == 0) DeleteSpent();
+            static void Release()
+            {
+                holds--;
+                if (holds == 0) DeleteSpent();
+            }
         }
 
         /// <summary>The copy at <paramref name="assetPath"/> was read (or never imported): it goes with the next pass, or now when no save holds the folder.</summary>
