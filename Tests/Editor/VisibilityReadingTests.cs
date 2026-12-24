@@ -68,8 +68,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotEmpty(whole.ground);
 
             var reading = new VisibilityScene.Reading(settings, Floor(settings));
-            // The walk over the hierarchy before them gives the editor back by the clock, at a share of 0.
-            var shares = Steps(reading.Objects()).SkipWhile(share => share <= 0f).ToList();
+            // On a busy computer the walk over the hierarchy takes steps of its own first, at the share 0.
+            var shares = Steps(reading.Objects()).SkipWhile(share => share == 0f).ToList();
             Assert.AreEqual(Cubes, shares.Count, "An object a step");
             Assert.That(shares, Is.Ordered);
             Assert.AreEqual(1f, shares[shares.Count - 1], 1e-6f);
@@ -156,7 +156,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var settings = Settings();
             settings.layers = 0;
             var reading = new VisibilityScene.Reading(settings, Floor(settings));
-            Assert.IsEmpty(Steps(reading.Objects()));
+            Assert.That(Steps(reading.Objects()), Is.All.EqualTo(0f), "No object read, at most steps of the walk over the hierarchy");
             Assert.IsNotNull(reading.Error);
             string error = reading.Error;
             reading.Walking();
