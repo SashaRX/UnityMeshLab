@@ -205,6 +205,12 @@ the Market with the rooms' probes, 253 with the street's added). `TakeBackHarm` 
 did more harm than good to the places whose blend reads it, each counted by the probe's weight there; a pair through
 a wall (`ProbeWallPairs`) must have done some good.
 
+**Groups** (`ProbeStructurePlacement.LeakGroups`): places each lit a little through a wall, too little for the referee, by
+one and the same probe. The set is measured with the referee's probes in it (one of them is often the probe that lights
+the group); where a group takes `GroupLeak` (1.0, a whole place's light) or more within the referee's spacing, one probe
+goes to the place that sees the most of it, and stays only if the places' light got better with it. On a real level: 14
+probes, 649 places lit from behind a wall down to 579.
+
 **Clearing from colliders** is one query, the same in the run, in the measure and in the refinement after a bake:
 `Physics.CheckSphere` of 0.05 m in the scene's physics world, on the default raycast layers. A volume on Ignore
 Raycast is no wall. A blocked probe searches for a free place first; if none fits it is rejected.
