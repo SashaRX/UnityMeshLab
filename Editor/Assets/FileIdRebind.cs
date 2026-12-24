@@ -22,7 +22,8 @@ namespace SashaRX.UnityMeshLab
         // A scene of hundreds of megabytes is read in seconds; a match that runs this long is a fault.
         static readonly TimeSpan Timeout = TimeSpan.FromMinutes(1);
 
-        static readonly Regex Referenced = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, Timeout);
+        // Up to the GUID: a project that does not write inline mappings on one line has the type on the next.
+        static readonly Regex Referenced = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32})(?=,)", RegexOptions.Compiled, Timeout);
         static readonly Regex Local = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, Timeout);
         static readonly Regex Header = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline, Timeout);
         static readonly Regex SourcePrefab = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}\r?$", RegexOptions.Compiled, Timeout);
@@ -283,7 +284,7 @@ namespace SashaRX.UnityMeshLab
                 if (!header && !(lines.HoldsBrace(i) && MayName(lines.At(i), source, movedHere, movedThere))) continue;
                 string line = Referenced.Replace(lines[i], m =>
                     IsValue(m) && m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && moved.TryGetValue(id, out long now)
-                        ? $"{{fileID: {now}, guid: {source}, type: {m.Groups[3].Value}}}" : m.Value);
+                        ? $"{{fileID: {now}, guid: {source}" : m.Value);
                 if (local.Count > 0)
                 {
                     line = Header.Replace(line, m =>
@@ -328,7 +329,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static readonly Regex PlacementOverride = new Regex(
-            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_Local(Position|Rotation|Scale)\b",
+            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s*\r?\n\s*propertyPath: m_Local(Position|Rotation|Scale)\b",
             RegexOptions.Compiled, Timeout);
 
         /// <summary>The IDs of <paramref name="guid"/>'s objects whose local position, rotation or scale <paramref name="text"/> overrides.</summary>
@@ -378,7 +379,7 @@ namespace SashaRX.UnityMeshLab
         internal static List<string> References(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Reference);
 
         static readonly Regex ScaleOverride = new Regex(
-            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\b",
+            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\b",
             RegexOptions.Compiled, Timeout);
 
         /// <summary>The IDs of <paramref name="guid"/>'s objects whose local scale <paramref name="text"/> overrides.</summary>
@@ -389,7 +390,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         static readonly Regex ScaleValue = new Regex(
-            @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\.[xyz]\s*\r?\n\s*value: )([^\r\n]*)",
+            @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\.[xyz]\s*\r?\n\s*value: )([^\r\n]*)",
             RegexOptions.Compiled, Timeout);
 
         /// <summary>

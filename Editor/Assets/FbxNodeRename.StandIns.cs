@@ -26,11 +26,10 @@ namespace SashaRX.UnityMeshLab
             var root = plan.model.transform;
             var namesAfter = after.Entries.Where(e => e.node.source != null)
                 .ToDictionary(e => e.node.source, e => e.node.Ancestors().TakeWhile(n => n.parent != null || n == e.node).Select(n => n.name).Reverse().ToArray());
-            // Named as the part it is of, and never drawn for it.
-            var renderers = plan.model.GetComponentsInChildren<Renderer>(true).Where(r => !MeshNaming.IsCollision(r.name)).ToList();
+            var renderers = plan.model.GetComponentsInChildren<Renderer>(true);
             var lods = new PartLods(renderers.Select(r => (NamesTo(r.transform, root), namesAfter.TryGetValue(r.transform, out var names) ? names : null)));
             var pathBefore = before.ToDictionary(p => p.Key.source, p => p.Value);
-            for (int k = 0; k < renderers.Count; k++)
+            for (int k = 0; k < renderers.Length; k++)
             {
                 var away = renderers[k];
                 if (!removed.Contains(away.transform) || !(IdOf(away) is long id)) continue;
@@ -90,6 +89,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
+            // Of each renderer; null where it is not there, or is a collision mesh: named as the part it is of, and never drawn for it.
             readonly List<(Place before, Place after)> places;
             // The renderers by their part, before or after the write; the levels a part had at its path before.
             readonly ILookup<string, int> ofPart;
@@ -98,36 +98,56 @@ namespace SashaRX.UnityMeshLab
             /// <param name="renderers">The names down to each renderer, before the write and after it (null: it leaves).</param>
             internal PartLods(IEnumerable<(string[] before, string[] after)> renderers)
             {
-                places = renderers.Select(r => (new Place(r.before), r.after != null ? new Place(r.after) : null)).ToList();
-                ofPart = places.SelectMany((p, k) => new[] { (p.before.part, k), (part: (p.after ?? p.before).part, k) }).Distinct().ToLookup(p => p.part, p => p.k, SameName);
-                levels = places.ToLookup(p => p.before.path, p => p.before.Level, SameName);
+                places = renderers.Select(r => (PlaceOf(r.before), PlaceOf(r.after))).ToList();
+                ofPart = places.SelectMany((p, k) => new[] { (part: p.before?.part, k), (part: p.after?.part, k) }).Where(p => p.part != null).Distinct()
+                    .ToLookup(p => p.part, p => p.k, SameName);
+                levels = places.Where(p => p.before != null).ToLookup(p => p.before.path, p => p.before.Level, SameName);
             }
+
+            static Place PlaceOf(string[] names) => names == null || MeshNaming.IsCollision(names[names.Length - 1]) ? null : new Place(names);
 
             /// <summary>
             /// The renderers that stay which may stand in for renderer <paramref name="away"/>, the nearest first and the finer
-            /// of two as near: the LODs of its part under the same node, or in the nearest place that has some. None for a part
-            /// that leaves whole, also where another of its name stays: four wheels are each called Wheel_LOD1.
+            /// of two as near: the LODs of its part that stood at its place or stand there after the write, or those in the
+            /// nearest place that has some. A LOD of the part goes by the number it had, however the write numbers it: that is
+            /// how the levels stand. None for a part that leaves whole, also where another of its name stays: four wheels are
+            /// each called Wheel_LOD1.
             /// </summary>
             internal IReadOnlyList<int> StandInsFor(int away)
             {
                 var place = places[away].before;
-                var stay = ofPart[place.part].Where(k => places[k].after != null).Select(k => (k, at: Now(k, place))).ToList();
-                var lods = stay.Where(s => SameName.Equals(s.at.path, place.path)).ToList();
+                if (place == null) return Array.Empty<int>();
+                var stay = ofPart[place.part].Where(k => places[k].after != null).ToList();
+                var lods = stay.Where(k => Stood(k, place) || At(places[k].after, place)).ToList();
                 if (lods.Count == 0)
                 {
-                    var elsewhere = stay.Where(s => (place.number >= 0 || s.at.number >= 0) && !IsAnother(places[s.k].before, place)).ToLookup(s => place.StepsTo(s.at));
+                    var elsewhere = stay.Where(k => (place.number >= 0 || Now(k, place).number >= 0) && !IsAnother(places[k].before, place))
+                        .ToLookup(k => place.StepsTo(Now(k, place)));
                     if (elsewhere.Count == 0) return Array.Empty<int>();
                     lods = elsewhere[elsewhere.Min(group => group.Key)].ToList();
                 }
-                return lods.OrderBy(s => Math.Abs(s.at.Level - place.Level)).ThenBy(s => s.at.Level).Select(s => s.k).ToArray();
+                // Two objects that change names: the part's own LODs before those of the one that takes its name.
+                return lods.OrderBy(k => !Stood(k, place) && HadLevels(places[k].before)).ThenBy(k => Math.Abs(Level(k, place) - place.Level))
+                    .ThenBy(k => Math.Abs(places[k].after.Level - place.Level)).ThenBy(k => places[k].after.Level).ToArray();
             }
 
+            static bool At(Place at, Place place) => at != null && SameName.Equals(at.path, place.path);
+
+            bool Stood(int k, Place place) => At(places[k].before, place);
+
+            static bool IsOf(Place at, Place place) => at != null && SameName.Equals(at.part, place.part);
+
             // Where it stands as a LOD of that part: after the write, or before it when the write gives it another part's name.
-            Place Now(int k, Place of) => SameName.Equals(places[k].after.part, of.part) ? places[k].after : places[k].before;
+            Place Now(int k, Place place) => IsOf(places[k].after, place) ? places[k].after : places[k].before;
+
+            // Its number among the part's levels: the one it had, or the one the write gives a mesh that joins them.
+            int Level(int k, Place place) => (IsOf(places[k].before, place) && (Stood(k, place) || !At(places[k].after, place)) ? places[k].before : places[k].after).Level;
+
+            // Whether it was a LOD of an object with levels of its own.
+            bool HadLevels(Place before) => before != null && levels[before.path].Distinct().Skip(1).Any();
 
             // Two of a name whose places each had a level of the same number are two objects.
-            bool IsAnother(Place kept, Place place)
-                => SameName.Equals(kept.part, place.part) && !SameName.Equals(kept.path, place.path) && levels[kept.path].Intersect(levels[place.path]).Any();
+            bool IsAnother(Place kept, Place place) => IsOf(kept, place) && !At(kept, place) && levels[kept.path].Intersect(levels[place.path]).Any();
         }
     }
 }

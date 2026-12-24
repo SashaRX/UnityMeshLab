@@ -36,6 +36,18 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase("Body_LOD1", "Body_LOD0 Body_LOD2>Body_LOD1 Body_LOD3>Body_LOD2", ExpectedResult = "Body_LOD2 Body_LOD0 Body_LOD3")]
         [TestCase("Body_LOD2", "Body_LOD0>Hull_LOD0 Body_LOD1>Hull_LOD1", ExpectedResult = "Body_LOD1 Body_LOD0")]
         [TestCase("Body", "New>Body", ExpectedResult = "New")]
+        // Renumbered: the levels stand as they did, so two that leave have the same one next to them.
+        [TestCase("Body_LOD1", "Body_LOD0> Body_LOD2>Body_LOD0 Body_LOD3>Body_LOD1", ExpectedResult = "Body_LOD2 Body_LOD3")]
+        [TestCase("Body_LOD0", "Body_LOD1> Body_LOD2>Body_LOD0 Body_LOD3>Body_LOD1", ExpectedResult = "Body_LOD2 Body_LOD3")]
+        [TestCase("Body_LOD2", "Body_LOD0 Body_LOD1> Body_LOD3>Body_LOD1 Body_LOD4>Body_LOD2", ExpectedResult = "Body_LOD3 Body_LOD4 Body_LOD0")]
+        // Moved away from the one that stays; and two objects that change names.
+        [TestCase("Body_LOD3", "Body_LOD0 Body_LOD1>LODs/Body_LOD1 Body_LOD2>LODs/Body_LOD2", ExpectedResult = "Body_LOD2 Body_LOD1 Body_LOD0")]
+        [TestCase("FL/Wheel_LOD1", "FL/Wheel_LOD0>FR/Wheel_LOD0 FR/Wheel_LOD0>FL/Wheel_LOD0 FR/Wheel_LOD1>FL/Wheel_LOD1",
+            ExpectedResult = "FL/Wheel_LOD0 FR/Wheel_LOD1 FR/Wheel_LOD0")]
+        // A LOD made the collision mesh is drawn no more, a collision mesh made a LOD is.
+        [TestCase("Body_LOD0", "Body_LOD1 Body_LOD2>Body_COL", ExpectedResult = "Body_LOD1")]
+        [TestCase("Body_LOD2", "Body_LOD0 Body_LOD1> Body_COL>Body_LOD1", ExpectedResult = "Body_COL Body_LOD0")]
+        [TestCase("Body_COL", "Body_LOD0", ExpectedResult = "")]
         public string TheLodsOfTheSamePartNearestFirst(string away, string others) => Nearest(away, others.Split(' '));
     }
 }

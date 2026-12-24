@@ -68,6 +68,8 @@ namespace SashaRX.UnityMeshLab
             // one that left all the same, that of the one there now.
             readonly HashSet<long> followed = new HashSet<long>();
             readonly Dictionary<long, long> placeTaken = new Dictionary<long, long>();
+            // Where there is one: the LODGroups that show a renderer, by its ID.
+            ILookup<long, Doc> groupsOf;
 
             /// <summary>What this file's own objects lost. What stays for a LODGroup here (Followed) left for a file built on this one, which goes by the same rule.</summary>
             internal Removal Inner => new Removal(gone.Concat(followed), innerStandIns, innerFollowedBy);
@@ -82,7 +84,7 @@ namespace SashaRX.UnityMeshLab
                 if (followedBy.Count == 0) return;
                 var named = new HashSet<(long instance, long id)>(docs.Where(d => d.correspondingGuid == source).Select(d => (d.prefabInstance, d.correspondingId)));
                 var stay = new HashSet<long>(docs.Where(d => d.correspondingGuid == source && followedBy.TryGetValue(d.correspondingId, out long by)
-                    && !named.Contains((d.prefabInstance, by))).Select(d => d.id));
+                    && !removed.Contains(by) && !named.Contains((d.prefabInstance, by))).Select(d => d.id));
                 if (stay.Count == 0) return;
                 foreach (var doc in docs)
                     if (doc.type == LodGroupClass) followed.UnionWith(ReadLevels(doc).SelectMany(level => level.slots).Select(slot => slot.id).Where(stay.Contains));
@@ -98,6 +100,9 @@ namespace SashaRX.UnityMeshLab
             {
                 if (gone.Count == 0) return;
                 FindStandIns();
+                if (placeTaken.Count > 0)
+                    groupsOf = docs.Where(d => !d.deleted && d.type == LodGroupClass).SelectMany(d => ReadLevels(d).SelectMany(level => level.slots).Select(slot => (slot.id, d)))
+                        .ToLookup(s => s.id, s => s.d);
                 foreach (var doc in docs.Where(d => !d.deleted))
                     if (doc.type == LodGroupClass) LevelsOf(doc);
                     else if (doc.type == PrefabInstanceClass) FillOverridden(doc);
@@ -126,10 +131,10 @@ namespace SashaRX.UnityMeshLab
                 var levels = ReadLevels(doc);
                 if (!levels.Any(level => level.slots.Any(slot => gone.Contains(slot.id)))) return;
                 // A stand-in is one the group shows: what it was set not to show does not come in, but for one put in the place
-                // of a renderer it did show.
+                // of a renderer it did show, unless that is another group's (the next of three props, renumbered into its name).
                 var named = levels.SelectMany(level => level.slots).Select(slot => slot.id).ToList();
                 var shown = new HashSet<long>(named.Where(id => !gone.Contains(id)));
-                shown.UnionWith(named.Where(placeTaken.ContainsKey).Select(id => placeTaken[id]));
+                shown.UnionWith(named.Where(placeTaken.ContainsKey).Select(id => placeTaken[id]).Where(id => groupsOf[id].All(d => d == doc)));
                 bool numbered = setByNumber != null && setByNumber(doc.id);
                 foreach (var level in levels) FillSlots(level, shown, numbered);
                 if (numbered)

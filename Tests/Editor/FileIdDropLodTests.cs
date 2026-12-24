@@ -46,7 +46,7 @@ namespace SashaRX.UnityMeshLab.Tests
         static void LevelsAre(string text, FileIdRebind.Removal removal, FileIdRebind.Dropped expected, params string[] levels)
         {
             string after = Drop(text, removal, out var count);
-            Assert.AreEqual(Group(levels), after.Substring(after.IndexOf("--- !u!205", System.StringComparison.Ordinal)));
+            Assert.AreEqual(Group(levels), after.Substring(after.LastIndexOf("--- !u!205", System.StringComparison.Ordinal)));
             Assert.AreEqual((expected.stoodIn, expected.cleared, expected.levels), (count.stoodIn, count.cleared, count.levels), count.Words());
             Assert.AreEqual(after, Drop(after, removal, out var again), "Dropped once, there is nothing more to drop.");
             Assert.IsFalse(again.Any, again.Words());
@@ -226,6 +226,16 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheOneInItsPlaceIsNotTakenFromAnotherGroup()
+        {
+            // Three props, the first deleted and the others renumbered: each in a group of its own.
+            const long next = 13;
+            var removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { next } }, new Dictionary<long, long> { [Lod1] = next });
+            string own = Group(Level("0.5", At(Car, next))).Replace("&700", "&800");
+            LevelsAre(Head + Instance(Car, " []", Lod1, next) + own + Group(Level("0.5", At(Car, Lod1))), removal, new FileIdRebind.Dropped { cleared = 1 }, Level("0.5"));
+        }
+
+        [Test]
         public void AReplacedLodStaysInASlotSetOverThePrefab()
         {
             var removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { 13L, Lod0 } }, new Dictionary<long, long> { [Lod1] = 13 });
@@ -255,6 +265,10 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual(text, Wrapped(text));
             Assert.AreEqual(Wrapped(Drop(text, OnlyLod0Left, out _)), Drop(Wrapped(text), OnlyLod0Left, out var count));
             Assert.AreEqual(1, count.stoodIn);
+            // Written again, the one that moved is named by its new ID here too.
+            var moved = new Dictionary<long, long> { [Lod0] = 14 };
+            Assert.AreEqual(Wrapped(FileIdRebind.Rewrite(text, Model, moved, out _)), FileIdRebind.Rewrite(Wrapped(text), Model, moved, out _));
+            StringAssert.Contains("{fileID: 14, guid: " + Model + ",\n", FileIdRebind.Rewrite(Wrapped(text), Model, moved, out _));
         }
 
         [Test]
