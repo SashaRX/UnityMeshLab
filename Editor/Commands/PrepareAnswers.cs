@@ -19,6 +19,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The names of an answer's fields that more than one command gives: public API, never renamed.</summary>
         internal const string Model = "model", Models = "models", Files = "files";
 
+        const string FindingsField = "findings";
+
         /// <summary>
         /// What came of a model, as one word. <see cref="PrepareResult.State"/> says it with the reason.
         /// <paramref name="notAll"/>: the results of an Apply with a change that was promised and not made; the runner went
@@ -64,25 +66,11 @@ namespace SashaRX.UnityMeshLab
             return told;
         }
 
-        static Dictionary<string, object> Head(PrepareResult result, ICollection<PrepareResult> notAll)
-        {
-            var told = new Dictionary<string, object> { [Model] = NameOf(result.Target), ["outcome"] = Outcome(result, notAll) };
-            int errors = Count(result, PrepareLevel.Error), warnings = Count(result, PrepareLevel.Warning);
-            if (errors > 0) told["errors"] = errors;
-            if (warnings > 0) told["warnings"] = warnings;
-            return told;
-        }
-
-        /// <summary>The target as a command takes it: a path, or scene:Root/Object.</summary>
-        internal static string NameOf(PrepareTarget target)
-            => target.Kind != PrepareTargetKind.SceneObject ? target.AssetPath
-                : target.SceneObject == null ? "(a removed scene object)" : CommandTargets.ScenePrefix + target.Display;
-
         static Dictionary<string, object> Of(PrepareStepResult step)
         {
             var told = new Dictionary<string, object> { ["step"] = step.Step.Name, ["came_to"] = step.Summary };
             var findings = step.Report.Lines.OrderByDescending(l => l.level).Select(line => Of(line, step.Made)).ToList();
-            if (findings.Count > 0) told["findings"] = findings;
+            if (findings.Count > 0) told[FindingsField] = findings;
             return told;
         }
 
@@ -98,6 +86,20 @@ namespace SashaRX.UnityMeshLab
             if (line.details.Count > 0) told["details"] = line.details;
             return told;
         }
+
+        static Dictionary<string, object> Head(PrepareResult result, ICollection<PrepareResult> notAll)
+        {
+            var told = new Dictionary<string, object> { [Model] = NameOf(result.Target), ["outcome"] = Outcome(result, notAll) };
+            int errors = Count(result, PrepareLevel.Error), warnings = Count(result, PrepareLevel.Warning);
+            if (errors > 0) told["errors"] = errors;
+            if (warnings > 0) told["warnings"] = warnings;
+            return told;
+        }
+
+        /// <summary>The target as a command takes it: a path, or scene:Root/Object.</summary>
+        internal static string NameOf(PrepareTarget target)
+            => target.Kind != PrepareTargetKind.SceneObject ? target.AssetPath
+                : target.SceneObject == null ? "(a removed scene object)" : CommandTargets.ScenePrefix + target.Display;
 
         static string Level(PrepareLevel level, bool made)
         {
@@ -137,13 +139,13 @@ namespace SashaRX.UnityMeshLab
             });
             var findings = results.SelectMany(r => Findings(r).Select(l => (l.check, l.level, r))).GroupBy(f => (f.check, f.level))
                 .OrderByDescending(g => g.Key.level).ThenByDescending(g => g.Count()).ToList();
-            if (findings.Count > ChecksInShort) told["findings" + LeftOut] = findings.Count - ChecksInShort;
-            told["findings"] = findings.Take(ChecksInShort)
+            if (findings.Count > ChecksInShort) told[FindingsField + LeftOut] = findings.Count - ChecksInShort;
+            told[FindingsField] = findings.Take(ChecksInShort)
                 .Select(g => (object)new Dictionary<string, object>
                 {
                     ["check"] = g.Key.check,
                     ["level"] = Level(g.Key.level, false),
-                    ["findings"] = g.Count(),
+                    [FindingsField] = g.Count(),
                     [Models] = g.Select(f => f.r).Distinct().Count(),
                 }).ToList();
             return told;

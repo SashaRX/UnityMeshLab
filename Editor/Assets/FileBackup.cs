@@ -335,7 +335,10 @@ namespace SashaRX.UnityMeshLab
         static void DeleteFolder(string folder)
         {
             try { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+            {
+                // A folder that cannot be deleted stays: it is a spare copy, and nothing hangs on it.
+            }
         }
 
         static void LeaveCollecting(FileBackup backup)

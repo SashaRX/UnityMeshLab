@@ -656,7 +656,7 @@ namespace SashaRX.UnityMeshLab.Tests
 
             Assert.AreEqual(12L, facts["triangles_of_the_first_level"]);
             Assert.AreEqual(2L, facts["first_level"]);
-            Assert.AreEqual(false, Rows(facts["collision_meshes"]).Single()["convex"]);
+            Assert.IsFalse((bool)Rows(facts["collision_meshes"]).Single()["convex"]);
         }
 
         [Test]
