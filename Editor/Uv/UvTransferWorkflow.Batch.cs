@@ -69,20 +69,30 @@ namespace SashaRX.UnityMeshLab
                 run = workflow.ExecFullPipelineImpl("Prepare", useAsync: sliced);
                 // Called in one call (batch mode) the pipeline ran in it: nothing would run its continuations between frames.
                 if (!sliced && !run.IsCompleted) throw new InvalidOperationException("The pipeline did not finish in the call that ran it.");
-                while (!run.IsCompleted)
+                // The job stays until the pipeline has stopped (its reload lock, its busy state): a Cancel meanwhile is
+                // passed on to the pipeline, which watches UvProgress.CancelRequested, and takes the job after it. Ended
+                // first, the job would clear the request with its own operation, and the pipeline would run to its end.
+                bool stopped;
+                using (UiJob.HoldCancel())
                 {
-                    // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
-                    UiJob.RestOfFrame();
-                    yield return .5f;
+                    while (!run.IsCompleted)
+                    {
+                        UiJob.PassCancelOn();
+                        // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
+                        UiJob.RestOfFrame();
+                        yield return .5f;
+                    }
+                    stopped = UiJob.Current?.CancelWaiting == true;
                 }
                 // Complete here: its result, or its own error, is read without a wait.
                 if (run.IsFaulted) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(run.Exception.GetBaseException()).Throw();
-                bool completed = !run.IsCanceled && run.Result;
+                // A Cancel that came as the pipeline ended: what it made is not applied.
+                bool completed = !stopped && !run.IsCanceled && run.Result;
                 EditorApplication.UnlockReloadAssemblies();
                 locked = false;
                 if (!completed)
                 {
-                    result.refusal = workflow.fullPipelineCancelled ? "the pipeline was cancelled" : "the pipeline did not complete (see the Console)";
+                    result.refusal = stopped || workflow.fullPipelineCancelled ? "the pipeline was cancelled" : "the pipeline did not complete (see the Console)";
                     over(result);
                     yield break;
                 }
@@ -116,10 +126,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (run != null && !run.IsCompleted)
                 {
-                    // Stopped while the pipeline runs (Cancel): it is asked to stop, and what it works on goes once it has.
-                    // Told to it alone too: its first stages run before it has an operation of its own, and the job's,
-                    // whose Cancel this was, is over by its next step.
-                    workflow.stopAsked = true;
+                    // Stopped while the pipeline runs by what is no Cancel (an error, the job's watchdog): it is asked to
+                    // stop, and what it works on goes once it has.
                     UvProgress.RequestCancel();
                     run.ContinueWith(_ => Release(), System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
                 }

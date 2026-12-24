@@ -293,11 +293,13 @@ namespace SashaRX.UnityMeshLab
             else meshProblems[entry] = why;
         }
 
-        // A stage that stopped on an error: its row and the line under the run button say the error's own words.
-        void FailStage(int n, Exception error)
+        // A stage that ended on an exception. An error: its row and the line under the run button say the error's own words.
+        // A cancellation is no fault of the stage: it has not run.
+        void StageStopped(int n, Exception error)
         {
-            stageOutcome[n] = StageStatus.Failed;
-            stageProblems[n] = error?.Message;
+            bool cancelled = error is OperationCanceledException;
+            stageOutcome[n] = cancelled ? StageStatus.Idle : StageStatus.Failed;
+            stageProblems[n] = cancelled ? null : error?.Message;
         }
 
         // A run ended on an error: said under the run button, unless a stage already says it.

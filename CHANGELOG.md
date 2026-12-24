@@ -240,6 +240,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: Save UV2 (Sidecar) and Try UV2 on the Model show their progress and can be cancelled. The model's FBX files are imported together, not one after another, and a Cancel never leaves the model without its UV2.
 - Overwrite FBX keeps the editor responsive while it reads the UV2 of a large model for its sidecar.
 - Visibility: Make Prefabs Without Them can be cancelled while it swaps the prefab instances in the level, and the status says how many were swapped.
+- UV2 Transfer: Make Lightmap UVs and Transfer to LODs measure and check each mesh in the background; the editor no longer stops for each of them.
 
 ### Deprecated
 - For scripts that call Mesh Lab: public members nothing in Mesh Lab uses are marked `[Obsolete]`, still work, and go in a later version. Whole types: `BorderPrimitiveDetector`, `UvMetricCalculator`, `SampleType`, `RegionSignature`, `UvShellData`, `TriangleMetrics`, `SourceMeshData`, `PointBinding`, `BorderPair`, `TriangleTransferResult`, `TargetTransferState`, `ShellColorModelPreview.PreviewShellCache` with its `Apply`. Of the saves: `ExportVertexColorsToFbx` of `MeshAssetOperations`, and the export and `ApplyUv2Public` methods of `UvTransferWorkflow` that only pass a call on to `MeshAssetOperations`. Of the geometry and UV classes: `CoverageSplitSolver.Solve` and `UpgradePoorCoverageToMerged`, `GroupedShellTransfer.TransferAsync` and the `Transfer` of source infos, `StripParameterization.Transfer`, `EdgeAnalyzer.FindHardEdgeVertices` and `FindBorderVertices`, `Uv0Analyzer.WeldUv0`, `WeldInPlace(Mesh)` and `SourceGuidedWeld`, `XatlasRepack.RepackUv` and `ApplyBorderInset`, `MeshoptNative.meshoptSimplify` with its two flags. The rest are single members of the window's view classes, of `VertexAOBaker`, `ValidationReport`, `MeshEntry`, `UvToolContext`, `TexturePackingFiles` and `UvProgress`; the compiler names each where it is used.
@@ -479,6 +480,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Opening the Mesh Lab menu with many assets selected no longer loads them.
 - ReStruct: when the FBX was written but its `.meta` could not be put back or a leftover file could not be deleted, the tab says that the file is written, keeps the backup, and the paths kept beside the FBX follow the new names. It said that nothing was written.
 - FBX save: import settings applied in the Inspector while an FBX is being written are kept.
+- UV canvas: Island Match is painted on the islands in the Lightmap preview, not at the UVs as they are in the mesh.
+- The canvas: the Validation fill checks the meshes in the background and once, with a count of those that are in; it held the window, and every tick in the mesh list checked all of them again.
+- UV2 Transfer: a tick, a click on a mesh name or a finished LOD no longer measures the whole model's surface again.
+- UV2 Transfer: the mesh list no longer slows the window on a model of hundreds of meshes.
+- UV2 Transfer: Make Lightmap UVs can be cancelled, and shows its progress, from its first stage on; the save buttons and other tabs' work wait for it.
+- UV2 Transfer: Make Lightmap UVs no longer holds the editor for a whole dense mesh while it checks UV0, orders triangles, joins false seams and finds islands; the results are the same.
+- UV2 Transfer: Make Lightmap UVs copies and compares meshes in short steps, and only the ticked ones.
+- UV2 Transfer: a run cancelled between two LODs of the transfer is a cancelled run, not a complete one, and the LODs it reached are shown as holding a new UV2.
+- UV2 Transfer: Repack stops at a Cancel while it prepares the meshes, and no longer finishes all of them in one frame.
+- UV2 Transfer: one Cancel stops Repack Only with Atlas per mesh on; it stopped only the mesh being packed, and the next ones went on.
+- UV2 Transfer: Transfer to LODs that is cancelled or fails no longer leaves other LODs with the UV2 of the layout before, which a save then wrote into the FBX.
+- UV2 Transfer: when Transfer to LODs fails at a later LOD of a model that keeps LOD0's own lightmap UV, the LODs it made can be saved or discarded.
+- UV2 Transfer: an Undo while the lightmap UVs are made stops the run and says so; it went on over the meshes read again and ended as complete, or failed on a mesh that was gone.
+- UV2 Transfer: discarding a new UV2 also drops what its check found and the record of a Reverse UV result no file has.
+- UV2 Transfer: the UV spot in the Scene view stands in the right place for UV2 to UV7 too.
+- UV2 Transfer: the UV spot in the Scene view finds the point under the mouse on meshes over 100,000 triangles and on faces of a fraction of a millimetre.
+- Prepare: a Cancel during the UV2 step stops the UV2 pipeline behind it too.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.
@@ -693,6 +711,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Removed
 - Collision tab: the **Shapes** mode, which cut a model's parts into boxes, with its One Mesh / Convex Hulls switch, Max Shapes and the **Dynamic** and **Dynamic Light** presets built on it. A moving object takes **One Shape** (above), or **Convex Decomp** where one shape does not follow it, until a shape per part comes with the tab's tree of parts. The generator itself (`CollisionShapes`) stays in the code for the joins, boxes and hulls the proxy uses.
+- UV2 Transfer: Align to 4×4 blocks, which took room and put no island on a block of a compressed lightmap. A model saved with it on is packed without it at its next run.
 
 ### Fixed
 - The FBX save's time line in the log (`[FBX Export] '…' written 4.20 s: …`) writes its seconds with a point whatever the system's language. EditMode tests that failed on the self-hosted runner on main (12 of 5179) brought in line with the code: a reflected call with an optional argument, an additive scene refused beside the unsaved untitled one, counts of left-behind workers kept from earlier tests, a fixture that did not test what it says (a false seam whose halves read as instance copies), a test stricter than the collision proxy's own check, and a LOD level that can only equal the reduced source once the shape is at its simplest. A rename test that fails with its job running no longer blocks every job after it. Exporting a colour variant again with nothing changed no longer fails with "FBX export failed": the file already holds it, and its Prefab Variant is made over it.

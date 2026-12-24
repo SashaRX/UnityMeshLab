@@ -2010,19 +2010,10 @@ namespace SashaRX.UnityMeshLab
         internal static Material[] OriginalPreviewMaterials(Renderer renderer, bool forAssetWrite = false)
             => PreviewMaterials.Original(renderer, forAssetWrite);
 
-        /// <summary>Appends the lightmap preview layers of this window and of its active tab's workflow.</summary>
-        internal void CollectLightmapPreviewLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
-        {
-            CollectLightmapMaterialLayers(renderer, layers);
-            if (ActiveTool is UvTransferWorkflow workflow)
-                workflow.CollectLightmapMaterialLayers(renderer, layers);
-        }
-
         /// <summary>Appends every lightmap preview layer this window captured for the renderer.</summary>
         /// <param name="renderer">The renderer whose preview backups are requested.</param>
         /// <param name="layers">The destination list; existing entries are retained.</param>
-        void CollectLightmapMaterialLayers(
-            Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
+        internal void CollectLightmapPreviewLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
         {
             foreach (var backup in lightmapBackups)
                 if (backup.renderer == renderer)

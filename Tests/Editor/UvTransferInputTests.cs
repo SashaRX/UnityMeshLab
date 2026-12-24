@@ -330,6 +330,46 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(ctx.MeshEntries[0].repackedMesh);
         }
 
+        /// <summary>
+        /// Analyze and the weld run inside the run's own operation: they can be cancelled, and nothing else starts on
+        /// the meshes meanwhile. A run stopped there leaves the file's meshes, not some of them welded.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator ACancelBeforeThePackPutsTheFilesMeshesBack(
+            [Values("Check Texture UVs (UV0)", "Join False Seams")] string stage)
+        {
+            var entry = ctx.MeshEntries[0];
+            var imported = entry.fbxMesh;
+            string busy = null;
+            bool cancelable = false;
+            void CancelInTheStage()
+            {
+                if (UvProgress.CancelRequested || UvProgress.Current.phase != stage) return;
+                busy = UiJob.BusyReason;
+                cancelable = UvProgress.CancelableNow;
+                UvProgress.RequestCancel();
+            }
+            UvProgress.OnChanged += CancelInTheStage;
+            Task<bool> run;
+            try
+            {
+                run = (Task<bool>)typeof(UvTransferWorkflow).GetMethod("ExecFullPipelineImpl", Private)
+                    .Invoke(workflow, new object[] { "Cancelled before the pack", true });
+                while (!run.IsCompleted) yield return null;
+            }
+            finally { UvProgress.OnChanged -= CancelInTheStage; }
+            Assert.IsTrue(cancelable, "The strip has no Cancel during the stage.");
+            Assert.IsNotNull(busy, "Another tab's job or a save would start on half-welded meshes.");
+            Assert.IsFalse(run.GetAwaiter().GetResult(), "The run went on after the Cancel.");
+            Assert.IsTrue((bool)typeof(UvTransferWorkflow).GetField("fullPipelineCancelled", Private).GetValue(workflow));
+            Assert.IsFalse(UvProgress.IsActive, "The run ends the operation it began.");
+            Assert.AreSame(imported, entry.originalMesh);
+            Assert.IsFalse(entry.wasEdgeWelded || entry.repackedMesh);
+            var outcome = (Array)typeof(UvTransferWorkflow).GetField("stageOutcome", Private).GetValue(workflow);
+            for (int i = 1; i < outcome.Length; i++)
+                Assert.AreNotEqual("Running", outcome.GetValue(i).ToString(), "stage " + i);
+        }
+
         [UnityTest]
         public IEnumerator ARunKeepsTheNewUv2OfALodThatIsNotTicked([Values(false, true)] bool captured)
         {

@@ -568,6 +568,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.That(read.coverage, Is.InRange(.3f, .95f));
         }
 
+        // Align to 4×4 blocks is gone from the tab, where it aligned islands to no block of the lightmap: a model saved
+        // with it on must not go on paying for it with no way to switch it off.
+        [Test]
+        public void TheBlockAlignmentOfAnOlderFileIsReadAndNotUsed()
+        {
+            var context = new UvToolContext();
+            UvTransferPipelineSettings.Read("{\"density\":20,\"blockAlign\":true}").ApplyTo(context);
+            Assert.AreEqual(20f, context.LightmapDensity);
+            Assert.IsFalse(context.XatlasBlockAlign);
+        }
+
         [Test]
         public void WhatStandsOutsideFineTuningDoesNotCountAsAChangeOfIt()
         {

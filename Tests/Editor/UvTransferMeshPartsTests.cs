@@ -39,6 +39,22 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { wall0, wall1 }, parts[1].entries);
         }
 
+        // The list draws only the rows in view, found by their place: the LODs of an open mesh push what is under them down.
+        [Test]
+        public void TheRowsOfTheListAreTheMeshesWithTheLodsOfTheOpenOnesUnderThem()
+        {
+            MeshEntry door1 = Entry("Door", 1), door0 = Entry("Door", 0), wall0 = Entry("Wall", 0), roof0 = Entry("Roof", 0), roof1 = Entry("Roof", 1);
+            var parts = UvTransferWorkflow.MeshParts(new[] { door1, door0, wall0, roof0, roof1 });
+            var none = new HashSet<string>();
+            CollectionAssert.AreEqual(new[] { (-1, (MeshEntry)null), (0, null), (1, null), (2, null) }, UvTransferWorkflow.MeshPartRows(parts, none));
+
+            // A mesh of one LOD has no arrow: open in name only, as a mesh is that lost its LODs.
+            var open = new HashSet<string> { "Door", "Wall" };
+            var rows = UvTransferWorkflow.MeshPartRows(parts, open);
+            CollectionAssert.AreEqual(new[] { (-1, (MeshEntry)null), (0, null), (0, door0), (0, door1), (1, null), (2, null) }, rows);
+            Assert.AreEqual(5, rows.IndexOf((2, null)), "the row the keys scroll to");
+        }
+
         [Test]
         public void ScopeTakesTheMeshOnEveryLodThatIsOn()
         {

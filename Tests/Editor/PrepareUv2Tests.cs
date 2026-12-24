@@ -3,11 +3,13 @@
 // steps of a job it gives the editor its frames; one call in the editor itself makes nothing; and, on an exported FBX
 // with two levels, the making itself: the UV2 applied and kept in the sidecar.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.UnityMeshLab.Tests
@@ -225,6 +227,33 @@ namespace SashaRX.UnityMeshLab.Tests
                 "the pipeline's meshes go with the instance, also those of the entries Apply's refresh replaced");
             Assert.IsFalse(PrepareRunner.Preview(PrepareTarget.ForAsset(Model), new IPrepareStep[] { new Uv2Step(UvTransferWorkflow.MakeForModel) }).Changes,
                 "a second run changes nothing");
+        }
+
+        [UnityTest]
+        public IEnumerator ACancelOfTheJob_StopsThePipelineBeforeTheJobIsOver()
+        {
+            string fbx = Model;
+            int meshes = WorkingMeshes();
+            ModelUv2 made = null;
+            bool began = false, pipelineOver = false;
+            UiJobOutcome? outcome = null;
+            var job = new UiJob("Prepare").InSlices("UV2", () =>
+            {
+                began = true;
+                return UvTransferWorkflow.MakeForModel(fbx, true, result => made = result);
+            }).Then((ended, _) => { outcome = ended; pipelineOver = made != null; });
+            Assert.IsTrue(job.Start());
+            while (!began) yield return null;
+
+            UvProgress.RequestCancel(); // the strip's Cancel, the pipeline still at its first meshes
+            while (outcome == null) yield return null;
+
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.IsTrue(pipelineOver, "The job ended while the pipeline went on behind it.");
+            Assert.AreEqual("the pipeline was cancelled", made.refusal);
+            Assert.IsFalse(made.applied || ModelUv2.Has(fbx));
+            Assert.IsNull(UiJob.BusyReason, "Nothing of the run is left open.");
+            Assert.LessOrEqual(WorkingMeshes(), meshes, "What the pipeline worked on goes with it.");
         }
 
         // Meshes in memory that are no asset's: the working meshes a run leaves behind.

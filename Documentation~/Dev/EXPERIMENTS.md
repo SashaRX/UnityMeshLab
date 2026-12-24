@@ -1,5 +1,22 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## UV2 Transfer: Align to 4×4 blocks is gone, it aligned to no block — 2026-12-24
+
+xatlas snaps islands to 4 pixels of the atlas it packs, which is *Packing precision* times
+finer than the lightmap (4× by default), so the step was one lightmap pixel, not four. The
+layout is then scaled by the packed side instead of the resolution and moved by the border
+inset. Measured with the native library at 1024, 4×, packed 4236×3816: islands start at
+lightmap pixels such as (930.33, 86.18), (910.99, 605.43) and (914.86, 323.08). The setting
+took room (3 to 8 % by its own words) and a block of a compressed lightmap still mixed islands
+wherever the space between them is smaller than a block.
+
+It is off by default, and with it off nothing changes. A model whose saved settings had it on
+is packed without it from now on, so its next run gives another layout; the UV2 it has stays
+until then. A real alignment would move each island at the lightmap's own
+resolution, after the scale and the inset, inside its padding (`UvChartClearance` measures the
+gaps). The furniture corpus has not been run. Remesh & Bake has a setting of the same name
+for its own pack, which this does not touch.
+
 ## Import: an extra vertex takes the UV2 of its own side of a seam — 2026-12-23
 
 On each import `Uv2AssetPostprocessor.RemapByPosition` gives a vertex the saved UV2 at its position, told apart by UV0
