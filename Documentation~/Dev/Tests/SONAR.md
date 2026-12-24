@@ -70,6 +70,9 @@ python3 Tools~/sonar-unity-coverage.py --root . --bundle <that folder> --output 
 
 ## When main fails
 
+The job `main` of the run ends with the gate's verdict per condition, in its summary and in its log (the step
+*Summarize the main analysis*): which condition failed, its threshold and the value.
+
 1. Run *Sonar Backlog Report* by hand. Its artifact has `*.quality-gate.json`, `*.new-issues.json` and
    `*.new-coverage.json` beside the full backlog, so new code is told from old.
 2. For coverage look into `unity-main-coverage` first: did the tests pass, did the hashes match.
