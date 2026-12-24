@@ -1480,6 +1480,16 @@ namespace SashaRX.UnityMeshLab
                     "(Unity's import triangulates them; quads stay with Keep Quads on the importer, n-gons never do)");
         }
 
+        // The same for a mesh that keeps the file's polygons beside its changed faces: the quads the
+        // change left out, as far as triangles stand in their place (faces only taken away leave none).
+        static void NoteChangedQuads(Options options, Reference r, List<int> kept, List<int> changedSizes)
+        {
+            int lost = FbxPolygonChecks.LargePolygons(r.mesh).quads - kept.Count(p => r.mesh.GetPolygonSize(p) == 4) - changedSizes.Count(size => size == 4);
+            string quads = FbxPolygonChecks.Triangulated(Math.Min(lost, changedSizes.Count(size => size == 3) / 2), 0, 0, 0);
+            if (quads != null)
+                options.warnings.Add($"'{r.name}': up to {quads} whose faces were changed are triangles in the file now (quads stay with Keep Quads on the importer)");
+        }
+
         // ── Split ──
 
         // Every split's source node, resolved and checked before the document changes: a node of the
@@ -1765,7 +1775,7 @@ namespace SashaRX.UnityMeshLab
                 if (!keys.SameChannels) return null;
                 var topology = new FbxLayerChannels.Topology(r.mesh);
                 var resultFaces = ResultFaces(readable, keys, out var pool);
-                var polygonFaces = ImportFaces(tag, topology, keys, out var split);
+                var polygonFaces = ImportFaces(tag, topology, keys, readable, out var split);
                 if (polygonFaces == null) return null;
                 var used = new bool[resultFaces.Count];
                 var kept = Unchanged(topology, polygonFaces, split, pool, used);
@@ -1778,7 +1788,9 @@ namespace SashaRX.UnityMeshLab
                 if (changedFaces > 0 && FbxLayerChannels.NormalElement(r.mesh) == null && NormalsEdited(tag, readable, topology, used.Length - changedFaces))
                     return null;
                 if (changedFaces > 0) temporary = ChangedFaces(scene, r, result, options, resultFaces, used, pieces);
-                return BuildKept(scene, r, result, options, pieces);
+                var made = BuildKept(scene, r, result, options, pieces);
+                if (made != null) NoteChangedQuads(options, r, kept, resultFaces.Where((_, i) => !used[i]).Select(f => f.vertices.Length).ToList());
+                return made;
             }
             finally
             {
@@ -1798,7 +1810,7 @@ namespace SashaRX.UnityMeshLab
         {
             var keys = new FaceKeys(tag, readable, withNormals: false);
             var resultFaces = ResultFaces(readable, keys, out var pool);
-            var polygonFaces = ImportFaces(tag, topology, keys, out var split);
+            var polygonFaces = ImportFaces(tag, topology, keys, readable, out var split);
             if (polygonFaces == null) return true;
             var used = new bool[resultFaces.Count];
             Unchanged(topology, polygonFaces, split, pool, used);
@@ -1830,8 +1842,10 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The import's faces of each polygon of the file; a polygon whose faces mix corners of
-        // others is split. Null when the tags name corners the file does not have.
-        static Dictionary<int, List<(int, long, long, long, long)>> ImportFaces(FbxChannelWrite.Tagged tag, FbxLayerChannels.Topology topology, FaceKeys keys, out HashSet<int> split)
+        // others is split. Null when the tags name corners the file does not have. A quad (Keep Quads)
+        // in a submesh the edit left as triangles is Unity's two triangles of it: one edited quad
+        // makes its whole submesh triangles, and the others are kept by their halves.
+        static Dictionary<int, List<(int, long, long, long, long)>> ImportFaces(FbxChannelWrite.Tagged tag, FbxLayerChannels.Topology topology, FaceKeys keys, Mesh result, out HashSet<int> split)
         {
             var polygonFaces = new Dictionary<int, List<(int, long, long, long, long)>>();
             split = new HashSet<int>();
@@ -1839,6 +1853,7 @@ namespace SashaRX.UnityMeshLab
             {
                 int size = tag.submeshFaceSizes[s];
                 var corners = tag.submeshCorners[s];
+                bool byHalves = size == 4 && s < result.subMeshCount && result.GetTopology(s) == MeshTopology.Triangles;
                 for (int f = 0; f + size <= corners.Length; f += size)
                 {
                     var face = new int[size];
@@ -1847,7 +1862,12 @@ namespace SashaRX.UnityMeshLab
                     if (MixesPolygons(face, topology, split)) continue;
                     int p = topology.cornerPolygon[face[0]];
                     if (!polygonFaces.TryGetValue(p, out var list)) polygonFaces[p] = list = new List<(int, long, long, long, long)>();
-                    list.Add(keys.FileFace(s, face));
+                    if (byHalves)
+                    {
+                        list.Add(keys.FileFace(s, new[] { face[0], face[1], face[2] }));
+                        list.Add(keys.FileFace(s, new[] { face[0], face[2], face[3] }));
+                    }
+                    else list.Add(keys.FileFace(s, face));
                 }
             }
             return polygonFaces;
@@ -2649,7 +2669,9 @@ namespace SashaRX.UnityMeshLab
             return nodes.Count;
         }
 
-        static FbxMeshData.Source SourceOf(Mesh mesh, Reference reference, Options options)
+        // Positions, normals and faces: triangles and quads (Keep Quads imports) both go in as
+        // polygons of their own size.
+        static FbxMeshData.Source ShapeOf(Mesh mesh)
         {
             var source = new FbxMeshData.Source
             {
@@ -2657,16 +2679,20 @@ namespace SashaRX.UnityMeshLab
                 submeshTriangles = new int[mesh.subMeshCount][],
                 submeshFaceSizes = new int[mesh.subMeshCount],
             };
-            // Triangles and quads (Keep Quads imports) both go in as polygons of their own size.
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
                 var topology = mesh.GetTopology(s);
-                bool faces = topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
-                source.submeshTriangles[s] = faces ? mesh.GetIndices(s) : null;
+                source.submeshTriangles[s] = MeshFaces.Is(topology) ? mesh.GetIndices(s) : null;
                 source.submeshFaceSizes[s] = topology == MeshTopology.Quads ? 4 : 3;
             }
             var normals = mesh.normals;
             if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
+            return source;
+        }
+
+        static FbxMeshData.Source SourceOf(Mesh mesh, Reference reference, Options options)
+        {
+            var source = ShapeOf(mesh);
             // Unity reads a tangent frame from the file only when the importer imports tangents.
             var tangents = options.writeTangents ? mesh.tangents : null;
             if (tangents != null && tangents.Length == mesh.vertexCount)
@@ -2885,14 +2911,8 @@ namespace SashaRX.UnityMeshLab
             return 1;
         }
 
-        // Positions, triangles and normals only.
-        static FbxMeshData CollisionData(Mesh mesh, Reference r)
-        {
-            var source = new FbxMeshData.Source { positions = Flatten(mesh.vertices), submeshTriangles = new[] { mesh.triangles } };
-            var normals = mesh.normals;
-            if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
-            return FbxMeshData.FromTriangles(source, r.fit, r.reverse, null);
-        }
+        // Positions, faces and normals only.
+        static FbxMeshData CollisionData(Mesh mesh, Reference r) => FbxMeshData.FromTriangles(ShapeOf(mesh), r.fit, r.reverse, null);
 
         // The file already holds this collision: same node layout, same triangles on the same
         // points (within the precision an import round trip leaves).
