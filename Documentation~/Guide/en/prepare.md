@@ -170,7 +170,7 @@ They run from top to bottom. A tick means the step is on. Unticked and grey: the
 | Control | What it does |
 |---|---|
 | **1 Validate** | Checks the model against the list of requirements in the recipe. Changes nothing. An error stops Apply, unless a step below can mend it; then the model is checked again after that step. |
-| **2 Fix** | Repairs the FBX file: takes out cameras, lights, empty objects and textures packed inside that also lie beside it, removes faces without area from collision meshes, moves a lightmap UV that sticks out a little back onto the edge. What a scene or a prefab uses stays. |
+| **2 Fix** | Repairs the FBX file: converts it to metres if it is in centimetres, takes out cameras, lights, empty objects and textures packed inside that also lie beside it, removes faces without area from collision meshes, moves a lightmap UV that sticks out a little back onto the edge. What a scene or a prefab uses stays. |
 | **3 Preset** | Gives the model the import settings of a preset asset chosen in the recipe. Without one it is skipped. The links to materials and the avatar stay. |
 | **4 Materials** | Connects each material of the FBX to the material of the project with exactly the same name, the nearest by folder when there are several. With none of that name the model keeps its own, with a warning. |
 | **5 LOD** | Off at first. Makes lighter copies for a model that has none and writes them into its FBX. Two at first, with about a third and a ninth of the triangles. |
@@ -246,7 +246,7 @@ There is no **Overwrite FBX** button in this tab: **Apply** writes the files its
 What the usual checks ask of the model:
 
 - **Node scale**: apply (freeze) the scale of the objects in the 3D program.
-- **Units**: export in metres. The model has the right size in Unity all the same, so this is a warning.
+- **Units**: the step Fix converts the file to metres, if **Convert to Metres** is on in the recipe. The model in Unity and the prefabs made of it stay as they are. When a file cannot be converted, the line of Fix says why: export it in metres.
 - **Missing lightmap UV**: make it in UV2 Transfer, turn on step 6, or tick Generate Lightmap UVs in the model's import settings. Not needed when nothing is baked.
 - **Lightmap UV outside [0,1]**: up to 0.02 the step Fix moves it in. Farther out, make a new layout with **Make Lightmap UVs** in UV2 Transfer.
 - **LOD not reduced**: a level has as many triangles as the one before it, or more. Make it lighter in LOD Gen, or remove it.

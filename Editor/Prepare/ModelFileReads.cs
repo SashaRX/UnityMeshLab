@@ -37,7 +37,7 @@ namespace SashaRX.UnityMeshLab
         const string ConcaveRead = "concave";
         const string SceneRead = "scene";
 
-        /// <summary>The FBX's scene for Fix's Scene Cleanup (FbxSceneCleanup.Read: null for an ASCII file), read once per version of the file.</summary>
+        /// <summary>The FBX's scene and unit for Fix's Scene Cleanup and its conversion to metres (FbxSceneCleanup.Read: null for an ASCII file), read once per version of the file.</summary>
         internal static FbxSceneGraph Scene(string physical) => Read(physical, SceneRead, FbxSceneCleanup.Read);
 
         /// <summary>The FBX's smoothing element per mesh name (FbxUvSetNames.ReadLayers), read once per version of the file.</summary>
@@ -83,7 +83,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var step in chain.Steps)
             {
                 if (step is ValidateStep validate) requirements = validate.Requirements;
-                if (step is FixStep fix && fix.Scene != FbxSceneFaults.None) scene = true;
+                if (step is FixStep fix && (fix.Scene != FbxSceneFaults.None || fix.Metres)) scene = true;
             }
             bool smoothing = requirements != null && requirements.smoothingGroups != RequirementLevel.Off;
             bool concave = requirements != null && requirements.concaveFaces != RequirementLevel.Off;

@@ -121,7 +121,8 @@ The nine steps:
 | Control | What it does |
 |---|---|
 | **1 Validate** | Checks the model against the **Requirements** below. |
-| **2 Fix** | Repairs the FBX file, with the next two settings. |
+| **2 Fix** | Repairs the FBX file, with the next three settings. |
+| **Convert to Metres** | On. A file exported in centimetres or another unit is converted to metres. In Unity nothing changes: size, objects, colliders, LODs, lightmap UVs and the prefabs made of the model. Mesh Lab imports the file both ways first and compares; if anything differs, the file is left alone and the result says why. No Undo. |
 | **Move UVs Within** | How far a lightmap UV may stick out of its square and still be moved onto the edge. 0.02 at first, two hundredths of the lightmap. Farther out it stays an error, since its faces would be squashed. |
 | **Scene Cleanup** | What is taken out of the FBX: Cameras And Lights, Hidden Objects, Empty Dummies, Animation, Embedded Media (textures packed inside that also lie beside the file). At first all but hidden objects and animation. Add Animation to them only for models that never move. What a scene or a prefab uses stays. |
 | **3 Preset** | Gives the model the import settings of a preset. |
@@ -167,7 +168,7 @@ The fold under **1 Validate**. Each check is Off, Warning or Error. A model with
 | **Missing lightmap UV** | Warning. Turn it Off when the project bakes no light. |
 | **Lightmap UV outside [0,1]** | Error. The lightmap UV sticks out of its square and takes the light of other objects. |
 | **Import scale** | Error. Scale Factor is not 1, or Convert Units is off, in the model's import settings. |
-| **Units** | Warning. The file is not in metres. The size in Unity is right all the same. |
+| **Units** | Warning. The file is not in metres. The size in Unity is right all the same. The step Fix converts it. |
 | **Node scale** | Error. An object of the model is scaled or mirrored. Apply the scale in the 3D program. |
 | **Size** | Warning. The model is smaller than 0.01 m or larger than 200 m: usually wrong units. |
 | **Smoothing groups** | Warning. The FBX was exported without them. |

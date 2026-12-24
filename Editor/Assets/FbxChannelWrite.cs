@@ -80,6 +80,37 @@ namespace SashaRX.UnityMeshLab
             return new TempFolderHold();
         }
 
+        /// <summary>
+        /// Moves the FBX file at <paramref name="file"/>, written outside the project, into the temporary folder and imports it
+        /// there once with the settings of <paramref name="sourceFbxPath"/>, its sidecar left out. Answers its asset path, which the
+        /// caller gives to <see cref="DropTrial"/>. One import: a step of its own.
+        /// </summary>
+        internal static string ImportTrial(string file, string sourceFbxPath, FbxTempImport.Needs needs)
+        {
+            if (!AssetDatabase.IsValidFolder(TempFolder)) AssetDatabase.CreateFolder("Assets", TempFolder.Substring("Assets/".Length));
+            string tempPath = $"{TempFolder}/trial_{Guid.NewGuid():N}.fbx";
+            Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
+            try
+            {
+                File.Move(file, Path.GetFullPath(tempPath));
+                FbxTempImport.Import(tempPath, sourceFbxPath, needs);
+                return tempPath;
+            }
+            catch
+            {
+                DropTrial(tempPath);
+                throw;
+            }
+        }
+
+        /// <summary>Deletes a copy <see cref="ImportTrial"/> imported; nothing for null.</summary>
+        internal static void DropTrial(string tempPath)
+        {
+            if (tempPath == null) return;
+            Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
+            DeleteTemp(tempPath);
+        }
+
         static void DropTempFolderIfEmpty()
         {
             if (tempFolderHolds > 0) return;

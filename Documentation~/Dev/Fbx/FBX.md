@@ -189,7 +189,14 @@ carry no transform:
 Who writes such a file today: Remesh & Bake, when it overwrites its source or saves a welded result with Normalize
 transform on (`RemeshExporter`, `FbxExport.ConvertNormalizedFile`, which throws when a node still has a transform). The
 rebuild bakes the transforms too, but its file keeps the exporter's centimetres and axes. A document edit changes no
-unit and no axis. An import into a live 3ds Max was never checked: its batch start hung on the day.
+unit and no axis.
+
+Prepare's Fix changes the unit alone (`FbxUnits`, the recipe's Convert to Metres): every length in the file's own records is
+divided (`FbxPolygonSplitFile.ConvertToMetres`: points, shapes, places and pivots, the skin's and the bind pose's matrices, the
+curves that move a node, cameras and lights), and nothing is baked, turned or exported again. So the import, which multiplied
+by the unit before, comes out the same with the same IDs. Before the file is replaced both versions are imported and compared; a
+difference leaves the file as it was. A text or pre-2011 file, a constraint, a point cache and a model with Convert Units off
+are refused. An import into a live 3ds Max was never checked: its batch start hung on the day.
 
 ## 12. What a write must not break
 

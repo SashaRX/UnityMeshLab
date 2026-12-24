@@ -81,6 +81,9 @@ namespace SashaRX.UnityMeshLab
             recipe.validate = Step(1, new ValidateStep(), recipe.validate, "", () => DrawRequirements(recipe.requirements ??= new ModelRequirements(), index));
             recipe.fix = Step(2, new FixStep(), recipe.fix, "", () =>
             {
+                recipe.fixUnits = UiFields.Check("Convert to Metres",
+                    "A file exported in centimetres or another unit is converted to metres. The model in Unity stays as it is: its size, objects, colliders, LODs, lightmap UVs and "
+                    + "the prefabs made of it. It is imported both ways first and compared; if anything differs, the file is left alone and the result says why. No Undo.", recipe.fixUnits);
                 recipe.fixLightmapClamp = Mathf.Max(0f, UiFields.Float("Move UVs Within",
                     "How far outside [0,1] a lightmap UV may lie and still be moved onto the edge, as a share of the lightmap (0.02: 2%). "
                     + "Farther out its faces would be squashed there: it stays an error, for a new layout.", recipe.fixLightmapClamp));
