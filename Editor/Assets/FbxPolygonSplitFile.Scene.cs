@@ -28,6 +28,8 @@ namespace SashaRX.MeshLab
         public bool hidden;
         /// <summary>A skin is bound to it (a cluster's link), a bind pose holds it, or it is a skeleton node.</summary>
         public bool bound;
+        /// <summary>A curve node drives this model or its attribute. Removing it also removes the associated curves.</summary>
+        public bool animated;
         /// <summary>The models whose objects (constraints, look-at targets, attributes) name this one.</summary>
         public readonly List<long> users = new List<long>();
         /// <summary>Another kind of object names it that is no model's (a character, a selection set).</summary>
@@ -239,6 +241,12 @@ namespace SashaRX.MeshLab
             }
             foreach (var (kind, child, parent, _) in connections)
             {
+                if (kind == "OP" && records.TryGetValue(child, out var driver) && driver.name == CurveNodeRecord)
+                {
+                    var target = graph.Node(parent);
+                    if (target == null && owner.TryGetValue(parent, out long ownerId)) target = graph.Node(ownerId);
+                    if (target != null) target.animated = true;
+                }
                 if (!(graph.Node(child) is FbxSceneNode node)) continue;
                 if (kind == "OO" && parent == 0) { node.parent = 0; continue; }
                 if (kind == "OO" && graph.Node(parent) is FbxSceneNode up)

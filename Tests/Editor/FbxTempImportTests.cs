@@ -42,6 +42,17 @@ ModelImporter:
         }
 
         [Test]
+        public void UnitsTrialsPreserveAnimationAndVisibilityWithoutChangingOtherTrials()
+        {
+            var needs = new FbxTempImport.Needs { uncompressed = true, viewpoints = true, preserveAnimation = true };
+            string text = FbxTempImport.MetaText(Source, needs, "11111111111111111111111111111111");
+            StringAssert.Contains("importAnimation: 1", text);
+            StringAssert.Contains("importVisibility: 1", text);
+            StringAssert.Contains("meshCompression: 0", text);
+            StringAssert.Contains("importAnimation: 0", FbxTempImport.MetaText(Source, default, "11111111111111111111111111111111"));
+        }
+
+        [Test]
         public void TheCopyLeavesOutWhatItsMeshesDoNotNeed()
         {
             string text = FbxTempImport.MetaText(Source.Replace("\r\n", "\n"), default, "11111111111111111111111111111111");
