@@ -281,6 +281,15 @@ Read this before changing any code that writes an FBX.
     positions, triangles, normals, nothing else.
 23. A collision node's offset is baked into the mesh only after a trial import has shown the surface where it was
     (`FbxCollisionPlacement`), and the objects that use the mesh are kept in place (`CollisionConsumers`).
+24. A save may give a mesh other submeshes than it had: with Keep Quads the first triangle of a material is a submesh
+    of its own. The objects with materials of their own keep each on the faces it was on (`MaterialSlotConsumers`):
+    the prefabs after the import, the scenes' objects at the end of the save, when each shows the mesh it keeps. An
+    object that still shows a working copy keeps the copy's materials (`FbxSceneSaveGuard` puts them on the file's
+    submeshes for a scene's save). Only a mesh whose submeshes changed in number or kind is followed, and only with
+    Keep Quads. A submesh is known by its material, where two slots have one by its faces, and where those moved too
+    the lists stay as they are unless the mesh has a submesh more. The relink of such a save gives these objects the
+    mesh alone; everywhere else `FbxExport.ShowImported` gives them the model's materials with it. Not covered: a
+    write whose import failed. The next save finds the new submeshes already in the file and moves nothing.
 
 **Refusing.** A write that cannot prove its result refuses the file before anything is written and names the node. What
 it refuses, so that nobody "fixes" one of these into a silent guess:

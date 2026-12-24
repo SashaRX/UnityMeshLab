@@ -1751,13 +1751,17 @@ namespace SashaRX.MeshLab
         /// before (Keep Quads puts the quads and the triangles of one material into two), its renderer the model's
         /// materials for them, when they are the ones it shows already: a slot too few leaves faces undrawn, one in
         /// another order draws them in the wrong material. A renderer with materials of its own keeps them; one
-        /// material on all of it stays on all of it.
+        /// material on all of it stays on all of it. While a save follows the materials itself
+        /// (<see cref="MaterialSlotConsumers"/>), they are left to it.
         /// </summary>
         internal static void ShowImported(MeshFilter filter, Mesh fresh, string fbxPath)
         {
             var before = filter.sharedMesh;
             filter.sharedMesh = fresh;
             if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || SameSlots(before, fresh, renderer)) return;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (MaterialSlotConsumers.Follows(fbxPath, renderer, fresh)) return;
+#endif
             var own = renderer.sharedMaterials;
             // Under a preview the renderer shows no materials of its own.
             if (own.Length == 0 || !own.SequenceEqual(PreviewMaterials.Original(renderer))) return;

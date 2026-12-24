@@ -37,7 +37,7 @@ namespace SashaRX.MeshLab.Tests
         // away, so the model has a root with two children.
         static void WriteModel(string path) => WriteModel(path, CrateCorners, new[] { 4, 5 }, new[] { 0, 1 });
 
-        static void WriteModel(string path, int[] corners, int[] sizes, int[] materials)
+        internal static void WriteModel(string path, int[] corners, int[] sizes, int[] materials)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
