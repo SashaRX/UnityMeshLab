@@ -320,7 +320,8 @@ def main():
             Path(args.json).write_text(text, encoding='utf-8')
         sys.stdout.write(text)
         return
-    matrix = plan(args.shards, *read_weights(args.weights))
+    # This branch only measures (Tools~/RayCompare): one fixture on one runner, never the suite. Not for main.
+    matrix = [{'index': 1, 'count': 1, 'filter': r'RayBackendBench', 'seconds': 180, 'fixtures': 1}]
     if args.summary:
         for entry in matrix:
             print(f"shard {entry['index']}/{entry['count']}: ~{entry['seconds']} s, fixtures {entry['fixtures']}, filter {len(entry['filter'])} chars")
