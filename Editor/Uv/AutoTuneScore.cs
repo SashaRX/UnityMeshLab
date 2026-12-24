@@ -75,8 +75,11 @@ namespace SashaRX.UnityMeshLab
         /// from geometry alone, in the same frame and by the same predicate, before any UV test.
         /// </summary>
         internal static int GeometryDegenerateFaces(Mesh mesh, Matrix4x4 localToWorld)
+            => GeometryDegenerateFaces(mesh.vertices, mesh.triangles, localToWorld);
+
+        /// <summary>The same count over the mesh's arrays, on any thread.</summary>
+        internal static int GeometryDegenerateFaces(Vector3[] positions, int[] triangles, Matrix4x4 localToWorld)
         {
-            var positions = mesh.vertices; var triangles = mesh.triangles;
             int count = 0;
             for (int f = 0; f + 2 < triangles.Length; f += 3)
             {

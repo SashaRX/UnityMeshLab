@@ -3,6 +3,7 @@
 // Called after GroupedShellTransfer.Transfer(), before Apply.
 
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -84,13 +85,20 @@ namespace SashaRX.UnityMeshLab
             float stretchThreshold = 3.0f,
             float texelDensityThreshold = 200.0f)
         {
-            var tris = targetMesh.triangles;
-            var verts = targetMesh.vertices;
-            var uv0List = new List<Vector2>();
-            targetMesh.GetUVs(0, uv0List);
-            var uv0 = uv0List.ToArray();
+            var uv0 = new List<Vector2>();
+            targetMesh.GetUVs(0, uv0);
+            return Validate(targetMesh.triangles, targetMesh.vertices, uv0.ToArray(), uv2, transferResult, stretchThreshold, texelDensityThreshold);
+        }
+
+        /// <summary>The same over the mesh's arrays: it touches no Unity object, so it may run on a worker.</summary>
+        internal static ValidationReport Validate(
+            int[] tris, Vector3[] verts, Vector2[] uv0,
+            Vector2[] uv2,
+            GroupedShellTransfer.TransferResult transferResult = null,
+            float stretchThreshold = 3.0f,
+            float texelDensityThreshold = 200.0f)
+        {
             int faceCount = tris.Length / 3;
-            int vertCount = targetMesh.vertexCount;
 
             var report = new ValidationReport
             {
@@ -320,12 +328,22 @@ namespace SashaRX.UnityMeshLab
             bool log = true)
         {
             if (uv2 == null || uv2.Length == 0) return;
-            var tris = targetMesh.triangles;
-            int faceCount = tris.Length / 3;
+            DetectUv2Overlaps(targetMesh.triangles, uv2, report, transferResult, log, CancellationToken.None);
+        }
+
+        /// <summary>The same over the mesh's triangles: it touches no Unity object, so it may run on a worker.</summary>
+        internal static void DetectUv2Overlaps(int[] tris, Vector2[] uv2,
+            ValidationReport report,
+            GroupedShellTransfer.TransferResult transferResult,
+            bool log,
+            CancellationToken token)
+        {
+            if (uv2 == null || uv2.Length == 0) return;
 
             // Extract UV2 shells
             var shells = UvShellExtractor.Extract(uv2, tris);
             if (shells.Count < 2) return;
+            token.ThrowIfCancellationRequested();
 
             // ── Pre-build: UV2 shell → dominant target shell + source shell + method ──
             int[] uv2ShellToTargetShell = null;

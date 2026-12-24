@@ -380,6 +380,43 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static OptimizeResult OptimizeUvTriangleOrder(Mesh mesh)
         {
+            var order = ReadUvTriangles(mesh);
+            var result = OrderUvTriangles(order);
+            if (result.ok) WriteUvTriangles(mesh, order);
+            return result;
+        }
+
+        /// <summary>
+        /// The triangles <see cref="OptimizeUvTriangleOrder"/> works on, apart from their mesh. That is read
+        /// (<see cref="ReadUvTriangles"/>) and written (<see cref="WriteUvTriangles"/>) on the main thread; the ordering
+        /// between the two (<see cref="OrderUvTriangles"/>) takes these arrays alone and may run on a worker.
+        /// </summary>
+        internal sealed class UvTriangleOrder
+        {
+            /// <summary>With an error when the mesh cannot be ordered; it is then left as it is.</summary>
+            internal OptimizeResult result;
+            internal Vector3[] positions;
+            internal int[] baseVertices;
+            /// <summary>By submesh: with the base vertex added as read, without it once ordered.</summary>
+            internal readonly List<int[]> triangles = new List<int[]>();
+        }
+
+        /// <summary>Reads what the ordering takes of a mesh.</summary>
+        internal static UvTriangleOrder ReadUvTriangles(Mesh mesh)
+        {
+            var order = new UvTriangleOrder { result = Orderable(mesh) };
+            if (order.result.error != null) return order;
+            order.positions = mesh.vertices;
+            order.baseVertices = new int[mesh.subMeshCount];
+            for (int submesh = 0; submesh < mesh.subMeshCount; ++submesh) {
+                order.baseVertices[submesh] = (int)mesh.GetBaseVertex(submesh);
+                order.triangles.Add(mesh.GetTriangles(submesh));
+            }
+            return order;
+        }
+
+        static OptimizeResult Orderable(Mesh mesh)
+        {
             var result = new OptimizeResult();
             if (mesh == null || !mesh.isReadable || mesh.vertexCount == 0 || mesh.subMeshCount == 0) {
                 result.error = "Mesh must be readable and have vertices/submeshes";
@@ -400,24 +437,35 @@ namespace SashaRX.UnityMeshLab
                     return result;
                 }
             }
-            var positions = mesh.vertices;
-            var triangles = new List<int[]>();
-            var baseVertices = new int[mesh.subMeshCount];
-            for (int submesh = 0; submesh < mesh.subMeshCount; ++submesh) {
-                var indices = mesh.GetTriangles(submesh);
+            return result;
+        }
+
+        /// <summary>Orders what was read, submesh by submesh, on any thread. Ok only when every submesh was.</summary>
+        internal static OptimizeResult OrderUvTriangles(UvTriangleOrder order)
+        {
+            var result = order.result;
+            if (result.error != null) return result;
+            var positions = order.positions;
+            for (int submesh = 0; submesh < order.triangles.Count; ++submesh) {
+                var indices = order.triangles[submesh];
                 var ordered = OptimizeUvSubmesh(indices, positions, submesh, result);
                 if (ordered == null) return result;
-                int baseVertex = (int)mesh.GetBaseVertex(submesh);
-                baseVertices[submesh] = baseVertex;
+                int baseVertex = order.baseVertices[submesh];
                 for (int i = 0; i < ordered.Length; ++i) ordered[i] -= baseVertex;
-                triangles.Add(ordered);
+                order.triangles[submesh] = ordered;
             }
-            // Commit only after every submesh succeeds. Keep all vertex buffers,
-            // layouts, skinning data, blend shapes and submesh boundaries intact.
-            for (int s = 0; s < triangles.Count; ++s) mesh.SetTriangles(triangles[s], s, false, baseVertices[s]);
-            VertexChannels.RaiseChanged(mesh);
             result.ok = true;
             return result;
+        }
+
+        /// <summary>
+        /// Writes the ordered triangles into the mesh they were read from, on the main thread: only once every submesh was
+        /// ordered. All vertex buffers, layouts, skinning data, blend shapes and submesh boundaries stay as they are.
+        /// </summary>
+        internal static void WriteUvTriangles(Mesh mesh, UvTriangleOrder order)
+        {
+            for (int s = 0; s < order.triangles.Count; ++s) mesh.SetTriangles(order.triangles[s], s, false, order.baseVertices[s]);
+            VertexChannels.RaiseChanged(mesh);
         }
 
         static int[] OptimizeUvSubmesh(int[] indices, Vector3[] positions, int submesh, OptimizeResult result)

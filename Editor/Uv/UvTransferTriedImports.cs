@@ -5,6 +5,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -13,8 +14,8 @@ namespace SashaRX.UnityMeshLab
     internal static class UvTransferTriedImports
     {
         const string Key = "MeshLab.TriedUv2";
-        // The imports of a try itself.
-        static bool trying;
+        // The models the try in flight imports (GUIDs), null outside one: those imports are its own.
+        static HashSet<string> trying;
         // The models' GUIDs: a file moved in the project is not imported again.
         static HashSet<string> tried;
 
@@ -27,16 +28,35 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Runs <paramref name="put"/>, the import that puts the UV2 on the models at <paramref name="paths"/>.</summary>
         internal static void Try(IEnumerable<string> paths, Action put)
         {
-            foreach (string path in paths)
-            {
-                string guid = AssetDatabase.AssetPathToGUID(path);
+            using (Begin(paths)) put();
+        }
+
+        /// <summary>
+        /// Begins a try on the models at <paramref name="paths"/>: until the scope is disposed their imports put the UV2 on
+        /// them. So do those at <paramref name="alongside"/>, which the try imports with them for other work: what an earlier
+        /// try put on one of these stays noted. The scope may stay open between two frames, and an import of any other model
+        /// is what it always is.
+        /// </summary>
+        internal static IDisposable Begin(IEnumerable<string> paths, IEnumerable<string> alongside = null)
+        {
+            var guids = Guids(paths);
+            foreach (string guid in guids)
                 // Not on the model before: whatever a file under Library says of it is of a try long over.
                 if (Tried.Add(guid)) DeleteEntries(guid);
-            }
             Keep();
-            trying = true;
-            try { put(); }
-            finally { trying = false; }
+            if (alongside != null) guids.UnionWith(Guids(alongside));
+            trying = guids;
+            return new TryScope();
+        }
+
+        static HashSet<string> Guids(IEnumerable<string> paths) =>
+            new HashSet<string>(paths.Select(path => AssetDatabase.AssetPathToGUID(path)), StringComparer.Ordinal);
+
+        sealed class TryScope : IDisposable
+        {
+            public void Dispose() => EndTry();
+
+            static void EndTry() => trying = null;
         }
 
         internal static void Forget(IEnumerable<string> paths)
@@ -68,7 +88,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Notes the UV2 the try in flight puts on the model at <paramref name="path"/>, mesh by mesh; nothing outside a try.</summary>
         internal static void KeepEntries(string path, List<MeshUv2Entry> entries)
         {
-            if (!trying || !Holds(path)) return;
+            if (trying == null || !Holds(path)) return;
             string file = FileOf(AssetDatabase.AssetPathToGUID(path));
             try
             {
@@ -115,8 +135,7 @@ namespace SashaRX.UnityMeshLab
         /// <summary>After each batch of imports (PrepareOnImportWatcher): a file imported or deleted shows what was tried on it no more.</summary>
         internal static void AfterImports(string[] imported, string[] deleted)
         {
-            if (trying) return;
-            Forget(imported);
+            Forget(trying == null ? imported : imported.Where(path => !trying.Contains(AssetDatabase.AssetPathToGUID(path))));
             Forget(deleted);
         }
     }

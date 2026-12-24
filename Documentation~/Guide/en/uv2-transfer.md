@@ -223,9 +223,8 @@ The last line of the fold says where the settings are kept. A model with a file 
 | **Fix from a stretch of** | From what stretch an island is flattened again. Default 1.5. Lower: more islands, slower. |
 | **Flattening steps** | How long each of them is worked on. Default 50. 100 to 200 for strongly twisted ones, and slower. |
 | **Filled share** | How much of the square the islands are sized to fill. Default 0.75. Higher: larger islands, and a risk that all have to be made smaller to fit. Lower: room to spare. Needs **Even density**. |
-| **Filtering & compression** | Fold: room for what the graphics card does with the lightmap. |
+| **Filtering** | Fold: room for the smoothing the graphics card does when it shows the lightmap. |
 | **Extra pixel for filtering** | A pixel more around each island, so smoothing does not take a neighbour's light. On by default. |
-| **Align to 4×4 blocks** | Puts islands on the blocks of texture compression, so a block never mixes two of them. Costs 3 to 8 % of the room. For BC, DXT and ETC. The block sizes of ASTC are not supported. |
 | **Repack Only** | Packs LOD0 again and does nothing else. The other LODs keep the old layout until you press **Transfer to LODs**. |
 
 ### Experimental

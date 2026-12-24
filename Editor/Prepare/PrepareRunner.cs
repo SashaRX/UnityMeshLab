@@ -60,9 +60,6 @@ namespace SashaRX.UnityMeshLab
         /// <summary>Whether the step reports a change, made or planned.</summary>
         internal bool Changes => Report.Count(PrepareLevel.Changed) > 0;
 
-        /// <summary>Whether the step reports a change that was not made: a preview's, or an Apply's that was stopped.</summary>
-        internal bool WouldChange => Changes && !Made;
-
         /// <summary>Whether the step's report blocks Apply: an Error that is not deferred.</summary>
         internal bool BlocksApply => Deferred == null && Report.BlocksApply;
 

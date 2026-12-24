@@ -52,9 +52,6 @@ namespace SashaRX.UnityMeshLab
 
         static Run running;
 
-        /// <summary>Whether a run is going on.</summary>
-        internal static bool Running => running != null;
-
         [MenuItem(Menu + "Run the List", validate = true)]
         static bool CanRunList() => DebugUi.Enabled && running == null && UiJob.BusyReason == null;
 

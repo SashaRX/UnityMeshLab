@@ -81,8 +81,6 @@ namespace SashaRX.UnityMeshLab
 
             internal bool TryGet(string file, out Entry entry) => entries.TryGetValue(file, out entry);
 
-            internal IEnumerable<string> BinaryFiles => entries.Where(e => e.Value.binary).Select(e => e.Key);
-
             /// <summary>The binary files whose names have not been read from the asset database yet, with their stamps.</summary>
             internal List<(string file, (long, long) stamp)> BinaryUnread()
                 => entries.Where(e => e.Value.binary && !e.Value.namesRead).Select(e => (e.Key, e.Value.stamp)).ToList();
