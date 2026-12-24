@@ -153,8 +153,11 @@ namespace SashaRX.MeshLab
         // another name, and an object holding it for itself (not through its prefab) loses it.
         readonly Dictionary<string, string> keeperOf = new Dictionary<string, string>(StringComparer.Ordinal);
         readonly List<Root> roots = new List<Root>();
-        // The roots of the open scenes that changed since the reading began, until ReadChanged reads them again.
+        // The roots of the open scenes that changed since the reading began, until ReadingChanged reads them again.
         readonly HashSet<GameObject> changed = new HashSet<GameObject>();
+        // The project's prefabs, watched from the reading on, and those that use the model and are to be read again.
+        CollisionConsumers.ProjectPrefabs project;
+        readonly HashSet<string> changedPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ChangeWatch watch;
 
         /// <summary>Why the save must not happen; empty when it may.</summary>
@@ -242,9 +245,14 @@ namespace SashaRX.MeshLab
                 if (scenes[r] != null) ScanRoot(scenes[r], null);
                 yield return .1f * (r + 1) / scenes.Count;
             }
-            var prefabs = new List<string>();
-            using (var finding = CollisionConsumers.DependentPrefabs(fbxPath, prefabs))
-                while (finding.MoveNext()) yield return .1f + .6f * finding.Current;
+            if (project == null)
+            {
+                project = new CollisionConsumers.ProjectPrefabs();
+                project.WatchProject();
+            }
+            using (var reading = project.Reading())
+                while (reading.MoveNext()) yield return .1f + .6f * reading.Current;
+            var prefabs = project.UsersOf(fbxPath);
             for (int p = 0; p < prefabs.Count; p++)
             {
                 string prefab = prefabs[p];
@@ -254,28 +262,69 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Before each step of the write that follows <see cref="Scanning"/>: what changed in the open scenes since is read
-        /// again (an object made meanwhile may show a mesh the save takes out). Answers why the save must not happen now;
-        /// null when it may. <paramref name="beforeScene"/> as for <see cref="Scanning"/>.
+        /// Before each step of the write that follows <see cref="Scanning"/>, in the steps of a job: what changed in the open
+        /// scenes and the project's prefabs since is read again (an object made meanwhile may show a mesh the save takes
+        /// out). Nothing is left to read once it is over: the write's step follows in the same frame. Then
+        /// <see cref="RefusedNow"/> says why the save must not happen. <paramref name="beforeScene"/> as for <see cref="Scanning"/>.
         /// </summary>
-        internal string ReadChanged(Action beforeScene = null)
+        internal IEnumerator<float> ReadingChanged(Action beforeScene = null)
         {
-            if (changed.Count == 0) return null;
-            var again = changed.Where(root => root != null).ToList();
-            changed.Clear();
-            // One destroyed, or put under another, is read where it is now.
-            roots.RemoveAll(root => root.prefab == null && (root.scene == null || again.Contains(root.scene.transform.root.gameObject)));
-            beforeScene?.Invoke();
-            int before = roots.Count;
-            foreach (var root in again) ScanRoot(root, null);
-            var refused = roots.Skip(before).SelectMany(root => root.refusals).ToList();
-            return refused.Count > 0 ? string.Join("; ", refused) : null;
+            RefusedNow = null;
+            var again = new List<Root>();
+            var slice = System.Diagnostics.Stopwatch.StartNew();
+            while (changed.Count > 0 || changedPrefabs.Count > 0 || project?.HasChanged == true)
+            {
+                if (slice.Elapsed.TotalSeconds > UiJob.StepBudgetSeconds / 2)
+                {
+                    yield return 0f;
+                    slice.Restart();
+                }
+                if (changed.Count > 0) ReadAgain(changed.First(), again, beforeScene);
+                else if (project.HasChanged)
+                {
+                    using var reading = project.Reading();
+                    while (reading.MoveNext())
+                        if (slice.Elapsed.TotalSeconds > UiJob.StepBudgetSeconds / 2)
+                        {
+                            yield return 0f;
+                            slice.Restart();
+                        }
+                    var touched = project.TakeReadAgain();
+                    roots.RemoveAll(root => root.prefab != null && touched.Contains(root.prefab));
+                    changedPrefabs.RemoveWhere(touched.Contains);
+                    changedPrefabs.UnionWith(project.UsersOf(fbxPath).Where(touched.Contains));
+                }
+                else
+                {
+                    string prefab = changedPrefabs.First();
+                    changedPrefabs.Remove(prefab);
+                    CollisionConsumers.WithContents(prefab, root => { again.Add(ScanRoot(root, prefab)); return false; });
+                }
+            }
+            var refused = again.Where(roots.Contains).SelectMany(root => root.refusals).ToList();
+            if (refused.Count > 0) RefusedNow = string.Join("; ", refused);
         }
 
-        /// <summary>The file is written, or will not be: what changes in the scenes from here on is not looked at.</summary>
+        /// <summary>Why the save must not happen, of what the last <see cref="ReadingChanged"/> read; null when it may.</summary>
+        internal string RefusedNow { get; private set; }
+
+        // One root of an open scene; one destroyed, or put under another, is read where it is now.
+        void ReadAgain(GameObject gone, List<Root> again, Action beforeScene)
+        {
+            changed.Remove(gone);
+            var top = gone != null ? gone.transform.root.gameObject : null;
+            changed.Remove(top);
+            roots.RemoveAll(root => root.prefab == null && (root.scene == null || root.scene.transform.root.gameObject == top));
+            if (top == null) return;
+            beforeScene?.Invoke();
+            again.Add(ScanRoot(top, null));
+        }
+
+        /// <summary>The file is written, or will not be: what changes from here on is not looked at.</summary>
         public void Dispose()
         {
             watch?.Stop();
+            project?.Dispose();
             changed.Clear();
         }
 
@@ -311,7 +360,7 @@ namespace SashaRX.MeshLab
             => IsFileMesh(filter.sharedMesh) && keptMeshes.Contains(filter.sharedMesh.name) && filter.TryGetComponent<MeshRenderer>(out _)
                 && RoleOf(filter, filter.sharedMesh) != Role.Absorbed;
 
-        void ScanRoot(GameObject gameObject, string prefab)
+        Root ScanRoot(GameObject gameObject, string prefab)
         {
             var root = new Root { scene = prefab == null ? gameObject : null, prefab = prefab };
             var transform = gameObject.transform;
@@ -343,6 +392,7 @@ namespace SashaRX.MeshLab
             foreach (var group in gameObject.GetComponentsInChildren<LODGroup>(true))
                 ScanLods(root, transform, group);
             if (root.uses.Count > 0 || root.lods.Count > 0 || root.refusals.Count > 0) roots.Add(root);
+            return root;
         }
 
         // An instance's object of the split node whose renderer it changed (materials, settings):

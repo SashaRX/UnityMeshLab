@@ -335,6 +335,25 @@ namespace SashaRX.MeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
+        [Test]
+        public void AMeshWithBlendShapesAndReadWriteOffIsRefused()
+        {
+            var root = new GameObject("HierarchyShapesTest");
+            var mesh = Plane();
+            try
+            {
+                mesh.AddBlendShapeFrame("Bend", 100f, new Vector3[4], null, null);
+                var lods = Group(root, mesh).GetLODs();
+                Assert.IsNotNull(HierarchicalRepack.ReadSourceAsync("test", lods, interactive: false).Result.lods[0]);
+
+                mesh.UploadMeshData(true);
+                var refused = Assert.Throws<AggregateException>(() => _ = HierarchicalRepack.ReadSourceAsync("test", lods, interactive: false).Result);
+                Assert.IsInstanceOf<InvalidOperationException>(refused.InnerException);
+                StringAssert.Contains("Read/Write", refused.InnerException.Message);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
         static Mesh Plane()
         {
             var mesh = new Mesh { name = "SharedPlane" };

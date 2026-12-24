@@ -402,15 +402,47 @@ namespace SashaRX.MeshLab.Tests
                 using var consumers = MeshStructureConsumers.Begin(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
                 UiJob.RunToEnd(consumers.Scanning());
                 Assert.IsEmpty(consumers.Refusals);
-                Assert.IsNull(consumers.ReadChanged());
+                Assert.IsNull(ReadChanged(consumers));
 
                 EditorSceneManager.OpenScene(folder + "/Later.unity", OpenSceneMode.Additive);
 
-                StringAssert.Contains("'Late'", consumers.ReadChanged());
-                Assert.IsNull(consumers.ReadChanged(), "said once");
+                StringAssert.Contains("'Late'", ReadChanged(consumers));
+                Assert.IsNull(ReadChanged(consumers), "said once");
                 Assert.AreEqual(1, consumers.Refusals.Count());
             }
             finally { EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single); }
+        }
+
+        static string ReadChanged(MeshStructureConsumers consumers)
+        {
+            UiJob.RunToEnd(consumers.ReadingChanged());
+            return consumers.RefusedNow;
+        }
+
+        [Test]
+        public void AColliderOfAMergedAwayMeshInAPrefabSavedDuringTheSaveRefusesIt()
+        {
+            var (path, _, _) = Scene(false);
+            var bolt = AssetDatabase.LoadAssetAtPath<GameObject>(path).transform.Find("Bolt").GetComponent<MeshFilter>().sharedMesh;
+            var late = new GameObject("Late");
+            try
+            {
+                string prefab = folder + "/Late.prefab";
+                PrefabUtility.SaveAsPrefabAsset(late, prefab);
+                using var consumers = MeshStructureConsumers.Begin(path, new List<MeshStructureConsumers.Split>(), new[] { (Node("Bolt"), Node("Crate")) });
+                UiJob.RunToEnd(consumers.Scanning());
+                Assert.IsNull(ReadChanged(consumers));
+
+                late.AddComponent<MeshCollider>().sharedMesh = bolt;
+                PrefabUtility.SaveAsPrefabAsset(late, prefab);
+                StringAssert.Contains("'Late' in '" + prefab + "'", ReadChanged(consumers));
+                Assert.IsNull(ReadChanged(consumers), "said once");
+
+                AssetDatabase.DeleteAsset(prefab);
+                Assert.IsNull(ReadChanged(consumers));
+                Assert.IsEmpty(consumers.Refusals, "gone with its prefab");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(late); }
         }
 
         [Test]

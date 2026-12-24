@@ -45,8 +45,7 @@ namespace SashaRX.MeshLab
             // MeshData cannot retain these CPU-only streams on every unreadable
             // mesh. Keep the attribute-preservation contract instead of stripping
             // skinning/blend shapes through the shared static-mesh readback path.
-            if (!source.mesh.isReadable && (source.mesh.blendShapeCount > 0 ||
-                source.mesh.HasVertexAttribute(VertexAttribute.BlendWeight) || source.mesh.HasVertexAttribute(VertexAttribute.BlendIndices)))
+            if (!source.mesh.isReadable && MeshAccess.IsDeformed(source.mesh))
                 throw new InvalidOperationException($"Reverse UV input '{source.key ?? source.mesh.name}' is Read/Write-disabled with skinning or blend shapes. Enable Read/Write to preserve those attributes.");
             var mesh = MeshAccess.Readable(source.mesh, out bool ownsReadable, preserveVertexLayout: true);
             if (ownsReadable) owned.Add(mesh);

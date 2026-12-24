@@ -101,7 +101,18 @@ namespace SashaRX.MeshLab
         void ObjectsChanged(ref ObjectChangeEventStream stream)
         {
             for (int i = 0; i < stream.length && (!Changed || changedRoots != null); i++)
+            {
+                if (changedRoots != null && stream.GetEventType(i) == ObjectChangeKind.UpdatePrefabInstances) NoteInstances(ref stream, i);
                 Changed |= IsAssetChange(stream.GetEventType(i)) ? !(WritingFile && Temporary(ref stream, i)) : InOpenScene(ref stream, i);
+            }
+        }
+
+        // The instances of an open scene that follow a prefab changed meanwhile.
+        void NoteInstances(ref ObjectChangeEventStream stream, int i)
+        {
+            stream.GetUpdatePrefabInstancesEvent(i, out var e);
+            if (!e.scene.IsValid() || EditorSceneManager.IsPreviewScene(e.scene)) return;
+            for (int at = 0; at < e.instanceIds.Length; at++) NoteRoots(e.scene, e.instanceIds[at]);
         }
 
         static bool IsAssetChange(ObjectChangeKind kind)

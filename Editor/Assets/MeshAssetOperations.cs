@@ -432,6 +432,13 @@ namespace SashaRX.MeshLab
             job.Advance();
         }
 
+        // A step of a reading; a failure ends it.
+        static bool MoreToRead(IEnumerator<float> reading, ref Exception failure)
+        {
+            try { return reading.MoveNext(); }
+            catch (Exception ex) { failure = ex; return false; }
+        }
+
         // Between two files of a save something else destroyed the meshes it writes (a reset of the working copies, a
         // tab's own cleanup): what is left is not written from destroyed meshes. The save stops, the edits stay unsaved.
         bool InputsGone(string path, List<(MeshEntry entry, Mesh resultMesh)> group)
@@ -2489,9 +2496,16 @@ namespace SashaRX.MeshLab
                 while (true)
                 {
                     bool more;
+                    if (!run.written && consumers != null)
+                    {
+                        using var changed = consumers.ReadingChanged(RestoreAllPreviews);
+                        while (MoreToRead(changed, ref failure)) yield return steps.Current;
+                        if (failure != null) break;
+                        if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+                    }
                     try
                     {
-                        if (!run.written && consumers?.ReadChanged(RestoreAllPreviews) is string why) throw new FbxStructureRefusalException(why);
+                        if (!run.written && consumers?.RefusedNow is string why) throw new FbxStructureRefusalException(why);
                         more = steps.MoveNext();
                         if (run.written) consumers?.Dispose();
                     }

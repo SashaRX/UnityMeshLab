@@ -331,6 +331,11 @@ namespace SashaRX.MeshLab
 
             // The prefabs changed since they were read, true for one that still stands.
             readonly Dictionary<string, bool> changed = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            // Those a Reading read again, until TakeReadAgain.
+            readonly HashSet<string> readAgain = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            /// <summary>Whether a prefab changed since the last <see cref="Reading"/>.</summary>
+            internal bool HasChanged => changed.Count > 0;
 
             /// <summary>From here on until <see cref="Dispose"/>, a prefab made, changed or deleted is read again by the next <see cref="Reading"/>.</summary>
             internal void WatchProject() => ChangeWatch.PrefabsChanged += Changed;
@@ -372,6 +377,7 @@ namespace SashaRX.MeshLab
                     done++;
                     var (path, stands) = (changed.First().Key, changed.First().Value);
                     changed.Remove(path);
+                    readAgain.Add(path);
                     paths.RemoveAll(p => string.Equals(p, path, StringComparison.OrdinalIgnoreCase));
                     if (graph.TryGetValue(path, out var direct))
                         foreach (string d in direct) usersDirectly[d].Remove(path);
@@ -412,8 +418,18 @@ namespace SashaRX.MeshLab
             void Forget()
             {
                 changed.Clear();
+                readAgain.Clear();
                 graph.Clear();
                 usersDirectly.Clear();
+            }
+
+            /// <summary>The prefabs read again since this was asked last, those deleted too, with every asset that holds one of them.</summary>
+            internal HashSet<string> TakeReadAgain()
+            {
+                var touched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (string path in readAgain) touched.UnionWith(Reached(path, usersDirectly, null));
+                readAgain.Clear();
+                return touched;
             }
 
             /// <summary>The prefabs that use the model at <paramref name="fbxPath"/>, a base before what is built on it: ordered by how many other using prefabs each reaches.</summary>

@@ -649,6 +649,15 @@ namespace SashaRX.MeshLab
         {
             var source = new Source { name = name, lods = new SourceLod[lods.Length] };
             var slice = System.Diagnostics.Stopwatch.StartNew();
+            // Where every level stands now: they are laid over one another, and one may be moved between the readings.
+            var found = new int[lods.Length];
+            var filters = new MeshFilter[lods.Length];
+            var toWorld = new Matrix4x4[lods.Length];
+            for (int li = 0; li < lods.Length; li++)
+            {
+                filters[li] = PrimaryLodFilter(lods[li], out found[li]);
+                if (filters[li] != null) toWorld[li] = filters[li].transform.localToWorldMatrix;
+            }
             for (int li = 0; li < lods.Length; li++)
             {
                 // The editor gets its frame back between two large meshes.
@@ -657,18 +666,21 @@ namespace SashaRX.MeshLab
                     await Task.Yield();
                     slice.Restart();
                 }
-                var filter = PrimaryLodFilter(lods[li], out int found);
-                if (found > 1)
+                var filter = filters[li];
+                if (found[li] > 1)
                     UvtLog.Warn(UvtLog.Category.Benchmark,
-                        $"[HierRepack] LOD{li}: {found} renderers — using first only (multi-mesh deferred).");
-                if (filter == null)
+                        $"[HierRepack] LOD{li}: {found[li]} renderers — using first only (multi-mesh deferred).");
+                if (filter == null || filter.sharedMesh == null)
                 {
                     if (lods[li].renderers != null && Array.Exists(lods[li].renderers, r => r is SkinnedMeshRenderer))
                         UvtLog.Warn(UvtLog.Category.Benchmark,
                             $"[HierRepack] LOD{li} of '{name}' has only a skinned mesh, which takes no part — left out.");
                     continue;
                 }
-                var lod = ReadLod(filter);
+                // The copy such a mesh is read through has neither, and the result would be made without them.
+                if (!filter.sharedMesh.isReadable && MeshAccess.IsDeformed(filter.sharedMesh))
+                    throw new InvalidOperationException($"'{filter.sharedMesh.name}' has blend shapes or skin weights and Read/Write off, so they cannot be kept: turn Read/Write on in its import settings.");
+                var lod = ReadLod(filter, toWorld[li]);
                 if (lod.tris.Length < 3) continue;
                 source.lods[li] = lod;
                 source.deepest = li;
@@ -697,11 +709,8 @@ namespace SashaRX.MeshLab
             return first;
         }
 
-        /// <summary>One mesh as the stages take it, a mesh with Read/Write off through a copy. On the main thread.</summary>
-        internal static SourceLod ReadLod(MeshFilter filter) => ReadLod(filter, filter.transform.localToWorldMatrix);
-
-        /// <summary>As <see cref="ReadLod(MeshFilter)"/>, the mesh where <paramref name="toWorld"/> puts it: the levels of one
-        /// group read in several steps stand as they did at the first.</summary>
+        /// <summary>One mesh as the stages take it, a mesh with Read/Write off through a copy, where <paramref name="toWorld"/>
+        /// puts it: the levels of one group read in several steps stand as they did at the first. On the main thread.</summary>
         internal static SourceLod ReadLod(MeshFilter filter, Matrix4x4 toWorld)
         {
             var mesh = filter.sharedMesh;

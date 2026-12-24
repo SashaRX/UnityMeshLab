@@ -611,7 +611,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: the chart count of a repack of several meshes is each mesh's own.
 - Remesh & Bake: the xatlas unwrap works again after a UV2 pack was cancelled or ran out of time.
 - Hierarchical UV2: applying it keeps the material slots, all UV channels, skin weights and blend shapes of a mesh.
-- Hierarchical UV2: a LOD whose first renderer slot is empty, LODs above an empty level and models with Read/Write off get their UV2.
+- Hierarchical UV2: a LOD whose first renderer slot is empty, LODs above an empty level and models with Read/Write off get their UV2. One with blend shapes or skin weights and Read/Write off is refused with the reason: it would have lost them.
 - Hierarchical UV2: islands no longer lie on one another when there are more than the atlas holds; the layout is made smaller to fit, with a warning. Dense models are no longer refused.
 - Hierarchical Probe: it reports on the shells the repack itself finds, and faces without area no longer count as parents. On curved models its shells are fewer and larger than in older reports.
 - ReStruct also follows references and overrides that Unity wrote over two lines, a reference behind a very long field name included; a rename or move lost them before.
