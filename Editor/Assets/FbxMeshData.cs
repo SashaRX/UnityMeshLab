@@ -45,6 +45,36 @@ namespace SashaRX.UnityMeshLab
             public readonly List<float[]> uvs = new List<float[]>();
             public readonly List<string> uvNames = new List<string>();
             public float[] colors;
+            /// <summary>The mesh's submesh each list of faces is of, for its material; null: its own place.</summary>
+            public int[] submeshOf;
+
+            /// <summary>
+            /// Each submesh of triangles as the quads its triangles make (<see cref="QuadPairing"/>) and the triangles
+            /// left over, a list of faces each: a mesh made anew from one of quads goes into the file as quads too. No
+            /// pair crosses a seam, since the halves share both vertices. Pure data, safe on a worker.
+            /// </summary>
+            internal void PairIntoQuads()
+            {
+                var points = new UnityEngine.Vector3[positions.Length / 3];
+                for (int v = 0; v < points.Length; v++) points[v] = new UnityEngine.Vector3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+                var faces = new List<int[]>();
+                var sizes = new List<int>();
+                var of = new List<int>();
+                for (int s = 0; s < submeshTriangles.Length; s++)
+                {
+                    int size = submeshFaceSizes != null && s < submeshFaceSizes.Length ? submeshFaceSizes[s] : 3;
+                    int submesh = submeshOf != null ? submeshOf[s] : s;
+                    if (size != 3 || submeshTriangles[s] == null) { Add(submeshTriangles[s], size, submesh); continue; }
+                    QuadPairing.Pair(points, submeshTriangles[s], out var quads, out var left);
+                    if (quads.Length > 0) Add(quads, 4, submesh);
+                    Add(left, 3, submesh);
+                }
+                submeshTriangles = faces.ToArray();
+                submeshFaceSizes = sizes.ToArray();
+                submeshOf = of.ToArray();
+
+                void Add(int[] list, int size, int submesh) { faces.Add(list); sizes.Add(size); of.Add(submesh); }
+            }
         }
 
         /// <summary>
@@ -124,6 +154,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var indices = source.submeshTriangles[s] ?? Array.Empty<int>();
                 int size = source.submeshFaceSizes != null && s < source.submeshFaceSizes.Length ? source.submeshFaceSizes[s] : 3;
+                int submesh = source.submeshOf != null ? source.submeshOf[s] : s;
                 var face = new int[size];
                 for (int f = 0; f + size <= indices.Length; f += size)
                 {
@@ -140,7 +171,7 @@ namespace SashaRX.UnityMeshLab
                         cornerVertex.Add(v);
                     }
                     sizes.Add(size);
-                    materials?.Add(submeshMaterials[Math.Min(s, submeshMaterials.Length - 1)]);
+                    materials?.Add(submeshMaterials[Math.Min(submesh, submeshMaterials.Length - 1)]);
                 }
             }
             controlPoints = points.ToArray();

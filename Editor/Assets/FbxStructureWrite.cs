@@ -1094,6 +1094,8 @@ namespace SashaRX.UnityMeshLab
             /// a source's set there is still written (its set count is kept) but is no UV1 write.
             /// </summary>
             public bool uv1Regenerated;
+            /// <summary>The import keeps quads (Keep Quads): a level or a reduced mesh made from one of quads is written as quads too.</summary>
+            public bool keepsQuads;
             /// <summary>Set by <see cref="Apply"/>: some mesh got the UV set Unity imports as UV1.</summary>
             public bool uv1Written;
             /// <summary>Filled by <see cref="Apply"/>: the FBX meshes it wrote whole (generated LODs, replaced geometry).</summary>
@@ -1329,8 +1331,13 @@ namespace SashaRX.UnityMeshLab
                 int removed = RemoveNamed(r.node.GetParent(), lod.name);
                 float progress = Met();
                 var read = SourceOf(lod.mesh, r, options);
+                bool quads = QuadsAgain(r, options);
                 FbxMeshData data = null;
-                using (var building = document.Work($"Building '{lod.name}'", () => data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials), progress, sliced))
+                using (var building = document.Work($"Building '{lod.name}'", () =>
+                    {
+                        if (quads) read.PairIntoQuads();
+                        data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials);
+                    }, progress, sliced))
                     while (building.MoveNext()) yield return building.Current;
                 var node = FbxStructureEdit.AddSibling(r.node, lod.name, true);
                 FbxStructureEdit.AddMaterials(node, r.node, Enumerable.Range(0, r.node.GetMaterialCount()));
@@ -1387,8 +1394,10 @@ namespace SashaRX.UnityMeshLab
                 if (replacement == null)
                 {
                     var read = SourceOf(mesh, r, options);
+                    bool quads = LodSourceReductions.FullOf(mesh) != null && QuadsAgain(r, options);
                     void FromUnitysMesh()
                     {
+                        if (quads) read.PairIntoQuads();
                         var data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials);
                         NoteTriangulation(options, name, r.mesh, data);
                         replacement = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName(), data);
@@ -2138,6 +2147,7 @@ namespace SashaRX.UnityMeshLab
                     if (!used[i] && resultFaces[i].submesh == s) left.AddRange(resultFaces[i].vertices);
                 source.submeshTriangles[s] = left.ToArray();
             }
+            if (LodSourceReductions.FullOf(result) != null && QuadsAgain(r, options)) source.PairIntoQuads();
             var changed = FbxMeshData.FromTriangles(source, r.fit, r.reverse, r.submeshMaterials);
             if (changed.polygonSizes.Length == 0) return null;
             var temporary = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName() + "__changed", changed);
@@ -2883,6 +2893,11 @@ namespace SashaRX.UnityMeshLab
             if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
             return source;
         }
+
+        // Whether a mesh LOD Gen made from this one goes into the file as quads: the reducer works on triangles, and the
+        // file's author works on quads that the import keeps. A model imported as triangles gets back the triangles
+        // that were looked at, never a quad for the import to cut along the other diagonal.
+        static bool QuadsAgain(Reference source, Options options) => options.keepsQuads && FbxPolygonChecks.LargePolygons(source.mesh).quads > 0;
 
         static FbxMeshData.Source SourceOf(Mesh mesh, Reference reference, Options options)
         {

@@ -26,8 +26,9 @@ namespace SashaRX.UnityMeshLab
         /// <summary>
         /// Reads <paramref name="mesh"/>, through a readable copy when its Read/Write is off (the
         /// copy is destroyed before this returns); the mesh itself is not kept.
+        /// <paramref name="materialOf"/> is <see cref="MaterialOf"/>; null takes every submesh for a material of its own.
         /// </summary>
-        internal LodMeshSource(Mesh mesh)
+        internal LodMeshSource(Mesh mesh, int[] materialOf = null)
         {
             draft = MeshUvState.IsDraft(mesh);
             var readable = MeshAccess.Readable(mesh, out bool isCopy);
@@ -49,10 +50,31 @@ namespace SashaRX.UnityMeshLab
                     if (uvs[channel].Count != count) { uvs[channel] = null; uvDimensions[channel] = 0; }
                 }
                 var submeshes = new int[readable.subMeshCount][];
-                for (int s = 0; s < submeshes.Length; s++) submeshes[s] = LodMeshData.Triangles(readable, s);
-                Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count));
+                var quads = new bool[submeshes.Length];
+                for (int s = 0; s < submeshes.Length; s++)
+                {
+                    submeshes[s] = LodMeshData.Triangles(readable, s);
+                    quads[s] = readable.GetTopology(s) == MeshTopology.Quads;
+                }
+                Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count), materialOf, quads);
             }
             finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>
+        /// Per submesh, the first one of its material, as a renderer of <paramref name="materials"/> shows the mesh:
+        /// the quads and the triangles of one material are two submeshes of a Keep Quads import
+        /// (<see cref="SubmeshTopology.MaterialParts"/>). Null where each submesh is a material of its own.
+        /// </summary>
+        internal static int[] MaterialOf(Mesh mesh, IReadOnlyList<Material> materials)
+        {
+            if (mesh == null || materials == null) return null;
+            var parts = SubmeshTopology.MaterialParts(mesh, materials);
+            if (parts.Count == mesh.subMeshCount) return null;
+            var first = new int[mesh.subMeshCount];
+            foreach (var part in parts)
+                foreach (int submesh in part) first[submesh] = part[0];
+            return first;
         }
 
         /// <summary>

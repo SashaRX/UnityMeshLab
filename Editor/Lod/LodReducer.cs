@@ -231,6 +231,19 @@ namespace SashaRX.UnityMeshLab
             return positions;
         }
 
+        /// <summary>Submesh s takes the faces of s + <paramref name="count"/> behind its own, and those submeshes go.</summary>
+        internal void JoinSubmeshes(int count)
+        {
+            var joined = new int[count][];
+            for (int s = 0; s < count; s++)
+            {
+                var list = new List<int>(submeshes[s]);
+                for (int other = s + count; other < submeshes.Length; other += count) list.AddRange(submeshes[other]);
+                joined[s] = list.ToArray();
+            }
+            submeshes = joined;
+        }
+
         /// <summary>Every list of the level's submeshes as one list.</summary>
         internal int[] AllTriangles()
         {
