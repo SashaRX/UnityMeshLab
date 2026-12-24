@@ -113,7 +113,11 @@ namespace SashaRX.UnityMeshLab.Tests
                     while (steps.MoveNext()) { }
                 CollectionAssert.AreEqual(new[] { path }, saves.saved);
                 // The initial stale read blocks the following FBX write; this test isolates the scene save.
-                Call(tool, "WriteAfterScenes", saves.saved, ModelA, backup, Refused());
+                Call(tool, "WriteAfterScenes", saves.saved, ModelA, backup);
+                string said = Get<string>(tool, "resultLine");
+                StringAssert.Contains("The model changed: reading it again", said, "What holds the write now.");
+                StringAssert.DoesNotContain("save it first", said, "The scene is saved: not what refused the write before.");
+                StringAssert.Contains(path, said, "The scene saved for it is named.");
                 Assert.IsFalse(scene.isDirty);
                 Assert.IsFalse(before.SequenceEqual(File.ReadAllBytes(path)));
                 CollectionAssert.AreEqual(before, File.ReadAllBytes(Path.Combine(backup.Folder, "files", path)),

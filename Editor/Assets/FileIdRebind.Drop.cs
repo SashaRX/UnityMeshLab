@@ -22,8 +22,12 @@ namespace SashaRX.UnityMeshLab
             internal int added;
             /// <summary>References to a removed object or to what was added to one, now pointing at nothing.</summary>
             internal int cleared;
+            /// <summary>Slots of a LODGroup's level that show the nearest LOD left of a removed renderer's part (<see cref="DropPass.Levels"/>).</summary>
+            internal int stoodIn;
+            /// <summary>Levels that left a LODGroup of the file with the last renderer they showed of their own.</summary>
+            internal int levels;
 
-            internal bool Any => overrides + added + cleared > 0;
+            internal bool Any => overrides + added + cleared + stoodIn + levels > 0;
 
             internal string Words()
             {
@@ -31,6 +35,8 @@ namespace SashaRX.UnityMeshLab
                 if (overrides > 0) parts.Add($"{overrides} override(s)");
                 if (added > 0) parts.Add($"{added} added component(s)/object(s)");
                 if (cleared > 0) parts.Add($"{cleared} reference(s) cleared");
+                if (stoodIn > 0) parts.Add($"{stoodIn} LOD slot(s) now show the nearest LOD left of the same part");
+                if (levels > 0) parts.Add($"{levels} LOD level(s) with nothing of their own taken out");
                 return string.Join(", ", parts);
             }
         }
@@ -98,33 +104,49 @@ namespace SashaRX.UnityMeshLab
         /// built on this one loses in turn. Pure text; any thread.
         /// </summary>
         internal static string Drop(string text, string source, ICollection<long> removed, Dropped count, out HashSet<long> gone)
-            => Drop(text, source, removed, count, null, out gone);
+            => Drop(text, source, new Removal(removed), count, null, out gone);
 
         /// <summary>
         /// As above; <paramref name="objectsOf"/> answers, by an asset's GUID, the IDs of every object the asset holds (those
         /// of the prefabs nested in it as it names them): a nested instance deleted from the file takes them with it, under
         /// the IDs this file gives them, which have no document of their own here (a reference or override of one is
-        /// dropped as of a removed object). Null: only the objects with a document leave.
+        /// dropped as of a removed object). Null: only the objects with a document leave. In a LODGroup the renderer that
+        /// stands in for a removed one (<see cref="Removal.standIns"/>) takes its slot, and a level left with nothing of its
+        /// own goes (<see cref="DropPass.Levels"/>).
         /// </summary>
         internal static string Drop(string text, string source, ICollection<long> removed, Dropped count,
             Func<string, ICollection<long>> objectsOf, out HashSet<long> gone)
+            => Drop(text, source, new Removal(removed), count, objectsOf, out gone);
+
+        internal static string Drop(string text, string source, Removal removal, Dropped count,
+            Func<string, ICollection<long>> objectsOf, out HashSet<long> gone)
         {
-            if (removed == null || removed.Count == 0 || text.IndexOf(source, StringComparison.Ordinal) < 0)
+            string after = Drop(text, source, removal, count, objectsOf, out Removal inner);
+            gone = inner.ids;
+            return after;
+        }
+
+        /// <summary>As above; <paramref name="inner"/> is what the file's own objects lose with it, for the files built on this one.</summary>
+        internal static string Drop(string text, string source, Removal removal, Dropped count, Func<string, ICollection<long>> objectsOf,
+            out Removal inner)
+        {
+            if (removal.ids.Count == 0 || text.IndexOf(source, StringComparison.Ordinal) < 0)
             {
-                gone = new HashSet<long>();
+                inner = new Removal(null);
                 return text;
             }
-            var pass = new DropPass(text, source, removed, count) { objectsOf = objectsOf };
+            var pass = new DropPass(text, source, removal, count) { objectsOf = objectsOf };
             pass.Instances();
             pass.Subtrees();
+            pass.Levels();
             pass.Clear();
             pass.EmptyLists();
-            gone = pass.gone;
+            inner = pass.Inner;
             return pass.Text();
         }
 
         // One file's drop: its lines, the ones cut, the lists that lost entries, its documents, the IDs gone.
-        sealed class DropPass
+        sealed partial class DropPass
         {
             readonly YamlLines lines;
             readonly bool[] cut;
@@ -133,19 +155,21 @@ namespace SashaRX.UnityMeshLab
             // Lines that continue a quoted or block scalar from above: text, never a reference or ownership field.
             readonly bool[] inString;
             readonly string source;
-            readonly ICollection<long> removed;
+            readonly HashSet<long> removed;
+            readonly Dictionary<long, long> standIns;
             readonly Dropped count;
-            internal readonly HashSet<long> gone = new HashSet<long>();
+            readonly HashSet<long> gone = new HashSet<long>();
             internal Func<string, ICollection<long>> objectsOf;
 
-            internal DropPass(string text, string source, ICollection<long> removed, Dropped count)
+            internal DropPass(string text, string source, Removal removal, Dropped count)
             {
                 lines = new YamlLines(text);
                 cut = new bool[lines.Count];
                 inString = StringLines(lines);
                 docs = ReadDocs(lines, inString);
                 this.source = source;
-                this.removed = removed;
+                removed = removal.ids;
+                standIns = removal.standIns;
                 this.count = count;
             }
 
@@ -158,6 +182,7 @@ namespace SashaRX.UnityMeshLab
                     for (int i = doc.start + 1; i < doc.end; i++)
                         if (!cut[i] && !inString[i]) InstanceLine(i, doc.end);
                     foreach (long id in removed) gone.Add((doc.id ^ id) & InstanceMask);
+                    foreach (var pair in standIns) innerStandIns[(doc.id ^ pair.Key) & InstanceMask] = (doc.id ^ pair.Value) & InstanceMask;
                 }
                 // A scene names an instance's object by an ID of its own (not the instance's ^ the source's): the document
                 // that stands for a removed object of the asset goes by what it says it stands for.

@@ -43,7 +43,7 @@ namespace SashaRX.UnityMeshLab
         /// takes a line per file of what it lost.
         /// </summary>
         internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed,
-            ICollection<long> dropped, List<string> droppedWords)
+            Removal dropped, List<string> droppedWords)
             => Apply(guid, moved, failed, dropped, droppedWords, null, null);
 
         /// <summary>
@@ -51,9 +51,9 @@ namespace SashaRX.UnityMeshLab
         /// reloaded over its unsaved changes); those that would have changed go to <paramref name="skipped"/>.
         /// </summary>
         internal static List<string> Apply(string guid, IReadOnlyDictionary<long, long> moved, List<string> failed,
-            ICollection<long> dropped, List<string> droppedWords, ICollection<string> skip, List<string> skipped)
+            Removal dropped, List<string> droppedWords, ICollection<string> skip, List<string> skipped)
         {
-            bool dropping = dropped != null && dropped.Count > 0;
+            bool dropping = dropped != null && dropped.ids.Count > 0;
             bool moving = moved != null && moved.Count > 0;
             if (string.IsNullOrEmpty(guid) || !(moving || dropping)) return new List<string>();
             // The project as read before the change, brought up to date: only the files changed since are read again.
@@ -119,47 +119,48 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Drop through every file, then through the files built on a prefab that lost objects, one nesting level a step.
-        static Dictionary<string, Dropped> DropAll(string guid, ICollection<long> dropped, IReadOnlyDictionary<long, long> moved,
+        static Dictionary<string, Dropped> DropAll(string guid, Removal dropped, IReadOnlyDictionary<long, long> moved,
             List<string> files, Dictionary<string, string> texts,
             HashSet<string> changed, ProjectFiles read)
         {
             var lost = new Dictionary<string, Dropped>(StringComparer.OrdinalIgnoreCase);
-            var pending = new Queue<(string guid, HashSet<long> ids)>();
-            pending.Enqueue((guid, new HashSet<long>(dropped)));
+            var pending = new Queue<(string guid, Removal removal)>();
+            pending.Enqueue((guid, new Removal(dropped.ids, dropped.standIns)));
             var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
             var known = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
             // The edited asset is imported already: an instance of it saved in the files names its objects by the old
             // IDs, which are its objects now, the moved ones as they were and the removed ones.
             var before = ObjectIdsOf(guid, known);
             if (moved != null) before.UnionWith(moved.Keys);
-            before.UnionWith(dropped);
+            before.UnionWith(dropped.ids);
             Func<string, ICollection<long>> objectsOf = g => ObjectIdsOf(g, known);
             while (pending.Count > 0)
             {
-                var (source, ids) = pending.Dequeue();
+                var (source, removal) = pending.Dequeue();
+                var ids = removal.ids;
                 if (!visited.TryGetValue(source, out var seen)) visited[source] = seen = new HashSet<long>();
                 ids.ExceptWith(seen);
                 if (ids.Count == 0) continue;
                 seen.UnionWith(ids);
                 foreach (string file in files)
-                    DropFile(file, source, ids, texts, changed, lost, pending, read, objectsOf);
+                    DropFile(file, source, removal, texts, changed, lost, pending, read, objectsOf);
             }
             return lost;
         }
 
-        static void DropFile(string file, string source, HashSet<long> ids, Dictionary<string, string> texts, HashSet<string> changed,
-            Dictionary<string, Dropped> lost, Queue<(string guid, HashSet<long> ids)> pending, ProjectFiles read,
+        static void DropFile(string file, string source, Removal removal, Dictionary<string, string> texts, HashSet<string> changed,
+            Dictionary<string, Dropped> lost, Queue<(string guid, Removal removal)> pending, ProjectFiles read,
             Func<string, ICollection<long>> objectsOf)
         {
             if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
             if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) return;
             if (!lost.TryGetValue(file, out var count)) lost[file] = count = new Dropped();
-            string after = Drop(text, source, ids, count, objectsOf, out var gone);
+            string after = Drop(text, source, removal, count, objectsOf, out Removal inner);
             texts[file] = after;
             if (after != text) changed.Add(file);
-            if (gone.Count == 0 || !file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return;
+            if (inner.ids.Count == 0 || !file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) return;
             string fileGuid = read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file);
-            if (!string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, gone));
+            if (!string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, inner));
         }
 
         // Every object the asset with GUID guid holds, by the IDs it names them by: a prefab's documents and, through each

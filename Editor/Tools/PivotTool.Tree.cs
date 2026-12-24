@@ -810,6 +810,22 @@ namespace SashaRX.UnityMeshLab
             => draft != null && target != null && string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
                 && StepsKey(draft.Steps(out _)) == stepsKey;
 
+        // The model as it stands now. Saving a scene makes Unity tell of a changed hierarchy, by which the tab takes what it
+        // read as out of date until it is drawn again: the write after the save was refused for that, with nothing changed.
+        void ReadUpToDate()
+        {
+            if (maybeStale && !stale) Recheck();
+            if (stale || pending) ReadTarget();
+        }
+
+        // Why the write did not start after the scenes were saved for it.
+        string WriteNotStarted()
+        {
+            if (target == null || draft == null) return "the model is not shown any more";
+            if (renaming >= 0) return "a name is being typed in the tree";
+            return HierarchyBlockedBy() ?? "another operation is running";
+        }
+
         void EndCarriedBackup()
         {
             if (carriedBackup == null) return;
@@ -836,8 +852,10 @@ namespace SashaRX.UnityMeshLab
                 .InSlices("Saving the open scenes that hold the model", () => SavingScenes(scenes, stepsKey, modelPath, backup, saves));
             bool started = Run(job.Then((how, error) => Later(() =>
             {
-                bool goesOn = how == UiJobOutcome.Done && queuedIn == lifetime && saves.failed == null && StillWanted(stepsKey, modelPath);
-                if (goesOn) WriteAfterScenes(saves.saved, modelPath, backup, refused);
+                bool saved = how == UiJobOutcome.Done && queuedIn == lifetime && saves.failed == null;
+                if (saved) ReadUpToDate();
+                bool goesOn = saved && StillWanted(stepsKey, modelPath);
+                if (goesOn) WriteAfterScenes(saves.saved, modelPath, backup);
                 else NotWrittenAfterScenes(how, error, queuedIn == lifetime, saves, modelPath, backup, refused);
             })));
             if (!started)
@@ -877,31 +895,32 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        // The scenes are saved: the same write again.
-        void WriteAfterScenes(List<string> saved, string modelPath, FileBackup backup, FbxNodeRename.Outcome refused)
+        // The scenes are saved: the same write again. One that does not start says why itself: what refused it before, the
+        // scenes' unsaved changes, is settled, and said again it would send the user to save them once more.
+        void WriteAfterScenes(List<string> saved, string modelPath, FileBackup backup)
         {
-            bool started;
-            if (saved.Count == 0)
-            {
-                backup.Discard();
-                started = StartHierarchyWrite(true);
-            }
-            else
+            bool any = saved.Count > 0;
+            if (any)
             {
                 savedScenes = saved;
                 // One backup for the saves and the write after them: the write goes on in this folder, and its README says both.
                 carriedBackup = backup;
                 FileBackup.Carry(backup);
-                started = StartHierarchyWrite(true);
-                if (!started)
-                {
-                    EndCarriedBackup();
-                    TookBackup(backup.Folder, SavedFor(modelPath));
-                    savedScenes = null;
-                }
             }
-            if (!started && resultState == UiState.Running) RefusedHierarchy(refused);
+            else backup.Discard();
+            if (StartHierarchyWrite(true)) return;
+            string why = WriteNotStarted();
+            Say(Place.Tree, UiState.Error, $"Nothing written: {why}. The edits still wait: press Apply Names & Hierarchy again"
+                + (any ? SavedWords(saved) : ""), true);
+            UvtLog.Warn("[reStruct] " + resultLine + (any ? $" in '{backup.Folder}'" : ""));
+            if (!any) return;
+            EndCarriedBackup();
+            TookBackup(backup.Folder, SavedFor(modelPath));
+            savedScenes = null;
         }
+
+        static string SavedWords(List<string> saved)
+            => $"; saved before it with their unsaved changes: {string.Join(", ", saved)} (their files before that save are kept: Show Backup)";
 
         static string SavedFor(string modelPath) => $"scenes saved for the tree of '{System.IO.Path.GetFileName(modelPath)}'";
 
@@ -914,7 +933,7 @@ namespace SashaRX.UnityMeshLab
             if (any) backup.Dispose();
             else backup.Discard();
             if (!open) return;
-            string saved = any ? $"; saved before it with their unsaved changes: {string.Join(", ", saves.saved)} (their files before that save are kept: Show Backup)" : "";
+            string saved = any ? SavedWords(saves.saved) : "";
             if (how == UiJobOutcome.Cancelled)
                 Say(Place.Tree, UiState.NotRun, (any ? "Cancelled: the FBX is not written" : "Cancelled before the scenes were saved: nothing written") + saved, true);
             else if (how != UiJobOutcome.Done)
@@ -947,11 +966,13 @@ namespace SashaRX.UnityMeshLab
             var expected = target.nodes.Select(n => FbxNodeRename.HierarchyStamp(n.parent < 0 ? "." :
                 CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
             FbxNodeRename.Outcome outcome = null;
+            // Saved for this write, a scene does not refuse it again: a script of the project may change it as it is saved.
+            var forWrite = scenesSaved ? savedScenes : null;
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {MeshValidation.Plural(steps.Count, "hierarchy step", "hierarchy steps")} in {file}",
                 // What scenes and prefabs set on the removed nodes is taken out of them with the write (named in the
                 // result), never a reason to write nothing.
-                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses: true), took => outcome = took);
+                () => FbxNodeRename.ApplyHierarchy(modelPath, steps, expected, dropUses: true, savedForIt: forWrite), took => outcome = took);
             string backupBefore = FileBackup.Last;
             bool started = Run(job.Then((_, error) =>
             {
@@ -987,7 +1008,7 @@ namespace SashaRX.UnityMeshLab
             else if (!outcome.Done)
             {
                 // Refused only for open scenes with unsaved changes that hold the model: they are saved and the write runs
-                // again, once (a scene that changes again meanwhile is said, not saved in a loop).
+                // again, once (another scene that changes meanwhile is said, not saved in a loop).
                 if (!scenesSaved && outcome.unsavedScenes.Count > 0 && ReferenceEquals(draft, submittedDraft))
                 {
                     var scenes = outcome.unsavedScenes.ToList();
