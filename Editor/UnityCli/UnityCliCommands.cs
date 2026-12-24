@@ -119,7 +119,17 @@ namespace SashaRX.UnityMeshLab
             if (answer.TryGetValue("result", out object result))
             {
                 answer["summary"] = Renamed(answer["summary"]);
-                answer["result"] = AsHere(id, (Dictionary<string, object>)Renamed(result));
+                var described = AsHere(id, (Dictionary<string, object>)Renamed(result));
+                answer["result"] = described;
+                if (described.TryGetValue("commands", out object listed) && listed is List<object> commands)
+                {
+                    commands.AddRange(aboutARun.Select(c => (object)new Dictionary<string, object>
+                    {
+                        ["command"] = c.Key, ["does"] = c.Value.about, ["effect"] = MeshLabCommand.Word(CommandEffect.ReadOnly),
+                        ["arguments"] = string.Join(", ", c.Value.takes.Keys.Select(a => a + "?")),
+                    }));
+                    answer["summary"] = $"Mesh Lab {EditorCommands.Version}: {commands.Count} commands.";
+                }
             }
             return Told(cmd, answer);
         }
@@ -223,7 +233,7 @@ namespace SashaRX.UnityMeshLab
         {
             var answer = CommandRuns.Status(run);
             // It is the question that was answered, whatever came of the run; only a run that is not known is a failure of it.
-            if (answer.ContainsKey("command")) { cmd.Result.Write(answer); return ExitCode.Success; }
+            if (answer.ContainsKey("command")) { Write(cmd, answer); return ExitCode.Success; }
             return Told(cmd, answer);
         }
 
@@ -240,7 +250,7 @@ namespace SashaRX.UnityMeshLab
         public static ExitCode Cancel(CommandContext cmd, [CliArg("run", RunToStop)] string run = "")
         {
             var answer = CommandRuns.Cancel(run);
-            if (answer.ContainsKey("command")) { cmd.Result.Write(answer); return ExitCode.Success; }
+            if (answer.ContainsKey("command")) { Write(cmd, answer); return ExitCode.Success; }
             return Told(cmd, answer);
         }
 
@@ -270,10 +280,17 @@ namespace SashaRX.UnityMeshLab
             while (!run.Over && waited.Elapsed.TotalSeconds < patience) await Task.Yield();
         }
 
+        // The answer names its command as it is called here; a run's record keeps the catalogue's name.
+        static void Write(CommandContext cmd, Dictionary<string, object> answer)
+        {
+            if (answer.TryGetValue("command", out object command) && command is string id && CommandCatalogue.Find(id) != null) answer["command"] = NameOf(id);
+            cmd.Result.Write(answer);
+        }
+
         // The answer as the call's result, also of one that failed: what was done by then is part of it.
         static ExitCode Told(CommandContext cmd, Dictionary<string, object> answer)
         {
-            cmd.Result.Write(answer);
+            Write(cmd, answer);
             string state = answer["state"] as string;
             if (state == CommandRun.Word(CommandState.Done) && answer["ok"] is true) return ExitCode.Success;
             cmd.Log.Error(answer.TryGetValue("error", out object error) ? (string)error

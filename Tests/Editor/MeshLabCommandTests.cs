@@ -274,7 +274,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 outcome => r.Answer("came half way", null, ok: outcome == UiJobOutcome.Done))), "");
             runs.Add(run.Id);
 
-            MeshLabAgent.Cancel(run.Id);
+            StringAssert.Contains("asked to stop", (string)JsonText.ParseObject(MeshLabAgent.Cancel(run.Id))["next"], "the stop was heard");
             CollisionGenerateJobTests.Pump(UiJob.Current);
 
             var over = JsonText.ParseObject(MeshLabAgent.Status(run.Id));

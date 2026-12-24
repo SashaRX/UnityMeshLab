@@ -126,7 +126,14 @@ namespace SashaRX.UnityMeshLab
             End(CommandState.Failed);
         }
 
-        internal void Cancel() => job?.Cancel();
+        // Whether it was asked to stop: it goes on to its next safe point.
+        bool stopping;
+
+        internal void Cancel()
+        {
+            stopping = job != null && !Over;
+            job?.Cancel();
+        }
 
         /// <summary>One frame's share of the run's job, given in the call itself.</summary>
         internal void Advance() => job?.Advance();
@@ -232,6 +239,7 @@ namespace SashaRX.UnityMeshLab
             // Before all that can be long: whatever cuts an answer off leaves these.
             if (file != null) answer["file"] = file;
             if (Next != null) answer["next"] = Next;
+            else if (!Over && stopping) answer["next"] = $"It was asked to stop and does so at its next safe point. Ask again with {Way.Status(Id)}.";
             else if (!Over) answer["next"] = $"It goes on in the editor. Ask again with {Way.Status(Id)}; {Way.Cancel(Id)} stops it.";
             lock (gate)
             {
