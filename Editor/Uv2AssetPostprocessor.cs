@@ -5,6 +5,7 @@
 // untouched on disk; UV2 lives only in the imported mesh inside Library/.
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
@@ -23,6 +24,10 @@ namespace SashaRX.UnityMeshLab
         // comparisons so coincident/quantized vertices cannot make imports quadratic.
         const int MaxRemapCandidateChecks = 1000000;
 
+        // How far apart two roundings of one position may lie: 1 mm. Farther off, a stored vertex is another vertex of the
+        // model, and on a small one it may be on another chart.
+        const float MaxRoundingDistance = 0.001f;
+
         // Run well after Bakery and other postprocessors (default order = 0).
         public override int GetPostprocessOrder() => 10000;
 
@@ -32,12 +37,20 @@ namespace SashaRX.UnityMeshLab
         public override uint GetVersion() => 4;
 
         /// <summary>
-        /// Paths to bypass during the next reimport. When ApplyUv2ToFbx needs the
+        /// Paths to bypass during the next reimport. When an apply of UV2 needs the
         /// raw FBX mesh (before any postprocessor modifications), it adds the FBX
         /// path here and reimports. Both OnPreprocessModel and OnPostprocessModel
         /// skip processing for bypassed paths, yielding the untouched FBX mesh.
         /// </summary>
         internal static readonly ImportMarks bypassPaths = new ImportMarks("bypass");
+
+        /// <summary>
+        /// Paths whose next import is the input of a UV2 run: the meshes as the FBX holds them, without the
+        /// UV2 of the sidecar. That import may stay the model's last one, when the run is stopped or its result
+        /// never saved, so unlike a bypassed one it still puts the sidecar's collision at the root's placement:
+        /// scenes and prefabs are kept in place for it.
+        /// </summary>
+        internal static readonly ImportMarks uvInputPaths = new ImportMarks("uv-input");
 
         /// <summary>
         /// Paths where the FBX was overwritten with processed meshes (UV2 already baked in).
@@ -82,6 +95,17 @@ namespace SashaRX.UnityMeshLab
             public int nearestFallbackCount;  // nearest-unused fallback count
             public int nearestAnyReuseCount;  // nearest-ANY reuse fallback count
             public bool stale;                // fingerprint mismatch detected
+            public MeshUv2Entry storedMesh;   // the entry whose stored vertices and faces the mesh was given; null for none
+        }
+
+        /// <summary>What one import's replay came to: how many of its meshes, and the vertices of those together.</summary>
+        internal struct ReplayTotals
+        {
+            internal int applied;     // meshes that took their entry
+            internal int fbxVerts, finalVerts;
+            internal int remapped, replayed, legacy, stale;   // meshes, by how the entry met them
+            internal int fallback;    // vertices whose UV came from the nearest stored one
+            internal Dictionary<string, MeshUv2Entry> storedMeshes;   // by mesh name, the entries whose stored vertices and faces a mesh was given; null for none
         }
 
         /// <summary>
@@ -216,7 +240,7 @@ namespace SashaRX.UnityMeshLab
             animatedPaths.TryGetValue(modelPath, out var animated);
             animatedPaths.Remove(modelPath);
 
-            // Bypass: ApplyUv2ToFbx needs the raw FBX mesh without any modifications.
+            // Bypass: an apply of UV2 needs the raw FBX mesh without any modifications.
             if (bypassPaths.Remove(modelPath))
             {
                 UvtLog.Verbose($"[UV2 Postprocess] Bypassed '{modelPath}' (raw FBX mesh requested)");
@@ -243,6 +267,12 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
+            if (uvInputPaths.Remove(modelPath))
+            {
+                UvtLog.Verbose($"[UV2 Postprocess] Skipped sidecar for '{modelPath}' (read as the input of a UV2 run)");
+                return;
+            }
+
             bool persistentMode = PostprocessorDefineManager.IsEnabled();
             bool isManaged = managedImportPaths.Contains(modelPath);
             bool transientReplay = transientReplayPaths.Remove(modelPath);
@@ -257,35 +287,49 @@ namespace SashaRX.UnityMeshLab
 
             // Load persistent sidecar only when needed. Temporary UV replay data lives in memory.
             var persistentData = AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(sidecarPath);
-            if (persistentData == null && transientEntries == null)
+            bool usingTransientEntries = transientReplay && transientEntries != null;
+            if (persistentData == null && !usingTransientEntries)
             {
                 managedImportPaths.Remove(modelPath);
                 return;
             }
 
-            Uv2DataAsset data;
-            bool usingTransientEntries = transientReplay && transientEntries != null;
-            if (usingTransientEntries)
+            if (!usingTransientEntries)
             {
-                data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+                ApplySidecar(root, modelPath, persistentData, isManaged, false);
+                return;
+            }
+
+            // An asset object of no file, for this import alone: Unity keeps one that nothing destroys, with the UV
+            // arrays of every mesh, until a scene is loaded or the scripts are.
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+            try
+            {
                 data.entries = transientEntries;
                 if (persistentData != null && persistentData.collisionEntries != null)
                     data.collisionEntries = persistentData.collisionEntries;
+                ApplySidecar(root, modelPath, data, isManaged, true);
             }
-            else
+            finally
             {
-                data = persistentData;
+                UnityEngine.Object.DestroyImmediate(data);
             }
+        }
 
+        // The data's part in the import: the collision meshes left as positions and faces, then the UV2 of each mesh.
+        static void ApplySidecar(GameObject root, string modelPath, Uv2DataAsset data, bool isManaged, bool transient)
+        {
             // Collision stripping only runs when explicitly requested via managedImportPaths
             if (isManaged &&
                 data.collisionEntries != null && data.collisionEntries.Count > 0)
             {
+                var stripped = new HashSet<Mesh>();
                 foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
                 {
                     if (mf == null || mf.sharedMesh == null) continue;
                     if (!IsManagedCollisionObjectName(mf.gameObject.name, data)) continue;
                     var mesh = mf.sharedMesh;
+                    if (!stripped.Add(mesh)) continue;
                     var pos = mesh.vertices;
                     // Each submesh at its own topology: a model imported with Keep Quads has quads.
                     var faces = new (int[] indices, MeshTopology topology)[mesh.subMeshCount];
@@ -311,132 +355,59 @@ namespace SashaRX.UnityMeshLab
             // auto-unwrap) overwrite UV2 on every reimport. Our high postprocess order
             // (10000) guarantees we run last and our UV2 data wins.
 
-            var filters = root.GetComponentsInChildren<MeshFilter>(true);
-            var skinned = root.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-            int applied = 0;
-            int totalFbxVerts = 0, totalFinalVerts = 0;
-            int remapCount = 0, replayCount = 0, legacyCount = 0;
-            int staleCount = 0, totalFallback = 0;
-
-            foreach (var mf in filters)
+            var totals = ApplyEntries(root, data);
+            if (totals.applied > 0)
             {
-                var mesh = mf.sharedMesh;
-                if (mesh == null) continue;
-                if (ApplyEntryToMesh(data, mesh, out var s))
-                {
-                    applied++;
-                    totalFbxVerts += s.fbxVerts;
-                    totalFinalVerts += s.finalVerts;
-                    if (s.remapped) remapCount++;
-                    if (s.replayUsed) replayCount++;
-                    if (s.legacyUsed) legacyCount++;
-                    if (s.stale) staleCount++;
-                    totalFallback += s.nearestFallbackCount + s.nearestAnyReuseCount;
-                    UvtLog.Verbose($"[UV2 Postprocess] mesh '{mesh.name}': {s.fbxVerts}→{s.finalVerts} verts, " +
-                                   $"remapped={s.remapped}, replay={s.replayUsed}, legacy={s.legacyUsed}");
-                }
-            }
+                int saved = totals.fbxVerts - totals.finalVerts;
+                float pct = totals.fbxVerts > 0 ? saved * 100f / totals.fbxVerts : 0f;
+                UvtLog.Info($"[UV2 Postprocess] '{modelPath}': {totals.applied} mesh(es), " +
+                            $"{totals.fbxVerts}→{totals.finalVerts} verts (−{saved}, −{pct:F1}%) | " +
+                            $"replay={totals.replayed} legacy={totals.legacy} remap={totals.remapped} " +
+                            $"stale={totals.stale} fallback={totals.fallback}");
 
-            foreach (var smr in skinned)
-            {
-                var mesh = smr.sharedMesh;
-                if (mesh == null) continue;
-                if (ApplyEntryToMesh(data, mesh, out var s))
-                {
-                    applied++;
-                    totalFbxVerts += s.fbxVerts;
-                    totalFinalVerts += s.finalVerts;
-                    if (s.remapped) remapCount++;
-                    if (s.replayUsed) replayCount++;
-                    if (s.legacyUsed) legacyCount++;
-                    if (s.stale) staleCount++;
-                    totalFallback += s.nearestFallbackCount + s.nearestAnyReuseCount;
-                }
-            }
-
-            if (applied > 0)
-            {
-                int saved = totalFbxVerts - totalFinalVerts;
-                float pct = totalFbxVerts > 0 ? saved * 100f / totalFbxVerts : 0f;
-                UvtLog.Info($"[UV2 Postprocess] '{modelPath}': {applied} mesh(es), " +
-                            $"{totalFbxVerts}→{totalFinalVerts} verts (−{saved}, −{pct:F1}%) | " +
-                            $"replay={replayCount} legacy={legacyCount} remap={remapCount} " +
-                            $"stale={staleCount} fallback={totalFallback}");
-
-                if (usingTransientEntries)
+                if (transient)
                 {
                     UvtLog.Info($"[UV2 Postprocess] '{modelPath}': transient replay consumed; no sidecar asset changes were written.");
                     return;
                 }
 
-                // ── POST-IMPORT VALIDATION ──
-                // Check mesh data AFTER Unity's import pipeline fully completes.
-                // If Unity modifies our mesh after OnPostprocessModel, we'll catch it here.
-                string capturedPath = modelPath;
-                string capturedSidecar = Uv2DataAsset.GetSidecarPath(modelPath);
-                EditorApplication.delayCall += () =>
-                {
-                    try
-                    {
-                        var sidecar = AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(capturedSidecar);
-                        if (sidecar == null) return;
-
-                        var allMeshes = AssetDatabase.LoadAllAssetsAtPath(capturedPath);
-                        foreach (var obj in allMeshes)
-                        {
-                            var m = obj as Mesh;
-                            if (m == null) continue;
-
-                            var fp = MeshFingerprint.Compute(m);
-                            var e = sidecar.FindRobust(m.name, fp);
-                            if (e == null || e.optimizedPositions == null) continue;
-
-                            int expVerts = e.optimizedVertexCount;
-                            int actVerts = m.vertexCount;
-                            var actTris = m.triangles;
-                            var actPos = m.vertices;
-
-                            bool vertCountOk = actVerts == expVerts;
-                            bool triCountOk = actTris.Length == e.optimizedTriangles.Length;
-
-                            int posMismatch = 0;
-                            float maxDev = 0f;
-                            int maxDevIdx = -1;
-                            int cnt = System.Math.Min(actVerts, expVerts);
-                            for (int i = 0; i < cnt; i++)
-                            {
-                                float d = Vector3.Distance(actPos[i], e.optimizedPositions[i]);
-                                if (d > 1e-6f)
-                                {
-                                    posMismatch++;
-                                    if (d > maxDev) { maxDev = d; maxDevIdx = i; }
-                                }
-                            }
-
-                            int triMis = 0;
-                            int triCnt = System.Math.Min(actTris.Length, e.optimizedTriangles.Length);
-                            for (int i = 0; i < triCnt; i++)
-                                if (actTris[i] != e.optimizedTriangles[i]) triMis++;
-
-                            if (!vertCountOk || !triCountOk || posMismatch > 0 || triMis > 0)
-                            {
-                                UvtLog.Warn($"[UV2 POST-IMPORT] '{m.name}': Unity MODIFIED mesh after postprocessor! " +
-                                            $"verts={actVerts}(exp={expVerts}), tris={actTris.Length}(exp={e.optimizedTriangles.Length}), " +
-                                            $"posMismatch={posMismatch}(maxDev={maxDev:E3}@{maxDevIdx}), triMismatch={triMis}");
-                            }
-                            else
-                            {
-                                UvtLog.Info($"[UV2 POST-IMPORT] '{m.name}': OK — mesh unchanged after import ({actVerts} verts, {actTris.Length} tri-indices)");
-                            }
-                        }
-                    }
-                    catch (System.Exception ex)
-                    {
-                        UvtLog.Warn($"[UV2 POST-IMPORT] validation failed: {ex.Message}");
-                    }
-                };
+                // Read again once Unity's import pipeline is through: whatever changes a mesh after
+                // OnPostprocessModel shows only then.
+                ReplayedMeshCheck.AfterImport(modelPath, totals.storedMeshes);
             }
 
+        }
+
+        /// <summary>
+        /// Gives each mesh of the model its entry, once however many nodes show it: a second pass would find it welded
+        /// by the first, weld and remap it again, and report its FBX geometry as changed.
+        /// </summary>
+        internal static ReplayTotals ApplyEntries(GameObject root, Uv2DataAsset data)
+        {
+            var meshes = root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh)
+                .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(skinned => skinned.sharedMesh))
+                .Where(mesh => mesh != null).Distinct();
+            var totals = new ReplayTotals();
+            foreach (var mesh in meshes)
+            {
+                if (!ApplyEntryToMesh(data, mesh, out var s)) continue;
+                totals.applied++;
+                totals.fbxVerts += s.fbxVerts;
+                totals.finalVerts += s.finalVerts;
+                if (s.remapped) totals.remapped++;
+                if (s.replayUsed) totals.replayed++;
+                if (s.legacyUsed) totals.legacy++;
+                if (s.stale) totals.stale++;
+                totals.fallback += s.nearestFallbackCount + s.nearestAnyReuseCount;
+                if (s.storedMesh != null)
+                {
+                    totals.storedMeshes ??= new Dictionary<string, MeshUv2Entry>(System.StringComparer.Ordinal);
+                    totals.storedMeshes[mesh.name] = s.storedMesh;
+                }
+                UvtLog.Verbose($"[UV2 Postprocess] mesh '{mesh.name}': {s.fbxVerts}→{s.finalVerts} verts, " +
+                               $"remapped={s.remapped}, replay={s.replayUsed}, legacy={s.legacyUsed}");
+            }
+            return totals;
         }
 
         static bool IsManagedCollisionObjectName(string objectName, Uv2DataAsset data)
@@ -531,6 +502,7 @@ namespace SashaRX.UnityMeshLab
                         stats.finalVerts = mesh.vertexCount;
                         stats.remapped = false;
                         stats.replayUsed = true;
+                        if (HasGroundTruth(entry)) stats.storedMesh = entry;
                         ApplyStoredUvChannelsDirect(mesh, entry);
                         UvtLog.Verbose($"[UV2 Postprocess] '{mesh.name}': replay path includes " +
                                        $"meshopt={entry.stepMeshopt}, edgeWeld={entry.stepEdgeWeld}, symmetrySplit={symmetryStep}");
@@ -540,7 +512,7 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // ── Legacy path (no replay data in sidecar) ──
+            // ── Legacy path (no replay data in sidecar: every one written today) ──
             if (!string.IsNullOrEmpty(entry.reverseTransferJson)
                 && !SidecarStore.ReverseLegacyTopologySafe(mesh, entry)) return false;
             stats.legacyUsed = true;
@@ -568,17 +540,15 @@ namespace SashaRX.UnityMeshLab
                 {
                     try
                     {
+                        var uvWidths = Enumerable.Range(0, 8).Select(ch => UvWidth(mesh, ch)).ToArray();
                         mesh.Clear();
+                        mesh.indexFormat = welded.indexFormat;
                         mesh.vertices = welded.vertices;
                         mesh.normals = welded.normals;
                         mesh.tangents = welded.tangents;
                         mesh.colors = welded.colors;
                         for (int ch = 0; ch < 8; ch++)
-                        {
-                            var uvs = new List<Vector2>();
-                            welded.GetUVs(ch, uvs);
-                            if (uvs.Count > 0) mesh.SetUVs(ch, uvs);
-                        }
+                            CopyUvChannel(welded, mesh, ch, uvWidths[ch]);
                         mesh.boneWeights = welded.boneWeights;
                         mesh.bindposes = welded.bindposes;
                         mesh.subMeshCount = welded.subMeshCount;
@@ -609,40 +579,45 @@ namespace SashaRX.UnityMeshLab
 
             stats.finalVerts = mesh.vertexCount;
 
-            bool didRemap;
-            int nearestFallback, nearestAnyReuse, unmatched;
             int primaryTargetUvChannel = ResolvePrimaryTargetUvChannel(entry.targetUvChannel, mesh.name);
             string primaryLabel = $"channel {primaryTargetUvChannel}";
-            var uv2 = RemapUvSetIfNeeded(entry, entry.uv2, mesh, primaryLabel, out didRemap, out nearestFallback, out nearestAnyReuse, out unmatched, out bool remapAborted);
-            stats.remapped = didRemap;
-            stats.nearestFallbackCount = nearestFallback;
-            stats.nearestAnyReuseCount = nearestAnyReuse;
-            stats.unmatchedVerts = unmatched;
+            var primary = RemapUvSetIfNeeded(entry, entry.uv2, mesh, primaryLabel);
+            var uv2 = primary.uv;
+            stats.remapped = primary.remapped;
+            stats.nearestFallbackCount = primary.nearestFallbackCount;
+            stats.nearestAnyReuseCount = primary.nearestAnyReuseCount;
+            stats.unmatchedVerts = primary.unmatchedCount;
             // A partially resolved remap is worse than no remap: it would flatten
             // the untouched tail of the channel to (0,0). RemapUvSetIfNeeded has
             // already logged the reason.
-            if (remapAborted || uv2 == null || uv2.Length != mesh.vertexCount)
+            if (uv2 == null || uv2.Length != mesh.vertexCount)
                 return false;
             mesh.SetUVs(primaryTargetUvChannel, uv2);
-            if (entry.auxiliaryUv != null &&
+            if (entry.HasAuxiliaryUv &&
                 IsValidReplayUvChannel(entry.auxiliaryTargetUvChannel, mesh.name, "auxiliary"))
             {
-                bool auxDidRemap;
-                int auxNearestFallback, auxNearestAnyReuse, auxUnmatched;
-                var auxiliaryUv = RemapUvSetIfNeeded(
-                    entry,
-                    entry.auxiliaryUv,
-                    mesh,
-                    $"channel {entry.auxiliaryTargetUvChannel}",
-                    out auxDidRemap,
-                    out auxNearestFallback,
-                    out auxNearestAnyReuse,
-                    out auxUnmatched,
-                    out bool auxRemapAborted);
-                if (!auxRemapAborted && auxiliaryUv != null && auxiliaryUv.Length == mesh.vertexCount)
+                var auxiliaryUv = RemapUvSetIfNeeded(entry, entry.auxiliaryUv, mesh, $"channel {entry.auxiliaryTargetUvChannel}").uv;
+                if (auxiliaryUv != null && auxiliaryUv.Length == mesh.vertexCount)
                     mesh.SetUVs(entry.auxiliaryTargetUvChannel, auxiliaryUv);
             }
             return true;
+        }
+
+        static int UvWidth(Mesh mesh, int channel)
+        {
+            var attribute = UnityEngine.Rendering.VertexAttribute.TexCoord0 + channel;
+            return mesh.HasVertexAttribute(attribute) ? mesh.GetVertexAttributeDimension(attribute) : 0;
+        }
+
+        // A channel with the components it is to have: the weld gives its copy four in every channel past UV2.
+        static void CopyUvChannel(Mesh from, Mesh to, int channel, int width)
+        {
+            var uv = new List<Vector4>();
+            from.GetUVs(channel, uv);
+            if (uv.Count == 0) return;
+            if (width <= 2) to.SetUVs(channel, uv.ConvertAll(v => (Vector2)v));
+            else if (width == 3) to.SetUVs(channel, uv.ConvertAll(v => (Vector3)v));
+            else to.SetUVs(channel, uv);
         }
 
         static void ApplyStoredUvChannelsDirect(Mesh mesh, MeshUv2Entry entry)
@@ -658,7 +633,7 @@ namespace SashaRX.UnityMeshLab
 
         static void ApplyAuxiliaryUvChannel(Mesh mesh, MeshUv2Entry entry)
         {
-            if (mesh == null || entry?.auxiliaryUv == null) return;
+            if (mesh == null || entry == null || !entry.HasAuxiliaryUv) return;
             if (!IsValidReplayUvChannel(entry.auxiliaryTargetUvChannel, mesh.name, "auxiliary")) return;
             if (entry.auxiliaryUv.Length != mesh.vertexCount) return;
             mesh.SetUVs(entry.auxiliaryTargetUvChannel, entry.auxiliaryUv);
@@ -701,13 +676,19 @@ namespace SashaRX.UnityMeshLab
             return false;
         }
 
+        // Whether the entry keeps every vertex of the mesh it was made for. Only an old sidecar's does; in one written
+        // now, or read back by Unity, the array is there and empty.
+        internal static bool HasGroundTruth(MeshUv2Entry entry) =>
+            entry.optimizedPositions != null && entry.optimizedPositions.Length > 0 &&
+            entry.optimizedPositions.Length == entry.optimizedVertexCount;
+
         /// <summary>
         /// Deterministic mesh rebuild from stored remap table.
         /// Takes raw FBX mesh, applies stored vertex remap + triangle indices
         /// to produce the exact same optimized mesh every time.
         /// No MeshOptimizer or UvEdgeWeld calls — pure table-driven permutation.
         ///
-        /// Vertex order correctness: ApplyUv2ToFbx pre-disables generateSecondaryUV
+        /// Vertex order correctness: an apply of UV2 pre-disables generateSecondaryUV
         /// before building the remap, so the reimported mesh seen here has the same
         /// vertex order as e.fbxMesh had when the remap was computed.
         /// </summary>
@@ -819,13 +800,11 @@ namespace SashaRX.UnityMeshLab
 
             // Read UV channels (0–7, skip channel 1 which is UV2 — we'll write that from sidecar)
             var rawUvs = new List<Vector2>[8];
-            var rawUvDim = new int[8];
             for (int ch = 0; ch < 8; ch++)
             {
                 if (ch == 1) continue; // UV2 comes from sidecar
                 var attr = (UnityEngine.Rendering.VertexAttribute)((int)UnityEngine.Rendering.VertexAttribute.TexCoord0 + ch);
                 if (!mesh.HasVertexAttribute(attr)) continue;
-                rawUvDim[ch] = mesh.GetVertexAttributeDimension(attr);
                 rawUvs[ch] = new List<Vector2>();
                 mesh.GetUVs(ch, rawUvs[ch]);
             }
@@ -834,7 +813,7 @@ namespace SashaRX.UnityMeshLab
             // If ground-truth vertex data is available, use it DIRECTLY for positions/normals/tangents.
             // This completely bypasses the remap for geometry, eliminating all remap-related vertex errors.
             // The remap is only used for UV channels and as a fallback for legacy color data.
-            bool hasGroundTruth = entry.optimizedPositions != null && entry.optimizedPositions.Length == optCount;
+            bool hasGroundTruth = HasGroundTruth(entry);
 
             var optPos = new Vector3[optCount];
             var optNormals = rawNormals != null && rawNormals.Length == rawCount ? new Vector3[optCount] : null;
@@ -1193,7 +1172,7 @@ namespace SashaRX.UnityMeshLab
             var posLookup = new Dictionary<(int, int, int), List<int>>();
             for (int i = 0; i < storedCount; i++)
             {
-                var key = QuantizePosForRemap(storedPos[i]);
+                var key = QuantizePos(storedPos[i]);
                 if (!posLookup.TryGetValue(key, out var list))
                 {
                     list = new List<int>(2);
@@ -1217,7 +1196,7 @@ namespace SashaRX.UnityMeshLab
 
             for (int i = 0; i < newCount; i++)
             {
-                var key = QuantizePosForRemap(newPos[i]);
+                var key = QuantizePos(newPos[i]);
                 if (!posLookup.TryGetValue(key, out var candidates)) continue;
 
                 int bestOld = PickBestCandidate(candidates, i, origRemap, coveredOpt,
@@ -1349,13 +1328,14 @@ namespace SashaRX.UnityMeshLab
             return bestOld;
         }
 
-        static (int, int, int) QuantizePosForRemap(Vector3 pos)
+        /// <summary>A stored UV set as a mesh takes it, and how the mesh's vertices met the stored ones.</summary>
+        internal struct RemappedUv
         {
-            return (
-                Mathf.RoundToInt(pos.x * 10000f),
-                Mathf.RoundToInt(pos.y * 10000f),
-                Mathf.RoundToInt(pos.z * 10000f)
-            );
+            internal Vector2[] uv;               // null when the remap was given up: a half-done one is worse than none
+            internal bool remapped;              // false when the entry keeps no positions and its UVs are taken in order
+            internal int nearestFallbackCount;   // vertices given a stored one no other vertex had, at a place rounded otherwise
+            internal int nearestAnyReuseCount;   // vertices given a stored one that another vertex has too
+            internal int unmatchedCount;         // vertices left at (0,0)
         }
 
         /// <summary>
@@ -1364,38 +1344,30 @@ namespace SashaRX.UnityMeshLab
         /// workflow and the postprocessor (different starting vertex count/order from FBX reimport).
         /// This remaps UV2 by matching vertex positions so the correct UV2 reaches each vertex.
         /// </summary>
-        static Vector2[] RemapUvSetIfNeeded(
-            MeshUv2Entry entry,
-            Vector2[] sourceUv,
-            Mesh mesh,
-            string channelLabel,
-            out bool didRemap,
-            out int nearestFallbackCount,
-            out int nearestAnyReuseCount,
-            out int unmatchedCount,
-            out bool aborted)
+        static RemappedUv RemapUvSetIfNeeded(MeshUv2Entry entry, Vector2[] sourceUv, Mesh mesh, string channelLabel)
         {
-            didRemap = false;
-            nearestFallbackCount = 0;
-            nearestAnyReuseCount = 0;
-            unmatchedCount = 0;
-            aborted = false;
-
             // No position data stored — backward compat, use UV2 as-is
-            if (sourceUv == null) return null;
-            if (entry.vertPositions == null || entry.vertPositions.Length != sourceUv.Length)
-                return sourceUv;
-
-            var meshPos = mesh.vertices;
-            int count = meshPos.Length;
+            if (sourceUv == null || entry.vertPositions == null || entry.vertPositions.Length != sourceUv.Length)
+                return new RemappedUv { uv = sourceUv };
 
             // Always remap: meshopt may reorder vertices differently between
             // editor workflow and postprocessor (e.g. 616→547→425 vs 616→587→425),
             // causing vertex order to diverge even when final counts match.
-
-            // Vertex order differs — remap UV2 by matching positions
             var meshUv0 = new List<Vector2>();
             mesh.GetUVs(0, meshUv0);
+            return RemapByPosition(entry, sourceUv, mesh.vertices, meshUv0, mesh.name, channelLabel);
+        }
+
+        /// <summary>
+        /// <paramref name="sourceUv"/>, one for each stored position of the entry, for a mesh of these
+        /// <paramref name="meshPos"/> and <paramref name="meshUv0"/>: each vertex takes the UV stored at its position, at one
+        /// that several stored vertices share the one with its UV0.
+        /// </summary>
+        internal static RemappedUv RemapByPosition(MeshUv2Entry entry, Vector2[] sourceUv, Vector3[] meshPos,
+            List<Vector2> meshUv0, string meshName, string channelLabel)
+        {
+            int count = meshPos.Length;
+            var remap = new RemappedUv();
             bool hasUv0 = entry.vertUv0 != null &&
                           entry.vertUv0.Length == sourceUv.Length &&
                           meshUv0.Count == count;
@@ -1486,84 +1458,62 @@ namespace SashaRX.UnityMeshLab
             // float rounding), find nearest unused sidecar vertex by 3D distance.
             if (matched < count)
             {
-                // Collect unmatched mesh vertex indices
-                var unmatchedMesh = new List<int>(count - matched);
-                for (int i = 0; i < count; i++)
-                    if (!meshMatched[i])
-                        unmatchedMesh.Add(i);
+                // Found through a tree of them: a small move of the FBX's vertices leaves many to look for, and a scan of every
+                // stored one for each would use up the comparisons and leave the mesh without its UV2.
+                int storedCount = entry.vertPositions.Length;
+                var storedIndices = Enumerable.Range(0, storedCount).ToArray();
+                // Each a triangle with its three corners in one point.
+                var stored = new TriangleBvh(entry.vertPositions, Enumerable.Range(0, storedCount * 3).Select(corner => corner / 3).ToArray());
+                var storedUv0 = hasUv0 ? entry.vertUv0 : null;
 
-                // Collect unused sidecar indices
-                var unusedSidecar = new List<int>(sourceUv.Length - matched);
-                for (int i = 0; i < used.Length; i++)
-                    if (!used[i]) unusedSidecar.Add(i);
-
-                int fallbackMatched = 0;
-                foreach (int mi in unmatchedMesh)
+                for (int mi = 0; mi < count && candidateChecksRemaining > 0; mi++)
                 {
-                    if (candidateChecksRemaining <= 0) break;
-                    float bestDist = float.MaxValue;
-                    int bestIdx = -1;
-                    int bestListIdx = -1;
+                    if (meshMatched[mi]) continue;
+                    var uv0 = hasUv0 ? meshUv0[mi] : default;
 
-                    // First try: nearest UNUSED sidecar vertex within tight tolerance (1mm)
-                    for (int j = 0; j < unusedSidecar.Count; j++)
-                    {
-                        if (candidateChecksRemaining-- <= 0) break;
-                        int si = unusedSidecar[j];
-                        float d = Vector3.SqrMagnitude(meshPos[mi] - entry.vertPositions[si]);
-                        if (d < bestDist)
-                        {
-                            bestDist = d;
-                            bestIdx = si;
-                            bestListIdx = j;
-                        }
-                    }
-
-                    if (bestIdx >= 0 && bestDist < 1e-4f)
+                    // First try: a stored vertex no other has, at the place nearest to it within 1 mm.
+                    int near = stored.FindNearestInGroups(meshPos[mi], MaxRoundingDistance, storedIndices,
+                        i => candidateChecksRemaining-- > 0 && !used[i]).triangleIndex;
+                    int bestIdx = near < 0 ? -1
+                        : OneOfPlace(posLookup[QuantizePos(entry.vertPositions[near])], used, uv0, storedUv0, ref candidateChecksRemaining);
+                    if (bestIdx >= 0)
                     {
                         result[mi] = sourceUv[bestIdx];
                         used[bestIdx] = true;
-                        int lastListIdx = unusedSidecar.Count - 1;
-                        unusedSidecar[bestListIdx] = unusedSidecar[lastListIdx];
-                        unusedSidecar.RemoveAt(lastListIdx);
                         matched++;
-                        fallbackMatched++;
-                        nearestFallbackCount++;
+                        remap.nearestFallbackCount++;
                         continue;
                     }
 
-                    // Second try: nearest ANY sidecar vertex (allow reuse).
-                    // This handles the case where mesh has more vertices than sidecar
-                    // (e.g. meshopt produces slightly different count on reimport):
-                    // duplicate/nearby positions inherit UV2 from the closest existing point.
-                    bestDist = float.MaxValue;
-                    bestIdx = -1;
-                    for (int si = 0; si < entry.vertPositions.Length; si++)
+                    // Second try: the stored vertices at its own place, or at the one nearest to it, shared with those that
+                    // have them. This is for a mesh with more vertices than the sidecar (e.g. meshopt produces slightly
+                    // different count on reimport).
+                    if (!posLookup.TryGetValue(QuantizePos(meshPos[mi]), out var place))
                     {
-                        if (candidateChecksRemaining-- <= 0) break;
-                        float d = Vector3.SqrMagnitude(meshPos[mi] - entry.vertPositions[si]);
-                        if (d < bestDist) { bestDist = d; bestIdx = si; }
+                        near = stored.FindNearestInGroups(meshPos[mi], float.PositiveInfinity, storedIndices,
+                            _ => candidateChecksRemaining-- > 0).triangleIndex;
+                        if (near >= 0) place = posLookup[QuantizePos(entry.vertPositions[near])];
                     }
+                    bestIdx = place == null ? -1 : OneOfPlace(place, null, uv0, storedUv0, ref candidateChecksRemaining);
                     if (bestIdx >= 0)
                     {
                         result[mi] = sourceUv[bestIdx];
                         matched++;
-                        fallbackMatched++;
-                        nearestAnyReuseCount++;
+                        remap.nearestAnyReuseCount++;
                     }
                 }
 
-                if (nearestFallbackCount > 0)
-                    UvtLog.Info($"[UV2 Postprocess] '{mesh.name}': {nearestFallbackCount} {channelLabel} vertices matched by nearest-unused fallback");
+                if (remap.nearestFallbackCount > 0)
+                    UvtLog.Info($"[UV2 Postprocess] '{meshName}': {remap.nearestFallbackCount} {channelLabel} vertices matched by nearest-unused fallback");
 
-                if (nearestAnyReuseCount > 0)
+                if (remap.nearestAnyReuseCount > 0)
                 {
-                    string severity = nearestAnyReuseCount > 5 ? "Sidecar may be invalid." : "Acceptable.";
-                    UvtLog.Warn($"[UV2 Postprocess] '{mesh.name}': {nearestAnyReuseCount} {channelLabel} vertices used nearest-ANY fallback (reuse). {severity}");
+                    string severity = remap.nearestAnyReuseCount > 5 ? "Sidecar may be invalid." : "Acceptable.";
+                    UvtLog.Warn($"[UV2 Postprocess] '{meshName}': {remap.nearestAnyReuseCount} {channelLabel} vertices used nearest-ANY fallback (reuse). {severity}");
                 }
             }
 
-            unmatchedCount = count - matched;
+            remap.unmatchedCount = count - matched;
 
             // Running out of comparison budget leaves the tail of `result` at
             // (0,0). Handing that back would write a half-remapped channel into
@@ -1571,20 +1521,39 @@ namespace SashaRX.UnityMeshLab
             // instead — same contract as the stale-remap abort.
             if (candidateChecksRemaining <= 0 && matched < count)
             {
-                aborted = true;
-                UvtLog.Warn($"[UV2 Postprocess] '{mesh.name}': {channelLabel} remap comparison limit reached " +
+                UvtLog.Warn($"[UV2 Postprocess] '{meshName}': {channelLabel} remap comparison limit reached " +
                             $"with {count - matched}/{count} vertices unresolved — " +
                             "replay aborted, mesh left untouched.");
-                return null;
+                return remap;
             }
 
-            didRemap = true;
-
             if (matched < count)
-                UvtLog.Warn($"[UV2 Postprocess] '{mesh.name}': {channelLabel} position remap {matched}/{count} " +
+                UvtLog.Warn($"[UV2 Postprocess] '{meshName}': {channelLabel} position remap {matched}/{count} " +
                                  "(unmatched vertices will keep zero)");
 
-            return result;
+            remap.uv = result;
+            remap.remapped = true;
+            return remap;
+        }
+
+        // The stored vertex a mesh's vertex takes of those at one place: the one with the nearest UV0, since they are the sides of
+        // a seam, each on its own chart; without UV0s (null) the first. Those in taken are passed over (null: none is). -1 when
+        // all are taken, or when no comparison is left for the first of them.
+        static int OneOfPlace(List<int> place, bool[] taken, Vector2 uv0, Vector2[] storedUv0, ref int candidateChecksRemaining)
+        {
+            int nearest = -1;
+            float nearestDistance = float.MaxValue;
+            foreach (int candidate in place)
+            {
+                if (candidateChecksRemaining-- <= 0) break;
+                if (taken != null && taken[candidate]) continue;
+                if (storedUv0 == null) return candidate;
+                float distance = Vector2.SqrMagnitude(uv0 - storedUv0[candidate]);
+                if (nearest >= 0 && distance >= nearestDistance) continue;
+                nearest = candidate;
+                nearestDistance = distance;
+            }
+            return nearest;
         }
 
         internal static (int, int, int) QuantizePos(Vector3 pos)

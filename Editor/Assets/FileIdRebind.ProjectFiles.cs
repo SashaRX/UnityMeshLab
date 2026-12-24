@@ -23,7 +23,6 @@ namespace SashaRX.UnityMeshLab
             internal readonly string guid;
             // Taken from the project's reference index at the last read or refresh.
             HashSet<string> users = new HashSet<string>(StringComparer.Ordinal);
-            HashSet<string> binary = new HashSet<string>(StringComparer.Ordinal);
             // The binary files among the users (by what the asset database says they depend on), and the binary files
             // whose dependencies were not read into the index yet: only those are asked about one by one.
             HashSet<string> binaryUsers = new HashSet<string>(StringComparer.Ordinal);
@@ -37,9 +36,6 @@ namespace SashaRX.UnityMeshLab
 
             /// <summary>Counts the changes of what this holds (a user's text read again, one come or gone): a result worked out of it is of the version it was worked at.</summary>
             internal int Version { get; private set; }
-
-            /// <summary>The files saved as binary.</summary>
-            internal IReadOnlyCollection<string> Binary => binary;
 
             /// <summary>The files saved as binary that use the model, directly or through a chain of assets, as far as the index knows them.</summary>
             internal IReadOnlyCollection<string> BinaryUsers => binaryUsers;
@@ -175,7 +171,6 @@ namespace SashaRX.UnityMeshLab
                 var stamps = ReferenceIndex.With(index =>
                 {
                     users = index.Users(guid);
-                    binary = new HashSet<string>(index.BinaryFiles, StringComparer.Ordinal);
                     binaryUnread = new HashSet<string>(index.BinaryToAsk(), StringComparer.Ordinal);
                     binaryUsers = new HashSet<string>(StringComparer.Ordinal);
                     guidOf = new Dictionary<string, string>(StringComparer.Ordinal);

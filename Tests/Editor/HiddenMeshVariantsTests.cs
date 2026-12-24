@@ -129,6 +129,24 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotNull(prefab.transform.Find("Fence_Back_LOD0"));
         }
 
+        // One prefab may stand in the level hundreds of times: a Cancel is answered between two instances, and the report
+        // says how many have the new prefab.
+        [Test]
+        public void ARunStoppedBetweenTwoInstancesReportsTheOnesSwapped()
+        {
+            var first = Instance();
+            var second = Instance();
+            var plan = Look(Of(first, "Fence_Back_LOD0"), Of(second, "Fence_Back_LOD0"));
+            Assert.AreEqual(1, plan.items.Count);
+            using (var save = HiddenMeshVariants.Save(plan))
+                while (plan.report.instances == 0) Assert.IsTrue(save.MoveNext());
+
+            Assert.AreEqual(1, plan.report.instances);
+            Assert.AreEqual(1, plan.report.renderers);
+            Assert.AreEqual(VariantPath, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(first));
+            Assert.AreEqual(prefab, PrefabUtility.GetCorrespondingObjectFromSource(second), "Not reached: as it was.");
+        }
+
         [Test]
         public void TheSameMeshesHiddenAgainUseTheSavedVariantAndOthersGetANumber()
         {
@@ -215,8 +233,9 @@ namespace SashaRX.UnityMeshLab.Tests
                 "Turned off or gone, the LODGroup no longer lists it.");
 
             var report = new HiddenMeshVariants.Report();
-            report.Swapped(3, 2, turnedOff);
+            for (int instance = 0; instance < 3; instance++) report.Swapped(2, turnedOff, instance == 0);
             Assert.AreEqual(3, report.instances);
+            Assert.AreEqual(1, report.undoSteps);
             Assert.AreEqual(3, report.renderers, "Of the two hidden meshes only one is gone from each of the three instances.");
         }
 

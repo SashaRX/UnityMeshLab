@@ -267,10 +267,10 @@ namespace SashaRX.UnityMeshLab
             byte[][] encoded = null;
             if (sliced)
             {
-                using var wait = UiJob.Wait("Encoding the maps", _ => EncodeAll(maps, onWorker: true), bytes => encoded = bytes, from);
+                using var wait = UiJob.Wait("Encoding the maps", _ => EncodeAll(maps), bytes => encoded = bytes, from);
                 while (wait.MoveNext()) yield return wait.Current;
             }
-            else encoded = EncodeAll(maps, onWorker: false);
+            else encoded = EncodeAll(maps);
             var paths = new string[MapNames.Length];
             for (int i = 0; i < paths.Length; ++i)
             {
@@ -545,20 +545,20 @@ namespace SashaRX.UnityMeshLab
             MeshTransform.BakeMatrix(mesh, Matrix4x4.Scale(scale));
         }
 
-        // The five maps' files. onWorker: straight from the buffers, no texture (safe on a worker thread).
-        static byte[][] EncodeAll(RemeshBaker.Maps maps, bool onWorker)
+        // The five maps' files, straight from the buffers (safe on a worker thread).
+        static byte[][] EncodeAll(RemeshBaker.Maps maps)
         {
             var bytes = new byte[MapNames.Length][];
-            for (int i = 0; i < bytes.Length; ++i) bytes[i] = Encode(maps, i, onWorker);
+            for (int i = 0; i < bytes.Length; ++i) bytes[i] = Encode(maps, i);
             return bytes;
         }
 
-        static byte[] Encode(RemeshBaker.Maps maps, int index, bool onWorker)
+        static byte[] Encode(RemeshBaker.Maps maps, int index)
         {
             var pixels = index == 0 ? maps.color : index == 1 ? maps.normal : index == 2 ? maps.metal : maps.ao;
             var bytes = index == EmissionMap
-                ? onWorker ? TextureAssets.EncodeExrPixels(maps.emission, maps.size, maps.size) : TextureAssets.EncodeExr(maps.emission, maps.size, maps.size)
-                : onWorker ? TextureAssets.EncodePngPixels(pixels, maps.size, maps.size) : TextureAssets.EncodePng(pixels, maps.size, maps.size);
+                ? TextureAssets.EncodeExr(maps.emission, maps.size, maps.size)
+                : TextureAssets.EncodePng(pixels, maps.size, maps.size);
             // A missing or mis-sized buffer is a bake bug; say which map, and let the
             // export roll its folder back as it does for every other failure.
             if (bytes == null) throw new InvalidOperationException($"Map '{MapNames[index]}' has no {maps.size}×{maps.size} pixel buffer to write.");

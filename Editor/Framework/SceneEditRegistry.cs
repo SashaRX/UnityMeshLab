@@ -2,7 +2,6 @@
 
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -179,18 +178,8 @@ namespace SashaRX.UnityMeshLab
         /// The mesh sub-asset of <paramref name="assetPath"/> with <paramref name="localId"/>, else the one
         /// of that <paramref name="name"/> when the file has exactly one, else null. Importers can
         /// regenerate the ids of a model's meshes; the name then settles it when it is unique in the file.
+        /// For many meshes of a file take one <see cref="ImportedMeshes"/>: this loads the file each time.
         /// </summary>
-        internal static Mesh FindImported(string assetPath, long localId, string name)
-        {
-            if (string.IsNullOrEmpty(assetPath)) return null;
-            var meshes = AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<Mesh>().ToArray();
-            if (localId != 0)
-            {
-                var byId = meshes.FirstOrDefault(mesh => AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string _, out long id) && id == localId);
-                if (byId != null) return byId;
-            }
-            var named = meshes.Where(mesh => mesh.name == name).ToArray();
-            return named.Length == 1 ? named[0] : null;
-        }
+        internal static Mesh FindImported(string assetPath, long localId, string name) => new ImportedMeshes().Find(assetPath, localId, name);
     }
 }

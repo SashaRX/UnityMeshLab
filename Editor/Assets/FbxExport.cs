@@ -365,11 +365,19 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
-        internal static void ReimportWithoutSidecars(string path, Action import)
+        internal static void ReimportWithoutSidecars(string path, Action import) => ReimportWithoutSidecars(new[] { path }, import);
+
+        /// <summary>Runs <paramref name="import"/>, which imports the files at <paramref name="paths"/>, with their sidecars left out.</summary>
+        internal static void ReimportWithoutSidecars(IReadOnlyCollection<string> paths, Action import)
         {
-            bool added = Uv2AssetPostprocessor.bypassPaths.Add(path);
-            try { import(); }
-            finally { if (added) Uv2AssetPostprocessor.bypassPaths.Remove(path); }
+            var added = new List<string>(paths.Count);
+            try
+            {
+                foreach (string path in paths)
+                    if (Uv2AssetPostprocessor.bypassPaths.Add(path)) added.Add(path);
+                import();
+            }
+            finally { foreach (string path in added) Uv2AssetPostprocessor.bypassPaths.Remove(path); }
         }
 
         /// <summary>

@@ -4,12 +4,12 @@
 // It is UV2 Transfer's own full pipeline (Make Lightmap UVs) and its own save into the FBX, not a second packer: an instance of the model in a
 // preview scene of its own (no scene of the user's is touched), a workflow over it that no window shows, with the
 // settings saved with the model when it has them (else the tab's defaults), then the pipeline (analyze, weld,
-// symmetry, repack of the source LOD, transfer to the other levels, the auto-tune's tries) and ApplyUv2ToFbx, which
-// stores the new UV2 for the model's import and reimports it.
+// symmetry, repack of the source LOD, transfer to the other levels, the auto-tune's tries) and MeshAssetOperations.ApplyUv2Steps,
+// which stores the new UV2 for the model's import and reimports it.
 //
 // In the steps of a job (sliced) the pipeline runs as the tab's Run Full Pipeline runs it: its packs and transfers
 // on workers, the editor drawing between them, the steps of it that Unity's meshes need on the main thread as they
-// are in the tab. Apply, an import, is one step. In one call (batch mode) the same runs where it is called.
+// are in the tab, Apply's two imports a step each. In one call (batch mode) the same runs where it is called.
 
 using System;
 using System.Collections.Generic;
@@ -69,20 +69,30 @@ namespace SashaRX.UnityMeshLab
                 run = workflow.ExecFullPipelineImpl("Prepare", useAsync: sliced);
                 // Called in one call (batch mode) the pipeline ran in it: nothing would run its continuations between frames.
                 if (!sliced && !run.IsCompleted) throw new InvalidOperationException("The pipeline did not finish in the call that ran it.");
-                while (!run.IsCompleted)
+                // The job stays until the pipeline has stopped (its reload lock, its busy state): a Cancel meanwhile is
+                // passed on to the pipeline, which watches UvProgress.CancelRequested, and takes the job after it. Ended
+                // first, the job would clear the request with its own operation, and the pipeline would run to its end.
+                bool stopped;
+                using (UiJob.HoldCancel())
                 {
-                    // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
-                    UiJob.RestOfFrame();
-                    yield return .5f;
+                    while (!run.IsCompleted)
+                    {
+                        UiJob.PassCancelOn();
+                        // The pipeline's continuations run between the editor's frames: this frame's slice ends here.
+                        UiJob.RestOfFrame();
+                        yield return .5f;
+                    }
+                    stopped = UiJob.Current?.CancelWaiting == true;
                 }
                 // Complete here: its result, or its own error, is read without a wait.
                 if (run.IsFaulted) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(run.Exception.GetBaseException()).Throw();
-                bool completed = !run.IsCanceled && run.Result;
+                // A Cancel that came as the pipeline ended: what it made is not applied.
+                bool completed = !stopped && !run.IsCanceled && run.Result;
                 EditorApplication.UnlockReloadAssemblies();
                 locked = false;
                 if (!completed)
                 {
-                    result.refusal = workflow.fullPipelineCancelled ? "the pipeline was cancelled" : "the pipeline did not complete (see the Console)";
+                    result.refusal = stopped || workflow.fullPipelineCancelled ? "the pipeline was cancelled" : "the pipeline did not complete (see the Console)";
                     over(result);
                     yield break;
                 }
@@ -99,8 +109,10 @@ namespace SashaRX.UnityMeshLab
                     yield break;
                 }
                 if (sliced) yield return .9f;
-                // One step: the new UV2 stored for the import and the model reimported, which Unity does not split.
-                context.Assets.ApplyUv2Public();
+                // The new UV2 stored for the import and the model reimported, each import one step: Unity does not split it.
+                using (var apply = context.Assets.ApplyUv2Steps())
+                    while (apply.MoveNext())
+                        if (sliced) yield return .9f + .1f * apply.Current;
                 result.applied = ModelUv2.Has(modelPath) || !ModelUv2.Kept;
                 if (!result.applied) result.refusal = "the new UV2 could not be stored (see the Console)";
                 over(result);
@@ -114,10 +126,8 @@ namespace SashaRX.UnityMeshLab
                 }
                 if (run != null && !run.IsCompleted)
                 {
-                    // Stopped while the pipeline runs (Cancel): it is asked to stop, and what it works on goes once it has.
-                    // Told to it alone too: its first stages run before it has an operation of its own, and the job's,
-                    // whose Cancel this was, is over by its next step.
-                    workflow.stopAsked = true;
+                    // Stopped while the pipeline runs by what is no Cancel (an error, the job's watchdog): it is asked to
+                    // stop, and what it works on goes once it has.
                     UvProgress.RequestCancel();
                     run.ContinueWith(_ => Release(), System.Threading.Tasks.TaskScheduler.FromCurrentSynchronizationContext());
                 }

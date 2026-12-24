@@ -243,6 +243,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - FBX save: matching, seams, welds, smoothing, new levels and collision, and the writing of the file no longer hold the editor for seconds on a large model, and Cancel works until the new file is put in place.
 - FBX save: the corners of each mesh are matched once instead of twice, meshes that are not loaded and need new lightmap UVs are split in one pass over the file, and files with many maps, many collision parts or meshes split into many materials are saved quicker.
 - Cleanup writes a fixed FBX in the background, so Cancel works meanwhile, and checks an FBX in less time and memory.
+- A model with a saved Projection UV2 is selected, undone and edited without a pause of 0.1 to 0.2 s for each 100,000 triangles; only the first read after a change checks its record.
+- UV2 Transfer: Save UV2 (Sidecar) and Try UV2 on the Model show their progress and can be cancelled. The model's FBX files are imported together, not one after another, and a Cancel never leaves the model without its UV2.
+- Overwrite FBX keeps the editor responsive while it reads the UV2 of a large model for its sidecar.
+- Visibility: Make Prefabs Without Them can be cancelled while it swaps the prefab instances in the level, and the status says how many were swapped.
+- UV2 Transfer: Make Lightmap UVs and Transfer to LODs measure and check each mesh in the background; the editor no longer stops for each of them.
 
 ### Deprecated
 - For scripts that call Mesh Lab: public members nothing in Mesh Lab uses are marked `[Obsolete]`, still work, and go all together in 2.0. Whole types: `BorderPrimitiveDetector`, `UvMetricCalculator`, `SampleType`, `RegionSignature`, `UvShellData`, `TriangleMetrics`, `SourceMeshData`, `PointBinding`, `BorderPair`, `TriangleTransferResult`, `TargetTransferState`, `ShellColorModelPreview.PreviewShellCache` with its `Apply`. Of the saves: `ExportVertexColorsToFbx` of `MeshAssetOperations`, and the export and `ApplyUv2Public` methods of `UvTransferWorkflow` that only pass a call on to `MeshAssetOperations`. Of the geometry and UV classes: `CoverageSplitSolver.Solve` and `UpgradePoorCoverageToMerged`, `GroupedShellTransfer.TransferAsync` and the `Transfer` of source infos, `StripParameterization.Transfer`, `EdgeAnalyzer.FindHardEdgeVertices` and `FindBorderVertices`, `Uv0Analyzer.WeldUv0`, `WeldInPlace(Mesh)` and `SourceGuidedWeld`, `XatlasRepack.RepackUv` and `ApplyBorderInset`, `MeshoptNative.meshoptSimplify` with its two flags. The rest are single members of the window's view classes, of `VertexAOBaker`, `ValidationReport`, `MeshEntry`, `UvToolContext`, `TexturePackingFiles` and `UvProgress`; the compiler names each where it is used.
@@ -484,8 +489,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Overwrite FBX no longer stops with an error when a renderer has one empty material slot more than an object the FBX gives no material.
 - On Windows, reading a read-only FBX no longer ends with an error and no longer leaves its temporary folder behind.
 - Cleanup no longer overwrites an FBX that another program saved while it was being cleaned; it keeps that save and says so.
+- Collision: a saved collider of more than 65,535 vertices keeps all its triangles when it is written into the FBX.
+- Apply UV2, Overwrite FBX and Remove Saved UV2 no longer save the materials, prefabs and other assets you had changed and not saved yet; only the model's sidecar is written, which is faster in a large project.
+- UV2 Transfer: on an import after the model got more vertices at a UV seam, such a vertex takes the lightmap UV of its own side of the seam; before, it could take one of another chart up to 1 cm away, a streak in the bake.
+- UV2 Transfer: a model imported with Keep Quads keeps its quads when its saved UV2 is put back on import; they became triangles where UV seams had been welded.
+- With Sidecar UV2 Mode on, an import no longer warns 'Unity MODIFIED mesh after postprocessor' for meshes nothing has changed, and no longer reads every mesh again to find that out.
+- No more 'sidecar auxiliary UV channel -1 is invalid' warning for each mesh on Apply UV2 and on import.
+- A mesh that several objects of a model share takes its saved UV2 once on import, without the false warning that its FBX geometry has changed.
+- UV2 Transfer: with Sidecar UV2 Mode off, trying Apply UV2 again and again no longer fills the memory with the UV2 of every try.
+- UV2 Transfer: when Save UV2 (Sidecar) or Try UV2 on the Model fails half way, the model gets back the UV2 it had, and the tab says why it failed.
+- Overwrite FBX on a model without a LODGroup: an object keeps its own mesh when another mesh of the file has the same name.
+- Overwrite FBX on a model of several files: after a save of only some of them the scene shows the files' meshes, and the changes of the other files can still be saved or tried.
+- Overwrite FBX on a model of several files: a file that already holds its result counts as saved, so it no longer leaves the whole save unfinished.
+- Overwrite FBX: an edited mesh that stays in the scene after a save keeps the number of components of its UV sets.
+- Overwrite FBX: a rebuild that is taken back puts the FBX and its .meta back whole or not at all.
+- Opening the Mesh Lab menu with many assets selected no longer loads them.
 - ReStruct: when the FBX was written but its `.meta` could not be put back or a leftover file could not be deleted, the tab says that the file is written, keeps the backup, and the paths kept beside the FBX follow the new names. It said that nothing was written.
 - FBX save: import settings applied in the Inspector while an FBX is being written are kept.
+- UV canvas: Island Match is painted on the islands in the Lightmap preview, not at the UVs as they are in the mesh.
+- The canvas: the Validation fill checks the meshes in the background and once, with a count of those that are in; it held the window, and every tick in the mesh list checked all of them again.
+- UV2 Transfer: a tick, a click on a mesh name or a finished LOD no longer measures the whole model's surface again.
+- UV2 Transfer: the mesh list no longer slows the window on a model of hundreds of meshes.
+- UV2 Transfer: Make Lightmap UVs can be cancelled, and shows its progress, from its first stage on; the save buttons and other tabs' work wait for it.
+- UV2 Transfer: Make Lightmap UVs no longer holds the editor for a whole dense mesh while it checks UV0, orders triangles, joins false seams and finds islands; the results are the same.
+- UV2 Transfer: Make Lightmap UVs copies and compares meshes in short steps, and only the ticked ones.
+- UV2 Transfer: a run cancelled between two LODs of the transfer is a cancelled run, not a complete one, and the LODs it reached are shown as holding a new UV2.
+- UV2 Transfer: Repack stops at a Cancel while it prepares the meshes, and no longer finishes all of them in one frame.
+- UV2 Transfer: one Cancel stops Repack Only with Atlas per mesh on; it stopped only the mesh being packed, and the next ones went on.
+- UV2 Transfer: Transfer to LODs that is cancelled or fails no longer leaves other LODs with the UV2 of the layout before, which a save then wrote into the FBX.
+- UV2 Transfer: when Transfer to LODs fails at a later LOD of a model that keeps LOD0's own lightmap UV, the LODs it made can be saved or discarded.
+- UV2 Transfer: an Undo while the lightmap UVs are made stops the run and says so; it went on over the meshes read again and ended as complete, or failed on a mesh that was gone.
+- UV2 Transfer: discarding a new UV2 also drops what its check found and the record of a Reverse UV result no file has.
+- UV2 Transfer: the UV spot in the Scene view stands in the right place for UV2 to UV7 too.
+- UV2 Transfer: the UV spot in the Scene view finds the point under the mouse on meshes over 100,000 triangles and on faces of a fraction of a millimetre.
+- Prepare: a Cancel during the UV2 step stops the UV2 pipeline behind it too.
+- Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.
@@ -700,6 +738,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Removed
 - Collision tab: the **Shapes** mode, which cut a model's parts into boxes, with its One Mesh / Convex Hulls switch, Max Shapes and the **Dynamic** and **Dynamic Light** presets built on it. A moving object takes **One Shape** (above), or **Convex Decomp** where one shape does not follow it, until a shape per part comes with the tab's tree of parts. The generator itself (`CollisionShapes`) stays in the code for the joins, boxes and hulls the proxy uses.
+- UV2 Transfer: Align to 4×4 blocks, which took room and put no island on a block of a compressed lightmap. A model saved with it on is packed without it at its next run.
 
 ### Fixed
 - The FBX save's time line in the log (`[FBX Export] '…' written 4.20 s: …`) writes its seconds with a point whatever the system's language. EditMode tests that failed on the self-hosted runner on main (12 of 5179) brought in line with the code: a reflected call with an optional argument, an additive scene refused beside the unsaved untitled one, counts of left-behind workers kept from earlier tests, a fixture that did not test what it says (a false seam whose halves read as instance copies), a test stricter than the collision proxy's own check, and a LOD level that can only equal the reduced source once the shape is at its simplest. A rename test that fails with its job running no longer blocks every job after it. Exporting a colour variant again with nothing changed no longer fails with "FBX export failed": the file already holds it, and its Prefab Variant is made over it.

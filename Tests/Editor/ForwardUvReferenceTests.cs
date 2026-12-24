@@ -86,7 +86,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 var result=new GroupedShellTransfer.TransferResult {uv2=mesh.uv2,vertexToSourceShell=Enumerable.Repeat(7,6).ToArray(),
                     verticesTotal=6,verticesTransferred=6};
                 typeof(UvTransferWorkflow).GetMethod("ApplyTransferResult",BindingFlags.Instance|BindingFlags.NonPublic)
-                    .Invoke(workflow,new object[] {entry,mesh,result,1,64u});
+                    .Invoke(workflow,new object[] {entry,new UvTransferWorkflow.TargetArrays(mesh),result,1,64u,false});
                 CollectionAssert.AreEqual(prepared,mesh.uv2,"Publishing must not mutate the prepared source");
                 CollectionAssert.AreEqual(savedCurrent,selected.current,"The selected reference remains immutable");
                 if(!stale) Assert.IsTrue(entry.forwardUvReference.Matches(entry.transferredMesh),"Reference must describe the actual published UVs after clamp");
@@ -213,8 +213,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var choice=Activator.CreateInstance(choiceType,true);
             try
             {
-                typeof(UvTransferWorkflow).GetMethod("CaptureAutoTuneChoice",BindingFlags.Instance|BindingFlags.NonPublic)
-                    .Invoke(workflow,new[] {choice});
+                ((System.Collections.Generic.IEnumerable<object>)typeof(UvTransferWorkflow).GetMethod("CaptureAutoTuneChoiceSteps",BindingFlags.Instance|BindingFlags.NonPublic)
+                    .Invoke(workflow,new[] {choice})).Count();
                 entry.forwardUvReference=other;
                 typeof(UvTransferWorkflow).GetMethod("RestoreAutoTuneChoice",BindingFlags.Instance|BindingFlags.NonPublic)
                     .Invoke(workflow,new[] {choice});

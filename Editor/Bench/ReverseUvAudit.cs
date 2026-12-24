@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -96,7 +97,13 @@ namespace SashaRX.UnityMeshLab
             upgraded = true;
             return converted;
         }
-        internal static ProvenanceEntry ParseProvenance(string json) => ParseProvenance(json, out _);
+
+        static readonly ConditionalWeakTable<string, ProvenanceEntry> parsed = new ConditionalWeakTable<string, ProvenanceEntry>();
+
+        /// <summary>The same entry for as long as the string is in use, parsed once: to be read, never changed.</summary>
+        internal static ProvenanceEntry ParseProvenance(string json)
+            => string.IsNullOrEmpty(json) ? null : parsed.GetValue(json, text => ParseProvenance(text, out _));
+
         [Serializable] internal sealed class Measurement
         {
             public int lod; public string key;

@@ -31,7 +31,8 @@ namespace SashaRX.UnityMeshLab
         public bool textureAspect = true, evenDensity = true, fixStretched = true;
         public float stretchThreshold = 1.5f, coverage = .75f;
         public int relaxIterations = 50;
-        public bool bilinear = true, blockAlign;
+        public bool bilinear = true;
+        public bool blockAlign;   // no setting of the tab any more: a file saved with it is still read
         public bool postPackDensity = true;
         public float texelsPerUvUnit;
 
@@ -83,6 +84,9 @@ namespace SashaRX.UnityMeshLab
             relaxIterations = Mathf.Clamp(relaxIterations, 10, 200);
             coverage = MeshLabWindowPreferences.Clamp(coverage, .3f, .95f, .75f);
             texelsPerUvUnit = MeshLabWindowPreferences.Clamp(texelsPerUvUnit, 0f, float.MaxValue, 0f);
+            // The pack aligned islands to pixels of its own finer grid and the layout was scaled after it, so none of them
+            // stood on a block of a compressed lightmap: a file that has it on only paid with room.
+            blockAlign = false;
         }
 
         /// <summary>The settings <paramref name="context"/> holds; the stages' own are the caller's.</summary>

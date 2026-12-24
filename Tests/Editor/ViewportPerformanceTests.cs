@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -168,6 +170,93 @@ namespace SashaRX.UnityMeshLab.Tests
                 finally { GL.PopMatrix(); }
                 pixels.ReadPixels(new Rect(0, 0, 32, 32), 0, 0); pixels.Apply();
                 return pixels.GetPixel(8, 8);
+            }
+        }
+
+        [Test]
+        public void IslandMatchIsPaintedWhereTheLightmapPreviewPutsTheIslands()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                Assert.Ignore("This pixel regression requires a graphics device.");
+            var uv = new[] { Vector2.zero, Vector2.right, Vector2.up };
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, uv = uv, uv2 = uv, triangles = new[] { 0, 1, 2 } };
+            var go = new GameObject("Island match test");
+            var canvas = new UvCanvasView { CurrentPreviewMode = UvCanvasView.PreviewMode.Lightmap }; canvas.Init();
+            var target = new RenderTexture(32, 32, 0);
+            var pixels = new Texture2D(32, 32, TextureFormat.RGBA32, false);
+            var previous = RenderTexture.active;
+            try {
+                target.Create();
+                var renderer = go.AddComponent<MeshRenderer>();
+                // The right half of the lightmap.
+                renderer.lightmapIndex = 0; renderer.lightmapScaleOffset = new Vector4(.5f, 1, .5f, 0);
+                var entry = new MeshEntry { renderer = renderer, originalMesh = mesh,
+                    shellTransferResult = new GroupedShellTransfer.TransferResult { vertexToSourceShell = new[] { 0, 0, 0 } } };
+                var workflow = new UvTransferWorkflow();
+                typeof(UvTransferWorkflow).GetField("ctx", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .SetValue(workflow, new UvToolContext { PreviewUvChannel = 1 });
+                var fill = workflow.GetFillModes().Single(mode => mode.name == "Island Match");
+
+                RenderTexture.active = target; GL.Clear(false, true, Color.black); GL.PushMatrix();
+                try { GL.LoadPixelMatrix(0, 32, 32, 0); canvas.GlMat.SetPass(0); fill.drawCallback(canvas, 0, 0, 32, mesh, entry); }
+                finally { GL.PopMatrix(); }
+                pixels.ReadPixels(new Rect(0, 0, 32, 32), 0, 0); pixels.Apply();
+                int left = 0, right = 0;
+                for (int y = 0; y < 32; ++y)
+                    for (int x = 0; x < 32; ++x) {
+                        var pixel = pixels.GetPixel(x, y);
+                        if (Mathf.Max(pixel.r, Mathf.Max(pixel.g, pixel.b)) <= .05f) continue;
+                        if (x < 15) ++left; else ++right;
+                    }
+                Assert.AreEqual(0, left, "nothing is painted at the UVs as they are in the mesh");
+                Assert.Greater(right, 100, "the island is painted in its part of the lightmap");
+            }
+            finally {
+                RenderTexture.active = previous; canvas.Cleanup(); Object.DestroyImmediate(go); Object.DestroyImmediate(mesh);
+                target.Release(); Object.DestroyImmediate(target); Object.DestroyImmediate(pixels);
+            }
+        }
+
+        /// <summary>The spot of the Scene view stands at its UV in the channel shown, not at the same UV of another.</summary>
+        [Test]
+        public void TheSceneSpotStandsAtItsUvInTheChannelShown([Values(0, 1, 2, 3, 4, 5, 6, 7)] int channel)
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                Assert.Ignore("This pixel regression requires a graphics device.");
+            // Seen from either side: a render texture may turn the picture over.
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up },
+                triangles = new[] { 0, 1, 2, 0, 2, 3, 2, 1, 0, 3, 2, 0 } };
+            var unit = new List<Vector2> { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+            // The spot is by the middle of the quad in this channel, and at its corner in every other.
+            for (int ch = 0; ch < 8; ++ch) mesh.SetUVs(ch, ch == channel ? unit : unit.ConvertAll(p => p + Vector2.one * .5f));
+            var go = new GameObject("Scene spot test");
+            var target = new RenderTexture(32, 32, 0);
+            var pixels = new Texture2D(32, 32, TextureFormat.RGBA32, false);
+            var previous = RenderTexture.active;
+            const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+            var workflow = new UvTransferWorkflow();
+            try {
+                target.Create();
+                var context = new UvToolContext { PreviewUvChannel = channel };
+                context.MeshEntries.Add(new MeshEntry { renderer = go.AddComponent<MeshRenderer>(), originalMesh = mesh, include = true });
+                typeof(UvTransferWorkflow).GetField("ctx", Private).SetValue(workflow, context);
+
+                RenderTexture.active = target; GL.Clear(false, true, Color.black); GL.PushMatrix();
+                try {
+                    GL.LoadOrtho();
+                    typeof(UvTransferWorkflow).GetMethod("DrawSpotProjectionInScene", Private).Invoke(workflow, new object[] { Vector2.one * (16.5f / 32), null });
+                }
+                finally { GL.PopMatrix(); }
+                pixels.ReadPixels(new Rect(0, 0, 32, 32), 0, 0); pixels.Apply();
+                float middle = 0;
+                for (int y = 15; y < 17; ++y)
+                    for (int x = 15; x < 17; ++x) middle = Mathf.Max(middle, pixels.GetPixel(x, y).maxColorComponent);
+                Assert.Greater(middle, .1f);
+            }
+            finally {
+                RenderTexture.active = previous; Object.DestroyImmediate(go); Object.DestroyImmediate(mesh);
+                typeof(UvTransferWorkflow).GetMethod("DestroySpotMaterials", Private).Invoke(workflow, null);
+                target.Release(); Object.DestroyImmediate(target); Object.DestroyImmediate(pixels);
             }
         }
 

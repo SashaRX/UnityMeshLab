@@ -342,8 +342,11 @@ namespace SashaRX.UnityMeshLab
             }
             if (donors.Count == 0 && !hasStructure)
             {
-                LogNothingToWrite(sourceFbxPath, entries, intent);
-                run.outcome = FbxWriteOutcome.NotWritten;
+                // The meshes carry edits, and the baseline finds every one of them in the file: it is saved already.
+                bool upToDate = !isVariant && !validationOnly;
+                if (upToDate) UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
+                else LogNothingToWrite(sourceFbxPath, entries, intent);
+                run.outcome = upToDate ? FbxWriteOutcome.Unchanged : FbxWriteOutcome.NotWritten;
                 run.over = true;
                 yield break;
             }

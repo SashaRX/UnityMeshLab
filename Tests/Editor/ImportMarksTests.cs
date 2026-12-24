@@ -61,6 +61,8 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(entry.vertPositions, single.vertPositions);
             CollectionAssert.AreEqual(entry.vertexRemap, single.vertexRemap);
             Assert.AreEqual(2, single.targetUvChannel);
+            Assert.IsFalse(single.HasAuxiliaryUv, "None was handed over; an empty array, as it comes back, is none.");
+            Assert.AreEqual(-1, single.auxiliaryTargetUvChannel);
             entries.Set(path, null);
             Assert.IsFalse(entries.TryGetValue(path, out _), "None handed over takes them back.");
         }

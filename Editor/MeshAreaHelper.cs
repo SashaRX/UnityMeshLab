@@ -15,37 +15,33 @@ namespace SashaRX.UnityMeshLab
     internal static class MeshAreaHelper
     {
         /// <summary>
-        /// Sum of triangle areas across all meshes, in mesh-local units
-        /// (assumed meters). Null meshes and meshes with zero vertices
-        /// are skipped silently. Sub-mesh triangle topology is honoured.
+        /// Sum of a mesh's triangle areas, in mesh-local units (assumed meters); 0 for a null mesh or one
+        /// without vertices. Sub-mesh triangle topology is honoured. Copies the mesh's vertices and indices:
+        /// what is asked for again goes through <see cref="MeshAreas"/>.
         /// </summary>
-        internal static double ComputeTotal3DAreaMeters(IEnumerable<Mesh> meshes)
+        internal static double Compute3DAreaMeters(Mesh m)
         {
-            if (meshes == null) return 0.0;
+            if (m == null) return 0.0;
             double total = 0.0;
-            foreach (var m in meshes)
+            var verts = m.vertices;
+            if (verts == null || verts.Length == 0) return 0.0;
+            int subMeshCount = m.subMeshCount;
+            for (int s = 0; s < subMeshCount; s++)
             {
-                if (m == null) continue;
-                var verts = m.vertices;
-                if (verts == null || verts.Length == 0) continue;
-                int subMeshCount = m.subMeshCount;
-                for (int s = 0; s < subMeshCount; s++)
+                var tris = m.GetTriangles(s);
+                if (tris == null) continue;
+                for (int i = 0; i + 2 < tris.Length; i += 3)
                 {
-                    var tris = m.GetTriangles(s);
-                    if (tris == null) continue;
-                    for (int i = 0; i + 2 < tris.Length; i += 3)
-                    {
-                        int i0 = tris[i];
-                        int i1 = tris[i + 1];
-                        int i2 = tris[i + 2];
-                        if ((uint)i0 >= (uint)verts.Length ||
-                            (uint)i1 >= (uint)verts.Length ||
-                            (uint)i2 >= (uint)verts.Length) continue;
-                        var p0 = verts[i0];
-                        var p1 = verts[i1];
-                        var p2 = verts[i2];
-                        total += Vector3.Cross(p1 - p0, p2 - p0).magnitude * 0.5;
-                    }
+                    int i0 = tris[i];
+                    int i1 = tris[i + 1];
+                    int i2 = tris[i + 2];
+                    if ((uint)i0 >= (uint)verts.Length ||
+                        (uint)i1 >= (uint)verts.Length ||
+                        (uint)i2 >= (uint)verts.Length) continue;
+                    var p0 = verts[i0];
+                    var p1 = verts[i1];
+                    var p2 = verts[i2];
+                    total += Vector3.Cross(p1 - p0, p2 - p0).magnitude * 0.5;
                 }
             }
             return total;
@@ -99,6 +95,75 @@ namespace SashaRX.UnityMeshLab
             v |= v >> 8;
             v |= v >> 16;
             return v + 1u;
+        }
+    }
+
+    /// <summary>
+    /// The 3D surface area of meshes, each measured once and kept while it stands as it was measured: a sum asked for
+    /// again, by a draw of the tab or a stage of its run, reads no vertices. A mesh whose points moved in place with the
+    /// same counts and no dirty mark is dropped by whoever hears of it (<see cref="Drop"/>, <see cref="Clear"/>).
+    /// Main thread.
+    /// </summary>
+    internal sealed class MeshAreas
+    {
+        readonly struct Kept
+        {
+            internal readonly Mesh mesh;
+            internal readonly (int dirty, int vertices, long indices) stamp;
+            internal readonly double area;
+
+            internal Kept(Mesh mesh, (int, int, long) stamp, double area) { this.mesh = mesh; this.stamp = stamp; this.area = area; }
+        }
+
+        readonly Dictionary<int, Kept> kept = new Dictionary<int, Kept>();
+        readonly Func<Mesh, double> measure;
+
+        /// <param name="measure">How a mesh is measured; the default is <see cref="MeshAreaHelper.Compute3DAreaMeters"/>.</param>
+        internal MeshAreas(Func<Mesh, double> measure = null) { this.measure = measure ?? MeshAreaHelper.Compute3DAreaMeters; }
+
+        /// <summary>The surface of all the meshes in meters; null meshes count nothing.</summary>
+        internal double Total(IEnumerable<Mesh> meshes)
+        {
+            double total = 0.0;
+            bool measured = false;
+            foreach (var mesh in meshes)
+            {
+                if (mesh == null) continue;
+                int id = mesh.GetInstanceID();
+                var stamp = Stamp(mesh);
+                if (!kept.TryGetValue(id, out var known) || !known.stamp.Equals(stamp))
+                {
+                    kept[id] = known = new Kept(mesh, stamp, measure(mesh));
+                    measured = true;
+                }
+                total += known.area;
+            }
+            if (measured) DropDestroyed();
+            return total;
+        }
+
+        internal void Drop(Mesh mesh)
+        {
+            if (mesh != null) kept.Remove(mesh.GetInstanceID());
+        }
+
+        internal void Clear() => kept.Clear();
+
+        static (int, int, long) Stamp(Mesh mesh)
+        {
+            long indices = 0;
+            for (int s = 0; s < mesh.subMeshCount; s++) indices += mesh.GetIndexCount(s);
+            return (UnityEditor.EditorUtility.GetDirtyCount(mesh), mesh.vertexCount, indices);
+        }
+
+        // Every run makes working copies of its own and destroys them: their areas go with them.
+        void DropDestroyed()
+        {
+            List<int> gone = null;
+            foreach (var pair in kept)
+                if (pair.Value.mesh == null) (gone ??= new List<int>()).Add(pair.Key);
+            if (gone == null) return;
+            foreach (int id in gone) kept.Remove(id);
         }
     }
 }

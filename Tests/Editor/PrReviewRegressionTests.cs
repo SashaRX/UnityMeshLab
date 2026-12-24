@@ -316,6 +316,23 @@ namespace SashaRX.UnityMeshLab.Tests
             finally { Directory.Delete(directory, true); }
         }
 
+        [Test]
+        public void ARestoreWritesOnlyOverAFileThatDiffers()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MeshLab-review-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try {
+                string path = Path.Combine(directory, "Source.fbx");
+                var before = new DateTime(2020, 1, 2, 3, 4, 6, DateTimeKind.Utc);
+                foreach (string file in new[] { path, path + ".meta" }) { File.WriteAllText(file, "original"); File.SetLastWriteTimeUtc(file, before); }
+                foreach (string file in new[] { "Backup.bak", "Backup.meta.bak" }) File.WriteAllText(Path.Combine(directory, file), "original");
+                Assert.IsTrue(MeshAssetOperations.RestoreHierarchyBackup(directory, "Backup", path, null, written: false));
+                foreach (string file in new[] { path, path + ".meta" }) Assert.AreEqual(before, File.GetLastWriteTimeUtc(file), Path.GetFileName(file));
+                CollectionAssert.AreEquivalent(new[] { path, path + ".meta" }, Directory.GetFiles(directory), "No backup and no temporary file is left.");
+            }
+            finally { Directory.Delete(directory, true); }
+        }
+
 #endif
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER

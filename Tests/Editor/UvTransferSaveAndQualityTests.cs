@@ -299,6 +299,27 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(UiState.NotRun, RunResult(workflow).state, "said until the next run");
         }
 
+        // The save is a job: by the time it writes, the user may have gone to another tab, and it is that one the hub tells.
+        [Test]
+        public void ASaveThatEndsBehindAnotherTabIsSaidToBeSaved()
+        {
+            var context = new UvToolContext { HasRepack = true };
+            var entry = new MeshEntry { originalMesh = NewMesh("Crate_LOD0"), repackedMesh = NewMesh("Packed"), include = false };
+            context.MeshEntries.Add(entry);
+            var workflow = Workflow(context);
+            typeof(UvTransferWorkflow).GetField("heldWhenDrawn", Private).SetValue(workflow, true);
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path;
+            // The model read again after the write, as this tab hears of it from behind.
+            context.Assets.BeforeWrite = () =>
+            {
+                context.HasRepack = false;
+                entry.repackedMesh = null;
+                typeof(UvTransferWorkflow).GetMethod("NoteDropped", Private).Invoke(workflow, null);
+            };
+            typeof(UvTransferWorkflow).GetMethod("ApplyNow", Private).Invoke(workflow, new object[] { "Save UV2" });
+            StringAssert.StartsWith("UV2 ", RunResult(workflow).words);
+        }
+
         [Test]
         public void ARunThatDropsTheUv2MadeBeforeSaysSo()
         {
@@ -545,6 +566,17 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(0, read.symmetryThreshold);
             Assert.That(read.density, Is.InRange(.5f, 100f));
             Assert.That(read.coverage, Is.InRange(.3f, .95f));
+        }
+
+        // Align to 4×4 blocks is gone from the tab, where it aligned islands to no block of the lightmap: a model saved
+        // with it on must not go on paying for it with no way to switch it off.
+        [Test]
+        public void TheBlockAlignmentOfAnOlderFileIsReadAndNotUsed()
+        {
+            var context = new UvToolContext();
+            UvTransferPipelineSettings.Read("{\"density\":20,\"blockAlign\":true}").ApplyTo(context);
+            Assert.AreEqual(20f, context.LightmapDensity);
+            Assert.IsFalse(context.XatlasBlockAlign);
         }
 
         [Test]

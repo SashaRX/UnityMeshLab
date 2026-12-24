@@ -162,6 +162,42 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int i = 0; i < expected.Length; i++) Assert.Less(Vector3.Distance(expected[i], actual[i]), 1e-4f, message);
         }
 
+        // The rebuild reads the source as the file holds it. The import that ends it, whatever came of the write, is the
+        // model's last one: it has the placement again.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AFailedRebuildLeavesTheCollisionOfTheSourceAtTheRoot(bool overwrite)
+        {
+            string fbxPath = ExportOffsetBench();
+            bool sidecarMode = PostprocessorDefineManager.IsEnabled();
+            string directory = Path.Combine(Path.GetTempPath(), "MeshLab-placement-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(true);
+                Assert.IsTrue(CollisionRootPlacement.PlaceInSidecar(fbxPath));
+                var importer = (ModelImporter)AssetImporter.GetAtPath(fbxPath);
+                importer.isReadable = false;
+                importer.SaveAndReimport();
+                File.Copy(fbxPath, Path.Combine(directory, "Backup.bak"));
+                File.Copy(fbxPath + ".meta", Path.Combine(directory, "Backup.meta.bak"));
+                var operations = new UvToolContext { StandaloneMesh = true }.Assets;
+                operations.HierarchyWriter = (_, __) => throw new IOException("injected exporter failure");
+                var seat = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat").sharedMesh;
+                LogAssert.Expect(LogType.Error, new Regex("Export failed"));
+                Assert.IsFalse(operations.ExportHierarchyGroupPrepared(fbxPath, new List<(MeshEntry, Mesh)> { (new MeshEntry { originalMesh = seat, fbxMesh = seat }, seat) },
+                    overwrite, new MeshAssetOperations.HierarchyExportBatch(), fbxPath, directory, Path.GetFullPath(fbxPath), "Backup"));
+
+                var source = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+                Assert.IsNull(LodHierarchy.OffsetFromRoot(source.transform.root, source.transform));
+            }
+            finally
+            {
+                PostprocessorDefineManager.SetEnabled(sidecarMode);
+                Directory.Delete(directory, true);
+            }
+        }
+
         [Test]
         public void PlaceInSidecar_PutsTheNodeAtTheRootOnImportAndLeavesTheFbxAsItIs()
         {
@@ -192,6 +228,13 @@ namespace SashaRX.UnityMeshLab.Tests
                 CollectionAssert.IsEmpty(PrefabUtility.GetObjectOverrides(instance), "with no override recorded on it");
                 AssertNear(copyWorld, WorldVertices(copyCol), "the unpacked copy's collision stays where it was in the world");
                 Assert.IsFalse(CollisionRootPlacement.PlaceInSidecar(fbxPath), "nothing is left to place");
+
+                // The import a UV2 run reads its input from may be the last one: it skips the UV2, not the placement.
+                UvTransferInputPreparation.Reimport(new List<MeshEntry>(), new List<string> { fbxPath });
+                var input = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+                Assert.IsNull(LodHierarchy.OffsetFromRoot(input.transform.root, input.transform), "the input of a UV2 run keeps the node at the root's placement");
+                Assert.IsFalse(Uv2AssetPostprocessor.uvInputPaths.Contains(fbxPath), "the mark is for that import alone");
+                UvTransferInputPreparation.PutBack(fbxPath);
 
                 Assert.IsTrue(CollisionRootPlacement.ClearSidecar(fbxPath));
                 CollectionAssert.IsEmpty(SidecarStore.CollisionAtRoot(fbxPath));
