@@ -1,10 +1,11 @@
 // PivotTool.cs — the reStruct tab: what is inside a model's FBX, changed in the file.
 //
-// The tab works on an instance of an FBX model in a scene (the selection, else the model Mesh Lab shows), and does three
-// kinds of work, each a part of the tab with a button of its own (PivotTool.Part): the pivot of the model or of one of its
-// nodes moved (this file), the tree's names, parents, empty nodes and deletions edited as a draft and written together
-// (PivotTool.Tree.cs), and what is written at once, a mesh split, merged, straightened or scaled (PivotTool.Meshes.cs,
-// PivotTool.Elements.cs). The model's tree stands over all three: the row picked there is what they work on.
+// The tab works on an instance of an FBX model in a scene (the selection, else the model Mesh Lab shows; which one of an
+// object made of several is chosen in the window's Target fold, PivotTool.Models.cs), and does three kinds of work, each a
+// part of the tab with a button of its own (PivotTool.Part): the pivot of the model or of one of its nodes moved (this
+// file), the tree's names, parents, empty nodes and deletions edited as a draft and written together (PivotTool.Tree.cs),
+// and what is written at once, a mesh split, merged, straightened or scaled (PivotTool.Meshes.cs, PivotTool.Elements.cs).
+// The model's tree stands over all three: the row picked there is what they work on.
 //
 // The pivot: the model, its current pivot, the new one and the points it can take are drawn in Mesh Lab's 3D view and in
 // the Scene view, and picked there: in BBox mode a click on a point of the bounds (each axis at its minimum, centre or
@@ -188,11 +189,11 @@ namespace SashaRX.UnityMeshLab
 
         protected override void OnActivated()
         {
-            stale = true;
+            stale = modelsStale = true;
             ReadBackup();
             SelectionChanges(MarkStale, true);
-            EditorApplication.hierarchyChanged -= MarkStale;
-            EditorApplication.hierarchyChanged += MarkStale;
+            EditorApplication.hierarchyChanged -= MarkHierarchy;
+            EditorApplication.hierarchyChanged += MarkHierarchy;
             SceneVisibilityManager.visibilityChanged -= Repaint;
             SceneVisibilityManager.visibilityChanged += Repaint;
             SceneView.RepaintAll();
@@ -202,7 +203,7 @@ namespace SashaRX.UnityMeshLab
         protected override void OnDeactivating()
         {
             SelectionChanges(MarkStale, false);
-            EditorApplication.hierarchyChanged -= MarkStale;
+            EditorApplication.hierarchyChanged -= MarkHierarchy;
             UpdateHook(Settled, false);
             SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
@@ -220,7 +221,7 @@ namespace SashaRX.UnityMeshLab
             // The tree's edits stay kept for the session (PivotDraftStore): the window opened again shows them.
             DropElements();
             SelectionChanges(MarkStale, false);
-            EditorApplication.hierarchyChanged -= MarkStale;
+            EditorApplication.hierarchyChanged -= MarkHierarchy;
             SceneVisibilityManager.visibilityChanged -= Repaint;
             ShowUnityTools();
         }
@@ -245,7 +246,7 @@ namespace SashaRX.UnityMeshLab
             // The model changed through Mesh Lab (a mesh swapped or edited, a write, an undo): its points are read again, not
             // taken from the cache, whose stamp cannot see an edit that keeps a mesh's vertex count and bounds.
             meshReads.Clear();
-            stale = true;
+            stale = modelsStale = true;
             Repaint();
             SceneView.RepaintAll();
         }
@@ -257,6 +258,13 @@ namespace SashaRX.UnityMeshLab
             SceneView.RepaintAll();
         }
 
+        // Objects came, went or moved in the tree: the models that stand in the object are looked for again.
+        void MarkHierarchy()
+        {
+            modelsStale = true;
+            MarkStale();
+        }
+
         // After an editor event: read again only what changed. The same instance with every node, mesh and placement
         // as read keeps its read (another object moved, the instance itself moved: its read is in its own space);
         // one that changes again and again (dragged) is read once the changes stop, never in every frame of a drag.
@@ -264,7 +272,7 @@ namespace SashaRX.UnityMeshLab
         {
             maybeStale = false;
             var selected = SelectedObject();
-            var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
+            var instance = FindInstance(selected, out var model, out string fbxPath, out string why);
             // Another instance or model, or the model's file moved (its object kept): read anew.
             if (instance == null || target == null || target.instance != instance || target.model != model
                 || !string.Equals(target.fbxPath, fbxPath, StringComparison.Ordinal))
@@ -301,7 +309,7 @@ namespace SashaRX.UnityMeshLab
             UpdateHook(Settled, false);
             if (!pending) return;
             var selected = SelectedObject();
-            var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
+            var instance = FindInstance(selected, out var model, out string fbxPath, out string why);
             ReadTarget(selected, instance, model, fbxPath, why);
             Repaint();
             SceneView.RepaintAll();
@@ -413,7 +421,7 @@ namespace SashaRX.UnityMeshLab
         void ReadTarget()
         {
             var selected = SelectedObject();
-            var instance = PivotMove.InstanceOf(selected, out var model, out string fbxPath, out string why);
+            var instance = FindInstance(selected, out var model, out string fbxPath, out string why);
             ReadTarget(selected, instance, model, fbxPath, why);
         }
 
@@ -639,11 +647,10 @@ namespace SashaRX.UnityMeshLab
             if (stale) ReadTarget();
             else if (maybeStale) Recheck();
             resultDrawn = renameDrawn = false;
+            DrawLooked();
             if (target == null || target.instance == null)
             {
-                UiEmptyState.Draw("No model selected",
-                    (noTarget != null ? noTarget + ".\n" : "") +
-                    "Click an FBX model in the Scene view or in the Hierarchy: the model itself, a prefab variant of it, or one that stands in another prefab.");
+                DrawEmpty();
                 DrawWaiting(null);
                 DrawResult();
                 return;

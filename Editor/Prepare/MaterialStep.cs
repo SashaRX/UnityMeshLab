@@ -22,6 +22,9 @@ namespace SashaRX.UnityMeshLab
         internal const string StepName = "Materials";
         const string Check = "Material";
 
+        /// <summary>What it says of a model whose import settings leave its materials out: no slot of it was looked at.</summary>
+        internal const string NoneImported = "the model imports no materials";
+
         public string Name => StepName;
 
         public string Purpose => "Connects each material of the FBX to the project's material with the same name.";
@@ -43,7 +46,7 @@ namespace SashaRX.UnityMeshLab
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             if (importer.materialImportMode == ModelImporterMaterialImportMode.None)
             {
-                report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, "the model imports no materials");
+                report.Add(PrepareLevel.Unchanged, $"'{path}'", Check, NoneImported);
                 return;
             }
             if (importer.materialLocation == ModelImporterMaterialLocation.External)

@@ -404,7 +404,7 @@ namespace SashaRX.UnityMeshLab
         static PrepareChain ChainAgain(Shown like, PrepareTarget target)
         {
             var chain = PrepareRunner.Chain(target);
-            return like.whole ? chain.Without(like.leftOut, OffThisRun) : CheckOnly(chain);
+            return like.whole ? chain.Without(like.leftOut, OffThisRun) : chain.ChecksOnly();
         }
     }
 }

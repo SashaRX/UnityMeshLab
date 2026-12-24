@@ -244,8 +244,13 @@ namespace SashaRX.UnityMeshLab
             return box;
         }
 
+        /// <summary>
+        /// A copy of <paramref name="source"/> cut along the edges found, for the repack; null when nothing is cut,
+        /// or when a submesh is lines or points, which no copy carries.
+        /// </summary>
         internal static Mesh CopyForRepack(Mesh source, Vector2 metric, CancellationToken token = default)
         {
+            if (!SubmeshTopology.OnlyFaces(source)) return null;
             var uv = source.uv.Select(p => Vector2.Scale(p, metric)).ToArray();
             if (uv.Length != source.vertexCount) return null;
             var triangles = source.triangles;

@@ -335,6 +335,19 @@ namespace SashaRX.UnityMeshLab
         /// <summary>This job's <see cref="HoldWarnSeconds"/>, settable before it starts (tests).</summary>
         internal double HoldWarnAfter { get; set; } = HoldWarnSeconds;
 
+        /// <summary>
+        /// Set, before the start, on a job nobody sits before (a command an agent gave, Editor/Commands): a dialog that one
+        /// of its main-thread steps would open is not shown but answered as its Cancel answers it (<see cref="UiDialogs"/>),
+        /// and this hears what was asked. Null on a job a person started.
+        /// </summary>
+        internal Action<string> Unattended { get; set; }
+
+        /// <summary>
+        /// Who hears a question in the user's place now: the <see cref="Unattended"/> of the job whose main-thread step is
+        /// running. Null where the user is asked, also for a button pressed while such a job is in flight.
+        /// </summary>
+        internal static Action<string> AskedInstead => At()?.Unattended;
+
         /// <summary>How many times the watch thread has named the main-thread step in flight in the log.</summary>
         internal int HoldWarnings => Volatile.Read(ref holdWarnings);
 

@@ -253,6 +253,35 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void SourceNodesRenamedBeforeTheMakingFailedOrStopped_AreAChangeOfTheModel()
+        {
+            ModelLods Renamed()
+            {
+                var made = new ModelLods { refusal = "the FBX was not written" };
+                made.renamed.Add("Ball_LOD0");
+                return made;
+            }
+            var making = new Making { answer = Renamed };
+            var refused = Applied(new LodStep(make: making.Make, levelsOf: _ => 1));
+            StringAssert.Contains("Ball_LOD0", refused.Lines.Single(l => l.level == PrepareLevel.Changed).message);
+            Assert.AreNotEqual("LOD", refused.Lines.Single(l => l.level == PrepareLevel.Changed).check, "the names are changed, no LOD was made");
+            StringAssert.Contains("only its source nodes were renamed", refused.Lines.Single(l => l.level == PrepareLevel.Warning).message);
+
+            // Told as soon as the file holds the names, then stopped.
+            IEnumerator<float> Stopped(string path, LodPipelineOps.Options options, bool sliced, Action<ModelLods> over)
+            {
+                over(Renamed());
+                yield return .3f;
+                yield return .6f;
+            }
+            var report = new PrepareReport(Model);
+            using (var run = new LodStep(make: Stopped, levelsOf: _ => 1).ApplySteps(Context(), report))
+                Assert.IsTrue(run.MoveNext());
+            Assert.AreEqual(1, report.Count(PrepareLevel.Changed), report.ToString());
+            StringAssert.Contains("stopped before its end", report.Lines.Single(l => l.level == PrepareLevel.Warning).message);
+        }
+
+        [Test]
         public void InTheStepsOfAJob_TheMakingGivesTheEditorItsFrames_AndStoppedItSaysSo()
         {
             var making = new Making();
@@ -297,6 +326,41 @@ namespace SashaRX.UnityMeshLab.Tests
             var flat = GameObject.CreatePrimitive(PrimitiveType.Cube); owned.Add(flat);
             Assert.IsNull(ModelLods.SourceRenames(flat, out refusal));
             StringAssert.Contains("on the model's root", refusal);
+            Assert.IsNotNull(ModelLods.SourceRenames(flat, out refusal, rootMeshGetsNode: true), "Preserve Hierarchy is turned on before: it has a node then");
+        }
+
+        [Test]
+        public void AMeshOnTheModelsRoot_IsRefusedInThePlan_AndTheRunKeepsToIt_UnlessThePresetGivesItANode()
+        {
+            var root = new GameObject("SM_Flat"); owned.Add(root);
+            var cube = GameObject.CreatePrimitive(PrimitiveType.Cube); owned.Add(cube);
+            root.AddComponent<MeshFilter>().sharedMesh = cube.GetComponent<MeshFilter>().sharedMesh;
+            root.AddComponent<MeshRenderer>().sharedMaterial = cube.GetComponent<MeshRenderer>().sharedMaterial;
+            model = $"{folder}/SM_Flat.fbx";
+            FbxExport.Write(model, root);
+            AssetDatabase.ImportAsset(model, ImportAssetOptions.ForceSynchronousImport);
+            Assume.That(AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponent<MeshFilter>(), Is.Not.Null, "one mesh and no Preserve Hierarchy: it is on the root");
+
+            var making = new Making();
+            var step = new LodStep(make: making.Make, levelsOf: _ => 1);
+            var plan = new PrepareReport(model);
+            step.Plan(Context(), plan);
+            StringAssert.Contains("none can be made: its mesh is on the model's root", plan.Lines.Single().message);
+            Assert.AreEqual(PrepareLevel.Warning, Applied(step).Level);
+            CollectionAssert.IsEmpty(making.asked, "nobody was told that the file is written");
+
+            var importer = (ModelImporter)AssetImporter.GetAtPath(model);
+            importer.preserveHierarchy = true;
+            var preset = new UnityEditor.Presets.Preset(importer); owned.Add(preset);
+            importer.preserveHierarchy = false;
+            var context = Context();
+            new PresetStep(preset).Plan(context, new PrepareReport(model));
+            Assert.IsTrue(context.RootMeshGetsNode);
+            plan = new PrepareReport(model);
+            step.Plan(context, plan);
+            Assert.AreEqual(PrepareLevel.Changed, plan.Level, plan.ToString());
+            Applied(step);
+            Assert.AreEqual(1, making.asked.Count);
         }
 
         // SM_Ball.fbx: one sphere under a root, no levels.

@@ -194,10 +194,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (File.Exists(variantPath) || AssetDatabase.LoadMainAssetAtPath(variantPath) != null)
             {
-                var existing = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath);
-                var basis = existing != null && PrefabUtility.GetPrefabAssetType(existing) == PrefabAssetType.Variant
-                    ? PrefabUtility.GetCorrespondingObjectFromSource(existing) : null;
-                if (basis == null || AssetDatabase.GetAssetPath(basis) != sourcePath)
+                if (!IsVariantOf(variantPath, sourcePath))
                 {
                     output.Refusal = "something else is in the variant's place: it is not a prefab variant of this model; move or rename it";
                     return output;
@@ -210,6 +207,15 @@ namespace SashaRX.UnityMeshLab
             output.preview = EditorSceneManager.NewPreviewScene();
             output.Root = (GameObject)PrefabUtility.InstantiatePrefab(source, output.preview);
             return output;
+        }
+
+        /// <summary>Whether the prefab at <paramref name="variantPath"/> is a variant of the model (or prefab) at <paramref name="sourcePath"/>.</summary>
+        internal static bool IsVariantOf(string variantPath, string sourcePath)
+        {
+            var existing = AssetDatabase.LoadAssetAtPath<GameObject>(variantPath);
+            var basis = existing != null && PrefabUtility.GetPrefabAssetType(existing) == PrefabAssetType.Variant
+                ? PrefabUtility.GetCorrespondingObjectFromSource(existing) : null;
+            return basis != null && AssetDatabase.GetAssetPath(basis) == sourcePath;
         }
 
         /// <summary>Stores the hierarchy as the variant; false, with the reason, when the save fails.</summary>

@@ -379,6 +379,9 @@ namespace SashaRX.UnityMeshLab
         bool scoringAttempt;
         // Whether the last full pipeline stopped at a cancel request rather than a failure.
         bool fullPipelineCancelled;
+        // The run was given up by whoever started it (a job that was cancelled), whatever operation is in flight.
+        bool stopAsked;
+        bool StopAsked => stopAsked || UvProgress.CancelRequested;
 
         // ── Preview ──
         // Three mutually-exclusive preview modes. Only one should be active at a time.
@@ -578,13 +581,13 @@ namespace SashaRX.UnityMeshLab
         // work), so a run never holds Unity's main thread for the whole stage; else run through in the call.
         // A Cancel asked for (inside the run's cancelable operation) stops the stage before its next mesh.
         // True when every step ran; false when a Cancel stopped the stage part-way.
-        static async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync)
+        async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync)
         {
             foreach (var _ in steps)
             {
                 if (!useAsync) continue;
                 await Task.Yield();
-                if (UvProgress.CancelRequested) return false;
+                if (StopAsked) return false;
             }
             return true;
         }
@@ -617,6 +620,13 @@ namespace SashaRX.UnityMeshLab
                     {
                         e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
                         e.originalMesh.name = e.fbxMesh.name + "_wc";
+                    }
+                    if (!MeshInspection.HasOnlyTriangles(e.originalMesh))
+                    {
+                        // The order of triangles is for the GPU's cache only: the UV2 is made without it.
+                        UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: face order left as imported (quads, lines or points)");
+                        yield return null;
+                        continue;
                     }
                     var optResult = MeshOptimizer.OptimizeUvTriangleOrder(e.originalMesh);
                     if (optResult.ok)
@@ -1154,7 +1164,7 @@ namespace SashaRX.UnityMeshLab
             if (useAsync) await Task.Yield();
 
             await RunInitialPipelineStages(useAsync);
-            if (UvProgress.CancelRequested)
+            if (StopAsked)
             {
                 // Analyze / Weld stopped between meshes: some are welded and some not, so every working
                 // mesh goes back to the file's, as the run found it.
@@ -1726,6 +1736,9 @@ namespace SashaRX.UnityMeshLab
                         var metric = SourceTextureUvMetric.Resolve(validEntries[i].renderer, validEntries[i].previewTexture, meshCopies[i]);
                         if (ctx.CorrectSourceTextureAspect && metric.conflictingAspects)
                             UvtLog.Warn(UvtLog.Category.Repack, $"[TextureAspect] '{meshCopies[i].name}': {metric.reason}");
+                        // None of the cuts and joins below carries lines or points: such a mesh is packed as it is.
+                        if (!SubmeshTopology.OnlyFaces(meshCopies[i]))
+                            UvtLog.Warn(UvtLog.Category.Repack, $"[Repack] '{meshCopies[i].name}' has a submesh of lines or points: packed without cutting or joining its UV0 shells.");
                         // A collapsed UV0 shell that faces more than one way (the walls of a hole), and a
                         // collapsed strip extruded from a chart (a door frame's lip), are cut into pieces
                         // that each face one way before anything reads its charts.

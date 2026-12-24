@@ -51,6 +51,7 @@ The package is editor only (`com.sasharx.unitymeshlab`). Everything is in the na
 | `Foliage/` | Foliage Normals: pipeline, LOD selection, preview ([FOLIAGE_NORMALS](Surface/FOLIAGE_NORMALS.md)) |
 | `Textures/` | The channel packer ([TEXTURE_PACKER](Surface/TEXTURE_PACKER.md)) |
 | `Cleanup/` | The checks and fixes of the Cleanup tab |
+| `Commands/` | Mesh Lab for AI agents and scripts: commands by name, JSON in and out, over the Prepare chain and a model's facts ([COMMANDS](Agents/COMMANDS.md)) |
 | `Prepare/` | The chain from a model to a prefab: requirements, steps, recipes, batch run; a game's surface component on the colliders ([SURFACE_BINDING](Prepare/SURFACE_BINDING.md)) |
 | `Probes/`, `Visibility/` | The calculations behind the Light Probes and Visibility tabs ([LIGHT_PROBES](Probes/LIGHT_PROBES.md), [VISIBILITY](Visibility/VISIBILITY.md)) |
 | `Diagnostics/`, `Bench/` | Debug reports, captures and replays, the smoke run, the sweep and the benchmark; the order of **Tools ▸ Mesh Lab ▸ Diagnostics** (`DiagnosticsMenu`), whose items need Show Debug UI |
@@ -111,6 +112,7 @@ What a tab adds to the hub it says by an interface of `Framework/IUvTool.cs`:
 | `IUvToolFbxExport`, `IUvToolSave`, `IUvToolOwnSave` | What the save buttons at the foot write and in which words, or that the tab has a save of its own ([FBX](Fbx/FBX.md)) |
 | `IUvToolAssetLifecycle` | It is called before and after a write of files |
 | `IUvToolUnsaved`, `IUvToolWorkRoot` | It holds work that is only in memory, and on which object |
+| `IUvToolModelPick` | It works on one of an object's models at a time: the Target fold's Model rows are the choice (reStruct) |
 | `IUvToolUndo` | Its settings are steps of Unity's Undo |
 | `IUvToolBusy`, `IUvToolBackground`, `IUvToolOwnWork` | It has work in flight, for its button and the strip at the bottom. `MeshLabTab` implements all three |
 | `IUvToolWindowPreferences`, `IUvToolRestoreWindowPreferences` | It keeps settings of its own with the window's |

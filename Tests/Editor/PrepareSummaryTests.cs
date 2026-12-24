@@ -187,7 +187,7 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             var off = new ModelRequirements();
             foreach (var row in ModelRequirements.Rows) row.Set(off, RequirementLevel.Off);
-            var passed = PrepareRunner.Preview(Target("SM_Bench"), PrepareTool.CheckOnly(new PrepareChain(new PrepareRecipe { requirements = off }, "given", new IPrepareStep[0])));
+            var passed = PrepareRunner.Preview(Target("SM_Bench"), new PrepareChain(new PrepareRecipe { requirements = off }, "given", new IPrepareStep[0]).ChecksOnly());
 
             Assert.IsTrue(passed.OnlyChecks);
             StringAssert.StartsWith("Validate: 1 scene object, 1 ", PrepareSummary.Headline("Validate", 1, UiJobOutcome.Done, new[] { passed }, true));

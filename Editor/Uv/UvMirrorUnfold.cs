@@ -410,9 +410,9 @@ namespace SashaRX.UnityMeshLab
             // A skinned mesh's vertices are not compared by their weights here, and a one-component UV0 has no layout to unfold.
             if (MeshAccess.IsDeformed(source) || source.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord0) < 2)
                 return null;
-            for (int sub = 0; sub < source.subMeshCount; ++sub)
-                if (source.GetTopology(sub) != MeshTopology.Triangles)
-                    return null;
+            // Lines and points have no faces, and no copy carries them. Quads (Keep Quads) are joined as their triangles.
+            if (!SubmeshTopology.OnlyFaces(source))
+                return null;
             // A shell folded over itself has its halves on one set of vertices along the fold: they are taken apart
             // there first, each half a shell of its own, and the mirror join below makes them one vertex again.
             Mesh split = null;
