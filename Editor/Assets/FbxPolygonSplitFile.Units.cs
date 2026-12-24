@@ -14,6 +14,7 @@ namespace SashaRX.UnityMeshLab
 {
     internal static partial class FbxPolygonSplitFile
     {
+        const string ObjectsRecord = "Objects";
         const string PropertiesRecord = "Properties70";
         const string UnitProperty = "UnitScaleFactor";
         const string GeometryRecord = "Geometry";
@@ -64,7 +65,7 @@ namespace SashaRX.UnityMeshLab
             double unit = UnitOf(roots);
             if (!(unit > 0) || double.IsInfinity(unit)) return "its unit is no length";
             if (roots.FirstOrDefault(n => n.name == "GlobalSettings")?.Child(PropertiesRecord) == null) return "it has no global settings";
-            var objects = roots.FirstOrDefault(n => n.name == "Objects");
+            var objects = roots.FirstOrDefault(n => n.name == ObjectsRecord);
             if (objects == null) return "it holds no objects";
             foreach (var record in objects.children)
             {
@@ -95,7 +96,7 @@ namespace SashaRX.UnityMeshLab
             curveNodes = new List<Node>();
             curves = new List<Node>();
             var records = new Dictionary<long, Node>();
-            foreach (var record in roots.First(n => n.name == "Objects").children)
+            foreach (var record in roots.First(n => n.name == ObjectsRecord).children)
                 if (Id(record) is long id && id != 0) records[id] = record;
             var links = Connections(roots).Where(c => c.kind == "OP" && records.ContainsKey(c.child) && records.ContainsKey(c.parent)).ToList();
             var lengths = new HashSet<long>();
@@ -153,7 +154,7 @@ namespace SashaRX.UnityMeshLab
         {
             CurvesToConvert(roots, out var curveNodes, out var curves);
             WritePlanes(roots);
-            foreach (var record in roots.First(n => n.name == "Objects").children)
+            foreach (var record in roots.First(n => n.name == ObjectsRecord).children)
             {
                 switch (record.name)
                 {
@@ -207,7 +208,7 @@ namespace SashaRX.UnityMeshLab
             var said = new HashSet<string>(roots.Where(n => n.name == "Definitions").SelectMany(n => n.children)
                 .SelectMany(type => type.children).Where(t => t.name == "PropertyTemplate" && t.properties.Count > 0 && StringValue(t.properties[0]) == "FbxCamera")
                 .SelectMany(PropertyNames), StringComparer.Ordinal);
-            foreach (var camera in roots.First(n => n.name == "Objects").children.Where(r => r.name == AttributeRecord && Kind(r) == "Camera"))
+            foreach (var camera in roots.First(n => n.name == ObjectsRecord).children.Where(r => r.name == AttributeRecord && Kind(r) == "Camera"))
             {
                 var missing = CameraPlanes.Where(p => !said.Contains(p.Key) && !PropertyNames(camera).Contains(p.Key)).ToList();
                 if (missing.Count == 0) continue;
