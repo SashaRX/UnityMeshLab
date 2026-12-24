@@ -448,7 +448,9 @@ namespace SashaRX.UnityMeshLab
         static void RemoveNode(PrepareContext context, PrepareReport report, bool apply, Transform node, string subject)
         {
             report.Add(PrepareLevel.Changed, subject, "Node", "removed: the root collides in its place, and nothing else is on it");
-            if (apply) context.Destroy(node.gameObject);
+            if (!apply) return;
+            LeaveLods(context, node);
+            context.Destroy(node.gameObject);
         }
 
         static void RemoveRenderers(PrepareContext context, PrepareReport report, bool apply, Transform node, string subject)
@@ -459,7 +461,32 @@ namespace SashaRX.UnityMeshLab
             if (parts.Count == 0) return;
             report.Add(PrepareLevel.Changed, subject, "Renderer", $"{string.Join(" and ", parts.Select(p => p.GetType().Name))} removed: a collision node is not drawn");
             if (!apply) return;
+            LeaveLods(context, node);
             foreach (var part in parts) context.Destroy(part);
+        }
+
+        // Unity's import shows a collision mesh named after a level (Body_LOD0_…_COL) in the model's LOD group too: its
+        // renderer is taken out of the group before it goes, which else keeps an empty entry in its place.
+        static void LeaveLods(PrepareContext context, Transform node)
+        {
+            var gone = node.GetComponents<Renderer>();
+            if (gone.Length == 0) return;
+            foreach (var group in context.Root.GetComponentsInChildren<LODGroup>(true))
+            {
+                var levels = group.GetLODs();
+                bool held = false;
+                for (int i = 0; i < levels.Length; i++)
+                {
+                    var shown = levels[i].renderers;
+                    if (shown == null || !shown.Any(gone.Contains)) continue;
+                    levels[i].renderers = shown.Where(r => !gone.Contains(r)).ToArray();
+                    held = true;
+                }
+                if (!held) continue;
+                context.Record(group, "Collision out of LODs");
+                group.SetLODs(levels);
+                PrepareContext.Changed(group);
+            }
         }
 
         // ── Sources ──

@@ -212,7 +212,7 @@ namespace SashaRX.UnityMeshLab
             }
             if (groups.Length > 1)
             {
-                refusal = $"the model has {groups.Length} LOD groups; a batch makes the collision of a model with one or none";
+                refusal = ModelCollision.SeveralGroups(groups.Length);
                 return null;
             }
             var own = groups[0];
