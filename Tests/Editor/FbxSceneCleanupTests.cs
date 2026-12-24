@@ -53,6 +53,21 @@ namespace SashaRX.MeshLab.Tests
             => graph.nodes.Where(n => plan.edit.models.Contains(n.id)).Select(n => n.name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
         [Test]
+        public void WhatAnAnimationMoves_StaysAsLongAsTheAnimationDoes()
+        {
+            var graph = Scene(out var nodes);
+            graph.animationStacks = 1;
+            graph.animationCurves = 9;
+            nodes["Marker"].animated = nodes["GroupCam"].animated = true;
+            var defaults = PrepareRecipe.DefaultCleanup;
+            var plan = FbxSceneCleanup.Plan(graph, defaults, "m.fbx");
+            CollectionAssert.AreEqual(new[] { "Cam", "Lamp" }, Removed(graph, plan), "Group holds the camera that moves");
+            StringAssert.Contains("an animation that stays in the file moves it", plan.kept.Single(k => k.subject == "'Marker'").message);
+            CollectionAssert.AreEqual(new[] { "Cam", "Group", "GroupCam", "Lamp", "Marker" }, Removed(graph, FbxSceneCleanup.Plan(graph, defaults | FbxSceneFaults.Animation, "m.fbx")));
+            CollectionAssert.AreEqual(new[] { "Cam", "Lamp" }, Removed(graph, FbxSceneCleanup.Plan(graph, defaults | FbxSceneFaults.Animation, "m.fbx", animationKeep: "a controller uses its clips")));
+        }
+
+        [Test]
         public void TakesOutCamerasLightsHiddenObjectsAndEmptyDummies()
         {
             var graph = Scene(out _);

@@ -7,6 +7,7 @@
 // polygons and values and the objects that stay keep their places, and so their IDs in Unity
 // (an object's ID comes from its place in the hierarchy). An object goes with everything under
 // it, and only when all of that goes too; it stays, and the report says why, when:
+// - an animation that stays in the file moves it or changes its camera or light (its curves would go with it);
 // - a skin is bound to it or a bind pose holds it (a bone), or another object of the file uses it;
 // - a scene or a prefab saved as text refers to it, overrides it or adds to it (FileIdRebind),
 //   a file saved as binary uses the model (it cannot be read), or an open scene is unsaved;
@@ -103,13 +104,15 @@ namespace SashaRX.MeshLab
             Func<FbxSceneMedium, string> mediaKeep = null)
         {
             var plan = new FbxScenePlan();
+            // What moves in an animation goes only together with the animation.
+            bool keepAnimation = (faults & FbxSceneFaults.Animation) == 0 || graph.animationStacks == 0 || animationKeep != null;
             var blocked = new Dictionary<long, string>();
             var asked = new HashSet<long>();
             HashSet<long> going;
             while (true)
             {
                 going = new HashSet<long>(graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None
-                    && !n.bound && !n.usedElsewhere && !blocked.ContainsKey(n.id)).Select(n => n.id));
+                    && !(keepAnimation && n.animated) && !n.bound && !n.usedElsewhere && !blocked.ContainsKey(n.id)).Select(n => n.id));
                 // An object goes only with everything under it, and only when every object that uses it goes too.
                 bool changed = true;
                 while (changed)
@@ -160,14 +163,7 @@ namespace SashaRX.MeshLab
                         "removed" + (under > 0 ? $" with the {MeshValidation.Plural(under, "object", "objects")} under it" : "") + $", from '{model}'"));
                     continue;
                 }
-                string why = blocked.TryGetValue(node.id, out string reason) ? reason
-                    : node.bound ? "a skin is bound to it, or a bind pose holds it"
-                    : node.usedElsewhere ? "another object of the file uses it"
-                    : node.users.Any(u => u != node.id && !going.Contains(u)) ? "an object that stays uses it (a constraint, a look-at target)"
-                    // A dummy holding what stays is no empty dummy: nothing to say.
-                    : fault == FbxSceneFaults.EmptyDummies ? null
-                    : fault == FbxSceneFaults.HiddenObjects ? "objects that are shown are under it: hide them too, or show it"
-                    : "objects that stay are under it";
+                string why = blocked.TryGetValue(node.id, out string reason) ? reason : WhyItStays(node, fault, going, keepAnimation);
                 if (why != null) plan.kept.Add((subject, CheckOf(fault), "left in the file: " + why));
             }
 
@@ -196,6 +192,18 @@ namespace SashaRX.MeshLab
                         $"the copy embedded in '{model}' removed; a material that used it finds the map as a file"));
                 }
             return plan;
+        }
+
+        // Why an object that a check would take out stays; null when there is nothing to say.
+        static string WhyItStays(FbxSceneNode node, FbxSceneFaults fault, HashSet<long> going, bool keepAnimation)
+        {
+            if (keepAnimation && node.animated) return "an animation that stays in the file moves it";
+            if (node.bound) return "a skin is bound to it, or a bind pose holds it";
+            if (node.usedElsewhere) return "another object of the file uses it";
+            if (node.users.Any(u => u != node.id && !going.Contains(u))) return "an object that stays uses it (a constraint, a look-at target)";
+            // A dummy holding what stays is no empty dummy.
+            if (fault == FbxSceneFaults.EmptyDummies) return null;
+            return fault == FbxSceneFaults.HiddenObjects ? "objects that are shown are under it: hide them too, or show it" : "objects that stay are under it";
         }
 
         /// <summary>The scene of the FBX at <paramref name="fullPath"/>; null for an ASCII FBX. Pure: safe on a worker.</summary>
