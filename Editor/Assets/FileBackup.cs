@@ -142,10 +142,14 @@ namespace SashaRX.UnityMeshLab
             carried = backup;
         }
 
-        /// <summary>Ends a hand-over: the backup, if no Begin took it, is closed as it is (its README written).</summary>
+        /// <summary>
+        /// Ends a hand-over: the backup, if no Begin took it, is closed as it is (its README written). One that was taken is
+        /// its write's to close, which may still be running (the window closed meanwhile).
+        /// </summary>
         internal static void EndCarry(FileBackup backup)
         {
-            if (ReferenceEquals(carried, backup)) carried = null;
+            if (!ReferenceEquals(carried, backup)) return;
+            carried = null;
             backup?.Dispose();
         }
 
