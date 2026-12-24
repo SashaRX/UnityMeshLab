@@ -503,7 +503,7 @@ namespace SashaRX.UnityMeshLab
             if (!drawing || !mesh) return;
             var block = Block(); block.SetColor(ColorId, color);
             block.SetFloat(UseVertexColorId, vertexColors ? 1 : 0);
-            utility.DrawMesh(mesh, matrix, xray ? overlayXRay : overlaySurface, 0, block);
+            for (int sub = 0; sub < mesh.subMeshCount; ++sub) utility.DrawMesh(mesh, matrix, xray ? overlayXRay : overlaySurface, sub, block);
         }
 
         internal void DrawPointMesh(Mesh mesh, Matrix4x4 matrix, Color color, float size)
