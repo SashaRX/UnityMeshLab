@@ -78,18 +78,20 @@ namespace SashaRX.UnityMeshLab.Tests
                 AssetDatabase.ImportAsset(path);
                 var importer = (TextureImporter)AssetImporter.GetAtPath(path);
                 importer.isReadable = true;
-                // As Mesh Lab sets up a map of values: a project in gamma space would convert the numbers on import.
-                importer.sRGBTexture = false;
                 importer.mipmapEnabled = false;
                 importer.textureCompression = TextureImporterCompression.Uncompressed;
                 importer.SaveAndReimport();
                 var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
-                Assert.AreEqual(4f, texture.GetPixel(0, 0).r, 0.05f);
-                Assert.AreEqual(0.5f, texture.GetPixel(0, 0).g, 0.01f);
-                Assert.AreEqual(1f, texture.GetPixel(0, 1).r, 0.01f);
-                Assert.AreEqual(16f, texture.GetPixel(1, 1).b, 0.2f);
+                Assert.AreEqual(Imported(4f), texture.GetPixel(0, 0).r, 0.05f);
+                Assert.AreEqual(Imported(0.5f), texture.GetPixel(0, 0).g, 0.01f);
+                Assert.AreEqual(Imported(1f), texture.GetPixel(0, 1).r, 0.01f);
+                Assert.AreEqual(Imported(16f), texture.GetPixel(1, 1).b, 0.2f);
             }
             finally { AssetDatabase.DeleteAsset(path); }
+
+            // A project in gamma space imports an HDR image into its own space, whatever the sRGB setting says.
+            static float Imported(float value) => PlayerSettings.colorSpace == ColorSpace.Linear ? value
+                : value > 1f ? Mathf.Pow(value, 1f / 2.2f) : Mathf.LinearToGammaSpace(value);
         }
     }
 }

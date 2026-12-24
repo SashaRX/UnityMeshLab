@@ -580,7 +580,8 @@ namespace SashaRX.UnityMeshLab.Tests
             try
             {
                 context.Assets.ExportFbxPublic(true);
-                foreach (var entry in context.MeshEntries) Assert.AreSame(entry.fbxMesh, entry.meshFilter.sharedMesh, entry.meshFilter.name);
+                // By Unity's own equality: an import can bring a mesh back as another C# object of the same asset.
+                foreach (var entry in context.MeshEntries) Assert.IsTrue(entry.fbxMesh == entry.meshFilter.sharedMesh, entry.meshFilter.name);
                 Assert.IsNotNull(Of(second.path).repackedMesh, "The other file's work is still there.");
                 context.Assets.ApplyUv2Public();
                 CollectionAssert.AreEqual(expected[second.path], Of(second.path).fbxMesh.uv2);

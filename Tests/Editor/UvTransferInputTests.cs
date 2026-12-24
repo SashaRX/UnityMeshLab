@@ -344,7 +344,8 @@ namespace SashaRX.UnityMeshLab.Tests
             bool cancelable = false;
             void CancelInTheStage()
             {
-                if (UvProgress.CancelRequested || UvProgress.Current.phase != stage) return;
+                // The end of the run is told too, with the request cleared and the last stage still named.
+                if (!UvProgress.IsActive || UvProgress.CancelRequested || UvProgress.Current.phase != stage) return;
                 busy = UiJob.BusyReason;
                 cancelable = UvProgress.CancelableNow;
                 UvProgress.RequestCancel();

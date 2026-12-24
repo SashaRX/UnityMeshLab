@@ -237,13 +237,20 @@ namespace SashaRX.UnityMeshLab.Tests
             ModelUv2 made = null;
             bool began = false, pipelineOver = false;
             UiJobOutcome? outcome = null;
-            var job = new UiJob("Prepare").InSlices("UV2", () =>
+            // Begun with the first step: a job cancelled before it has no pipeline to wait for.
+            IEnumerator<float> Making()
             {
-                began = true;
-                return UvTransferWorkflow.MakeForModel(fbx, true, result => made = result);
-            }).Then((ended, _) => { outcome = ended; pipelineOver = made != null; });
+                using var steps = UvTransferWorkflow.MakeForModel(fbx, true, result => made = result);
+                while (steps.MoveNext())
+                {
+                    began = true;
+                    yield return steps.Current;
+                }
+            }
+            var job = new UiJob("Prepare").InSlices("UV2", Making).Then((ended, _) => { outcome = ended; pipelineOver = made != null; });
             Assert.IsTrue(job.Start());
-            while (!began) yield return null;
+            while (!began && outcome == null) yield return null;
+            Assert.IsNull(made, "The pipeline is still running.");
 
             UvProgress.RequestCancel(); // the strip's Cancel, the pipeline still at its first meshes
             while (outcome == null) yield return null;
