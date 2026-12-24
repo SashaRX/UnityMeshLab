@@ -580,13 +580,18 @@ namespace SashaRX.UnityMeshLab.Tests
         public void AReadOnlyFileIsReadAndItsScratchFolderGoesWithTheDocument()
         {
             string source = Source(true, embedded: true);
-            string[] Scratch() => Directory.GetDirectories(Path.GetTempPath(), "meshlab-fbx-*");
-            var before = Scratch();
+            // This document's own folder: another editor on the machine may have documents open in the same temporary folder.
+            var folderOf = typeof(FbxSourceDocument).GetField("scratch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
             try
             {
-                FbxSourceDocument.Load(source).Dispose();
-                CollectionAssert.IsEmpty(Scratch().Except(before));
+                string scratch;
+                using (var document = FbxSourceDocument.Load(source))
+                {
+                    scratch = (string)folderOf.GetValue(document);
+                    Assert.IsTrue(Directory.Exists(scratch));
+                }
+                Assert.IsFalse(Directory.Exists(scratch));
                 Assert.AreNotEqual(0, (int)(File.GetAttributes(source) & FileAttributes.ReadOnly), "the file itself stays read-only");
             }
             finally { File.SetAttributes(source, FileAttributes.Normal); }
