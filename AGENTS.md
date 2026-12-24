@@ -15,7 +15,7 @@ Start here, then read `CLAUDE.md` for the code rules and the map of `Editor/`, a
 
 | Zone | Purpose | Sensitivity |
 |------|---------|-------------|
-| `Editor/` | All the code: the main assembly and Core, Probes, Visibility, Burst beside it | High: assembly boundaries, Undo, lifecycle, the main thread |
+| `Editor/` | All the code: the main assembly and Core, Probes, Visibility, Burst, UnityCli beside it | High: assembly boundaries, Undo, lifecycle, the main thread |
 | `Plugins/` | Native binaries: `xatlas-unity` (xatlas, meshoptimizer, V-HACD, CoACD), `meshlab-rays` (Embree), `meshlab_foil` | Critical: must match the `Native~/` source |
 | `Native~/` | Source of the native plugins: C++, and Rust in `foil/` | Critical: a push rebuilds the binaries and commits them to the branch |
 | `Shaders/` | Compute and render shaders | Medium: CI runs Direct3D 11 only |

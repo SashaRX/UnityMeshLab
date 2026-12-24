@@ -94,7 +94,8 @@ namespace SashaRX.UnityMeshLab
                     if (because == null) continue;
                 }
                 notKept.Add((promise, because ?? Said(warnings, l => l.check == promise.check) ?? Said(warnings, l => l.subject == promise.subject)
-                    ?? Said(warnings, _ => true) ?? Said(stayed, l => l.message == MaterialStep.NoneImported)));
+                    // Of the step as a whole, or of something else: it says what it is about.
+                    ?? warnings.Select(l => $"{l.subject}: {l.message}").FirstOrDefault() ?? Said(stayed, l => l.message == MaterialStep.NoneImported)));
             }
             return notKept;
         }

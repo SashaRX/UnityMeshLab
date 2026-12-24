@@ -17,7 +17,7 @@ An agent does the work of the tab [Prepare](prepare.md): checks, repairs in the 
 
 1. **Give the agent its instructions.** Open **Edit > Project Settings > Mesh Lab > AI Agents** and press **Add Agent Instructions**. It writes one file into two folders of the project, `.claude/skills/mesh-lab` for Claude Code and `.agents/skills/mesh-lab` for Codex. Commit both, and the whole team's agents have them.
 2. **Give the agent a way into the editor.** It needs something that runs a line of C# in the open Unity editor. One of these is enough:
-   - Unity's own command line, the [Unity CLI](https://docs.unity.com/en-us/unity-cli) with its package [Pipeline](https://docs.unity3d.com/Packages/com.unity.pipeline@1.2/manual/index.html), for Unity 6 and later. Start with this one: it is Unity's own.
+   - Unity's own command line, the [Unity CLI](https://docs.unity.com/en-us/unity-cli) with its package [Pipeline](https://docs.unity3d.com/Packages/com.unity.pipeline@1.2/manual/index.html), for Unity 6 and later. Start with this one: it is Unity's own, and Mesh Lab's commands are in its list.
    - An MCP server for Unity that can run C#, if your project has one already.
 3. **Ask the agent** "What can Mesh Lab do?". It answers with the list of commands.
 
@@ -63,6 +63,18 @@ Unity -batchmode -projectPath <project> -executeMethod SashaRX.UnityMeshLab.Mesh
 ```
 
 Both files are looked for in the Unity project's folder: give full paths when you start Unity from elsewhere. Leave `-quit` out, the command is refused with it: the editor closes by itself. It ends with the code 0 when everything was done, 1 when not all of it was, 2 when the command was refused.
+
+### In the Unity CLI
+
+With the package Pipeline 1.0.0 or later in the project, the same commands are in the CLI's list, in the group `meshlab`, with `_` for the dot. **help** is `describe` there. Run them in the project's folder, with Unity open:
+
+```
+unity command meshlab model_validate --models "Assets/Props;Assets/Rocks"
+unity command meshlab prepare_preview --models Assets/Props --with "LOD;Collision"
+unity command meshlab prepare_apply --preview 20261224-101500-1 --confirm
+```
+
+A list is one value, its items separated by `;`. A call waits until the command is done, 600 seconds at most: `--timeout` sets another time. When the time is over the work goes on in Unity. `wait` waits for it again, `status` says how it stands, `cancel` stops it. The CLI makes one call at a time: while one waits, `status` and `cancel` are not answered. **Ctrl+C** in the call that started the work stops it; in `wait` it only ends the waiting. `prepare_apply` does nothing without `--confirm`, since it overwrites files.
 
 ## If something is off
 

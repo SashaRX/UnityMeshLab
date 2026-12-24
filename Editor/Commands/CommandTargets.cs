@@ -40,15 +40,16 @@ namespace SashaRX.UnityMeshLab
             CommandParameter.Flag(Selection, "Also what is selected in the editor: models, prefabs, folders and scene objects.", false),
         };
 
-        /// <summary>The targets <paramref name="arguments"/> name. Refuses with every name that stands for nothing.</summary>
+        /// <summary>The targets the arguments of <paramref name="run"/> name. Refuses with every name that stands for nothing.</summary>
         /// <param name="toWrite">Whether they are to be changed: a package's models are not the project's to change.</param>
-        internal static CommandTargets Of(CommandArguments arguments, bool toWrite)
+        internal static CommandTargets Of(CommandRun run, bool toWrite)
         {
+            var arguments = run.Arguments;
             var targets = new CommandTargets();
             var problems = new List<string>();
             foreach (string name in arguments.Texts(Models))
             {
-                string problem = targets.Add(name.Trim());
+                string problem = targets.Add(name.Trim(), run.Way);
                 if (problem != null) problems.Add(problem);
             }
             if (arguments.Flag(Selection)) targets.AddSelection();
@@ -75,7 +76,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        string Add(string name)
+        string Add(string name, CommandWay way)
         {
             if (name.StartsWith(ScenePrefix, StringComparison.OrdinalIgnoreCase))
             {
@@ -84,7 +85,7 @@ namespace SashaRX.UnityMeshLab
                 return problem;
             }
             string path = ProjectPath(name);
-            if (path == null) return $"There is no asset at '{name}': models.find lists the models.";
+            if (path == null) return NoAsset(name, way);
             if (AssetDatabase.IsValidFolder(path))
             {
                 folders.Add(path);
@@ -95,6 +96,9 @@ namespace SashaRX.UnityMeshLab
             Take(target);
             return null;
         }
+
+        /// <summary>That a name stands for no asset, with the command that lists them.</summary>
+        internal static string NoAsset(string name, CommandWay way) => $"There is no asset at '{name}': {way.Name(ModelCommands.FindId)} lists the models.";
 
         void AddSelection()
         {

@@ -6,6 +6,7 @@ How a program works with Mesh Lab, why it is built this way, and how to add a co
 
 - [The way in](#the-way-in)
 - [Why no server of our own](#why-no-server-of-our-own)
+- [In the Unity CLI's list](#in-the-unity-clis-list)
 - [A run](#a-run)
 - [Preview, consent, apply](#preview-consent-apply)
 - [Add a command](#add-a-command)
@@ -24,7 +25,19 @@ Looked up in December 2026:
 - Unity's own MCP server in the package AI Assistant is deprecated in favour of the [Unity CLI](https://docs.unity3d.com/Packages/com.unity.ai.assistant@2.20/manual/integration/unity-mcp-overview.html). The CLI reaches the open editor through the package [`com.unity.pipeline`](https://docs.unity3d.com/Packages/com.unity.pipeline@1.2/manual/index.html) (Unity 6 and later), runs C# in it with [`script eval`](https://docs.unity3d.com/Packages/com.unity.pipeline@1.2/manual/commands/scripts.html), and gives an MCP server over the same commands.
 - The MCP servers of others ([CoplayDev](https://github.com/CoplayDev/unity-mcp), [IvanMurzak](https://github.com/IvanMurzak/Unity-MCP)) also run C# in the editor.
 
-All of them can call a static method. So one class with text in and out serves every one, with no dependency, no port and no process of ours. An adapter that lists each command as a tool of its own is a thin layer over the catalogue; one for the Unity CLI is the first to consider.
+All of them can call a static method. So one class with text in and out serves every one, with no dependency, no port and no process of ours.
+
+## In the Unity CLI's list
+
+`Editor/UnityCli` lists each command of the catalogue as a command of the Unity CLI, in the group `meshlab`. The CLI is Unity's own way in and the one to use first: there an agent finds the commands with their arguments by itself, also as tools of `unity mcp`, and writes no C#.
+
+- **An assembly of its own**, `SashaRX.UnityMeshLab.UnityCli.Editor`, compiled only with `com.unity.pipeline` 1.0.0 or later in the project (`MESHLAB_UNITY_CLI`). It references the package's `Unity.Pipeline.Attributes` and nothing else of it.
+- **Declared by hand, held to the catalogue by a test.** The CLI can also take commands registered at run time, but describes their arguments by the attributes of one C# method: a command built from the catalogue would have a single argument of JSON. So each command is a method with its arguments, and `UnityCliCommandsTests` fails when a command, an argument, a default or an effect differs from the catalogue.
+- **Flat values.** The CLI documents no list as an argument. A list is one value parted by `;` (`FlatArguments`), and an empty text is an argument left out, as is a `lod_count` of 0. Any other 0 is the number, refused where it is out of range.
+- **A call waits for its run**, a frame at a time (`await Task.Yield()`), so the editor works on. It ends a little before its own timeout with the run's id and `TimedOut`. The CLI's cancel (Ctrl+C) cancels the run, but not from `wait`, which only looks on. Pipeline runs commands strictly one after another, so `status` and `cancel` are for a run whose own call has come back.
+- **The caller's own words.** An answer that says what to do next says it as the caller calls (`CommandWay`): as C# through `MeshLabAgent`, as a command line here.
+- **`--confirm`.** `prepare_apply` is marked `Destructive` and does nothing without `--confirm`, as Unity's guide for such commands asks. Its preview is the dry run.
+- `compile_check.py` builds the assembly against a stub of the attributes. The EditMode runs have the package itself in their project, so there Unity compiles it and the test runs.
 
 ## A run
 
@@ -52,9 +65,10 @@ The consent itself is asked for by the agent. The package cannot see it; it can 
 1. Write it in a file of `Editor/Commands/` over library code. A command never names a tab (`Tools~/check_tool_dependencies.py`) and calculates nothing itself; where the work sits in a tab, take it out into a library first.
 2. Declare it as a `MeshLabCommand` and add it to `CommandCatalogue.All`. Say what it does and when to use it, what comes back, what it changes and how that is taken back. Names of commands and arguments, and the fields of a result, are public API: add, never rename.
 3. What takes over a few milliseconds is a job. What writes files follows preview and apply: a preview's run in, a comparison, copies, what was written out.
-4. Put it into the table of the guide's page in both languages, and into `CommandCatalogue.byCommand` when it does a tab's job.
+4. Declare it in `Editor/UnityCli/UnityCliCommands.cs` too, its description a sentence.
+5. Put it into the table of the guide's page in both languages, and into `CommandCatalogue.byCommand` when it does a tab's job.
 
-`Tests/Editor/MeshLabCommandTests.cs` holds the catalogue to this.
+`Tests/Editor/MeshLabCommandTests.cs` and `UnityCliCommandsTests.cs` hold the catalogue to this.
 
 ## What is not a command yet, and why
 
