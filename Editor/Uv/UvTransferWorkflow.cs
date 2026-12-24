@@ -618,6 +618,13 @@ namespace SashaRX.UnityMeshLab
                         e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
                         e.originalMesh.name = e.fbxMesh.name + "_wc";
                     }
+                    if (!MeshInspection.HasOnlyTriangles(e.originalMesh))
+                    {
+                        // The order of triangles is for the GPU's cache only: the UV2 is made without it.
+                        UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: face order left as imported (quads, lines or points)");
+                        yield return null;
+                        continue;
+                    }
                     var optResult = MeshOptimizer.OptimizeUvTriangleOrder(e.originalMesh);
                     if (optResult.ok)
                     {
@@ -1726,6 +1733,9 @@ namespace SashaRX.UnityMeshLab
                         var metric = SourceTextureUvMetric.Resolve(validEntries[i].renderer, validEntries[i].previewTexture, meshCopies[i]);
                         if (ctx.CorrectSourceTextureAspect && metric.conflictingAspects)
                             UvtLog.Warn(UvtLog.Category.Repack, $"[TextureAspect] '{meshCopies[i].name}': {metric.reason}");
+                        // None of the cuts and joins below carries lines or points: such a mesh is packed as it is.
+                        if (!SubmeshTopology.OnlyFaces(meshCopies[i]))
+                            UvtLog.Warn(UvtLog.Category.Repack, $"[Repack] '{meshCopies[i].name}' has a submesh of lines or points: packed without cutting or joining its UV0 shells.");
                         // A collapsed UV0 shell that faces more than one way (the walls of a hole), and a
                         // collapsed strip extruded from a chart (a door frame's lip), are cut into pieces
                         // that each face one way before anything reads its charts.
