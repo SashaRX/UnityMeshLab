@@ -79,11 +79,13 @@ namespace SashaRX.UnityMeshLab
             if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) yield break;
             // Only the reads the run's checks make: none when Validate is off this run, each one its level turns on.
             ModelRequirements requirements = null;
-            bool scene = false;
+            bool scene = false, cleanup = false;
             foreach (var step in chain.Steps)
             {
                 if (step is ValidateStep validate) requirements = validate.Requirements;
-                if (step is FixStep fix && (fix.Scene != FbxSceneFaults.None || fix.Metres)) scene = true;
+                if (step is not FixStep fix) continue;
+                cleanup |= fix.Scene != FbxSceneFaults.None;
+                scene |= cleanup || fix.Metres;
             }
             bool smoothing = requirements != null && requirements.smoothingGroups != RequirementLevel.Off;
             bool concave = requirements != null && requirements.concaveFaces != RequirementLevel.Off;
@@ -100,7 +102,7 @@ namespace SashaRX.UnityMeshLab
                 return true;
             }, _ => { }, progress);
             while (wait.MoveNext()) yield return wait.Current;
-            if (!scene) yield break;
+            if (!cleanup) yield break;
             // Fix's Scene Cleanup also asks whether an open scene with unsaved changes uses the model: walked a few ms a
             // step here, the plan finds the answer while no object changes (FbxSceneCleanup.ReadScenesAhead).
             // Best effort, as the reads above: a walk that fails leaves no answer, and the plan walks the scenes itself.

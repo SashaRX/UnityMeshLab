@@ -81,8 +81,6 @@ namespace SashaRX.UnityMeshLab
             {
                 case "Mesh": case "Shape": case "Line": return 3;
                 case "NurbsCurve": case "NurbsSurface": return 4;
-                // Trims a surface, which is a geometry of its own.
-                case "TrimNurbsSurface": case "Boundary": return -1;
                 default: return 0;
             }
         }
@@ -162,7 +160,7 @@ namespace SashaRX.UnityMeshLab
                         break;
                     case GeometryRecord:
                         int size = PointSize(Kind(record));
-                        if (size > 0) DivideArray(record.Child(size == 3 && Kind(record) != "Line" ? "Vertices" : "Points"), unitsPerMetre, i => i % size < 3, asUnity: true);
+                        DivideArray(record.Child(size == 3 && Kind(record) != "Line" ? "Vertices" : "Points"), unitsPerMetre, i => i % size < 3, asUnity: true);
                         DivideProperties(record, BoxLengths, unitsPerMetre);
                         break;
                     case DeformerRecord:
