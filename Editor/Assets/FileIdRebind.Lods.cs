@@ -88,7 +88,7 @@ namespace SashaRX.UnityMeshLab
                 if (stay.Count == 0) return;
                 foreach (var doc in docs)
                     if (doc.type == LodGroupClass) followed.UnionWith(ReadLevels(doc).SelectMany(level => level.slots).Select(slot => slot.id).Where(stay.Contains));
-                    else if (doc.type == PrefabInstanceClass) followed.UnionWith(OverriddenSlots(doc, stay).Select(slot => slot.id));
+                    else if (doc.type == PrefabInstanceClass) followed.UnionWith(OverriddenSlots(doc, stay.Contains).Select(slot => slot.id));
                 gone.ExceptWith(followed);
             }
 
@@ -183,15 +183,19 @@ namespace SashaRX.UnityMeshLab
 
             void Refer(int line, long id, long by) => lines[line] = lines[line].Replace($"{{fileID: {id}}}", $"{{fileID: {by}}}");
 
-            // The levels an instance sets otherwise than its asset's LODGroup has them: the stand-in takes the slot here too. One
-            // this file does not name leaves no slot set to nothing over the asset's: the entry goes, and the asset's own slot,
-            // filled in its own file, shows again.
+            // The levels an instance sets otherwise than its asset's LODGroup has them: the stand-in takes the slot here too, one
+            // that another slot is set to before the rest (what the asset's own slots show is not said here). One this file does
+            // not name leaves no slot set to nothing over the asset's: the entry goes, and the asset's own slot, filled in its
+            // own file, shows again.
             void FillOverridden(Doc doc)
             {
-                foreach (var (i, entry, id) in OverriddenSlots(doc, gone))
+                var left = OverriddenSlots(doc, gone.Contains).ToList();
+                if (left.Count == 0) return;
+                var shown = new HashSet<long>(OverriddenSlots(doc, id => id != 0 && !gone.Contains(id)).Select(slot => slot.id));
+                foreach (var (i, entry, id) in left)
                     if (standInsHere.TryGetValue(id, out var lods))
                     {
-                        Refer(i, id, lods[0]);
+                        Refer(i, id, lods.OrderBy(by => !shown.Contains(by)).First());
                         count.stoodIn++;
                     }
                     else
@@ -202,14 +206,14 @@ namespace SashaRX.UnityMeshLab
             }
 
             // The slots of a LODGroup's levels the instance sets to one of those: the value's line, its entry's first, and which.
-            IEnumerable<(int line, int entry, long id)> OverriddenSlots(Doc doc, HashSet<long> of)
+            IEnumerable<(int line, int entry, long id)> OverriddenSlots(Doc doc, Func<long, bool> of)
             {
                 for (int i = doc.start + 1; i < doc.end; i++)
                 {
                     if (cut[i] || inString[i] || !lines.HoldsBrace(i)) continue;
                     var line = lines.At(i);
                     if (!line.Has(0, OverriddenValue) || !line.Number(OverriddenValue.Length, out long id, out int end) || !line.Has(end, "}")
-                        || !of.Contains(id)) continue;
+                        || !of(id)) continue;
                     int entry = SlotEntry(i, doc.start);
                     if (entry >= 0) yield return (i, entry, id);
                 }

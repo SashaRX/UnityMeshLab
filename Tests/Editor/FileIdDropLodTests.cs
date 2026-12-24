@@ -143,6 +143,17 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASlotSetOverThePrefabTakesTheLodAnotherSlotIsSetTo()
+        {
+            // LOD0 is as near as LOD2 and comes first, named here for something else: no slot is set to it.
+            var removal = new FileIdRebind.Removal(new[] { Lod1 }, new Dictionary<long, long[]> { [Lod1] = new[] { Lod0, Lod2 } });
+            string next = Override("data[2].renderers.Array.data[0].renderer", "", At(Car, Lod2));
+            string after = Drop(Head + Instance(Car, Slot(At(Car, Lod1)) + next), removal, out var count);
+            StringAssert.Contains(Slot(At(Car, Lod2)) + next, after);
+            Assert.AreEqual(1, count.stoodIn);
+        }
+
+        [Test]
         public void ASlotSetOverThePrefabWithNoStandInNamedHereShowsThePrefabsAgain()
         {
             // As an instance with one slot set names only the renderer in it; the slot's prefab is filled in its own file.
