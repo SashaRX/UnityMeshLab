@@ -35,9 +35,20 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Null when a submesh is neither triangles nor quads: lines and points have no
-        /// triangles to edit, and their indices would not survive a vertex remap.
+        /// Whether every submesh is triangles or quads. Lines and points have no triangles to
+        /// edit, and their indices would not survive a vertex remap.
         /// </summary>
+        internal static bool OnlyFaces(Mesh mesh)
+        {
+            for (int s = 0; s < mesh.subMeshCount; ++s)
+                if (!IsFaces(mesh.GetTopology(s))) return false;
+            return true;
+        }
+
+        /// <summary>Triangles or quads: what a UV layout has faces of.</summary>
+        internal static bool IsFaces(MeshTopology topology) => topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
+
+        /// <summary>Null when a submesh is neither triangles nor quads (<see cref="OnlyFaces"/>).</summary>
         internal static SubmeshTopology Capture(Mesh mesh)
         {
             int count = mesh.subMeshCount;
@@ -46,7 +57,7 @@ namespace SashaRX.UnityMeshLab
             for (int s = 0; s < count; ++s)
             {
                 topologies[s] = mesh.GetTopology(s);
-                if (topologies[s] != MeshTopology.Triangles && topologies[s] != MeshTopology.Quads) return null;
+                if (!IsFaces(topologies[s])) return null;
                 native[s] = mesh.GetIndices(s);
                 split[s] = mesh.GetTriangles(s);
             }
