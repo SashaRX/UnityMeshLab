@@ -68,7 +68,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsNotEmpty(whole.ground);
 
             var reading = new VisibilityScene.Reading(settings, Floor(settings));
-            var shares = Steps(reading.Objects());
+            // The walk over the hierarchy before them gives the editor back by the clock, at a share of 0.
+            var shares = Steps(reading.Objects()).SkipWhile(share => share <= 0f).ToList();
             Assert.AreEqual(Cubes, shares.Count, "An object a step");
             Assert.That(shares, Is.Ordered);
             Assert.AreEqual(1f, shares[shares.Count - 1], 1e-6f);
