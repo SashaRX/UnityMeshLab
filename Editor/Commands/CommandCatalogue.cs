@@ -22,10 +22,10 @@ namespace SashaRX.UnityMeshLab
 
         internal static MeshLabCommand Find(string id) => All.FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.OrdinalIgnoreCase));
 
-        internal static string NoSuch(string id)
+        internal static string NoSuch(string id, CommandWay way)
         {
             string near = CommandArguments.Nearest(id, All.Select(c => c.Id));
-            return $"There is no command '{id}'{(near == null ? "" : $": did you mean {near}?")} The commands are {string.Join(", ", All.Select(c => c.Id))}.";
+            return $"There is no command '{id}'{(near == null ? "" : $": did you mean {way.Name(near)}?")} The commands are {string.Join(", ", All.Select(c => way.Name(c.Id)))}.";
         }
 
         static MeshLabCommand Help() => new MeshLabCommand(HelpId,
@@ -42,43 +42,42 @@ namespace SashaRX.UnityMeshLab
             string asked = run.Arguments.Text("command");
             if (string.IsNullOrWhiteSpace(asked))
             {
-                run.Answer($"Mesh Lab {EditorCommands.Version}: {All.Count} commands.", Overview());
+                run.Answer($"Mesh Lab {EditorCommands.Version}: {All.Count} commands.", Overview(run.Way));
                 return;
             }
             var command = Find(asked.Trim());
-            if (command == null) throw new CommandRefusedException(NoSuch(asked));
-            run.Answer(command.About, Described(command));
+            if (command == null) throw new CommandRefusedException(NoSuch(asked, run.Way));
+            run.Answer(command.About, Described(command, run.Way));
         }
 
-        internal static Dictionary<string, object> Described(MeshLabCommand command)
+        internal static Dictionary<string, object> Described(MeshLabCommand command, CommandWay way)
         {
             var told = new Dictionary<string, object>
             {
-                ["command"] = command.Id,
+                ["command"] = way.Name(command.Id),
                 ["does"] = command.About,
                 ["effect"] = MeshLabCommand.Word(command.Effect),
                 ["arguments"] = command.Schema(),
                 ["gives"] = command.Gives,
             };
             if (command.Changes.Length > 0) told["changes"] = command.Changes;
-            if (command.TakesTime) told["takes_time"] = "It may go on after its call has returned: ask with MeshLabAgent.Status until \"state\" is no longer \"running\".";
+            if (command.TakesTime) told["takes_time"] = $"It may go on after its call has returned: ask with {way.Status("<run>")} until \"state\" is no longer \"running\".";
             if (command.NeedsIdleEditor) told["needs"] = "An editor that is not in Play mode and compiles nothing.";
-            if (command.Example != null) told["example"] = $"MeshLabAgent.Run(\"{command.Id}\", …) with {command.Example}";
-            if (command.Guide != null) told["guide"] = $"guide.read {{\"page\": \"{command.Guide}\"}}";
+            if (command.Example != null) told["example"] = way.Call(command.Id, command.Example);
+            if (command.Guide != null) told["guide"] = way.Guide(command.Guide);
             return told;
         }
 
-        static Dictionary<string, object> Overview() => new Dictionary<string, object>
+        static Dictionary<string, object> Overview(CommandWay way) => new Dictionary<string, object>
         {
             ["about"] = "Mesh Lab is a Unity editor package that gets 3D models ready for a game: it checks and repairs FBX files, makes LODs, lightmap UVs and "
                 + "colliders, and works on a level's light probes and visibility. A person works with it in its window (Tools > Mesh Lab > Open Mesh Lab); these commands run without the window.",
-            ["how_to_run"] = new[]
+            ["how_to_run"] = way.HowToRun.Concat(new[]
             {
-                "SashaRX.UnityMeshLab.MeshLabAgent.Run(command, arguments) on the editor's main thread. Arguments are a JSON object as a string, or the path of a .json file that holds one.",
                 "The answer is JSON. \"state\": done, running, failed, cancelled or refused (nothing was run: \"error\" says what to mend). \"ok\" is true only when everything asked for was done.",
-                "While \"state\" is running, ask with MeshLabAgent.Status(run). MeshLabAgent.Cancel(run) stops it. The run's file, given as \"file\", holds the whole result once it is over.",
+                "The run's file, given as \"file\", holds the whole result once it is over.",
                 "One long run at a time. A question a person would be asked is never shown: it is answered with Cancel and stands under \"questions\".",
-            },
+            }).ToArray(),
             ["how_to_change_models"] = new[]
             {
                 "1. models.find, or the paths you know. 2. model.validate or model.inspect to see what is there. 3. prepare.preview: what would change and which files would be written; nothing is written.",
@@ -86,7 +85,7 @@ namespace SashaRX.UnityMeshLab
             },
             ["commands"] = All.Select(c => (object)new Dictionary<string, object>
             {
-                ["command"] = c.Id,
+                ["command"] = way.Name(c.Id),
                 ["does"] = c.About,
                 ["effect"] = MeshLabCommand.Word(c.Effect),
                 ["arguments"] = c.Parameters.Count == 0 ? "none" : string.Join(", ", c.Parameters.Select(p => p.Required ? p.Name : p.Name + "?")),

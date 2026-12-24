@@ -17,7 +17,7 @@
 
 1. **Дайте агенту инструкцию.** Откройте **Edit > Project Settings > Mesh Lab > AI Agents** и нажмите **Add Agent Instructions**. Кнопка запишет один файл в две папки проекта: `.claude/skills/mesh-lab` для Claude Code и `.agents/skills/mesh-lab` для Codex. Добавьте обе в систему контроля версий, и инструкция будет у агентов всей команды.
 2. **Дайте агенту доступ к редактору.** Ему нужно средство, которое выполняет строку C# в открытом редакторе Unity. Хватит одного из двух:
-   - Командная строка самой Unity, [Unity CLI](https://docs.unity.com/en-us/unity-cli) с пакетом [Pipeline](https://docs.unity3d.com/Packages/com.unity.pipeline@1.2/manual/index.html), для Unity 6 и новее. Начните с неё: это средство самой Unity.
+   - Командная строка самой Unity, [Unity CLI](https://docs.unity.com/en-us/unity-cli) с пакетом [Pipeline](https://docs.unity3d.com/Packages/com.unity.pipeline@1.2/manual/index.html), для Unity 6 и новее. Начните с неё: это средство самой Unity, и команды Mesh Lab есть в её списке.
    - MCP-сервер для Unity, который умеет выполнять C#, если он в проекте уже есть.
 3. **Спросите агента** «Что умеет Mesh Lab?». Он ответит списком команд.
 
@@ -63,6 +63,18 @@ Unity -batchmode -projectPath <проект> -executeMethod SashaRX.UnityMeshLab
 ```
 
 Оба файла ищутся в папке проекта Unity: если запускаете Unity из другого места, указывайте полные пути. Не добавляйте `-quit`, с ним команде будет отказано: редактор закроется сам. Код завершения 0 значит, что сделано всё, 1 — что не всё, 2 — что команде отказано.
+
+### В Unity CLI
+
+Когда в проекте стоит пакет Pipeline 1.0.0 или новее, те же команды есть в списке CLI, в группе `meshlab`, с `_` вместо точки. **help** там называется `describe`. Запускайте их в папке проекта, при открытой Unity:
+
+```
+unity command meshlab model_validate --models "Assets/Props;Assets/Rocks"
+unity command meshlab prepare_preview --models Assets/Props --with "LOD;Collision"
+unity command meshlab prepare_apply --preview 20261224-101500-1 --confirm
+```
+
+Список передаётся одним значением, через `;`. Вызов ждёт, пока команда закончит, но не дольше 600 секунд: другое время задаёт `--timeout`. Когда время вышло, работа продолжается в Unity. `wait` ждёт её снова, `status` говорит, как она идёт, `cancel` останавливает. CLI выполняет вызовы по одному: пока один ждёт, `status` и `cancel` остаются без ответа. **Ctrl+C** в вызове, который начал работу, останавливает её; в `wait` он только прекращает ожидание. `prepare_apply` ничего не делает без `--confirm`, потому что перезаписывает файлы.
 
 ## Если что-то не так
 
