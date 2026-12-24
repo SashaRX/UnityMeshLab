@@ -10,17 +10,17 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 
 public static class UvMergeRelaxBenchmark
 {
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
     static readonly Assembly Assembly = typeof(RemeshSettings).Assembly;
-    static readonly Type Native = Assembly.GetType("SashaRX.UnityMeshLab.RemeshNative");
-    static readonly Type Merge = Assembly.GetType("SashaRX.UnityMeshLab.UvChartMerge");
-    static readonly Type Relax = Assembly.GetType("SashaRX.UnityMeshLab.UvChartRelax");
-    static readonly Type Quality = Assembly.GetType("SashaRX.UnityMeshLab.UvChartQuality");
-    static readonly Type Diagnostics = Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics");
+    static readonly Type Native = Assembly.GetType("SashaRX.MeshLab.RemeshNative");
+    static readonly Type Merge = Assembly.GetType("SashaRX.MeshLab.UvChartMerge");
+    static readonly Type Relax = Assembly.GetType("SashaRX.MeshLab.UvChartRelax");
+    static readonly Type Quality = Assembly.GetType("SashaRX.MeshLab.UvChartQuality");
+    static readonly Type Diagnostics = Assembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics");
     static object Get(object value, string name) => value.GetType().GetField(name, Flags).GetValue(value);
     static void Set(object value, string name, object data) => value.GetType().GetField(name, Flags).SetValue(value, data);
     static object Measure(object g) => Quality.GetMethod("Measure", Flags).Invoke(null, new[] { g, (object)CancellationToken.None });

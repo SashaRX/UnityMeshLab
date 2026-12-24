@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class ReverseUvTransfer
     {

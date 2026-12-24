@@ -9,7 +9,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 using Debug = UnityEngine.Debug;
 
 // Copy into a dedicated Unity project's Assets/Editor; it uses the installed
@@ -17,9 +17,9 @@ using Debug = UnityEngine.Debug;
 public static class SurfaceRefineReplay
 {
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-    static readonly Type Native = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshNative");
+    static readonly Type Native = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshNative");
     static readonly Type Indexed = Native.GetNestedType("IndexedMesh", Flags);
-    static readonly Type Refiner = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshSurfaceRefine");
+    static readonly Type Refiner = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshSurfaceRefine");
     static object Get(object value, string field) => value.GetType().GetField(field, Flags).GetValue(value);
     static object Mesh(Vector3[] p, int[] ix)
     {
@@ -88,7 +88,7 @@ public static class SurfaceRefineReplay
             double aspect = Math.Sqrt(3) * Math.Max((b - a).sqrMagnitude, Math.Max((c - b).sqrMagnitude, (a - c).sqrMagnitude)) / (2 * twiceArea);
             if (aspect > 10) slivers++;
         }
-        var topo = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshTopology").GetMethod("Inspect", Flags)
+        var topo = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshTopology").GetMethod("Inspect", Flags)
             .Invoke(null, new object[] { p, ix, CancellationToken.None });
         if (!(bool)topo.GetType().GetProperty("Valid", Flags).GetValue(topo)) throw new Exception("Invalid topology: " + name);
         int borders = ((System.Collections.ICollection)Get(topo, "euler")).Count; // components, reported separately below
@@ -106,7 +106,7 @@ public static class SurfaceRefineReplay
         var op = (Vector3[])Get(mesh, "positions"); var oi = (int[])Get(mesh, "indices");
         if (oi.Length != ix.Length) throw new Exception("Unwrap changed face count");
         for (int i = 0; i < ix.Length; i++) if (!op[oi[i]].Equals(p[ix[i]])) throw new Exception("Unwrap changed source corner");
-        var diag = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics").GetMethod("Measure", Flags)
+        var diag = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics").GetMethod("Measure", Flags)
             .Invoke(null, new object[] { uv, CancellationToken.None, false, 2000000L, false });
         if (!(bool)Get(diag, "complete") || (int)Get(diag, "pairs") != 0 || (int)Get(diag, "invalidFaces") != 0 || (int)Get(diag, "degenerateFaces") != 0)
             throw new Exception("Invalid final UV: " + file);

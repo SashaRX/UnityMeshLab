@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class TextureChannelPackerTests
     {
@@ -837,7 +837,7 @@ namespace SashaRX.UnityMeshLab.Tests
     }
 }
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     internal sealed class TexturePackingDropTestWindow : EditorWindow
     {

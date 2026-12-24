@@ -7,7 +7,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class MeshLabArtifactValidator
     {

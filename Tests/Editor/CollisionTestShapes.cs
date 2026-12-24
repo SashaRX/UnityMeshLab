@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Models built in the tests, and measures of a collision mesh against its source.</summary>
     internal static class CollisionTestShapes

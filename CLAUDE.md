@@ -17,7 +17,7 @@ See `AGENTS.md` for shared rules that apply to all AI agents.
 
 ## Code Rules
 
-- Namespace: `SashaRX.UnityMeshLab`
+- Namespace: `SashaRX.MeshLab`
 - `internal` visibility for cross-tool helpers (same assembly)
 - `Undo.RecordObject` / `Undo.AddComponent` / `Undo.DestroyObjectImmediate` for all scene modifications
 - Logging via `UvtLog.Info()` / `UvtLog.Warn()` / `UvtLog.Error()` (prefixed `[MeshLab]`)

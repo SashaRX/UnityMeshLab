@@ -2,7 +2,7 @@
 // beside it, though the renderer can go. In a file of its own name, as the fixtures' other scripts are.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     [RequireComponent(typeof(MeshFilter))]
     public sealed class HiddenMeshVariantsNeedsFilter : MonoBehaviour { }

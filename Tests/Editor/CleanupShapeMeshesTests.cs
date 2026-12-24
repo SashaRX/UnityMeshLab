@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The meshes Cleanup's Show draws its marks with are made once per shape and let go together.
     public sealed class CleanupShapeMeshesTests

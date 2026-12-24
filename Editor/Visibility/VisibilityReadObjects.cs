@@ -9,7 +9,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Which objects are (part of) a door that stands open: named or marked as one, or under one that is. Each is asked once.</summary>
     internal sealed class VisibilityDoors

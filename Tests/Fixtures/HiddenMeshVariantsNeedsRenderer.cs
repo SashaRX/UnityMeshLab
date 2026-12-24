@@ -2,7 +2,7 @@
 // beside it. Outside the editor tests' assembly, and in a file of its own name, so the script is saved with a prefab.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     [RequireComponent(typeof(MeshRenderer))]
     public sealed class HiddenMeshVariantsNeedsRenderer : MonoBehaviour { }

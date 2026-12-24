@@ -1,7 +1,7 @@
 // UvTransferPipeline.cs — Pipeline settings for UV transfer
 // The actual transfer is handled by GroupedShellTransfer.Transfer().
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class UvTransferPipeline
     {

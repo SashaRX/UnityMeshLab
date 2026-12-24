@@ -11,7 +11,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Threading;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class VisibilityWalkingMemo
     {

@@ -10,7 +10,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("prefab_builder", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets, MeshLabLibraries.Collision)]
     public partial class PrefabBuilderTool : IUvTool, IUvTool3D, IUvToolFbxExport, IUvToolAssetLifecycle, IUvToolBusy, IUvToolSave, IUvToolPreviewLod, IUvToolOwnWork

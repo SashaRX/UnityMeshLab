@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The render pipeline asset's Light Probe System: Light Probe Groups, or Adaptive Probe Volumes.
     internal static class ProbeVolumesSetting

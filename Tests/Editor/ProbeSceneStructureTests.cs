@@ -4,7 +4,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The scene's structure read for rooms: by what the objects hold, how they are nested and what they are named, with no
     // list written by hand. The hierarchies are plain nodes; the last tests read real objects.

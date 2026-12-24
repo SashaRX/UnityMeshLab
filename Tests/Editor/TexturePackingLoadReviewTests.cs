@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public sealed class TexturePackingLoadReviewTests
     {
@@ -105,7 +105,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [UnityTest]
         public IEnumerator FailedInstallationDoesNotStrandImportQueue()
         {
-            var queue = typeof(TextureChannelPackerPanel).Assembly.GetType("SashaRX.UnityMeshLab.TexturePackingImports");
+            var queue = typeof(TextureChannelPackerPanel).Assembly.GetType("SashaRX.MeshLab.TexturePackingImports");
             var input = queue.GetNestedType("Input", BindingFlags.NonPublic);
             var empty = Array.CreateInstance(input, 0);
             var schedule = queue.GetMethod("Schedule", BindingFlags.NonPublic | BindingFlags.Static,
@@ -180,7 +180,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 importer.textureType = TextureImporterType.NormalMap;
                 importer.convertToNormalmap = true;
                 importer.SaveAndReimport();
-                var queue = typeof(TextureChannelPackerPanel).Assembly.GetType("SashaRX.UnityMeshLab.TexturePackingImports");
+                var queue = typeof(TextureChannelPackerPanel).Assembly.GetType("SashaRX.MeshLab.TexturePackingImports");
                 var inputType = queue.GetNestedType("Input", BindingFlags.NonPublic);
                 var input = Activator.CreateInstance(inputType);
                 inputType.GetField("path").SetValue(input, path);

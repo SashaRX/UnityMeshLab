@@ -2,7 +2,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // VisibilityWalkingCache: a walking kept by its settings' key, in memory and in a file for the scenes as they stood.
     public sealed class VisibilityWalkingCacheTests

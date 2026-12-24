@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Rooms given by a box (ProbeGeometrySnapshot.AssignAreas): the geometry under no room is filed under the box it stands in,
     // triangle by triangle.

@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Cleanup takes away the vertices nothing uses, and nothing else of the mesh: a quad stays a quad, a wire keeps its
     // points, and the vertices that stay take as much memory as before.

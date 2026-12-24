@@ -13,17 +13,17 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 
 public static class XatlasDefaultsBenchmark
 {
     const BindingFlags Members = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     static readonly Assembly EditorAssembly = typeof(RemeshSettings).Assembly;
-    static readonly Type Native = EditorAssembly.GetType("SashaRX.UnityMeshLab.RemeshNative");
+    static readonly Type Native = EditorAssembly.GetType("SashaRX.MeshLab.RemeshNative");
     static readonly Type InputType = Native.GetNestedType("IndexedMesh", Members);
-    static readonly Type Quality = EditorAssembly.GetType("SashaRX.UnityMeshLab.UvChartQuality");
-    static readonly Type Diagnostics = EditorAssembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics");
-    static readonly Type Repair = EditorAssembly.GetType("SashaRX.UnityMeshLab.UvChartRepair");
+    static readonly Type Quality = EditorAssembly.GetType("SashaRX.MeshLab.UvChartQuality");
+    static readonly Type Diagnostics = EditorAssembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics");
+    static readonly Type Repair = EditorAssembly.GetType("SashaRX.MeshLab.UvChartRepair");
     static readonly MethodInfo Raw = Native.GetMethod("UnwrapWithOptions", Members);
     static readonly MethodInfo Unwrap = Native.GetMethod("Unwrap", Members);
     static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
@@ -86,7 +86,7 @@ public static class XatlasDefaultsBenchmark
         if (File.Exists(path)) return Load(path);
         var root = UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Bust.fbx"));
         var material = new Material(Shader.Find("Standard"));
-        var type = EditorAssembly.GetType("SashaRX.UnityMeshLab.RemeshPipeline");
+        var type = EditorAssembly.GetType("SashaRX.MeshLab.RemeshPipeline");
         var pipe = Activator.CreateInstance(type, true);
         try {
             foreach (var renderer in root.GetComponentsInChildren<Renderer>()) {

@@ -7,10 +7,10 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
-using Stage = SashaRX.UnityMeshLab.FoliageNormalsPipeline.Stage;
-using Words = SashaRX.UnityMeshLab.FoliageNormalsWords;
+using Stage = SashaRX.MeshLab.FoliageNormalsPipeline.Stage;
+using Words = SashaRX.MeshLab.FoliageNormalsWords;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed partial class FoliageNormalsTool
     {

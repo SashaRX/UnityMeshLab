@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// UvProgress's watchdog for operations that are no UiJob: one that gives no sign of life while the editor runs is

@@ -14,7 +14,7 @@ using System.Threading;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class CleanupTool : IUvTool3D, IUvToolBusy
     {

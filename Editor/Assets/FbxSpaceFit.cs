@@ -11,7 +11,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class FbxSpaceFit
     {

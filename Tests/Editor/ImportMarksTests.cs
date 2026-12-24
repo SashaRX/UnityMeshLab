@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The marks the editor gives the model postprocessor are files under Library/, so an import worker
     // (Parallel Import) sees them as the editor does.

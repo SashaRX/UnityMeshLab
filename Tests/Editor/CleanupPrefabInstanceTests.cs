@@ -4,7 +4,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The checks and fixes of Cleanup on the copy of a prefab in the scene, its LODGroup a level below the prefab's root:
     // Shop > Crate (LODGroup) > two levels, a decal in no level and a collision mesh that is drawn.

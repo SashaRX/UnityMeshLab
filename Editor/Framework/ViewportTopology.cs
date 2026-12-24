@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Geometry boundaries after position welding. UV and normal seams do not create holes.</summary>
     internal sealed class ViewportTopology

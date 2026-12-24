@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Repeatable coarse-to-fine trials using frozen forward-transfer inputs.
     /// Runs both overlap policies on clones, without changing scene or model assets.</summary>

@@ -9,7 +9,7 @@ using System.IO;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class UvToolHub : EditorWindow
     {

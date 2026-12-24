@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The production write/report boundary, using disposable files outside Assets. Planned losses are deliberately
     // present before the write: a failed write must never turn those into a report of completed cleanup.

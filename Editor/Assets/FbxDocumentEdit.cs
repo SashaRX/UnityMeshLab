@@ -15,7 +15,7 @@ using System.Linq;
 using System.Threading;
 using Autodesk.Fbx;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>An FBX file loaded into an SDK scene without rebuilding its geometry.</summary>
     internal sealed class FbxSourceDocument : IDisposable

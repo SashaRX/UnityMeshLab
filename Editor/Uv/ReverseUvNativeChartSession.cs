@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One resident atlas per final pack. The global native lease stays
     /// owned until disposal, so no other caller can replace its prepared charts.</summary>

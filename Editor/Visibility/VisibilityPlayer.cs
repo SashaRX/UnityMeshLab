@@ -4,7 +4,7 @@
 
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The player's numbers of <see cref="VisibilitySettings"/> (its Part.Player), as the project keeps them.</summary>
     [Serializable]

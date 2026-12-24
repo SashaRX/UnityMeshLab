@@ -5,7 +5,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A new optimizer is the full-measure oracle: none of its room points have a measurement to reuse. The reused optimizer
     // must agree on the actual interpolation and guard verdict, not just on whether an old tetrahedron is still Delaunay.

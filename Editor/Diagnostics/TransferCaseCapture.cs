@@ -7,7 +7,7 @@ using System.Reflection;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Opt-in, exact transfer inputs. No scene/assets are changed by capture or replay.</summary>
     internal sealed class TransferCaseCapture

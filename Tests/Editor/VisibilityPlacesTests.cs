@@ -5,7 +5,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Places denser at the walking's edges, sparser in the open (VisibilityPlaces).
     public sealed class VisibilityPlacesTests

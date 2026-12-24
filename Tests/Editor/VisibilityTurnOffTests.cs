@@ -9,7 +9,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Both the list action and a row's Off button end at SetRenderers. Exercise that
     // mutation boundary without a modal dialog or any authored scene/prefab assets.

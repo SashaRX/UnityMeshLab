@@ -5,7 +5,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The rooms' player capsule centres (ComposeChecks) by the open space: measured with every set of the open space's probes,
     // judged on light from behind a wall alone, and kept from failing by every step that adds, merges or takes out probes.

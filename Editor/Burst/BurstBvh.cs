@@ -2,7 +2,7 @@
 using Unity.Burst;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // What the Burst walks of a TriangleBvh share (ProbeBurstRays, VisibilityBurstRays): the step from a node to its
     // children as TriangleBvh.OrderChildren takes it, and whether the kernel runs compiled. Called from their kernels, so

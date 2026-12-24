@@ -9,7 +9,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The light a cell of air stands in. The sun wins under a roof it reaches (the pool of light under an arch).
     internal enum ProbeAirLight : byte

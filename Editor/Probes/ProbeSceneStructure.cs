@@ -17,7 +17,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // What a renderer's box looks like: a piece of a room's shell, or something standing in it.
     internal enum ProbeStructureShape : byte

@@ -5,7 +5,7 @@ using System.Threading;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Read-only source context and face paint, independent of a completed capture.</summary>
     internal sealed class FoliageNormalsPreview : IDisposable

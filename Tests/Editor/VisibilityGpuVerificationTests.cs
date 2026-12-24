@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // These tests supply VisibilitySeen through Run's render callback. They exercise the real triangle BVH;
     // a deterministic missed GPU pixel does not depend on the graphics API's pixel centres or MSAA.

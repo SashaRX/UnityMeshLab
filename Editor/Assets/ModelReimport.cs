@@ -7,7 +7,7 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class ModelReimport
     {

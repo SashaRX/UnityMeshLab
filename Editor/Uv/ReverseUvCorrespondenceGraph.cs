@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Geometry adjacency and UV ancestry are separate: a donor chart can
     /// have disconnected descendants, while an intentional detail keeps its layer.</summary>

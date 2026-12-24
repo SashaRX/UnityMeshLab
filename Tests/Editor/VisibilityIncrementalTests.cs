@@ -3,7 +3,7 @@ using System.IO;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The walking read again after an edit: tests near no change are taken from the memo (VisibilityWalkingMemo, by the
     // column hashes of VisibilityCellHashes), with the same answers; edits that do not touch where the player walks keep the

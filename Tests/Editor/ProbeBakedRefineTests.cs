@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The draft refined from a bake (ProbeBakedRefine): a measurement written by hand (places, who neighbours whom, verdicts),
     // geometry as two functions. No bake, no scene.

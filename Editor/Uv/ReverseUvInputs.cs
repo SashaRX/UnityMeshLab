@@ -4,9 +4,9 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.Rendering;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Detached input preparation. Only exactly zero-area local triangles
     /// are removed; vertex streams, material slots and source face identity survive.</summary>

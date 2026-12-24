@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A sweep host that can also be pointed at another LODGroup for the duration of a case.</summary>
     internal interface IBenchmarkHost : ISweepHost

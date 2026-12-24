@@ -36,16 +36,16 @@ $navUnity = (Resolve-Path -LiteralPath $UnityEditor).Path
 $navPackageInfo = Get-Content -LiteralPath (Join-Path $navPackage 'package.json') -Raw | ConvertFrom-Json
 if ($navPackageInfo.name -ne 'com.sasharx.unitymeshlab') { throw 'PackagePath must point to UnityMeshLab.' }
 $navExpectedCases = [ordered]@{
-    'SashaRX.UnityMeshLab.Tests.VisibilityNavMeshTests' = 11
-    'SashaRX.UnityMeshLab.Tests.ProbeNavMeshCaptureTests' = 13
-    'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 28
-    'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkTests' = 10
-    'SashaRX.UnityMeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
-    'SashaRX.UnityMeshLab.Tests.VisibilityParkourTests' = 15
-    'SashaRX.UnityMeshLab.Tests.VisibilityWalkingReadTests' = 10
-    'SashaRX.UnityMeshLab.Tests.VisibilityWallsTests' = 4
-    'SashaRX.UnityMeshLab.Tests.VisibilityIncrementalTests' = 8
-    'SashaRX.UnityMeshLab.Tests.VisibilityCacheIntegrationTests' = 6
+    'SashaRX.MeshLab.Tests.VisibilityNavMeshTests' = 11
+    'SashaRX.MeshLab.Tests.ProbeNavMeshCaptureTests' = 13
+    'SashaRX.MeshLab.Tests.VisibilityAnalysisTests' = 28
+    'SashaRX.MeshLab.Tests.VisibilityRoomWalkTests' = 10
+    'SashaRX.MeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
+    'SashaRX.MeshLab.Tests.VisibilityParkourTests' = 15
+    'SashaRX.MeshLab.Tests.VisibilityWalkingReadTests' = 10
+    'SashaRX.MeshLab.Tests.VisibilityWallsTests' = 4
+    'SashaRX.MeshLab.Tests.VisibilityIncrementalTests' = 8
+    'SashaRX.MeshLab.Tests.VisibilityCacheIntegrationTests' = 6
 }
 foreach ($navFixture in $navExpectedCases.Keys) {
     $navName = $navFixture.Split('.')[-1]

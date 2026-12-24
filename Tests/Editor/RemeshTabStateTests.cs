@@ -6,7 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests.Editor
+namespace SashaRX.MeshLab.Tests.Editor
 {
     /// <summary>
     /// The Remesh &amp; Bake tab as the user reads it: which stages are of the settings and model shown, where a run

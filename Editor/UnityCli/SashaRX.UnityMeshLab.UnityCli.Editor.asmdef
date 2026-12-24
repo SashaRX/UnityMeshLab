@@ -1,6 +1,6 @@
 {
   "name": "SashaRX.UnityMeshLab.UnityCli.Editor",
-  "rootNamespace": "SashaRX.UnityMeshLab",
+  "rootNamespace": "SashaRX.MeshLab",
   "references": ["SashaRX.UnityMeshLab.Editor", "SashaRX.UnityMeshLab.Core", "Unity.Pipeline.Attributes"],
   "includePlatforms": ["Editor"],
   "excludePlatforms": [],

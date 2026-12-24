@@ -10,7 +10,7 @@ using System.Diagnostics;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What the rendered views showed: per object, some of the eyes that saw a pixel of it.</summary>
     internal sealed class VisibilitySeen

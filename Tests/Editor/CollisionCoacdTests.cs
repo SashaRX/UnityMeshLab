@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>CoACD takes a closed mesh: welding, its closed test, and a doorway kept open.</summary>
     public class CollisionCoacdTests

@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The Visibility tab's colours: an object's state is drawn in the interface's colour for it, everywhere.</summary>
     public class VisibilityPaletteTests

@@ -17,7 +17,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A set of model paths marked for their next import, kept where an import worker sees it.</summary>
     internal sealed class ImportMarks : IEnumerable<string>

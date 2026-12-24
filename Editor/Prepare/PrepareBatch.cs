@@ -1,6 +1,6 @@
 // PrepareBatch.cs — prepares the project's models from the command line:
 //
-//   Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLab.PrepareBatch.Run
+//   Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.MeshLab.PrepareBatch.Run
 //         [-prepareFolders "Assets/Art;Assets/Props"] [-preparePreview] [-prepareReport <file>] [-prepareTable <file.csv>]
 //
 // Every model under the folders (Assets when none are given) that a recipe matches is taken
@@ -18,7 +18,7 @@ using System.Text;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Public only for Unity -executeMethod.</summary>
     public static class PrepareBatch

@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Public only for Unity -executeMethod. No dependency on Unity MCP assemblies.</summary>
     public static class TransferBenchmarkCommands
