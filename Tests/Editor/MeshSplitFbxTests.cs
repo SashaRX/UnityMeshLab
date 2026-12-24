@@ -505,6 +505,38 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheQuadsAndTheTrianglesOfOneSlotSplitApartAreWrittenOnceEach()
+        {
+            // Two quads and between them a triangle whose corners are all theirs, on the file's one Wood slot; the
+            // renderer shows Steel on the triangle.
+            var (path, instance) = Model(new[] { 0, 1, 2, 3, 4, 6, 5, 2, 1, 4, 2 }, new[] { 4, 4, 3 }, new[] { 0, 0, 0 }, keepQuads: true);
+            var steel = new Material(Shader.Find("Standard")) { name = "Steel" };
+            AssetDatabase.CreateAsset(steel, folder + "/Steel.mat");
+            var crate = Renderer(instance, "Crate");
+            var own = crate.sharedMaterials;
+            own[Slots(crate).IndexOf((MeshTopology.Triangles, "Wood"))] = steel;
+            crate.sharedMaterials = own;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(crate);
+            var group = instance.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.1f, instance.GetComponentsInChildren<MeshRenderer>().Cast<Renderer>().ToArray()) });
+            var ctx = new UvToolContext();
+            ctx.Refresh(group);
+            ctx.Assets.ToolExportPathChooser = (source, intent, overwrite) => source;
+            SplitCrate(ctx);
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            using (var saved = FbxSourceDocument.Load(Path.GetFullPath(path)))
+                foreach (var (name, sizes) in new[] { ("Crate_Wood", new[] { 4, 4 }), ("Crate_Steel", new[] { 3 }) })
+                {
+                    var mesh = FbxStructureEdit.FindNodes(saved.Scene, name).Single().GetMesh();
+                    CollectionAssert.AreEqual(sizes, Enumerable.Range(0, mesh.GetPolygonCount()).Select(mesh.GetPolygonSize), $"{name}: its own polygons, as the file had them");
+                }
+            CollectionAssert.AreEqual(new[] { (MeshTopology.Quads, "Wood") }, Slots(Renderer(instance, "Crate_Wood")));
+            CollectionAssert.AreEqual(new[] { (MeshTopology.Triangles, "Steel") }, Slots(Renderer(instance, "Crate_Steel")));
+        }
+
+        [Test]
         public void APartEditedIntoTrianglesTakesOneMaterialFromTheSave()
         {
             var (path, instance) = MixedModel();

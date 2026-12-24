@@ -1049,6 +1049,8 @@ namespace SashaRX.UnityMeshLab
             public bool instanceResolved;
             /// <summary>Node material index per Unity submesh; null when the node has no materials.</summary>
             public int[] submeshMaterials;
+            /// <summary>Of a split's source, the Unity submesh each polygon was imported into; -1 for one Unity shows no face of.</summary>
+            public int[] polygonSubmeshes;
             public int uvSets;
             /// <summary>The file's names of those sets; null when they could not be read.</summary>
             public List<string> uvNames;
@@ -1509,6 +1511,7 @@ namespace SashaRX.UnityMeshLab
                 RequireSplitAlone(split, node, plan, keptNodes, mergeRemovals, sources);
                 var source = Resolve(document, tagged, split.source.meshName, node: node);
                 RequireSplitRoom(document, split, source, preserveHierarchy);
+                source.polygonSubmeshes = PolygonSubmeshes(source.mesh, tagged[split.source.meshName]);
                 sources.Add((split, source));
             }
             return sources;
@@ -1638,12 +1641,17 @@ namespace SashaRX.UnityMeshLab
         // ── Polygons copied as the file has them ──
 
         // A split part's polygons: the source mesh's of the part's material slot, on the part
-        // node's own slot.
+        // node's own slot. Under Keep Quads the slot's quads and its triangles are two submeshes, two
+        // parts where the renderer showed them in two materials: each takes the polygons of its own,
+        // and one Unity shows no face of goes with the slot's first.
         static FbxMesh ExactSplitPart(FbxScene scene, FbxStructurePlan.SplitPart part, Reference r, int slot, int partSlot, Options options)
         {
+            int first = Array.IndexOf(r.submeshMaterials, slot);
             var piece = new FbxPolygonCopy.Piece
             {
-                mesh = r.mesh, polygons = FbxPolygonCopy.PolygonsOfMaterial(r.mesh, slot),
+                mesh = r.mesh,
+                polygons = FbxPolygonCopy.PolygonsOfMaterial(r.mesh, slot)
+                    .FindAll(p => Array.IndexOf(part.submeshes, r.polygonSubmeshes[p] < 0 ? first : r.polygonSubmeshes[p]) >= 0),
                 uvNames = options.uvSetNamesOf?.Invoke(r.mesh.GetName()), ngon = options.ngonCut?.Invoke(r.mesh),
             };
             return Exact(scene, part.name, new List<FbxPolygonCopy.Piece> { piece }, partSlot, part.mesh, r, options);
@@ -2554,6 +2562,18 @@ namespace SashaRX.UnityMeshLab
                 slots[s] = material >= 0 && material < node.GetMaterialCount() ? material : -1;
             }
             return slots;
+        }
+
+        // The Unity submesh each polygon was imported into; -1 for one Unity shows no face of.
+        static int[] PolygonSubmeshes(FbxMesh mesh, FbxChannelWrite.Tagged tag)
+        {
+            var topology = new FbxLayerChannels.Topology(mesh);
+            var submeshes = new int[topology.polygonSizes.Length];
+            Array.Fill(submeshes, -1);
+            for (int s = 0; s < tag.submeshCorners.Length; s++)
+                foreach (int c in tag.submeshCorners[s])
+                    if (c >= 0 && c < topology.CornerCount && submeshes[topology.cornerPolygon[c]] < 0) submeshes[topology.cornerPolygon[c]] = s;
+            return submeshes;
         }
 
         // The mesh a sidecar collision entry was made from: the mesh of that name, else the one

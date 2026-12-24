@@ -70,7 +70,7 @@ namespace SashaRX.UnityMeshLab
         {
             static readonly float CosMax = Mathf.Cos(MaxAngle * Mathf.Deg2Rad);
 
-            /// <summary>Per face its own normal, zero without 3D area.</summary>
+            /// <summary>Per face its own normal, zero without 3D area and for a half next to nothing of its quad.</summary>
             internal readonly Vector3[] normals;
             readonly Vector3[] seeds;
             readonly int[] halves;
@@ -81,14 +81,19 @@ namespace SashaRX.UnityMeshLab
             {
                 normals = seeds = MeshGeometry.FaceNormals(positions, triangles);
                 if (otherHalves == null) return;
-                seeds = (Vector3[])normals.Clone();
                 halves = (int[])otherHalves.Clone();
+                seeds = new Vector3[normals.Length];
                 for (int f = 0; f < halves.Length; ++f)
                 {
                     int half = halves[f];
+                    if (half < 0) seeds[f] = normals[f];
                     if (half < f) continue;
                     // The halves are a b c and a c d.
                     Vector3 a = positions[triangles[f * 3]], b = positions[triangles[f * 3 + 1]], c = positions[triangles[f * 3 + 2]], d = positions[triangles[half * 3 + 2]];
+                    var (first, second) = MeshGeometry.HalvesWithSay(a, b, c, d);
+                    if (!first) normals[f] = Vector3.zero;
+                    if (!second) normals[half] = Vector3.zero;
+                    seeds[f] = normals[f]; seeds[half] = normals[half];
                     var between = Vector3.Cross(c - a, d - b);
                     float length = between.magnitude;
                     if (length > 0 && Within(normals[f], between / length) && Within(normals[half], between / length))

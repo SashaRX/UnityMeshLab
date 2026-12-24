@@ -232,7 +232,8 @@ namespace SashaRX.UnityMeshLab
                             var pos = issue.mesh.vertices;
                             var faces = SubmeshTopology.Capture(issue.mesh);
                             var tris = issue.mesh.triangles;
-                            issue.mesh.Clear();
+                            // Without the layout: Clear() alone keeps the channels, and the next check finds them again.
+                            issue.mesh.Clear(false);
                             issue.mesh.SetVertices(pos);
                             if (faces != null) faces.Apply(issue.mesh, faces.Triangles);
                             else issue.mesh.SetTriangles(tris, 0);

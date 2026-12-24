@@ -146,16 +146,19 @@ namespace SashaRX.UnityMeshLab
 
             // A quad with a face to place is placed whole, as one face on one chart: its halves placed one by one part
             // along its diagonal. A half alone goes by itself where the quad finds no area, or only part of its own, and
-            // the other half has a layout of its own to lose.
+            // the other half has a layout of its own to lose (one next to nothing of the quad has none).
             bool PlaceQuad(int first)
             {
                 int start = first * 3;
                 var slots = new[] {start, start + 1, start + 2, start + 5}; // the halves are a b c and a c d
                 int count = (found.Contains(first) ? 1 : 0) + (found.Contains(first + 1) ? 1 : 0);
                 int far = (farAway.Contains(first) ? 1 : 0) + (farAway.Contains(first + 1) ? 1 : 0);
+                var corners = System.Array.ConvertAll(slots, slot => positions[triangles[slot]]);
+                var (one, other) = MeshGeometry.HalvesWithSay(corners[0], corners[1], corners[2], corners[3]);
+                bool loses = one && !found.Contains(first) || other && !found.Contains(first + 1);
                 var whole = new Report();
-                if (!surface.PlaceQuad(System.Array.ConvertAll(slots, slot => positions[triangles[slot]]), whole, out var placedUv, out int shell)) return false;
-                if (count < 2 && whole.shrunk > 0 || whole.atPoint > 0 && (count < 2 || far > 0)) return false;
+                if (!surface.PlaceQuad(corners, whole, out var placedUv, out int shell)) return false;
+                if (loses && whole.shrunk > 0 || whole.atPoint > 0 && (loses || far > 0)) return false;
                 for (int k = 0; k < 4; ++k) cornerUv[slots[k]] = placedUv[k];
                 cornerUv[start + 3] = placedUv[0]; cornerUv[start + 4] = placedUv[2];
                 for (int c = start; c < start + 6; ++c) cornerSources[c] = shell;
@@ -488,11 +491,12 @@ namespace SashaRX.UnityMeshLab
             internal bool Place(Vector3[] corners, Report report, out Vector2[] uv, out int shell, bool anyFacing = false)
             {
                 uv = null; shell = -1;
-                bool quad = corners.Length == 4;
-                var normal = quad ? Normal(corners[0], corners[1], corners[2], corners[3]) : Normal(corners[0], corners[1], corners[2]);
-                var center = quad ? (corners[0] + corners[1] + corners[2] + corners[3]) / 4f : (corners[0] + corners[1] + corners[2]) / 3f;
-                // The triangles that lie on the chart: of a quad, its halves with 3D area.
-                var halves = quad ? Halves.Where(h => MeshGeometry.HasArea(corners[h[0]], corners[h[1]], corners[h[2]])).ToArray() : Whole;
+                // The triangles that lie on the chart: of a quad, its halves with a say. Where that is one of them, the
+                // quad goes where that triangle would.
+                var halves = corners.Length == 4 ? HalvesOf(corners) : Whole;
+                var face = halves.Length == 1 ? System.Array.ConvertAll(halves[0], k => corners[k]) : corners;
+                var normal = face.Length == 4 ? Normal(face[0], face[1], face[2], face[3]) : Normal(face[0], face[1], face[2]);
+                var center = face.Length == 4 ? (face[0] + face[1] + face[2] + face[3]) / 4f : (face[0] + face[1] + face[2]) / 3f;
                 float facing = Facing;
                 var hit = all.FindNearestNormalFiltered(center, normal, normals, facing);
                 if (hit.triangleIndex < 0)
@@ -544,12 +548,15 @@ namespace SashaRX.UnityMeshLab
             internal bool PlaceQuad(Vector3[] corners, Report report, out Vector2[] uv, out int shell, bool anyFacing = false)
             {
                 if (!Place(corners, report, out uv, out shell, anyFacing)) return false;
-                if (report.shrunk == 0 && Even(corners, uv)) return true;
-                foreach (var half in Halves)
+                var halves = HalvesOf(corners);
+                if (halves.Length < 2 || report.shrunk == 0 && Even(corners, uv)) return true;
+                // A face is made smaller in steps of a quarter of its area: any step a half does without counts.
+                double limit = report.shrunk > 0 ? 2 : Uneven;
+                foreach (var half in halves)
                 {
                     var alone = new Report();
                     if (Place(System.Array.ConvertAll(half, k => corners[k]), alone, out var own, out _, anyFacing) && alone.atPoint == 0
-                        && UvArea(own, Whole[0]) > Uneven * UvArea(uv, half)) return false;
+                        && UvArea(own, Whole[0]) > limit * UvArea(uv, half)) return false;
                 }
                 return true;
             }
@@ -557,14 +564,20 @@ namespace SashaRX.UnityMeshLab
             /// <summary>How many times less UV2 per area one half of a quad may get than the other, or than it finds alone.</summary>
             const double Uneven = 4;
 
-            // Whether both halves of a placed quad got about the same UV2 for their area; a half with none has no say.
+            // The halves of a quad that count (MeshGeometry.HalvesWithSay).
+            static int[][] HalvesOf(Vector3[] corners)
+            {
+                var (first, second) = MeshGeometry.HalvesWithSay(corners[0], corners[1], corners[2], corners[3]);
+                return first && second ? Halves : first ? new[] {Halves[0]} : second ? new[] {Halves[1]} : new int[0][];
+            }
+
+            // Whether both halves of a placed quad got about the same UV2 for their area.
             static bool Even(Vector3[] corners, Vector2[] uv)
             {
                 double least = double.MaxValue, most = 0;
                 foreach (var half in Halves)
                 {
                     Vector3 a = corners[half[0]], b = corners[half[1]], c = corners[half[2]];
-                    if (!MeshGeometry.HasArea(a, b, c)) continue;
                     double density = UvArea(uv, half) / Vector3.Cross(b - a, c - a).magnitude;
                     least = System.Math.Min(least, density); most = System.Math.Max(most, density);
                 }

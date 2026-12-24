@@ -415,11 +415,29 @@ namespace SashaRX.UnityMeshLab
         /// <summary>True when the 3D triangle abc has a nonzero, finite area. Double intermediates: no float underflow and no absolute scale cutoff.</summary>
         public static bool HasArea(Vector3 a, Vector3 b, Vector3 c)
         {
+            double area = SquaredArea(a, b, c);
+            return area > 0 && !double.IsInfinity(area);
+        }
+
+        /// <summary>
+        /// Whether each half of a quad a b c d (a b c, and a c d) has a say in what the two take together: one without
+        /// area, or with under a fiftieth of the other's, has none. A corner on the diagonal leaves such a half: its
+        /// normal is the rounding's, and no cut along the diagonal is worth its light.
+        /// </summary>
+        internal static (bool first, bool second) HalvesWithSay(Vector3 a, Vector3 b, Vector3 c, Vector3 d)
+        {
+            const double share = .02 * .02; // of the squared area
+            double first = SquaredArea(a, b, c), second = SquaredArea(a, c, d);
+            return (first > 0 && first >= share * second, second > 0 && second >= share * first);
+        }
+
+        /// <summary>The square of twice the area of the 3D triangle abc, in doubles.</summary>
+        static double SquaredArea(Vector3 a, Vector3 b, Vector3 c)
+        {
             double abx = (double)b.x - a.x, aby = (double)b.y - a.y, abz = (double)b.z - a.z;
             double acx = (double)c.x - a.x, acy = (double)c.y - a.y, acz = (double)c.z - a.z;
             double x = aby * acz - abz * acy, y = abz * acx - abx * acz, z = abx * acy - aby * acx;
-            double area = x * x + y * y + z * z;
-            return area > 0 && !double.IsInfinity(area);
+            return x * x + y * y + z * z;
         }
 
         /// <summary>

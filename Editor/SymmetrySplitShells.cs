@@ -4,6 +4,7 @@
 // Place in Assets/Editor/
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SashaRX.UnityMeshLab
@@ -485,18 +486,30 @@ namespace SashaRX.UnityMeshLab
             return totalSplit;
         }
 
-        // Per face the other half of its quad where a split takes the two to one side, so that it does not run along the
-        // diagonal; -1 for a triangle, and for a quad folded over itself in UV0: parting its halves is what a split is for.
-        static int[] HalvesOnOneSide(Mesh mesh, int[] tris)
+        // The least each half of a quad folded over itself in UV0 takes there, against half a quad at the shell's texel
+        // density. Quads across the plane of a mirrored shell are lines in UV0: rounding turns their halves either way.
+        const double FoldedShare = .1;
+
+        // Per face of a shell the other half of its quad where a split takes the two to one side, so that it does not run
+        // along the diagonal; -1 for a triangle, and for a quad folded over itself in UV0: parting its halves is what a
+        // split is for.
+        static int[] HalvesOnOneSide(Mesh mesh, int[] tris, List<int> faces)
         {
             var halves = SubmeshTopology.OtherHalves(mesh);
-            var uv = mesh.uv;
-            if (halves == null || uv.Length != mesh.vertexCount) return halves;
-            int Turn(int f) => System.Math.Sign(ForwardUvReference.Area(uv[tris[f * 3]], uv[tris[f * 3 + 1]], uv[tris[f * 3 + 2]]));
-            for (int f = 0; f < halves.Length; ++f)
+            var uv = mesh.uv; var verts = mesh.vertices;
+            if (halves == null || uv.Length != verts.Length) return halves;
+            double Uv(int f) => ForwardUvReference.Area(uv[tris[f * 3]], uv[tris[f * 3 + 1]], uv[tris[f * 3 + 2]]);
+            double Area(int f) => Vector3.Cross(verts[tris[f * 3 + 1]] - verts[tris[f * 3]], verts[tris[f * 3 + 2]] - verts[tris[f * 3]]).magnitude;
+            var own = faces.Where(f => f >= 0 && f < halves.Length).ToList();
+            double area = own.Sum(Area);
+            double least = area > 0 ? FoldedShare * .5 * own.Sum(f => System.Math.Abs(Uv(f))) / area : 0;
+            foreach (int f in own)
             {
                 int half = halves[f];
-                if (half > f && Turn(f) * Turn(half) < 0) halves[f] = halves[half] = -1;
+                if (half <= f) continue;
+                double first = Uv(f), second = Uv(half);
+                if (first * second < 0 && System.Math.Min(System.Math.Abs(first), System.Math.Abs(second)) > least * (Area(f) + Area(half)))
+                    halves[f] = halves[half] = -1;
             }
             return halves;
         }
@@ -523,7 +536,7 @@ namespace SashaRX.UnityMeshLab
 
             var groupA = new List<int>();
             var groupB = new List<int>();
-            var halves = HalvesOnOneSide(mesh, tris);
+            var halves = HalvesOnOneSide(mesh, tris, shell.faceIndices);
             float Centre(int f) => (verts[tris[f * 3]][axis] + verts[tris[f * 3 + 1]][axis] + verts[tris[f * 3 + 2]][axis]) / 3f;
             foreach (int f in shell.faceIndices)
             {
@@ -1000,7 +1013,7 @@ namespace SashaRX.UnityMeshLab
             for (int k = 0; k < N; k++) sectors[k] = new List<int>();
 
             float sectorAngle = 2f * Mathf.PI / N;
-            var halves = HalvesOnOneSide(mesh, tris);
+            var halves = HalvesOnOneSide(mesh, tris, faces);
 
             foreach (int f in faces)
             {
