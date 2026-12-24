@@ -32,6 +32,8 @@ namespace SashaRX.UnityMeshLab
     public static class UnityCliCommands
     {
         const string Group = "meshlab";
+        // Parts of an answer.
+        const string CommandKey = "command", SummaryKey = "summary";
         const string Models = "Models and prefabs (Assets/Props/SM_Chair.fbx), folders, objects of the open scenes (scene:Props/SM_Chair); several parted by ;";
         const string Selection = "Also what is selected in the editor.";
         const string Timeout = "Seconds to wait for the end. The run goes on in the editor after it: wait, status and cancel take its id.";
@@ -109,7 +111,7 @@ namespace SashaRX.UnityMeshLab
             {
                 return Told(cmd, new Dictionary<string, object>
                 {
-                    ["ok"] = true, ["state"] = CommandRun.Word(CommandState.Done), ["command"] = name,
+                    ["ok"] = true, ["state"] = CommandRun.Word(CommandState.Done), [CommandKey] = name,
                     ["result"] = new Dictionary<string, object> { ["does"] = one.about, ["arguments"] = one.takes },
                 });
             }
@@ -118,17 +120,17 @@ namespace SashaRX.UnityMeshLab
             var answer = CommandRuns.Answer(CommandRuns.Start(CommandCatalogue.HelpId, new FlatArguments().Text("command", id).Json, way));
             if (answer.TryGetValue("result", out object result))
             {
-                answer["summary"] = Renamed(answer["summary"]);
+                answer[SummaryKey] = Renamed(answer[SummaryKey]);
                 var described = AsHere(id, (Dictionary<string, object>)Renamed(result));
                 answer["result"] = described;
                 if (described.TryGetValue("commands", out object listed) && listed is List<object> commands)
                 {
                     commands.AddRange(aboutARun.Select(c => (object)new Dictionary<string, object>
                     {
-                        ["command"] = c.Key, ["does"] = c.Value.about, ["effect"] = MeshLabCommand.Word(CommandEffect.ReadOnly),
+                        [CommandKey] = c.Key, ["does"] = c.Value.about, ["effect"] = MeshLabCommand.Word(CommandEffect.ReadOnly),
                         ["arguments"] = string.Join(", ", c.Value.takes.Keys.Select(a => a + "?")),
                     }));
-                    answer["summary"] = $"Mesh Lab {EditorCommands.Version}: {commands.Count} commands.";
+                    answer[SummaryKey] = $"Mesh Lab {EditorCommands.Version}: {commands.Count} commands.";
                 }
             }
             return Told(cmd, answer);
@@ -233,7 +235,7 @@ namespace SashaRX.UnityMeshLab
         {
             var answer = CommandRuns.Status(run);
             // It is the question that was answered, whatever came of the run; only a run that is not known is a failure of it.
-            if (answer.ContainsKey("command")) { Write(cmd, answer); return ExitCode.Success; }
+            if (answer.ContainsKey(CommandKey)) { Write(cmd, answer); return ExitCode.Success; }
             return Told(cmd, answer);
         }
 
@@ -250,7 +252,7 @@ namespace SashaRX.UnityMeshLab
         public static ExitCode Cancel(CommandContext cmd, [CliArg("run", RunToStop)] string run = "")
         {
             var answer = CommandRuns.Cancel(run);
-            if (answer.ContainsKey("command")) { Write(cmd, answer); return ExitCode.Success; }
+            if (answer.ContainsKey(CommandKey)) { Write(cmd, answer); return ExitCode.Success; }
             return Told(cmd, answer);
         }
 
@@ -283,7 +285,7 @@ namespace SashaRX.UnityMeshLab
         // The answer names its command as it is called here; a run's record keeps the catalogue's name.
         static void Write(CommandContext cmd, Dictionary<string, object> answer)
         {
-            if (answer.TryGetValue("command", out object command) && command is string id && CommandCatalogue.Find(id) != null) answer["command"] = NameOf(id);
+            if (answer.TryGetValue(CommandKey, out object command) && command is string id && CommandCatalogue.Find(id) != null) answer[CommandKey] = NameOf(id);
             cmd.Result.Write(answer);
         }
 
@@ -295,7 +297,7 @@ namespace SashaRX.UnityMeshLab
             if (state == CommandRun.Word(CommandState.Done) && answer["ok"] is true) return ExitCode.Success;
             cmd.Log.Error(answer.TryGetValue("error", out object error) ? (string)error
                 : state == CommandRun.Word(CommandState.Running) ? $"It is not over yet: {answer["next"]}"
-                : answer.TryGetValue("summary", out object summary) ? (string)summary : $"The run is {state}.");
+                : answer.TryGetValue(SummaryKey, out object summary) ? (string)summary : $"The run is {state}.");
             return state == CommandRun.Word(CommandState.Running) ? ExitCode.TimedOut
                 : state == CommandRun.Word(CommandState.Cancelled) ? ExitCode.Cancelled : ExitCode.Failed;
         }
