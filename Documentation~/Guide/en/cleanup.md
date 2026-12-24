@@ -37,7 +37,7 @@ What the tab says until then:
 
 1. Select the model in the **Hierarchy** and open **Model > Cleanup**. Without LOD levels, press **Check These N Meshes**.
 2. Press **Check Model**. It runs every check of the tab and changes nothing. The folds with something found open by themselves.
-3. Read the lines in **Hierarchy**: each says what is wrong and what the fix does. Take the tick off every line you want to leave as it is. Look twice at a line that says "Fix deletes it.": the fix removes an object.
+3. Read the lines in **Hierarchy**: each says what is wrong and what the fix does. Take the tick off every line you want to leave as it is. A line under **Scene** that would delete an object starts without its tick: set it only if the object can go. Look twice at a line that says "Fix deletes it." under **Colliders**: that fix removes a copy.
 4. Look at **Fix Scene to**, then press **Fix All**.
 5. In **Materials** and **Mesh Data** press **Fix** in each row that offers it. If **Import Settings** is open too, read "Get import settings ready for lightmap UVs" below before you press **Fix and Reimport…**: it cannot be undone.
 6. Press **Overwrite FBX** and confirm in the window that opens. Repaired meshes are kept only this way.
@@ -64,8 +64,8 @@ The fold **Hierarchy** has two rows. **Scene** looks at the LODGroup and the nam
 
 Lines of **Scene** you will meet most often:
 
-- "in no level of the LODGroup, so it is drawn at every distance. Fix deletes it.": the object is left over. How to keep it is written below. A line with no place for a tick is a part the LODGroup shows nothing of: maybe it was left out on purpose, so nothing deletes it.
-- "Fix puts it into its level with the LODGroup's own line, and deletes it only with a tick here.": the LODGroup has no mesh for this LOD of the part yet. The line starts without its tick: leave it so. The LODGroup's own line is the next one of this list, and it keeps its tick.
+- "in no level of the LODGroup, so it is drawn at every distance. Fix deletes it only with a tick here.": the object is left over. Set the tick to delete it. How to put it into a level instead is written below. A line with no place for a tick is a part the LODGroup shows nothing of: maybe it was left out on purpose, so nothing deletes it.
+- "Fix puts it into its level with the LODGroup's own line, and deletes it only with a tick here.": the LODGroup has no mesh for this LOD of the part yet. Leave this line without its tick. The LODGroup's own line is the next one of this list, and it keeps its tick.
 - "the LODGroup's levels are not what the _LOD names say": the fix sorts the objects by their names. "the distances stay" while the number of levels does, else the fix "sets new distances": 50, 25, 12.5 % and so on, and the model is hidden only below 1 % of the screen.
 - "the object with the LODGroup draws a mesh itself, which no level hides": the fix moves that mesh into a new object with `_LOD0` in its name, shows it at LOD0 alone and fills the levels by the names. The other objects keep their names. Take the tick off if this mesh is to be seen at every distance.
 - "has a collision mesh and no collider": the fix adds a MeshCollider.
@@ -78,7 +78,7 @@ To keep an object that stands in no level:
 3. Press **Check All**. The line about the LODGroup's levels appears: leave its tick on. The object's own line has no tick: leave it so.
 4. Press **Fix** in the row **Scene**. It fills the levels by the names, and the object is in.
 
-If the object's own line still has a tick, its level already shows a mesh of that part. Take the tick off, and drag the object into a level of the LODGroup in the Inspector.
+If the object's own line says no word about a level, its level already shows a mesh of that part. Leave the line without a tick, and drag the object into a level of the LODGroup in the Inspector.
 
 Lines of **Colliders**:
 
@@ -87,7 +87,7 @@ Lines of **Colliders**:
 - "the same collision mesh as Crate_COL, in the same place": the fix deletes the copy. One mesh used at two places is no copy.
 - "has normals, tangents, UVs, which no collider reads": the fix takes them off. The mesh gets smaller, the collision stays. A mesh of an FBX has no such line.
 
-**Fix Scene to** says where the fixes of **Scene** go. If the object is a copy of a prefab, the prefab is chosen at first: a yellow line says "Changes Crate.prefab at once. No Undo.", and every copy changes. Choose Instance to change only the object in the scene, with Undo. **Colliders** is always fixed on the object in the scene.
+**Fix Scene to** says where the fixes of **Scene** go. If the object is a copy of a prefab, the prefab is chosen at first: a yellow line says "Changes Crate.prefab at once. No Undo. The file as it was is kept.", and every copy changes. After a fix **Show Backup** opens the folder with the prefab as it was. Choose Instance to change only the object in the scene, with Undo. **Colliders** is always fixed on the object in the scene.
 
 ## Put materials right, or replace one
 
@@ -186,7 +186,7 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 | Control | What it does |
 |---|---|
 | **Hierarchy** | Checks of the levels, the names and the colliders. |
-| **Fix Scene** to | Where the fixes of **Scene** are written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Fix Scene → Instance", or "Fix Scene → Scene object" for an object that is no copy of a file. |
+| **Fix Scene** to | Where the fixes of **Scene** are written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo, and the file as it was is kept. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Fix Scene → Instance", or "Fix Scene → Scene object" for an object that is no copy of a file. |
 | **Fix All** | Fixes the ticked lines of **Scene** and **Colliders**. |
 | **Scene** | Objects in no level, levels that differ from the names, a mesh on the root, a missing collider, bad names. |
 | **Colliders** | Collision meshes that are drawn, that no collider uses, that stand twice in one place, or that carry what physics does not read. |
@@ -281,8 +281,8 @@ Keys in a list with ticks: Up and Down move, Space sets the tick.
 - **Fix** of the row **Scene**, **Fix All**, **Fix and Reimport…**, **Add LODGroup** or **Check These 5 Meshes** is off, and its tooltip begins with "Not saved yet": another tab holds a result that would be lost. The tooltip names it. Save it, or drop it in its tab.
 - "2 lines stay after the fix: it could not mend what the object has. The Console may say why.": repair these by hand.
 - "1 line stays after the fix: the copy in the scene has a value of its own over Crate.prefab's.": the prefab is repaired, this copy keeps its own value. Set **Fix Scene to** to Instance and press **Fix** again.
-- All copies of the prefab changed, and you wanted one: **Fix Scene to** stood on the prefab. Undo does not help. Take the file from version control.
-- An object was deleted that you need: press Ctrl+Z if **Fix Scene to** was Instance, check again, and take the tick off its line.
+- All copies of the prefab changed, and you wanted one: **Fix Scene to** stood on the prefab. Undo does not help. Press **Show Backup** under that setting: the folder holds the prefab as it was, and its README.txt says how to put it back.
+- An object was deleted that you need: its line had the tick. Press Ctrl+Z if **Fix Scene to** was Instance; if it was a prefab, put the file back from **Show Backup**.
 - A repaired mesh is broken again after you opened the scene: it was not written with **Overwrite FBX**.
 - The model looks torn or its texture slides after a fix: **Weld** was set to By Position. Press Ctrl+Z, set it to Strict, check again.
 - Edges look sharper after **Recalculate Normals**: its fresh normals split at UV seams. Press Ctrl+Z.

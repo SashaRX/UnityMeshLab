@@ -29,9 +29,9 @@ Press **Check Model**. It runs the checks of all four. A large model takes a whi
 
 The folds with something found are open now. The line under the button says how many errors and observations there are in all. Each row has a mark: ✓ nothing is wrong, **!** worth a look, ✗ an error, ⏭ nothing was read (the reason stands beside it, for example meshes that move with bones).
 
-Open **Hierarchy** if it is closed. Under the row **Scene** stands a line for each finding, and it says two things: what is wrong, and what **Fix** will do. For example, of a second object named `Crate_LOD1`: "Crate_LOD1: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it."
+Open **Hierarchy** if it is closed. Under the row **Scene** stands a line for each finding, and it says two things: what is wrong, and what **Fix** will do. For example, of a second object named `Crate_LOD1`: "Crate_LOD1: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it only with a tick here."
 
-The tick before a line means that **Fix** will take it. If you want to keep that object, take the tick off. A line that starts without its tick is about a LOD the LODGroup has no mesh for yet: leave it so. A line with no place for a tick has no repair here.
+The tick before a line means that **Fix** will take it. Take it off what should stay as it is. A line that would delete an object starts without its tick, so nothing goes unless you say so. A line with no place for a tick has no repair here.
 
 No lines and a ✓ on the row? Then this part of the model is in order. Does the row say "not checked"? Go back and press **Check Model**.
 
@@ -41,7 +41,7 @@ No lines and a ✓ on the row? Then this part of the model is in order. Does the
 Look at the line that begins with **Fix Scene**, over the buttons. It says what a fix changes.
 
 - Instance or Scene object: only this object in the scene, and Ctrl+Z takes the fix back. It is always so for an FBX placed in the scene.
-- The name of a prefab, with a yellow line under it: the file of the prefab at once, and with it every copy. Ctrl+Z does not help. Choose Instance if you want only this object.
+- The name of a prefab, with a yellow line under it: the file of the prefab at once, and with it every copy. Ctrl+Z does not help, but the file as it was is kept: **Show Backup** appears there after a fix. Choose Instance if you want only this object.
 
 **Fix All** repairs all ticked lines, and is off while there is none. You do not have to press it now.
 

@@ -41,7 +41,7 @@ What the tab says until then:
 
 1. Select the model in the **Hierarchy** and open **Model > LOD Setup**.
 2. Look at **LOD Levels**: is every object in its level, is no level empty?
-3. Look at **Names & LOD levels to**. On a prefab, the yellow line "Changes Crate.prefab at once. No Undo." says that moving an object or a level changes every copy. Choose Instance to change only the object in the scene.
+3. Look at **Names & LOD levels to**. On a prefab, the yellow line "Changes Crate.prefab at once. No Undo. The file as it was is kept." says that moving an object or a level changes every copy. Choose Instance to change only the object in the scene.
 4. If an object is in the wrong level, press **▲** or **▼** beside its name.
 5. Drag **Switches below (%)** of each level, then **Hidden below (%)** of the last one.
 6. Move away from the model in the Scene view and watch where it changes. Correct the numbers until you do not notice the change.
@@ -169,7 +169,7 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | Control | What it does |
 |---|---|
 | **LOD Levels** | The levels of the LODGroup: what each holds and when it is shown. |
-| **Names & LOD levels** to | Where a new name, a moved object, an added or a removed level is written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Names & LOD levels → Instance". |
+| **Names & LOD levels** to | Where a new name, a moved object, an added or a removed level is written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo, and the file as it was is kept. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Names & LOD levels → Instance". |
 | **Open Prefab** | Opens the prefab on its own in Unity's Prefab Mode, with this tab on it. Every change there has Undo. Only for a copy of a prefab. |
 | **Back to Scene** | Leaves the prefab and returns to the scene. Unity asks to save the prefab if it has to. |
 | **Remake…** | Opens the box in which this level's meshes are made anew from LOD0. LOD0 itself has no such button. |
@@ -251,7 +251,7 @@ Keys in the list **Collision Meshes**: Up and Down choose a mesh, Space shows or
 - Two versions of the model are drawn at once: the objects of a removed level went to its neighbour. Delete them, or move them to a level of their own.
 - An object is drawn at every distance: it stands in no level. **Add LODGroup** leaves out a part with fewer levels than the others. Press Ctrl+Z, tick **Repeat the last LOD of parts that have fewer** and add the LODGroup again. Any other such object: check it in [Cleanup](cleanup.md), row **Scene**.
 - Other copies of the prefab did not change: you set distances, and those go only to this copy. See "Change the prefab, not only this copy".
-- All copies of the prefab changed, and you wanted one: **Names & LOD levels to** stood on the prefab. Undo does not help. Change it back by hand or take the file from version control.
+- All copies of the prefab changed, and you wanted one: **Names & LOD levels to** stood on the prefab. Undo does not help. Press **Show Backup** under that setting: the folder holds the prefab as it was before the last change, and its README.txt says how to put it back. The copies of the changes before stand beside that folder.
 - **Remake This Level** changed nothing: read the Console. "no renderer shares a name with a LOD0 mesh" means that the names do not match, for example `Wall_LOD2` without a `Wall_LOD0`.
 - **Normalize** is off, "'Lamp' stands under 'Wall' and would move when that object's placement goes into its mesh": drag Lamp directly under the root in the **Hierarchy**.
 - **Normalize** is off, "The root's scale cannot go into 'Lights'": set the scale of the root to 1 in the Inspector first.

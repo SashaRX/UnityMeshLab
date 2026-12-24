@@ -231,6 +231,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APrefabsBackupStandsApartFromThoseOfAModel()
+        {
+            Write("Assets/Crate.prefab", "before");
+            FileBackup kept;
+            using (kept = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project))
+            {
+                Assert.IsNull(FileBackup.Current, "another write's files do not go into it");
+                Write("Assets/Crate.prefab", "after");
+            }
+            Assert.AreEqual("before", File.ReadAllText(Copy(kept, "Assets/Crate.prefab")));
+            StringAssert.StartsWith(Path.GetFullPath(Path.Combine(project, FileBackup.PrefabFolderName)), kept.Folder);
+            Assert.IsFalse(Directory.Exists(Path.Combine(project, FileBackup.FolderName)), "it takes the place of no FBX's backup");
+
+            var refused = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project);
+            refused.Discard();
+            Assert.IsFalse(Directory.Exists(refused.Folder), "nothing was saved: nothing to put back");
+        }
+
+        [Test]
         public void ACarriedBackupIsNotTakenByAnotherModelsWrite()
         {
             Write("Assets/Level.unity", "scene");

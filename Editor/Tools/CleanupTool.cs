@@ -388,7 +388,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         // A name alone does not keep it: an object named so and in no level is this very line. The LODGroup's own line fills the levels.
-        const string OrphanTip = "Without a tick on this line the object stays. A LOD the LODGroup has no mesh for yet starts without the tick: " +
+        const string OrphanTip = "The object stays unless you set the tick: then Fix deletes it. A LOD the LODGroup has no mesh for yet needs no tick: " +
             "the fix of the LODGroup's own line puts it into its level. On a copy of a prefab, choose Instance in \"Fix Scene to\" above for an " +
             "object added or renamed in the scene only: the prefab does not know it. A part the LODGroup shows nothing of stays out when it has " +
             "fewer LODs than the LODGroup, since it would be gone at the others, or when it is switched off. To place an object yourself, drag it " +

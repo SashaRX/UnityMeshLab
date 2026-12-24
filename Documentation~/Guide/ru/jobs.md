@@ -132,6 +132,6 @@ reStruct, Remesh & Bake, Prepare и Texture Packer записывают файл
 - слои и варианты Baking
 - области и черновик Light Probes
 - список того, что выключено в Visibility, и её последний результат
-- резервные копии reStruct
+- резервные копии reStruct и префабов, которые изменили Cleanup и LOD Setup
 - настройки Collision для модели без файла `_uv2data`
 - пометка, по которой Prepare узнаёт, что новый экспорт стёр его уровни LOD или коллизию
