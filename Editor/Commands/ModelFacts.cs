@@ -30,7 +30,7 @@ namespace SashaRX.UnityMeshLab
             else
             {
                 path = CommandTargets.ProjectPath(name);
-                if (path == null) throw new CommandRefusedException($"There is no asset at '{name}': models.find lists the models.");
+                if (path == null) throw new CommandRefusedException(CommandTargets.NoAsset(name, run.Way));
                 root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
                 if (root == null) throw new CommandRefusedException($"'{path}' is neither a model nor a prefab.");
             }

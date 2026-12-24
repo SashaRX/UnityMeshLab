@@ -1285,7 +1285,7 @@ namespace SashaRX.UnityMeshLab
                         var outcome = FbxChannelWrite.WriteOutcome(sourceFbxPath, Array.Empty<MeshEntry>(), FbxExportIntent.None, outputFbxPathOverride, null, plan);
                         exported = outcome == FbxWriteOutcome.Written;
                         collisionWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
-                        collisionAlreadyThere = outcome == FbxWriteOutcome.Unchanged && !isVariantExport;
+                        collisionAlreadyThere = outcome == FbxWriteOutcome.Unchanged;
                     }
                     catch (Exception ex) when (!(ex is FbxExport.PostCommitException))
                     {
@@ -1299,11 +1299,9 @@ namespace SashaRX.UnityMeshLab
                     var outcome = FbxExport.WriteChannelsOutcome(
                         sourceFbxPath, list, intent, outputFbxPathOverride,
                         isVariantExport || !refreshContext ? null : ctx?.LodGroup);
-                    // A variant file that already holds what this export would write (nothing changed since its last
-                    // save) is the variant asked for: its prefab is made over it as over a file just written.
-                    exported = outcome == FbxWriteOutcome.Written || (isVariantExport && outcome == FbxWriteOutcome.Unchanged);
+                    exported = outcome == FbxWriteOutcome.Written;
                     channelsWrittenOnly = outcome == FbxWriteOutcome.WrittenUnconfigured;
-                    channelsAlreadyThere = outcome == FbxWriteOutcome.Unchanged && !isVariantExport;
+                    channelsAlreadyThere = outcome == FbxWriteOutcome.Unchanged;
                 }
             }
             catch (FbxExport.PostCommitException ex)
@@ -1730,7 +1728,7 @@ namespace SashaRX.UnityMeshLab
         bool CheckThenSave(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, bool overwriteSource, IDisposable scope)
         {
             var fileChanges = new Dictionary<string, FbxSaveChanges.Found>(StringComparer.OrdinalIgnoreCase);
-            var job = new UiJob(SaveFbxTitle).InSlices("Checking what to save", () => LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges));
+            var job = new UiJob(SaveFbxTitle).InSlices("Checking what to save", () => LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges, sliced: true));
             job.Then((outcome, error) =>
             {
                 saveJob = null;
@@ -1842,14 +1840,15 @@ namespace SashaRX.UnityMeshLab
         // name of a new file. Answers the files left.
         int LeaveOutUnchangedFiles(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups, Dictionary<string, FbxSaveChanges.Found> fileChanges)
         {
-            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges)) while (steps.MoveNext()) { }
+            using (var steps = LeaveOutUnchangedFilesSteps(fbxGroups, fileChanges, sliced: false)) while (steps.MoveNext()) { /* one call: each step right after the last */ }
             return fbxGroups.Count;
         }
 
-        // LeaveOutUnchangedFiles in steps: a file's plan in one, its meshes one a step after it (the share of the files
-        // looked at is each step's answer). The files are taken out of fbxGroups at the end.
+        // LeaveOutUnchangedFiles in steps: a file's faces compared on a worker (in a job's steps, sliced), its plan in one
+        // step, its meshes one a step after it (the share of the files looked at is each step's answer). The files are
+        // taken out of fbxGroups at the end.
         IEnumerator<float> LeaveOutUnchangedFilesSteps(Dictionary<string, List<(MeshEntry entry, Mesh resultMesh)>> fbxGroups,
-            Dictionary<string, FbxSaveChanges.Found> fileChanges)
+            Dictionary<string, FbxSaveChanges.Found> fileChanges, bool sliced)
         {
             var unchanged = new List<string>();
             var files = fbxGroups.ToList();
@@ -1858,13 +1857,17 @@ namespace SashaRX.UnityMeshLab
                 var kv = files[f];
                 if (weldsAwaitingImport.ContainsKey(kv.Key)) { fileChanges[kv.Key] = new FbxSaveChanges.Found("weld re-import", AnyChange); continue; }
                 if (f > 0) yield return (float)f / files.Count;
+                var faces = new FbxStructureWrite.FaceCheck();
+                if (sliced)
+                    using (var check = faces.Steps(kv.Key, kv.Value, withEdits: false))
+                        while (check.MoveNext()) yield return (f + 0.1f * check.Current) / files.Count;
                 List<MeshEntry> entries;
                 bool structure, lods, collision;
                 string structureWords;
                 ICollection<string> wholeMeshes;
                 try
                 {
-                    using var plan = FbxStructureWrite.Plan(kv.Key, kv.Value, ctx.SourceLodIndex);
+                    using var plan = FbxStructureWrite.Plan(kv.Key, kv.Value, ctx.SourceLodIndex, faces);
                     structure = !plan.IsEmpty;
                     lods = plan.lods.Count > 0;
                     collision = plan.collisions.Count > 0;
@@ -1979,7 +1982,7 @@ namespace SashaRX.UnityMeshLab
                 if (entry != null) ImportOf(entry);
             string sourceFbxFile = FbxExport.ResolveSourceFbxPath(ctx.MeshEntries, ctx.LodGroup, ctx.SourceFbxPath);
             var fbxGroups = FbxExport.GroupByFbx(ctx.MeshEntries, GetResultMesh, sourceFbxFile);
-            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups, new Dictionary<string, FbxSaveChanges.Found>(StringComparer.OrdinalIgnoreCase)))
+            using (var check = LeaveOutUnchangedFilesSteps(fbxGroups, new Dictionary<string, FbxSaveChanges.Found>(StringComparer.OrdinalIgnoreCase), sliced))
                 while (check.MoveNext())
                     if (sliced) yield return .2f * check.Current;
             if (fbxGroups.Count == 0)
@@ -2046,10 +2049,18 @@ namespace SashaRX.UnityMeshLab
             bool overwriteSource, HierarchyExportBatch rebuilds, Action<bool> done, bool sliced, ModelImportBatch batch)
         {
             var kv = new KeyValuePair<string, List<(MeshEntry entry, Mesh resultMesh)>>(sourceFbxPath, group);
+            var faces = new FbxStructureWrite.FaceCheck();
+            if (sliced)
+            {
+                using (var check = faces.Steps(sourceFbxPath, kv.Value, withEdits: true))
+                    while (check.MoveNext()) yield return 0.02f * check.Current;
+                FbxSavePhases.Mark("faces");
+                if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+            }
             // The plan reads renderer materials: previews (checker, AO, shells) must be off.
             RestoreAllPreviews();
             FbxSavePhases.Mark("previews off");
-            using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex);
+            using var plan = FbxStructureWrite.Plan(sourceFbxPath, kv.Value, ctx.SourceLodIndex, faces);
             FbxSavePhases.Mark("plan");
             // The plan and the reads after it (sidecar, users of the model) in steps of their own: nothing is changed yet,
             // so a stop here leaves the save as if it never began.
@@ -2102,7 +2113,7 @@ namespace SashaRX.UnityMeshLab
             // whole (a generated LOD may take it) keeps its channels out of the file.
             var whole = plan.WholeMeshNames();
             var superseded = new HashSet<MeshEntry>(kv.Value.Where(p => !reshaped.Contains(p.entry) && !welds.ContainsKey(p.entry)
-                    && SaveSupersedesEdit(p.entry, p.resultMesh) && !whole.Contains(p.entry.fbxMesh.name))
+                    && SaveSupersedesEdit(p.entry, p.resultMesh, faces) && !whole.Contains(p.entry.fbxMesh.name))
                 .Select(p => p.entry));
             // Read before the write: its import replaces the file meshes these compare with.
             // A variant never reports a released edit.
@@ -2296,11 +2307,11 @@ namespace SashaRX.UnityMeshLab
         // triangles) and the file's normals and tangents holds nothing this save does not write:
         // kept, the scene save would set it aside as unsaved after every export, so the save
         // releases it too.
-        internal static bool SaveSupersedesEdit(MeshEntry e, Mesh result)
+        internal static bool SaveSupersedesEdit(MeshEntry e, Mesh result, FbxStructureWrite.FaceCheck faces = null)
         {
             var edit = e?.sceneEditMesh;
             if (edit == null || e.fbxMesh == null || result == null || result == edit) return false;
-            if (FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit)) return false;
+            if (FbxStructureWrite.GeometryDiffers(e.fbxMesh, edit, faces)) return false;
             return !SameVertices(edit, result) || !EditChangesFileVertices(e) && !EditChangesFileShading(e);
         }
 
@@ -2577,7 +2588,7 @@ namespace SashaRX.UnityMeshLab
                 tempRoot.name = prefab.name;
                 FbxExport.PromoteRootMeshToLod0Child(tempRoot);
                 collisions = PrepareExportHierarchy(tempRoot, sourceFbxPath, entries, tempMeshes, batch);
-                write = WriteHierarchyExportSteps(exportPath, tempRoot, overwriteSource, sourceFbxPath, sliced);
+                write = WriteHierarchyExportSteps(exportPath, tempRoot, sourceFbxPath, sliced);
               }
               catch (Exception ex) { UvtLog.Error("[FBX Export] Export failed: " + ex); failed = true; }
               if (write != null)
@@ -2637,19 +2648,17 @@ namespace SashaRX.UnityMeshLab
             path != null && (path.StartsWith(AssetPathPrefix, StringComparison.OrdinalIgnoreCase) || path.StartsWith("Assets\\", StringComparison.OrdinalIgnoreCase)
                 || path.StartsWith("Packages/", StringComparison.OrdinalIgnoreCase) || path.StartsWith("Packages\\", StringComparison.OrdinalIgnoreCase));
 
-        // A source is replaced in one rename once its new file is complete and checked
-        // (FbxExport.WriteAtomic); a new file is written in place. Either way the rebuild is
-        // compared with the source's polygons, to warn of those that became triangles.
-        IEnumerator<float> WriteHierarchyExportSteps(string path, GameObject root, bool overwriteSource, string sourceFbxPath, bool sliced)
+        // The file is replaced in one rename once the new one is complete and checked (FbxExport.WriteAtomic): the
+        // source, and an FBX already at the path chosen for a new file, whose .meta (its GUID and import settings) stays.
+        // The rebuild is compared with the source's polygons, to warn of those that became triangles.
+        IEnumerator<float> WriteHierarchyExportSteps(string path, GameObject root, string sourceFbxPath, bool sliced)
         {
             if (HierarchyWriter != null)
             {
                 HierarchyWriter(path, root);
                 yield break;
             }
-            using var steps = overwriteSource
-                ? FbxExport.WriteAtomicSteps(path, root, false, null, sourceFbxPath, null, sliced)
-                : FbxExport.WriteSteps(path, root, sourceFbxPath, sliced);
+            using var steps = FbxExport.WriteAtomicSteps(path, root, false, null, sourceFbxPath, null, sliced);
             while (steps.MoveNext()) yield return steps.Current;
         }
 
@@ -2732,7 +2741,12 @@ namespace SashaRX.UnityMeshLab
                     System.IO.Directory.CreateDirectory(backupDirectory);
                     System.IO.File.Copy(fullSourcePath, System.IO.Path.Combine(backupDirectory, backupName + ".bak"), true);
                     if (System.IO.File.Exists(fullMeta))
-                        System.IO.File.Copy(fullMeta, System.IO.Path.Combine(backupDirectory, backupName + ".meta.bak"), true);
+                    {
+                        string metaBackup = System.IO.Path.Combine(backupDirectory, backupName + ".meta.bak");
+                        System.IO.File.Copy(fullMeta, metaBackup, true);
+                        // The copy of a read-only .meta is read-only too: it could not be deleted, nor replaced by the next save.
+                        System.IO.File.SetAttributes(metaBackup, System.IO.FileAttributes.Normal);
+                    }
                 }
                 catch (Exception ex) { UvtLog.Error("[FBX Export] Backup failed: " + ex.Message); return false; }
             }

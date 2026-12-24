@@ -53,6 +53,11 @@ namespace SashaRX.UnityMeshLab
             /// run before the file and its .meta go back, so an import that the put-back runs reads them as they were.
             /// </summary>
             internal Action undo;
+            /// <summary>
+            /// What the file's save made beside the file (the maps it took out of it): removed once the file is back as it was.
+            /// A file that could not be put back uses it still.
+            /// </summary>
+            internal Action putBack;
 
             internal Ticket(string path, Action<string, ImportAssetOptions> import, Kept kept, bool overwriteMark)
             {
@@ -106,16 +111,23 @@ namespace SashaRX.UnityMeshLab
             if (File.Exists(full))
             {
                 kept.file = Path.Combine(folder, name + ".file");
-                File.Copy(full, kept.file, true);
+                CopyWritable(full, kept.file);
             }
             string meta = full + MetaSuffix;
             if (File.Exists(meta))
             {
                 kept.meta = Path.Combine(folder, name + MetaSuffix);
-                File.Copy(meta, kept.meta, true);
+                CopyWritable(meta, kept.meta);
                 kept.hadMeta = true;
             }
             return kept;
+        }
+
+        // The copy of a read-only file is read-only too, and Windows would neither copy over it nor delete it with the folder.
+        static void CopyWritable(string file, string copy)
+        {
+            File.Copy(file, copy, true);
+            File.SetAttributes(copy, FileAttributes.Normal);
         }
 
         /// <summary>
@@ -182,16 +194,16 @@ namespace SashaRX.UnityMeshLab
         {
             if (ticket == null || ticket.Over || ticket.RolledBack) return;
             ticket.RolledBack = true;
-            if (ticket.undo != null)
-            {
-                try { ticket.undo(); }
-                catch (Exception error)
-                {
-                    UvtLog.Error($"[FBX Export] '{ticket.path}': taking back what its save changed beside the file failed: {error.Message}");
-                }
-            }
+            Run(ticket, ticket.undo, "taking back what its save changed beside the file failed");
             if (ticket.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Remove(ticket.path);
-            PutBack(ticket.kept);
+            if (PutBack(ticket.kept)) Run(ticket, ticket.putBack, "removing what its save made beside the file failed");
+        }
+
+        // The file goes back whatever happens to what stands beside it.
+        static void Run(Ticket ticket, Action step, string failed)
+        {
+            try { step?.Invoke(); }
+            catch (Exception error) { UvtLog.Error($"[FBX Export] '{ticket.path}': {failed}: {error.Message}"); }
         }
 
         /// <summary>
@@ -239,8 +251,8 @@ namespace SashaRX.UnityMeshLab
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { return false; }
         }
 
-        // A copy that is null was of no file.
-        static bool Same(string copy, string file)
+        /// <summary>Whether <paramref name="file"/> is as <paramref name="copy"/> holds it: a null copy is of a file that was not there.</summary>
+        internal static bool Same(string copy, string file)
             => copy == null || !File.Exists(file) ? copy == null && !File.Exists(file) : SameBytes(File.ReadAllBytes(copy), File.ReadAllBytes(file));
 
         static bool SameBytes(byte[] a, byte[] b)

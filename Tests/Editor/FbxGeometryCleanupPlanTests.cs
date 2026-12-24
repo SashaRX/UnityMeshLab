@@ -160,6 +160,30 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreNotEqual(key, FbxGeometryCleanup.Key(polygon, 1), "another material");
         }
 
+        [Test]
+        public void ARepeatIsFoundByItsKeyWhateverItsSizeIs()
+        {
+            // Points no three of which are on a line, so that every polygon of three or more of them has area.
+            var points = Enumerable.Range(0, 7).SelectMany(i => new double[] { i, i * i, i * i * i }).ToArray();
+            var random = new Random(3);
+            var polygons = new List<int[]>();
+            var materials = new List<int>();
+            for (int p = 0; p < 4000; p++)
+            {
+                polygons.Add(Enumerable.Range(0, 7).OrderBy(_ => random.Next()).Take(3 + random.Next(3)).ToArray());
+                materials.Add(random.Next(2));
+            }
+            var keys = new HashSet<string>();
+            var expected = Enumerable.Range(0, polygons.Count).Where(p => keys.Add(FbxGeometryCleanup.Key(polygons[p], materials[p]))).ToArray();
+
+            var corners = polygons.SelectMany(p => p).ToArray();
+            var plan = PlanOf((points, polygons.Select(p => p.Length).ToArray(), corners), FbxCleanupFaults.RepeatedPolygons, materials.ToArray());
+
+            CollectionAssert.AreEqual(expected, plan.polygons.polygons);
+            CollectionAssert.AreEqual(expected.SelectMany(p => polygons[p]), plan.polygons.corners.Select(c => corners[c]), "each with its own corners");
+            Assert.AreEqual(polygons.Count - expected.Length, plan.repeatedPolygons);
+        }
+
         // ── Which mesh a Unity mesh is ──
 
         static IReadOnlyList<IReadOnlyList<string>> Nodes(params string[][] meshes) => meshes;

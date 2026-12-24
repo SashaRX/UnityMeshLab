@@ -54,12 +54,20 @@ namespace SashaRX.UnityMeshLab
             }
 
             // The .meta did not carry the settings (none written, or a field not found): set them and import again.
-            if (!metaWritten && AssetImporter.GetAtPath(sourcePath) is ModelImporter source) new Preset(source).ApplyTo(importer);
+            if (!metaWritten && AssetImporter.GetAtPath(sourcePath) is ModelImporter source) CopySettings(source, importer);
             Apply(importer, needs);
             importer.SaveAndReimport();
             if (phase != null) FbxSavePhases.Mark(phase + " again");
             UvtLog.Verbose($"[FBX Export] '{tempPath}' imported twice: its settings ({string.Join(", ", unsettled)}) could not be written before the import.");
             return importer;
+        }
+
+        /// <summary>Gives <paramref name="to"/> the import settings of <paramref name="from"/>; the caller writes them.</summary>
+        internal static void CopySettings(ModelImporter from, ModelImporter to)
+        {
+            var preset = new Preset(from);
+            try { preset.ApplyTo(to); }
+            finally { UnityEngine.Object.DestroyImmediate(preset); }
         }
 
         // The settings the copy's meshes depend on that the import does not have.

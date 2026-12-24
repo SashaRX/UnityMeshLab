@@ -204,6 +204,10 @@ namespace SashaRX.UnityMeshLab.Tests
 
         // ── A run ──
 
+        [Test]
+        public void ACommandIsItsIdInTheAnswer_HoweverItWasTyped()
+            => Assert.AreEqual("prepare.recipes", Asked(" Prepare.Recipes ", "")["command"]);
+
         [TestCase("prepare.previw", "", "did you mean prepare.preview?")]
         [TestCase("prepare.preview", "{\"models\": [}", "line 1")]
         [TestCase("prepare.preview", "", "No model is named")]
@@ -211,8 +215,10 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase("prepare.preview", "{\"models\": [\"scene:There/Is/None\"]}", "No open scene has an object")]
         [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"only\": [\"LOD\"], \"with\": [\"UV2\"]}", "give it alone")]
         [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"recipe\": \"There is none\"}", "There is no recipe")]
+        [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"only\": []}", "or leave only out, which means the recipe's steps")]
         [TestCase("prepare.apply", "{\"preview\": \"../../ProjectSettings/x\"}", "There is no run")]
         [TestCase("models.find", "{\"folder\": \"Assets/There/Is/None\"}", "There is no folder")]
+        [TestCase("models.find", "{\"limit\": 0}", "it takes 1 to 5000")]
         public void WhatCannotRunIsRefusedWithTheReason(string command, string arguments, string reason)
         {
             var answer = Asked(command, arguments);
@@ -415,8 +421,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Warning, "'B'", "it is read-only")), "one of two is not all");
             CollectionAssert.AreEqual(new[] { "'A': ", "'B': " }, NotKept(promises, false), "a change of the model's file nothing is said of was not made");
             CollectionAssert.IsEmpty(NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Changed, "'B_LOD0'")), "renamed by a step before it");
-            CollectionAssert.AreEqual(new[] { "'A': the file is locked", "'B': the file is locked" },
-                NotKept(promises, false, Line(PrepareLevel.Warning, "'Model'", "the file is locked", "Fix")), "the step's own reason, whatever it is about");
+            CollectionAssert.AreEqual(new[] { "'A': 'Model': the file is locked", "'B': 'Model': the file is locked" },
+                NotKept(promises, false, Line(PrepareLevel.Warning, "'Model'", "the file is locked", "Fix")), "the step's own reason, with what it is about");
             CollectionAssert.AreEqual(new[] { "'B': left in the file: a scene uses it" },
                 NotKept(promises, false, Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Unchanged, "'B'", "left in the file: a scene uses it")), "what stayed is no warning to every step");
         }
@@ -508,6 +514,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("left out of this run", ((Dictionary<string, object>)model["left_out"])["Prefab"]);
             Assert.AreEqual(0, crate.GetComponentsInChildren<Collider>(true).Length, "a preview changes nothing");
             StringAssert.Contains((string)preview["run"], (string)preview["next"]);
+
+            var none = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\", \"models\": []}");
+            Assert.AreEqual("refused", none["state"], "no model named is not every model");
+            StringAssert.Contains("models is an empty list: name at least one, or leave models out, which means all of the preview's.", (string)none["error"]);
+            Assert.AreEqual(0, crate.GetComponentsInChildren<Collider>(true).Length);
 
             var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
 

@@ -9,6 +9,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -44,6 +45,8 @@ namespace SashaRX.UnityMeshLab
     internal static class FbxExport
     {
         const string MetaExtension = ".meta";
+        // Unity imports no file of this extension.
+        internal const string TemporaryExtension = ".tmp";
         const string RelinkUndoLabel = "Relink Mesh";
 
         /// <summary>Explicit shading edits on selected submeshes of an FBX document.</summary>
@@ -698,30 +701,9 @@ namespace SashaRX.UnityMeshLab
             WarnOfTriangulation(targetFbxPath, before, after);
         }
 
-        /// <summary>
-        /// <see cref="Write"/> in steps, for a new file (no replace): the source's polygons counted
-        /// (<paramref name="polygonsOf"/>, null for none), the export, the seam pass and the count over the written file
-        /// on a worker when <paramref name="sliced"/>; the quads and n-gons that became triangles warned of.
-        /// </summary>
-        internal static IEnumerator<float> WriteSteps(string fbxPath, GameObject root, string polygonsOf, bool sliced)
-        {
-            var settings = FbxWriteSettings.FromProject();
-            Dictionary<string, (int quads, int ngons)> before = null, after = null;
-            if (polygonsOf != null)
-            {
-                string source = PhysicalOrNull(polygonsOf);
-                using var count = Piece(sliced, "Counting the file's polygons", () => CountOrNull(source, polygonsOf), counted => before = counted, .1f);
-                while (count.MoveNext()) yield return count.Current;
-            }
-            using (var steps = WrittenSteps(fbxPath, root, settings, false, before != null, counted => after = counted, sliced))
-                while (steps.MoveNext()) yield return steps.Current;
-            RequireFbxFile(fbxPath);
-            WarnOfTriangulation(fbxPath, before, after);
-        }
-
         // The export to path in one main-thread step, then the passes over the written file: the seams kept apart (the
-        // document read and edited as pure work, its save on the main thread, which resolves and imports the file's
-        // media through the AssetDatabase), then the units converted and its polygons counted as pure file work.
+        // document read, edited and written as pure work, its media imported through the AssetDatabase in between), then
+        // the units converted and its polygons counted as pure file work.
         static IEnumerator<float> WrittenSteps(string path, GameObject root, FbxWriteSettings settings, bool normalizedTransforms,
             bool countAfter, Action<Dictionary<string, (int quads, int ngons)>> counted, bool sliced)
         {
@@ -735,10 +717,8 @@ namespace SashaRX.UnityMeshLab
                            abandoned => abandoned?.Dispose()))
                     while (edit.MoveNext()) yield return edit.Current;
                 if (seams != null)
-                {
-                    seams.Save(full, settings);
-                    yield return .65f;
-                }
+                    using (var save = seams.SaveSteps(full, settings, sliced))
+                        while (save.MoveNext()) yield return .6f + .1f * save.Current;
             }
             finally { seams?.Dispose(); }
             using var passes = Piece(sliced, "Converting the written file", () =>
@@ -868,27 +848,41 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// <see cref="ReplaceAtomically"/> with the write in steps (<paramref name="write"/>'s, run to their end before the
-        /// file is checked and replaced); the replace and what follows it in the last step.
+        /// file is checked and replaced); the replace and what follows it in the last step. What changes the `.meta` between
+        /// the steps (import settings the user applies) stays.
         /// </summary>
         internal static IEnumerator<float> ReplaceAtomicallySteps(string targetFbxPath, Func<string, IEnumerator<float>> write, Action committed = null)
         {
             string fullPath = Path.GetFullPath(targetFbxPath);
-            // Hash the full path so two FBX files with the same filename get distinct
-            // backup names. unchecked cast rather than Math.Abs — Math.Abs(int.MinValue) throws.
-            string pathHash = unchecked((uint)fullPath.GetHashCode()).ToString("X8");
-            string metaBak = Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath) + "." + pathHash + ".meta.bak");
-            bool metaBackedUp = File.Exists(fullPath + MetaExtension);
-            if (metaBackedUp) File.Copy(fullPath + MetaExtension, metaBak, true);
-
-            string tmpRelPath = targetFbxPath + ".tmp";
+            string metaPath = fullPath + MetaExtension;
+            string tmpRelPath = targetFbxPath + TemporaryExtension;
             string tmpAbsPath = Path.GetFullPath(tmpRelPath);
-            string fbxBak = null;
+            if (StillWritten(targetFbxPath))
+                throw new IOException($"A save of '{Path.GetFileName(targetFbxPath)}' that was stopped is still ending. Save it again in a moment.");
             if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); // leftover from a crashed run
+            string metaBak = null, fbxBak = null;
             bool installed = false;
+            void KeepMeta()
+            {
+                if (!File.Exists(metaPath)) return;
+                // A copy of its own for every write, so one left behind never stands in the way of the next save.
+                metaBak ??= Path.Combine(Path.GetTempPath(), Path.GetFileName(fullPath) + "." + Guid.NewGuid().ToString("N") + ".meta.bak");
+                File.Copy(metaPath, metaBak, true);
+                // The copy of a read-only .meta is read-only too, and could not be deleted.
+                File.SetAttributes(metaBak, FileAttributes.Normal);
+            }
             try
             {
+                KeepMeta();
                 using (var steps = write(tmpRelPath))
-                    while (steps.MoveNext()) yield return steps.Current;
+                    while (steps.MoveNext())
+                    {
+                        // The editor is the user's between the steps: import settings applied then are kept, not taken for
+                        // the write's own change of the .meta.
+                        var left = FbxPolygonSplitFile.SourceFingerprint(metaPath);
+                        yield return steps.Current;
+                        if (FbxPolygonSplitFile.SourceFingerprint(metaPath) != left) KeepMeta();
+                    }
                 RequireFbxFile(tmpRelPath);
 
                 // File.Replace needs an existing target (overwrite + backup); a fresh path
@@ -907,12 +901,11 @@ namespace SashaRX.UnityMeshLab
             }
             finally
             {
-                // A write that failed or was stopped: best-effort, drop a leftover .tmp so a retry is not blocked.
-                // The original error matters, so this never throws.
+                // A write that failed or was stopped: a leftover .tmp would block a retry.
                 if (!installed)
                 {
-                    try { if (File.Exists(tmpAbsPath)) File.Delete(tmpAbsPath); }
-                    catch { /* the leftover .tmp is cosmetic; the exception is the real error */ }
+                    DropLeftover(tmpAbsPath);
+                    DropLeftover(metaBak);
                 }
             }
             // The target holds the new file from here on: nothing below can un-write it, so every
@@ -940,12 +933,13 @@ namespace SashaRX.UnityMeshLab
                 housekeepingDone = false;
                 Failed($"delete the leftover '{tmpAbsPath + MetaExtension}' by hand: {ex.Message}", ex);
             }
-            if (metaBackedUp && File.Exists(metaBak))
+            if (metaBak != null && File.Exists(metaBak))
             {
                 bool metaRestored = false;
                 try
                 {
-                    File.Copy(metaBak, fullPath + MetaExtension, true);
+                    // Written only when the write changed it: one that is read-only, or held by another program, is as it was.
+                    if (!ModelImportBatch.Same(metaBak, metaPath)) File.Copy(metaBak, metaPath, true);
                     metaRestored = true;
                 }
                 catch (Exception ex)
@@ -976,6 +970,46 @@ namespace SashaRX.UnityMeshLab
                 }
             }
             if (cause != null) throw new PostCommitException($"'{targetFbxPath}' was written, but {string.Join("; ", failures)}.", cause);
+        }
+
+        // The temporary files workers write now. One whose save was stopped is written on to its end and goes then: until it
+        // has, another save of its target would write the same file.
+        static readonly HashSet<string> Temporaries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>Whether a save of <paramref name="targetFbxPath"/> that was stopped still writes its temporary file, on a worker.</summary>
+        internal static bool StillWritten(string targetFbxPath)
+        {
+            string temporary = Path.GetFullPath(targetFbxPath + TemporaryExtension);
+            lock (Temporaries) return Temporaries.Contains(temporary);
+        }
+
+        /// <summary>
+        /// Writes the temporary file at <paramref name="fullPath"/> with <paramref name="write"/>, on any thread. A save
+        /// <paramref name="stopped"/> meanwhile has no use for it any more, and could not delete it while it was written;
+        /// one stopped before its worker came to the write writes nothing.
+        /// </summary>
+        internal static void WriteTemporary(string fullPath, Action<string> write, CancellationToken stopped)
+        {
+            // Looked at together with the note that the file is written: the save after a stopped one either sees that note
+            // (StillWritten) or was let through before it, and then the stop is seen here.
+            lock (Temporaries)
+            {
+                if (stopped.IsCancellationRequested) return;
+                Temporaries.Add(fullPath);
+            }
+            try { write(fullPath); }
+            finally
+            {
+                if (stopped.IsCancellationRequested) DropLeftover(fullPath);
+                lock (Temporaries) Temporaries.Remove(fullPath);
+            }
+        }
+
+        // Best effort, for a write that failed or was stopped: its own error is what the caller must hear.
+        internal static void DropLeftover(string path)
+        {
+            try { if (path != null && File.Exists(path)) File.Delete(path); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { UvtLog.Verbose($"[FBX Export] '{path}' is left behind: {ex.Message}"); }
         }
 
         // ─────────────────────────────────────────────────────────────────
@@ -1593,7 +1627,8 @@ namespace SashaRX.UnityMeshLab
         /// <paramref name="renameMap"/> (optional), and renames scene nodes that the export
         /// renamed. A name several meshes of the file share binds nothing, and a renderer whose
         /// mesh cannot be named stays Missing and is reported: a guess would bind it to a
-        /// neighbour's mesh. Records Undo for every change.
+        /// neighbour's mesh. A mesh of another model file under the group (a file per LOD, each with a mesh of one
+        /// name) stays as it is. Records Undo for every change.
         /// </summary>
         internal static void RelinkSceneMeshReferences(string fbxPath, Dictionary<string, string> renameMap, LODGroup lodGroup)
         {
@@ -1627,6 +1662,8 @@ namespace SashaRX.UnityMeshLab
                 if (SceneEditRegistry.KeepsRenderer(mf, mf.sharedMesh)) continue;
                 if (mf.sharedMesh != null)
                 {
+                    // A working copy is of the file its import is of.
+                    if (OfAnotherModel(SceneEditRegistry.TryGetImported(mf, mf.sharedMesh, out var imported) ? imported : mf.sharedMesh, fbxPath)) continue;
                     string meshName = mf.sharedMesh.name;
                     if (renameMap != null && renameMap.TryGetValue(meshName, out string newName)) meshName = newName;
                     if (meshByName.TryGetValue(meshName, out var freshMesh) && mf.sharedMesh != freshMesh)
@@ -1667,6 +1704,7 @@ namespace SashaRX.UnityMeshLab
                 if (mc == null) continue;
                 if (mc.sharedMesh != null)
                 {
+                    if (OfAnotherModel(mc.sharedMesh, fbxPath)) continue;
                     string meshName = mc.sharedMesh.name;
                     if (renameMap != null && renameMap.TryGetValue(meshName, out string newName)) meshName = newName;
                     if (meshByName.TryGetValue(meshName, out var freshMesh) && mc.sharedMesh != freshMesh)
@@ -1701,6 +1739,14 @@ namespace SashaRX.UnityMeshLab
 
             if (relinked > 0)
                 UvtLog.Info($"[FBX Export] Relinked {relinked} mesh reference(s) after reimport.");
+        }
+
+        // Whether a mesh is of a model file that is not the one at fbxPath. One of no model file (a working copy, a
+        // generated .asset) is not: its name alone tells what it stands for.
+        static bool OfAnotherModel(Mesh mesh, string fbxPath)
+        {
+            string file = AssetDatabase.GetAssetPath(mesh);
+            return SidecarStore.IsFbxPath(file) && !string.Equals(file, fbxPath, StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>

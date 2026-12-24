@@ -183,6 +183,73 @@ namespace SashaRX.UnityMeshLab.Tests
                 if (moved) UnityEngine.Object.DestroyImmediate(moved);
             }
         }
+
+        [Test]
+        public void FacesComparedAheadOfThePlanAnswerAsThePlanDoes()
+        {
+            var imported = new UnityEngine.Mesh { vertices = new[] { UnityEngine.Vector3.zero, UnityEngine.Vector3.right, UnityEngine.Vector3.up }, triangles = new[] { 0, 1, 2 } };
+            var painted = UnityEngine.Object.Instantiate(imported);
+            var flipped = UnityEngine.Object.Instantiate(imported);
+            try
+            {
+                painted.colors32 = new UnityEngine.Color32[3];
+                flipped.triangles = new[] { 0, 2, 1 };
+                var group = new List<(MeshEntry, UnityEngine.Mesh)>
+                {
+                    (new MeshEntry { fbxMesh = imported }, painted),
+                    (new MeshEntry { fbxMesh = imported, sceneEditMesh = flipped }, painted),
+                };
+                var check = new FbxStructureWrite.FaceCheck();
+                using (var steps = check.Steps("Assets/model.fbx", group, withEdits: true)) while (steps.MoveNext()) { /* each step right after the last */ }
+
+                Assert.IsTrue(check.Knows(imported, painted, out bool differs));
+                Assert.IsFalse(differs, "the file's faces with colours of their own");
+                Assert.IsTrue(check.Knows(imported, flipped, out differs), "the scene edit is compared too");
+                Assert.IsTrue(differs, "a flipped face");
+                Assert.IsFalse(check.Knows(flipped, painted, out _), "a pair that was not asked for");
+                Assert.AreEqual(FbxStructureWrite.GeometryDiffers(imported, flipped), FbxStructureWrite.GeometryDiffers(imported, flipped, check));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(imported);
+                UnityEngine.Object.DestroyImmediate(painted);
+                UnityEngine.Object.DestroyImmediate(flipped);
+            }
+        }
+
+        [Test]
+        public void PointsWithinReachAreTheSameInAnyNeighbouringCell()
+        {
+            // The reach is 1e-5 of the extent, which the last point sets to 1.
+            double[] Points(double offX, double offY, double offZ) => new[] { 0.5 + offX, 0.25 + offY, offZ, 1, 0, 0 };
+            foreach (double x in new[] { -5e-6, 0, 5e-6 })
+                foreach (double y in new[] { -5e-6, 0, 5e-6 })
+                    foreach (double z in new[] { -5e-6, 0, 5e-6 })
+                        Assert.IsTrue(FbxStructureWrite.SamePoints(Points(0, 0, 0), Points(x, y, z)), $"{x} {y} {z}");
+            Assert.IsFalse(FbxStructureWrite.SamePoints(Points(0, 0, 0), Points(1.1e-5, 0, 0)), "past the reach");
+            Assert.IsFalse(FbxStructureWrite.SamePoints(new double[] { 1, 0, 0 }, Points(0, 0, 0)), "a point only one side has");
+        }
+
+        [Test]
+        public void PositionsWithinTheWeldsReachAreOnePlaceAlsoAcrossACellBorder()
+        {
+            var random = new System.Random(5);
+            float Off(float by) => (float)(random.NextDouble() * 2 - 1) * by;
+            var ids = new FbxStructureWrite.PositionIds();
+            // Places on, just beside and well inside the borders of the 1 mm cells, on both sides of zero.
+            float[] beside = { 0f, 3e-6f, -3e-6f, 9e-6f, -9e-6f, 4e-4f };
+            float Coordinate(int step) => step * 1e-3f + beside[random.Next(beside.Length)];
+            var places = new List<UnityEngine.Vector3>();
+            for (int x = -4; x <= 4; x++)
+                for (int y = -4; y <= 4; y++)
+                    for (int z = -4; z <= 4; z++)
+                        places.Add(new UnityEngine.Vector3(Coordinate(x), Coordinate(y), Coordinate(z)));
+            for (int i = 0; i < places.Count; i++) Assert.AreEqual(i, ids.Of(places[i]), "each place its own");
+            for (int round = 0; round < 8; round++)
+                for (int i = 0; i < places.Count; i++)
+                    Assert.AreEqual(i, ids.Of(places[i] + new UnityEngine.Vector3(Off(8e-6f), Off(8e-6f), Off(8e-6f))), $"{places[i]:F7} seen again");
+            Assert.AreEqual(places.Count, ids.Of(places[0] + new UnityEngine.Vector3(1.3e-5f, 0, 0)), "past the reach");
+        }
 #endif
 
         static FbxSpaceFit CubeFit()
@@ -274,6 +341,46 @@ namespace SashaRX.UnityMeshLab.Tests
             };
             var data = FbxMeshData.FromTriangles(source, CubeFit(), false, null);
             CollectionAssert.AreEqual(new[] { 3 }, data.polygonSizes, "three distinct points on one line make no polygon");
+        }
+
+        // A quad Unity shows as one triangle, two of its corners at one place, beside a whole quad: it stays, whichever
+        // corner is doubled, on a point of its own there, and the file keeps quads alone.
+        [TestCase(new[] { 0, 1, 2, 2 }, false)]
+        [TestCase(new[] { 0, 1, 1, 2 }, true)]
+        [TestCase(new[] { 0, 0, 1, 2 }, false)]
+        [TestCase(new[] { 0, 1, 2, 0 }, true)]
+        public void MeshData_KeepsAQuadWithADoubledCorner(int[] doubled, bool reverse)
+        {
+            var a = Import(0, 0, 0); var b = Import(100, 0, 0); var c = Import(100, 100, 0); var d = Import(0, 100, 0);
+            var source = new FbxMeshData.Source
+            {
+                positions = new[] { a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z, d.x, d.y, d.z },
+                submeshTriangles = new[] { new[] { 0, 1, 2, 3 }.Concat(doubled).ToArray() },
+                submeshFaceSizes = new[] { 4 },
+            };
+            var data = FbxMeshData.FromTriangles(source, CubeFit(), reverse, new[] { 0 });
+            CollectionAssert.AreEqual(new[] { 4, 4 }, data.polygonSizes);
+            CollectionAssert.AreEqual(new[] { 0, 0 }, data.polygonMaterials);
+            Assert.AreEqual(5 * 3, data.controlPoints.Length, "the whole quad's points, and the doubled corner's own");
+            var corners = data.polygonVertices.Skip(4).ToArray();
+            CollectionAssert.AllItemsAreUnique(corners, "a polygon holds a point once");
+            string At(int point) => string.Join(" ", data.controlPoints.Skip(point * 3).Take(3).Select(v => Math.Round(v, 3)));
+            Assert.AreEqual(3, corners.Select(At).Distinct().Count(), "the triangle's three places");
+        }
+
+        [TestCase(new[] { 0, 1, 0, 2 })]
+        [TestCase(new[] { 0, 0, 1, 1 })]
+        [TestCase(new[] { 0, 1, 1, 1 })]
+        public void MeshData_LeavesOutAQuadThatShowsNothing(int[] face)
+        {
+            var a = Import(0, 0, 0); var b = Import(100, 0, 0); var c = Import(100, 100, 0);
+            var source = new FbxMeshData.Source
+            {
+                positions = new[] { a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z },
+                submeshTriangles = new[] { face },
+                submeshFaceSizes = new[] { 4 },
+            };
+            Assert.IsEmpty(FbxMeshData.FromTriangles(source, CubeFit(), false, null).polygonSizes);
         }
 
         [Test]
@@ -839,6 +946,34 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsEmpty(FbxStructureEdit.FindNodes(scene, key + "_COL"));
         }
 
+        // A renderer given an empty slot more than its import has, on a node the file gives no material: the import shows
+        // Unity's default there, and the file has no slot to write.
+        [Test]
+        public void Structure_AnEmptySlotMoreOnANodeWithoutMaterials_ChangesNothing()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            const string name = "Rock_LOD0_COL_Hull0";
+            var node = FbxStructureEdit.FindNodes(document.Scene, name).Single();
+            Assert.AreEqual(0, node.GetMaterialCount());
+            var (positions, triangles) = SimulatedImport(node.GetMesh());
+            var tagged = new Dictionary<string, FbxChannelWrite.Tagged> {
+                [name] = new FbxChannelWrite.Tagged {
+                    ordinal = document.Meshes.IndexOf(node.GetMesh()), cornerPositions = positions, submeshCorners = new[] { triangles }, submeshFaceSizes = new[] { 3 }
+                }
+            };
+            var shown = new UnityEngine.Material(UnityEngine.Shader.Find("Standard"));
+            try
+            {
+                using var plan = new FbxStructurePlan();
+                plan.materials.Add(new FbxStructurePlan.MaterialEdit { meshName = name, nodeName = name,
+                    materials = new[] { shown, null }, replaced = new[] { shown } });
+                Assert.AreEqual(0, FbxStructureWrite.Apply(document, tagged, plan,
+                    new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>()));
+                Assert.AreEqual(0, node.GetMaterialCount());
+            }
+            finally { UnityEngine.Object.DestroyImmediate(shown); }
+        }
+
         [Test]
         public void Structure_ASaveThatOnlyRemoves_TakesTheNodesOfItsKeysOutOfTheFile()
         {
@@ -917,6 +1052,22 @@ namespace SashaRX.UnityMeshLab.Tests
             StringAssert.Contains("Socket", error.Message);
             Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Rock_Collider").Count);
             Assert.AreEqual(1, FbxStructureEdit.FindNodes(scene, "Socket").Count);
+        }
+
+        [Test]
+        public void Structure_APathThatIsTwoNodesOfTheFile_RefusesTheSave()
+        {
+            using var document = FbxSourceDocument.Load(WriteSource());
+            // The file's one top node holds a node of its own name: the path is the top node's, and its child's behind it.
+            var group = FbxStructureEdit.FindNodes(document.Scene, "Group").Single();
+            group.SetName("Rock_Collider");
+            group.AddChild(FbxNode.Create(document.Scene, "Rock_Collider"));
+            using var plan = new FbxStructurePlan();
+            plan.removedHandMade.Add("Rock_Collider[0]");
+            var error = Assert.Throws<FbxStructureRefusalException>(() => FbxStructureWrite.Apply(document,
+                new Dictionary<string, FbxChannelWrite.Tagged>(), plan, new FbxStructureWrite.Options { preserveHierarchy = true }, new List<string>()));
+            StringAssert.Contains("matches multiple FBX nodes", error.Message);
+            Assert.AreEqual(2, FbxStructureEdit.FindNodes(document.Scene, "Rock_Collider").Count);
         }
 
         [Test]
