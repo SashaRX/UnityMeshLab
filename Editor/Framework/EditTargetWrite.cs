@@ -54,15 +54,20 @@ namespace SashaRX.UnityMeshLab
                 {
                     RecordInstanceChanges(contents);
                     using var backup = FileBackup.OfPrefab($"{undoLabel}, saved in '{target.AssetPath}'", target.AssetPath);
+                    // Undo does not bring the file back, so nothing is saved over one that could not be copied.
+                    if (!backup.HasCopyOf(target.AssetPath))
+                    {
+                        string why = string.Join("; ", backup.CopyFailures());
+                        backup.Discard();
+                        throw new InvalidOperationException($"{undoLabel}: nothing was saved, since no copy of the prefab could be made first: {why}.");
+                    }
                     PrefabUtility.SaveAsPrefabAsset(contents, target.AssetPath, out bool saved);
                     if (!saved)
                     {
                         backup.Discard();
                         throw new InvalidOperationException($"{undoLabel}: '{target.AssetPath}' could not be saved.");
                     }
-                    // Without a copy (the log says so) the one of an edit before is not this prefab as it just was.
-                    if (backup.HasCopyOf(target.AssetPath)) SessionState.SetString(BackupKey + target.AssetPath, backup.Folder);
-                    else SessionState.EraseString(BackupKey + target.AssetPath);
+                    SessionState.SetString(BackupKey + target.AssetPath, backup.Folder);
                     UvtLog.Info($"{undoLabel}: saved in {target.Kind.ToLowerInvariant()} '{target.AssetPath}'.");
                 }
                 return changed;

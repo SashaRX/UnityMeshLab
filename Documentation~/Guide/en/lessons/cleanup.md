@@ -31,7 +31,7 @@ The folds with something found are open now. The line under the button says how 
 
 Open **Hierarchy** if it is closed. Under the row **Scene** stands a line for each finding, and it says two things: what is wrong, and what **Fix** will do. For example, of a second object named `Crate_LOD1`: "Crate_LOD1: in no level of the LODGroup, so it is drawn at every distance. Fix deletes it only with a tick here."
 
-The tick before a line means that **Fix** will take it. Take it off what should stay as it is. A line that would delete an object starts without its tick, so nothing goes unless you say so. A line with no place for a tick has no repair here.
+The tick before a line means that **Fix** will take it. Take it off what should stay as it is. A line that would delete an object under **Scene** starts without its tick, so no mesh goes unless you say so. An extra collider under **Colliders** has its tick: it is a copy, and Undo brings it back. A line with no place for a tick has no repair here.
 
 No lines and a ✓ on the row? Then this part of the model is in order. Does the row say "not checked"? Go back and press **Check Model**.
 

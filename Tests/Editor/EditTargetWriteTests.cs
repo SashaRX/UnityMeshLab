@@ -150,6 +150,27 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void APrefabThatCannotBeCopiedIsNotSaved()
+        {
+            var chain = EditTargetChain.Resolve(instance);
+            var body = instance.transform.Find("Body").gameObject;
+            string file = System.IO.Path.GetFullPath(Folder + "/Barrier_Red.prefab"), before = System.IO.File.ReadAllText(file);
+            System.IO.FileStream held = null;
+            try
+            {
+                var error = Assert.Throws<System.InvalidOperationException>(() => EditTargetWrite.Run(chain.NearestPrefab, instance, "Test", (root, map) =>
+                {
+                    // Another program takes the file while the edit runs.
+                    held = System.IO.File.Open(file, System.IO.FileMode.Open, System.IO.FileAccess.Read, System.IO.FileShare.None);
+                    return Rename(root, map, body, "Body_LOD0");
+                }));
+                StringAssert.Contains("nothing was saved", error.Message);
+            }
+            finally { held?.Dispose(); }
+            Assert.AreEqual(before, System.IO.File.ReadAllText(file));
+        }
+
+        [Test]
         public void BasePrefabLevelSavesTheBase()
         {
             var chain = EditTargetChain.Resolve(instance);
