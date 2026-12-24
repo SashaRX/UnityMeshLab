@@ -36,7 +36,8 @@ namespace SashaRX.UnityMeshLab
         const string SourcePrefabField = "  m_SourcePrefab: {";
         static readonly Regex SourcePrefab = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}),", RegexOptions.Compiled, Timeout);
 
-        static readonly string[] TextExtensions = { ".prefab", ".unity", ".asset", ".mat", ".controller", ".overrideController", ".playable", ".anim", ".preset" };
+        const string PrefabExtension = ".prefab";
+        static readonly string[] TextExtensions = { PrefabExtension,".unity", ".asset", ".mat", ".controller", ".overrideController", ".playable", ".anim", ".preset" };
 
         /// <summary>Whether the project writes its assets as text, which the rebind reads and writes.</summary>
         internal static bool ProjectIsText => EditorSettings.serializationMode == SerializationMode.ForceText;
@@ -141,7 +142,7 @@ namespace SashaRX.UnityMeshLab
             string path = AssetDatabase.GUIDToAssetPath(guid);
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return ids;
             // From disk: the files are written only after every drop, so this is the text the instances' IDs were made of.
-            string text = path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? File.ReadAllText(path) : null;
+            string text = path.EndsWith(PrefabExtension,StringComparison.OrdinalIgnoreCase) ? File.ReadAllText(path) : null;
             if (text != null && IsText(text))
             {
                 var lines = new TextLines(text);
@@ -499,7 +500,7 @@ namespace SashaRX.UnityMeshLab
         {
             // A file uses the asset itself when it names its GUID.
             var read = FilesOf(guid);
-            return read.Users.Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+            return read.Users.Where(f => (f.EndsWith(PrefabExtension,StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
                     && read.Text(f).IndexOf(guid, StringComparison.Ordinal) >= 0)
                 .ToList();
         }
@@ -639,7 +640,7 @@ namespace SashaRX.UnityMeshLab
         // is not known, so that no other file can be built on it.
         static List<long> InstancesOf(ProjectFiles read, string file, string source, out string guid)
         {
-            guid = file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? read.GuidOf(file) : null;
+            guid = file.EndsWith(PrefabExtension,StringComparison.OrdinalIgnoreCase) ? read.GuidOf(file) : null;
             return string.IsNullOrEmpty(guid) ? new List<long>()
                 : read.Instances(file).Where(i => i.source == source).Select(i => i.id).ToList();
         }
