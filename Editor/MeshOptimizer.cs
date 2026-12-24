@@ -44,7 +44,7 @@ namespace SashaRX.UnityMeshLab
             public int tangentOffset;
             public int colorOffset;
             public int totalStride;
-            public int dedupStride; // bytes to compare for dedup (pos + normal + uv0 only)
+            public int dedupStride; // bytes to compare for dedup (pos + normal + uv0, or the whole vertex)
         }
 
         /// <summary>
@@ -58,7 +58,18 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         /// <param name="mesh">Mesh to optimize in-place.</param>
         /// <param name="overdrawThreshold">Overdraw optimization threshold (1.05 typical).</param>
-        public static OptimizeResult Optimize(Mesh mesh, float overdrawThreshold = 1.05f)
+        public static OptimizeResult Optimize(Mesh mesh, float overdrawThreshold = DefaultOverdraw) => Optimize(mesh, overdrawThreshold, false);
+
+        /// <summary>
+        /// <see cref="Optimize(Mesh, float)"/> that joins two vertices only where every channel of both is the same, tangent,
+        /// colour and UV1–7 too. The compare of the other one is position, normal and UV0: a lightmap seam, a mirrored
+        /// tangent or a colour edge on one continuous UV0 loses one of its two values there.
+        /// </summary>
+        internal static OptimizeResult OptimizeKeepingSeams(Mesh mesh) => Optimize(mesh, DefaultOverdraw, true);
+
+        const float DefaultOverdraw = 1.05f;
+
+        static OptimizeResult Optimize(Mesh mesh, float overdrawThreshold, bool everyChannel)
         {
             var result = new OptimizeResult();
 
@@ -87,6 +98,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             var layout = BuildChannelLayout(mesh);
+            if (everyChannel) layout.dedupStride = layout.totalStride;
 
             if (!TryGetPackedByteCount(vertCount, layout.totalStride, out _))
             {

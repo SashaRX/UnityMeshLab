@@ -69,7 +69,7 @@ namespace SashaRX.UnityMeshLab
         // this one has read them: a run cancelled here leaves no verdict of the run before.
         IEnumerator<float> CheckObjectSteps()
         {
-            if (meshReport != null) MarkStale(AllMeshChecks, null);
+            MarkStale(AllMeshChecks);
             UiJob.Doing("the hierarchy");
             ScanScene();
             yield return .2f;

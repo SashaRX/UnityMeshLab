@@ -26,10 +26,24 @@ namespace SashaRX.UnityMeshLab
             if (restores.Count == 0 || !own || entry == null || !entry.meshFilter) return null;
             var worn = entry.meshFilter.sharedMesh;
             // A preview's copy is saved nowhere; a tool's working mesh is the entry's own and stands in one of its fields.
-            if (!worn || worn == own || (worn.hideFlags & HideFlags.HideAndDontSave) != HideFlags.HideAndDontSave) return null;
-            if (worn == entry.originalMesh || worn == entry.repackedMesh || worn == entry.transferredMesh
-                || worn == entry.fbxMesh || worn == entry.sceneEditMesh) return null;
+            if (!worn || worn == own || !SavedNowhere(worn) || IsOwn(entry, worn)) return null;
             return worn.subMeshCount == own.subMeshCount ? worn : null;
+        }
+
+        static bool SavedNowhere(Mesh mesh) => (mesh.hideFlags & HideFlags.HideAndDontSave) == HideFlags.HideAndDontSave;
+
+        static bool IsOwn(MeshEntry entry, Mesh mesh) => mesh == entry.originalMesh || mesh == entry.repackedMesh
+            || mesh == entry.transferredMesh || mesh == entry.fbxMesh || mesh == entry.sceneEditMesh;
+
+        /// <summary>
+        /// Whether the entry's MeshFilter shows <paramref name="shown"/> as when it was read, or only what a preview or the
+        /// window put there since. False once somebody else gave it another mesh, or none.
+        /// </summary>
+        internal static bool StillShows(MeshEntry entry, Mesh shown)
+        {
+            if (entry == null || !entry.meshFilter) return true;
+            var now = entry.meshFilter.sharedMesh;
+            return now == shown || (now && (SavedNowhere(now) || IsOwn(entry, now)));
         }
 
         /// <summary>An owner's swaps stand in the scene; <paramref name="restore"/> puts the model's own back,

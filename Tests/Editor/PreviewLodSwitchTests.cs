@@ -404,6 +404,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsTrue(MeshHygieneUtility.PrepareWritable(entry1,"Scene edit",out var edit1)); owned.Add(edit1);
                 var duplicate=Object.Instantiate(lod0.gameObject); owned.Add(duplicate); // Ctrl+D: shows edit0 too
                 Assert.AreSame(edit0,duplicate.GetComponent<MeshFilter>().sharedMesh);
+                lod1.sharedMaterial=lod0.sharedMaterial; // a merge takes objects of one material alone
                 UnityEditor.Undo.IncrementCurrentGroup();
                 int merged=MeshSplitMerge.MergeSameMaterial(ctx,new[] { new MeshSplitMerge.MergeGroup { lodIndex=0, material=lod0.sharedMaterial, entries=new List<MeshEntry> { entry0, entry1 } } },"Merge");
                 Assert.AreEqual(1,merged);

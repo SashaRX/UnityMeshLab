@@ -90,6 +90,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes, open ground: a new placement read from the structure of the air, on by default (Open ground: 0 Placement, **From the air's structure**). The air over every place the player gets to is read in cells of 1 m, in layers half a metre apart from 0.5 m to 3 m over the floor, each with its light: in the sun, in the sun's shadow, under cover, in a room. Cells of one light with nothing between them are joined into volumes, so a shadow is a body of air that ends further out low down than overhead. Each volume is outlined in the low and the high layer by one algorithm (the cells' edge traced, straightened to 0.75 m, its turns of 30° or more with faces of 1.5 m are vertices), and each vertex is a site a little inside its light: a corner of the shadow on both sides of it, the edge of a cover, a way into a room, a corner of a wall, a thing standing in the air (a van, a kiosk), the rim. The sites are chosen by one weight, their role's times how much the light changes across them, no two of one light closer than their role's spacing; a large volume gets a probe only where none of its own stands within 12 m. A last pass keeps each probe in its own light past the edge (every neighbour of its cell in the same light) and off the surfaces, and merges two of one light within 1 m into the heavier. Then the set is cleared from the colliders and measured once; a referee gives a probe only to a heavy error (a player's place outside the probes, or taking over half its light from behind a wall), at that place, none within 4 m of another it put; then the set is measured whole with the final pass; the rounds of the check, its clean-up and the passes across the sun's shadow are not run. Off: the placement by the check's rounds, as before. With Show Debug UI on, the Debug fold shows a layer of the air in the Scene view under the result, by light or with a shade per volume, and the report says how much air stands in each light. Not run in Unity yet.
 - Light Probes, open ground: the corners of objects. A thing that stands on the open ground and is no wall (a van, a container, a kiosk, a garage taken as an object: static, opaque, at least 1.2 m a side and high, at most 12 m) gets a low and a high probe off each of the four corners of its box, in the box's own axes, where the player's ground is open there and the corner is the object's body (a tree's crown gets none). These are structure, placed before the check and kept by priority like the shadow's and a cover's edges. On in the tab, off for code that builds the settings itself. Not run in Unity yet.
 - Light Probes, the Scene view: a level's thousands of probes read. The overlay in the Scene view's corner has a **Through walls** switch and a distance. With Through walls off (the default) the probes, their links and the problem places are drawn against the scene's depth, so those behind walls and floors are hidden, and a click goes only to a probe no surface stands in front of (tested by a ray for the few probes next to the mouse, never for the whole set). Probes farther from the eye than the distance (40 m by default, 0: any) are left out, a selected one staying; the links within it are gathered again only when the eye moves a tenth of it. The draft and the result alike; the debug view still sees through. Not run in Unity yet.
+- LOD Setup: Edges and Problems are looked for in the background, with progress and Cancel at the bottom of the window; the thresholds for tiny faces and short edges are applied on Enter or when the field is left.
 - LOD Gen uses the quads of a model imported with Keep Quads: whole edge loops go where the error allows it (20 to 35% fewer triangles on turned shapes within the same Pixel error, about as many as before on free forms), the diagonal of a quad is no hard edge, and Overwrite FBX writes the new levels as quads.
 
 ### Changed
@@ -250,6 +251,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Overwrite FBX keeps the editor responsive while it reads the UV2 of a large model for its sidecar.
 - Visibility: Make Prefabs Without Them can be cancelled while it swaps the prefab instances in the level, and the status says how many were swapped.
 - UV2 Transfer: Make Lightmap UVs and Transfer to LODs measure and check each mesh in the background; the editor no longer stops for each of them.
+- LOD Gen makes the levels of a model's meshes side by side, so a model of many meshes is ready sooner; the levels are the same.
+- LOD Gen's live preview reads the model's meshes and builds the shown level a few at a time, so opening the tab on a heavy model no longer holds the editor, and it frees what it read when the tab is left.
+- LOD Gen's live preview stays when something else in the scene changes; before, any object made, renamed or moved made it start again.
+- Deleting generated LODs or making them again is faster in large scenes: one look through the loaded objects, not one per mesh.
+- LOD Setup: Use LOD0 as Collider is off when LOD0 has several meshes, since one collider takes one of them.
+- Cleanup, Check Model and Check: the meshes are counted in the background, so a dense mesh no longer stops the editor and Cancel works meanwhile. A mesh that many objects draw is read once.
+- Cleanup, Show works out only the meshes the previews show, a dense one in the background, and keeps what it draws, so the window stays quick with many marks.
+- Cleanup, Split Selected is faster on a mesh with many materials, and so is the save of a model with split meshes.
+- Cleanup asks for the FBX file of each mesh once, not once per file, when it checks a level.
+- Cleanup: the FBX geometry check, the material check and the False seams check are faster on large levels and on meshes with many UV islands.
+- Cleanup: the fixes of Mesh Data, Recalculate Normals / Tangents / Bounds, Optimize Mesh, Apply, Split Selected and Merge Selected no longer hold the editor from the first mesh to the last: they show their progress, Cancel leaves the model as it was, and one Ctrl+Z takes all of it back.
+- Cleanup: Fix and Reimport imports all the FBX files together in one job, which can be cancelled before the import begins.
+- Cleanup: the window stays quick on a root with thousands of meshes: lists of meshes scroll in a box of their own, and a list with ticks shows its first twenty lines, the rest behind Show All N Lines.
+- Cleanup: while new UV2 from UV2 Transfer is not saved, the fixes that change meshes are off and say why. A fix made then was missing from the FBX after Overwrite FBX.
+- Cleanup: Optimize Mesh leaves a mesh with lines or points as it is and says so in the Console; it emptied them before.
+- Overwrite FBX after a split spends less time in large scenes: data that can hold no reference is no longer read element by element.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - Project Settings: Fast Ray Queries is not shown in a package made without its library, as the one for the Unity Asset Store is.
 
@@ -526,7 +543,49 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: the UV spot in the Scene view stands in the right place for UV2 to UV7 too.
 - UV2 Transfer: the UV spot in the Scene view finds the point under the mouse on meshes over 100,000 triangles and on faces of a fraction of a millimetre.
 - Prepare: a Cancel during the UV2 step stops the UV2 pipeline behind it too.
+- Generate LODs no longer saves the project's other unsaved assets.
+- LOD Setup: Remake This Level and Normalize work on the model's own meshes while a preview is shown; before, a level could take the preview's colours or a part could lose its scale.
+- LOD Setup: an Undo, a rename or a level edit while Show on Model is on no longer leaves the model without its meshes in the window.
+- LOD Setup: turning Show on Model off is fast on an instance of a large prefab.
+- LOD Setup: the dots on unused vertices no longer slow the Scene view down.
+- LOD Setup: Check before Saving no longer shows another model's results, or those from before a repair in another tab.
+- LOD Setup: a typed name stays in its field until it is written, and one the prefab has already leaves its field and says why nothing changed.
+- LOD Setup: Normalize on an instance of a prefab or model leaves the levels of a part side by side, with no errors and no empty objects.
+- LOD Setup and Cleanup: a mesh moved off the root into its own child keeps its layer, and Normalize also keeps its light probe, rendering layer and lightmap settings.
+- LOD Setup: Use LOD0 as Collider takes the model's own mesh, not a working copy of UV2 Transfer that later goes away.
+- LOD Setup: Move Collision to Model Origin and Put Back wait while a job or a save runs.
+- LOD Setup: a level made again no longer leaves the generated mesh it replaced in memory.
+- LOD Setup and LOD Gen: a level whose transition height is corrected, or a LODGroup that is compacted, keeps the levels' cross-fade width.
+- LOD Setup's names, Normalize, Convex, Hide Collision Meshes and rebuilt LOD levels, and a level LOD Gen remade, are recorded as overrides on a prefab instance, so they are kept when the scene is loaded again.
+- Triangle counts are right for models with quads in LOD Setup, LOD Gen, Cleanup, UV2 Transfer, the Collision tab and the smoke run (1,000 quads were shown as 1,333 triangles, now 2,000), and Normalize no longer orders such parts wrongly.
+- LOD Gen: a first level found by its error alone says the limit it was asked for, not a limit of 1 triangle, and is no longer marked as a warning when it meets that limit.
+- Prepare says that source nodes were renamed in the FBX when no LOD was written or the run was cancelled after it, and no longer lists such a model as having lost its LODs.
+- The LOD distance timing report writes its numbers the same on every computer.
+- Cleanup, Same material: with a material preview on (Checker, Shells), Split and Merge took the preview's material for the objects' own.
+- Cleanup, Merge Selected: a merge into the object that holds the LODGroup renamed the whole model. The object keeps its name.
+- Cleanup, Split Selected: the parts keep the layer and the tag of the object they come from.
+- Cleanup, Split Selected: the parts of a mesh on the model's own object stay inside the model; they were put beside it.
+- Cleanup, Split Selected: a mesh that changes while the split runs stays whole with a warning, and the others are split.
+- Cleanup: an Undo of a split takes the meshes of its parts with it; they stayed in memory until the editor was closed.
+- Cleanup: checking Empty submeshes or Scale, size again no longer removes the note that names the meshes that could not be read.
+- Cleanup, Scene: Fix no longer deletes an object the prefab has when the LODGroup is below the prefab's root or when the object was renamed in the scene.
+- Cleanup: a mesh fix after two material slots were joined keeps them joined; it brought the old mesh back on a renderer with fewer materials.
+- Cleanup: fixes of materials, collision renderers and names on a prefab's copy in the scene are recorded as its overrides.
+- Cleanup: an empty submesh of an FBX's mesh is reported without a Fix; removing its slot made Overwrite FBX refuse the whole file.
+- Cleanup: zero normals on faces smaller than half a millimetre can be fixed.
+- Cleanup: Fix of False seams and Optimize Mesh keep lightmap seams, mirrored tangents and colour edges where UV0 is continuous; before, they joined such vertices and one of the two values was lost.
+- Cleanup: a mesh with blend shapes keeps them and one with bones its weights: False seams offers no Fix for a mesh with blend shapes, and says why.
+- Cleanup: a UV channel that holds its data in the third and fourth number is no longer called empty and removed.
+- Cleanup: Merge Selected no longer puts a material back that was replaced since the check; an object with another material by now is left out, with a line in the Console.
+- Cleanup: Ctrl+Z while a check or a fix runs stops it, instead of letting it go on with a model that was read again.
+- Cleanup: the Weld field is off while a check or a fix runs, so a fix cannot end in another mode than its check began with.
+- Cleanup: the 3D view shows the result of a second fix too, such as Recalculate Normals after Recalculate Tangents.
+- Cleanup: removing unused vertices keeps quads, line and point submeshes, and the size of the UVs and colours; before, quads became triangles and the mesh could get larger. The fix of false seams keeps quads too.
+- Cleanup: Fix Colliders no longer takes the normals, UVs and colours off a mesh that another object is drawn with; the collision object gets a copy of its own, and Undo takes that copy away again.
+- Cleanup: checking the colliders of a level with hundreds of collision meshes no longer holds the editor for seconds.
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
+- Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
+- Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.

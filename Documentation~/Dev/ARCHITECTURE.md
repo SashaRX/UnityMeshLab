@@ -221,8 +221,8 @@ What is left open of the December 2026 audit of the code, checked again on 23 De
   must keep its own meaning when they are joined. `ShellFillSeams` welds positions by value, `MeshGeometry.WeldPositions`
   by bits, which tells -0 from +0. `VisibilityCellHashes` has its own `Finite`. `"_LOD" + n` is put together by hand in a
   few places beside `MeshNaming.LodName`.
-- **Drawing.** The mesh checks of Cleanup build their line lists on every repaint (`CleanupTool.MeshChecks.cs`, `OnDraw3D`).
-  `UvToolHub.cs` still has colours of its own for the strip at the bottom, the dividers and the switches in the canvas.
+- **Drawing.** `UvToolHub.cs` still has colours of its own for the strip at the bottom, the dividers and the switches in the
+  canvas.
 
 One result of that audit is worth remembering: Unity's hash of a `Vector3` collides on lattices. 100,000 points on a 0.5 m
 lattice gave 4,620 distinct hashes, and the comparer `ExactVector3Comparer` took a weld from 405 ms to 77 ms (.NET 8). Every

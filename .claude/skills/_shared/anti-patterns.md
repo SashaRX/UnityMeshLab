@@ -66,7 +66,7 @@ Fix: use `sharedMesh` in editor code; a copy is made with `Object.Instantiate` a
 
 **15. Editing `sharedMesh` mutates the asset for all instances.**
 Root cause: `sharedMesh` is the authored asset; modifications persist across the project.
-Fix: change a copy and assign it with Undo (`MeshHygieneUtility.PrepareWritable` for a mesh of the shown model).
+Fix: change a copy and assign it with Undo (`MeshHygieneUtility.PrepareWritable` for a mesh of the shown model, `MeshEditBatch` for many).
 
 ## Packaging pitfalls
 
