@@ -1428,16 +1428,15 @@ namespace SashaRX.UnityMeshLab.Tests
             for (int i = 0; i < 8; i++)
                 Place(16f + i * .5f, 32f, new Vector3(16f + i, 1f, 38f));
             var candidates = new List<ProbeCandidate>();
-            var groups = new List<ProbeCandidate>();
 
-            int added = ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone, default, false, groups);
+            int added = ProbeStructurePlacement.LeakGroups(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone);
 
             Assert.AreEqual(1, added);
-            CollectionAssert.AreEqual(candidates, groups, "a group's probe must show its good");
+            Assert.AreEqual(1, candidates.Count);
             Assert.That(candidates[0].position.x, Is.InRange(16f, 19.5f), "among the places of the one probe");
             Assert.AreEqual(20f, candidates[0].position.z, .01f);
             var off = new ProbeStructurePlacementSettings { GroupLeak = 0f };
-            Assert.AreEqual(0, ProbeStructurePlacement.Referee(quality, air, null, settings, off, new List<ProbeCandidate>(), ProbeRun.OutdoorZone));
+            Assert.AreEqual(0, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, off, new List<ProbeCandidate>(), ProbeRun.OutdoorZone));
         }
 
         // A shore: the water's surface, one-sided, over the low probe of a place that stands over it. The probe goes up over the

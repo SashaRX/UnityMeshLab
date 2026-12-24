@@ -1345,11 +1345,9 @@ namespace SashaRX.UnityMeshLab
         // street's). It gets a probe at the place too (never in an Exclude area), after the open ground's own; a room's place outside the probes stays the
         // room's. outsideOnly: a round over the measure with the probes of the one before (`candidates` holds them), for the
         // places a probe within the spacing did not bring inside: it closes in its own place, not the shore round the next
-        // bend. After the heavy places the groups lit a little each by one probe (LeakGroups), their probes also added to
-        // `groups`. The probes added.
+        // bend. The probes added.
         public static int Referee(ProbeQualityReport quality, ProbeAirField air, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
-            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default, bool outsideOnly = false,
-            List<ProbeCandidate> groups = null)
+            ProbeStructurePlacementSettings structure, List<ProbeCandidate> candidates, string zone, CancellationToken cancel = default, bool outsideOnly = false)
         {
             if (quality == null)
                 return 0;
@@ -1372,11 +1370,6 @@ namespace SashaRX.UnityMeshLab
                     continue;
                 if (RefereeProbes(problem, air, geometry, settings, candidates, problem.receiver.zone != zone))
                     File(put, spacing, at);
-            }
-            if (!outsideOnly)
-            {
-                int grouped = LeakGroups(quality, air, geometry, settings, structure, put, candidates, zone, cancel);
-                groups?.AddRange(candidates.GetRange(candidates.Count - grouped, grouped));
             }
             return candidates.Count - before;
         }
