@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The log line of one FBX save: its phases, slowest first, the short ones left out.
     public class FbxSavePhasesTests

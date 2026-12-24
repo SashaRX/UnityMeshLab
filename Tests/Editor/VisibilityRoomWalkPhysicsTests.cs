@@ -12,7 +12,7 @@ using UnityEngine.AI;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // These tests run the native builder, PhysX and the production Capture -> Analysis path.
     // The five pure Joined tests remain useful, but cannot exercise the connection raycast.

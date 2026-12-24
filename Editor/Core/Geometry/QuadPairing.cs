@@ -4,7 +4,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The quads in a list of triangles: pairs that share an edge by its vertices (so no UV, normal

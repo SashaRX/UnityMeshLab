@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Opt-in benchmark wall times. Nested stages overlap;
     /// their durations must not be added to the total.</summary>

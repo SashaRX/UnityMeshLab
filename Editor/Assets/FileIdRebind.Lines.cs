@@ -7,7 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Text;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class FileIdRebind
     {

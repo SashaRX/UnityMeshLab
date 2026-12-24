@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Edits the meshes of many entries over many frames and changes the scene once: <see cref="Edit"/> works on a copy that

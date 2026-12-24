@@ -4,7 +4,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The scene or its areas give a calculation nothing to work on: the message tells the user what to change. No fault of the
     // code, so it is logged by its message alone.

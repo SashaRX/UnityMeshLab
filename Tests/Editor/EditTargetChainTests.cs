@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The levels of a selected object, read from Unity's prefab links: the scene object, each
     // variant nearest first, the base prefab. (A model level needs an FBX, which these tests do

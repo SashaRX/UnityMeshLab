@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Reads a scene by its ProbeSceneRules without changing it: no temporary objects, colliders or physics queries. Main thread.
     // The geometry inside the region is past ProbeSceneCapture.MaxTriangles: a smaller region may fit.

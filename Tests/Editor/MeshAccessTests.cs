@@ -4,7 +4,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class MeshAccessTests
     {
@@ -256,7 +256,7 @@ namespace SashaRX.UnityMeshLab.Tests
     }
 }
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     internal sealed class MeshAccessImportWatch : AssetPostprocessor
     {

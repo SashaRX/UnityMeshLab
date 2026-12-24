@@ -9,13 +9,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 
 public static class UvCapturedInputReplay
 {
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
     static readonly Assembly Assembly = typeof(RemeshSettings).Assembly;
-    static readonly Type Native = Assembly.GetType("SashaRX.UnityMeshLab.RemeshNative");
+    static readonly Type Native = Assembly.GetType("SashaRX.MeshLab.RemeshNative");
     static object Get(object value, string field) => value.GetType().GetField(field, Flags).GetValue(value);
     static void Set(object value, string field, object data) => value.GetType().GetField(field, Flags).SetValue(value, data);
 
@@ -55,7 +55,7 @@ public static class UvCapturedInputReplay
         if (indices.Length != sourceIndices.Length || indices.Where((vertex, corner) =>
             !positions[vertex].Equals(sourcePositions[sourceIndices[corner]])).Any())
             throw new InvalidDataException("Source triangle corners changed.");
-        var diagnostics = Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics");
+        var diagnostics = Assembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics");
         var scan = diagnostics.GetMethod("Measure", Flags).Invoke(null, new object[] { geometry, CancellationToken.None, false, 2_000_000L, false });
         if (!(bool)Get(scan, "complete") || (int)Get(scan, "pairs") != 0 || (int)Get(scan, "degenerateFaces") != 0 ||
             (int)Get(scan, "invalidFaces") != 0 || (int)Get(scan, "outOfBoundsVertices") != 0)
@@ -90,7 +90,7 @@ public static class UvCapturedInputReplay
                         byte[] bytes = File.ReadAllBytes(path);
                         if (golden == null) golden = bytes;
                         if (!golden.SequenceEqual(bytes)) throw new InvalidDataException("Unwrap output is nondeterministic.");
-                        Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics").GetMethod("Log", Flags).Invoke(null,
+                        Assembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics").GetMethod("Log", Flags).Invoke(null,
                             new object[] { geometry, tag + " merge=" + merge, CancellationToken.None, false });
                         Debug.Log($"CAPTURE_REPLAY {tag} merge={merge} repeat={repeat} elapsedMs={elapsed:F1} sourceCorners=True byteIdentical=True");
                     }

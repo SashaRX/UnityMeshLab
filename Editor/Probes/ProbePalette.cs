@@ -4,7 +4,7 @@
 // the scene cannot drift apart.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class ProbePalette
     {

@@ -7,7 +7,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading.Tasks;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 using UnityEngine;
 
 static class Program

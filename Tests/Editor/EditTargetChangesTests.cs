@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // What a batch of object changes does to the hub's Target fold: a drag publishes one every frame, and only a change
     // of the shown object may make the hub read its levels or count its overrides again.

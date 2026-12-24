@@ -7,7 +7,7 @@ using UnityEngine.TestTools;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class UvTopologyTests
     {

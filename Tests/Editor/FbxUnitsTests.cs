@@ -12,7 +12,7 @@ using UnityEngine;
 using Autodesk.Fbx;
 #endif
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class FbxUnitsCompareTests
     {

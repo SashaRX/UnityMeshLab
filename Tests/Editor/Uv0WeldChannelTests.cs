@@ -4,7 +4,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A weld merges a false seam: vertices that agree in every channel the mesh has. A lightmap
     // seam (the same position, UV0 and normal on another UV1) is no false seam, and the welded

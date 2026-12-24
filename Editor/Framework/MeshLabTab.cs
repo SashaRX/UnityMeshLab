@@ -10,7 +10,7 @@ using System;
 using System.Collections.Generic;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal abstract class MeshLabTab : IUvTool, IUvToolBusy, IUvToolBackground, IUvToolOwnWork
     {

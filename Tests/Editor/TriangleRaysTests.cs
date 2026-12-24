@@ -2,7 +2,7 @@ using System;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // TriangleRays: the plugin's answers against TriangleBvh's on the same triangles, and the managed path the
     // tree falls back to.

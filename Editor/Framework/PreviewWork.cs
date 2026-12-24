@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using Unity.Profiling;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Coalesces preview requests. Unity snapshots and uploads run on editor
     /// update; the expensive array-only preparation runs on one worker at a time.</summary>

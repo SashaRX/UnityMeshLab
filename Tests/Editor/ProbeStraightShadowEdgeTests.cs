@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A long straight edge of the sun's shadow, where the two placements of the open ground differ most. The structure of the
     // air (the tab's own, ProbeStructurePlacement) puts its probes at the vertices of the air's volumes of one light, and a

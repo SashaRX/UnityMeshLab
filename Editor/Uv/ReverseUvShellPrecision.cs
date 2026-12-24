@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Float32 cannot retain a micrometre-wide source face at an arbitrary
     // atlas offset. Spend at most 0.01 texel on a shared UV vertex, never cut

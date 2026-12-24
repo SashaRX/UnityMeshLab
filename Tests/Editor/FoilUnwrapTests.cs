@@ -3,7 +3,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests {
+namespace SashaRX.MeshLab.Tests {
     public class FoilUnwrapTests {
         static RemeshNative.IndexedMesh Quad() => new RemeshNative.IndexedMesh {
             positions = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 0, 1), new Vector3(0, 0, 1) },

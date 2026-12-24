@@ -4,7 +4,7 @@
 
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class CommandWay
     {
@@ -37,7 +37,7 @@ namespace SashaRX.UnityMeshLab
             Cancel = run => $"MeshLabAgent.Cancel(\"{run}\")",
             HowToRun = new[]
             {
-                "SashaRX.UnityMeshLab.MeshLabAgent.Run(command, arguments) on the editor's main thread. Arguments are a JSON object as a string, or the path of a .json file that holds one.",
+                "SashaRX.MeshLab.MeshLabAgent.Run(command, arguments) on the editor's main thread. Arguments are a JSON object as a string, or the path of a .json file that holds one.",
                 "While \"state\" is running, ask with MeshLabAgent.Status(run). MeshLabAgent.Cancel(run) stops it.",
             },
         };

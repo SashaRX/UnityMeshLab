@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Pack chart families once for the whole completed chain. Every
     /// descendant and intentional overlay receives its parent's rigid move.</summary>

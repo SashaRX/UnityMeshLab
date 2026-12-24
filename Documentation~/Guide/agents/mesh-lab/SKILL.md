@@ -8,9 +8,9 @@ description: Check, inspect and prepare 3D models of this Unity project with the
 Mesh Lab is an editor package in this Unity project. It runs commands for you through one C# class in the open editor:
 
 ```csharp
-SashaRX.UnityMeshLab.MeshLabAgent.Run(command, arguments)   // both strings; arguments is a JSON object
-SashaRX.UnityMeshLab.MeshLabAgent.Status(run)               // how a run that takes time stands
-SashaRX.UnityMeshLab.MeshLabAgent.Cancel(run)
+SashaRX.MeshLab.MeshLabAgent.Run(command, arguments)   // both strings; arguments is a JSON object
+SashaRX.MeshLab.MeshLabAgent.Status(run)               // how a run that takes time stands
+SashaRX.MeshLab.MeshLabAgent.Cancel(run)
 ```
 
 Each returns a JSON object as a string. Begin with `Run("help")`: it lists the commands of the installed version, what each changes, and the jobs that only a person can do in the window. `Run("help", "{\"command\": \"prepare.preview\"}")` gives a command's arguments as a JSON Schema. Trust it over this file. With the Unity CLI the same commands are in its own list, see below.
@@ -31,10 +31,10 @@ Use the first of these the project has. All need the project open in Unity, but 
    - A call waits for its run to end, up to `--timeout` seconds (600). After that it fails as timed out, and the run goes on: `unity command meshlab wait --run <run>` waits again, `status` asks how it stands, `cancel` stops it. When your own shell allows a call less time than that, give a shorter `--timeout`.
    - The CLI makes one call at a time. While a call waits, `status`, `cancel` and `editor_status` queue behind it and may time out unanswered. To look in on a long run, start it with a short `--timeout` (20) and ask with `status`. To stop a run whose own call still waits, end that call (Ctrl+C), or tell the person to press **Cancel** in the Mesh Lab window.
    - `--confirm` says that the person has seen the preview's files and agreed. Never pass it on your own.
-   - No group `meshlab` in the list: `com.unity.pipeline` is older than 1.0.0 (its version is in `Packages/manifest.json`), or this Mesh Lab is older than these instructions. `unity command script eval "return SashaRX.UnityMeshLab.MeshLabAgent.Run(null);"` answers as `help` does. For a command with arguments write the C# to a `.cs` file outside `Assets`, for example `Temp/meshlab.cs`, and pass it with `--file`.
+   - No group `meshlab` in the list: `com.unity.pipeline` is older than 1.0.0 (its version is in `Packages/manifest.json`), or this Mesh Lab is older than these instructions. `unity command script eval "return SashaRX.MeshLab.MeshLabAgent.Run(null);"` answers as `help` does. For a command with arguments write the C# to a `.cs` file outside `Assets`, for example `Temp/meshlab.cs`, and pass it with `--file`.
 2. **An MCP server for Unity** that runs C# (a tool named `execute_code`, `csharp-exec`, `script eval` or the like): the same line of code.
 3. **No editor open**, and the project is not open in another one:
-   `Unity -batchmode -projectPath <project> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json -logFile unity.log`
+   `Unity -batchmode -projectPath <project> -executeMethod SashaRX.MeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json -logFile unity.log`
    without `-quit`, which is refused. Both files are looked for in the Unity project's folder, not where you start Unity: give full paths when that is elsewhere. Exit code 0: all done, 1: not all of it, 2: refused. A preview and its apply are two starts.
 
 With none of these, tell the person what is missing. Do not edit FBX, `.meta` or `_uv2data.asset` files by hand.

@@ -14,7 +14,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The Visibility walking cache (VisibilityWalkingCache, VisibilityWalkingChanges, VisibilityWalkingMemo) against the
     // editor itself: the changes come as Unity publishes them (ObjectChangeEvents on the editor update, Undo, Redo, scene

@@ -9,7 +9,7 @@
 // C# neither. Never saves a scene or an asset; open COPIES of the levels (Tools~/run-visibility-ray-bench.ps1 makes them).
 //
 // Batch (no -quit, no -nographics: the runs are advanced from the editor update; the editor exits when the report is written):
-//   Unity.exe -batchmode -projectPath P -executeMethod SashaRX.UnityMeshLab.VisibilityRayBench.RunBatch
+//   Unity.exe -batchmode -projectPath P -executeMethod SashaRX.MeshLab.VisibilityRayBench.RunBatch
 //     -rayBenchScenes "Assets/MeshLabBench/Level_Plan.unity;Assets/MeshLabBench/Level_Plan_Interiors.unity"  first Single
 //     [-rayBenchOut D:\Temp\rays]               folder for report.json and objects.csv (default Library/MeshLab/VisibilityRayBench)
 //     [-rayBenchSettings D:\Temp\vis.json]      VisibilitySettings as JsonUtility writes them (default: the tab's defaults)
@@ -29,7 +29,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class VisibilityRayBench
     {

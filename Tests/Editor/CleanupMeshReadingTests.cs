@@ -7,7 +7,7 @@ using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The mesh checks copy the meshes in batches, count each mesh once on a worker and file what they found under every
     // object that draws it.

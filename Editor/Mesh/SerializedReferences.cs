@@ -3,7 +3,7 @@
 using System.Collections.Generic;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A walk through every property of a component goes through the elements of its arrays one by one, and a component may

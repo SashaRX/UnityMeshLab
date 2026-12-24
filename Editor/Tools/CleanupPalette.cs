@@ -3,7 +3,7 @@
 // problem's edges and points stand out on any mesh.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class CleanupPalette
     {

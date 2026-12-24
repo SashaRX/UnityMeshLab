@@ -10,7 +10,7 @@ using UnityEditor;
 using Unity.Profiling;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class UiDestroyLater
     {

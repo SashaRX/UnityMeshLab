@@ -4,7 +4,7 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Split only UV2 conflicts; copy every original vertex stream byte.
     /// Triangle order, material submeshes and all non-UV2 corner attributes survive.</summary>

@@ -6,7 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Cleanup's mesh fixes record each mesh for Undo as PrepareWritable does and rewrite it whole, many
     // meshes in one Undo group. A property record of a rewritten mesh made Undo's next operation

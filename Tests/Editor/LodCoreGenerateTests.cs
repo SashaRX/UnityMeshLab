@@ -7,7 +7,7 @@ using UnityEngine.Rendering;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// <see cref="LodPipelineOps.Generate"/> with the LOD core on the reference barrier in a

@@ -6,7 +6,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Two buildings that each hold rooms of the same names (Area_A, Area_B), as a level's buildings repeat a module's rooms;
     // beside them a room whose name is its own, a yard under the open ground and an empty room marker.

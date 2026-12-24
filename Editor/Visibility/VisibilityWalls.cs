@@ -19,7 +19,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Owns its tree: Dispose frees the native scene at once (VisibilityScene.Reading disposes it when the read ends, after
     // the last worker that tests it), not when the finalizer finds it.

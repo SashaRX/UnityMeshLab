@@ -3,7 +3,7 @@ using System.IO;
 using Autodesk.Fbx;
 #endif
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// One project export policy shared by document edits, rebuilds and Remesh. Mesh Lab never

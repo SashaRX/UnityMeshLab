@@ -9,7 +9,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A fix of Cleanup works on copies, a mesh a step, and puts them on the model in its last step: one Ctrl+Z takes all of it
     // back, and stopped before that step it has changed nothing. Run here step by step over two meshes, one of an asset, which

@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>What edits a mesh leaves the quads of a model imported with Keep Quads quads.</summary>
     public class QuadMeshEditTests

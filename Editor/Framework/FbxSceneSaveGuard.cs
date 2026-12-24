@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A regular scene/prefab save is not a mesh export. Serialize imported references,
     // then put the unexported edits back in the open editor without a new undo action.

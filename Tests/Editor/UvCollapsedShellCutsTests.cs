@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The walls of a hole whose UV0 sits on one trim-sheet texel: a square tube with no UV
     // area. Projected onto one plane by the repack, two of its walls fell to lines and the

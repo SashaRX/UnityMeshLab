@@ -3,7 +3,7 @@
 // the editor tests' assembly: Unity adds no component whose script is in an editor assembly.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class PrepareTestSurface : MonoBehaviour
     {

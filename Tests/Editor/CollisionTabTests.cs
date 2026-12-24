@@ -10,7 +10,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The tab's settings as the developer left them, put aside for a test and given back after it.</summary>
     internal sealed class CollisionTabPreferences : IDisposable

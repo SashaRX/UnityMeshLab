@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The Burst kernel (Editor/Burst, when com.unity.burst is in the project) against the managed loop: the same results,
     // ray for ray.

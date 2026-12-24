@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A moving object's probe: the centre of its renderers that are not baked into the lightmaps, or a side of a leaf of it
     // that takes part in the bake.

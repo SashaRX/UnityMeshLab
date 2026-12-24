@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Connected UV footprints make one native packing item
     /// per ancestry family. Xatlas supplies one common rigid transform; the

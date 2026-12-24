@@ -8,7 +8,7 @@ For each scene set (the scenes of one level, the first opened Single, the rest
 Additive) the scenes are copied, .unity files only (new GUIDs; lighting, NavMesh
 and every asset they use are referenced, not copied), into
 Assets/MeshLabBench_<stamp>/<n>/ of the project, and Unity runs
-SashaRX.UnityMeshLab.VisibilityRayBench.RunBatch on the copies: one capture,
+SashaRX.MeshLab.VisibilityRayBench.RunBatch on the copies: one capture,
 then the same eyes, points and settings on every path, a warm-up round and
 -Repeat measured rounds. Per set, report.json, objects.csv and unity.log land in
 Output/<n>-<first scene name>/.
@@ -96,7 +96,7 @@ try {
 
         # No -quit and no -nographics: the bench advances from the editor update and exits itself.
         $arguments = @('-batchmode', '-projectPath', $ProjectPath, '-logFile', $log,
-            '-executeMethod', 'SashaRX.UnityMeshLab.VisibilityRayBench.RunBatch',
+            '-executeMethod', 'SashaRX.MeshLab.VisibilityRayBench.RunBatch',
             '-rayBenchScenes', ($copies -join ';'), '-rayBenchOut', $setOut,
             '-rayBenchModes', $Modes, '-rayBenchRepeat', $Repeat)
         if ($SettingsJson) { $arguments += @('-rayBenchSettings', $SettingsJson) }

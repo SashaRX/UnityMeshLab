@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Rooms given by boxes that overlap (ProbeGeometrySnapshot.AssignAreas): an L-shaped room and the room in its corner, the
     // wall between them, a floor slab under both, the order the rooms come in, and the rooms as ProbeRoomFinder finds them.

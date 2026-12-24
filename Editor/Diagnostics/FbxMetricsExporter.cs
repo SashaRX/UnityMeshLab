@@ -11,7 +11,7 @@ using System.Text;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class FbxMetricsExporter
     {

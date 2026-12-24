@@ -3,7 +3,7 @@ using System.Globalization;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // LOD Gen's level distance (LodDistance through TriangleBvhAcceleration): the walk used when the kernel cannot be
     // (no Burst package, compilation off, switched off), the same number on any number of threads, the Burst kernel

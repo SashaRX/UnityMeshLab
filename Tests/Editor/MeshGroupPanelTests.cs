@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The list of meshes beside the canvas with Atlas per mesh on: it stays inside the canvas column
     // and never goes while the column has width, whatever the window and the width the user dragged.

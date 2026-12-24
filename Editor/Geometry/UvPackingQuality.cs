@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Area utilization and chart texel density, independent of angular stretch.</summary>
     internal readonly struct UvPackingQuality

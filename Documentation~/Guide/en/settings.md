@@ -274,7 +274,7 @@ Mesh Lab adds nothing to the menu **GameObject** and to the menus of components.
 For a build server: prepares every model under the given folders that a recipe takes.
 
 ```
-Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.UnityMeshLab.PrepareBatch.Run -prepareFolders "Assets/Art;Assets/Props" -preparePreview -prepareReport report.txt -prepareTable table.csv
+Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.MeshLab.PrepareBatch.Run -prepareFolders "Assets/Art;Assets/Props" -preparePreview -prepareReport report.txt -prepareTable table.csv
 ```
 
 - `-prepareFolders`: the folders, with `;` between them. Without it: all of Assets.

@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A preview swaps a prefab instance's materials. A tool that records the renderer while it is
     // on (an Undo record, a prefab-modification record) records the preview's material as the

@@ -49,12 +49,12 @@ foreach ($visFile in @('VisibilityAnalysisTests.cs', 'VisibilityGpuVerificationT
     }
 }
 $visExpectedCases = [ordered]@{
-    'SashaRX.UnityMeshLab.Tests.VisibilityAnalysisTests' = 28
-    'SashaRX.UnityMeshLab.Tests.VisibilityGpuVerificationTests' = 18
-    'SashaRX.UnityMeshLab.Tests.VisibilityTurnOffTests' = 6
+    'SashaRX.MeshLab.Tests.VisibilityAnalysisTests' = 28
+    'SashaRX.MeshLab.Tests.VisibilityGpuVerificationTests' = 18
+    'SashaRX.MeshLab.Tests.VisibilityTurnOffTests' = 6
 }
 if ($Mode -eq 'Gpu') {
-    $visExpectedCases['SashaRX.UnityMeshLab.Tests.VisibilityRasterVerificationTests'] = 3
+    $visExpectedCases['SashaRX.MeshLab.Tests.VisibilityRasterVerificationTests'] = 3
 }
 
 $visRunName = "UnityMeshLab-Visibility-$Mode-" + [Guid]::NewGuid().ToString('N')

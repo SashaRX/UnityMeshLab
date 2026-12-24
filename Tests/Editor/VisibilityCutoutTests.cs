@@ -3,7 +3,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Cutout materials: the view passes through their holes on the rays (TriangleAlphaClip through TriangleBvh) and in the
     // rendered views, and a material is read as cutout by its queue, its clip switch or keyword, or its tag.

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The corners of walls that stand aslant to the world's axes. ProbeOutdoorPlacement.Corners reads a corner from the
     // columns of the ground (open on two sides, closed on the diagonal): a building turned off the axes has steps there and
