@@ -1,4 +1,4 @@
-// ProbeAreaUndo.cs — a scene's areas as Unity's Undo sees them. The areas are plain data in a file under Library/, which Undo
+// ProbeAreaUndo.cs — a scene's areas as Unity's Undo sees them. The areas are plain data in a file of the project, which Undo
 // knows nothing of: this object holds them as text, each edit is recorded on it, and after an Undo or a Redo the areas are
 // read back from it. With them goes whether the area that reads the rooms from the hierarchy was put in once: an Undo that
 // takes that area away leaves it to be put in again, or its rooms would be left out of every calculation from then on. The
