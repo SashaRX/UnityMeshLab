@@ -93,10 +93,20 @@ namespace SashaRX.UnityMeshLab
                     because ??= Taken(warnings, l => l.check == promise.check);
                     if (because == null) continue;
                 }
-                notKept.Add((promise, because ?? Said(warnings, l => l.check == promise.check) ?? Said(warnings, l => l.subject == promise.subject) ?? Said(warnings, _ => true)));
+                notKept.Add((promise, because ?? Said(warnings, l => l.check == promise.check) ?? Said(warnings, l => l.subject == promise.subject)
+                    ?? Said(warnings, _ => true) ?? Said(stayed, l => l.message == MaterialStep.NoneImported)));
             }
             return notKept;
         }
+
+        /// <summary>
+        /// Those of the step Materials' <paramref name="promises"/> that are still to be kept. Every slot the model has gets a line
+        /// of its own in the step's report: one with none left the file with what Fix took out. When the step looked at no slot,
+        /// its line on the <paramref name="model"/> says why, and every promise stands.
+        /// </summary>
+        internal static IEnumerable<PreparePromise> OfSlots(IEnumerable<PreparePromise> promises, IReadOnlyList<PrepareLine> report, string model)
+            => report.Any(l => l.subject == model && (l.level >= PrepareLevel.Warning || l.message == MaterialStep.NoneImported))
+                ? promises : promises.Where(p => report.Any(l => l.subject == p.subject));
 
         static bool Same(PrepareLine line, PreparePromise promise) => line.subject == promise.subject && line.check == promise.check;
 

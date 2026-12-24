@@ -527,9 +527,7 @@ namespace SashaRX.UnityMeshLab
                     var promised = of.plan.Where(p => p.step == step.Step.Name);
                     // One the run did not come to, or whose changes were not saved, kept nothing: why is the run's to say.
                     bool ran = step.Skipped == null && (step.Made || result.Applied);
-                    // Every slot the model still has gets a line of its own: one with none left the file with what Fix took out.
-                    if (ran && step.Step is MaterialStep)
-                        promised = promised.Where(p => step.Report.Lines.Any(l => l.subject == p.subject || l.level >= PrepareLevel.Warning && l.subject == $"'{model}'"));
+                    if (ran && step.Step is MaterialStep) promised = PreparePromise.OfSlots(promised, step.Report.Lines, $"'{model}'");
                     var open = ran ? PreparePromise.NotKept(promised, step.Report.Lines, follows: !ofTheModel) : promised.Select(p => (promise: p, because: result.Refused)).ToList();
                     foreach (var (promise, because) in open)
                     {

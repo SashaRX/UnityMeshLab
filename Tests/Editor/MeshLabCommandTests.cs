@@ -422,6 +422,20 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AMaterialsPromiseGoesWithItsSlotAndStandsWhenNoSlotWasLookedAt()
+        {
+            var promises = new[] { Promise("'A'"), Promise("'B'") };
+            List<string> Open(params PrepareLine[] report) => NotKept(PreparePromise.OfSlots(promises, report, "'Assets/M.fbx'"), false, report);
+
+            CollectionAssert.IsEmpty(Open(Line(PrepareLevel.Changed, "'A'")), "Fix took the slot B out of the file");
+            CollectionAssert.IsEmpty(Open(Line(PrepareLevel.Unchanged, "'Assets/M.fbx'", "the model has no materials")), "and both of them");
+            CollectionAssert.AreEqual(new[] { "'B': no such material" }, Open(Line(PrepareLevel.Changed, "'A'"), Line(PrepareLevel.Warning, "'B'", "no such material")));
+            CollectionAssert.AreEqual(new[] { $"'A': {MaterialStep.NoneImported}", $"'B': {MaterialStep.NoneImported}" },
+                Open(Line(PrepareLevel.Unchanged, "'Assets/M.fbx'", MaterialStep.NoneImported)), "the preset before it switched the materials off");
+            Assert.AreEqual(2, Open(Line(PrepareLevel.Warning, "'Assets/M.fbx'", "legacy location")).Count);
+        }
+
+        [Test]
         public void AStepOnTheChangedModelIsHeldToWhatWasLeftToDo()
         {
             var meshes = Enumerable.Range(1, 5).Select(i => Promise($"'Part{i}'", step: "Colliders", check: "Collider")).ToList();
