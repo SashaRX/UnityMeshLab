@@ -3270,7 +3270,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var entry in ctx.ForLod(ctx.PreviewLod))
             {
                 Mesh mesh = ctx.DMesh(entry);
-                if (mesh == null || entry.renderer == null || !MeshInspection.HasOnlyTriangles(mesh) || !UvTopology.HasUv(mesh, channel)) continue;
+                if (mesh == null || entry.renderer == null || !SubmeshTopology.OnlyFaces(mesh) || !UvTopology.HasUv(mesh, channel)) continue;
 
                 Bounds wb = MeshGeometry.TransformBounds(mesh.bounds, entry.renderer.localToWorldMatrix);
                 if (!wb.IntersectRay(ray, out float aabbDist) || aabbDist > bestHit.distance) continue;
