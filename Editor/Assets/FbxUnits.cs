@@ -162,7 +162,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     File.Copy(converted, temporary, true);
                     if (FbxPolygonSplitFile.SourceFingerprint(full) != stamp) throw new IOException("the file was saved by something else meanwhile; run Fix again");
-                });
+                }, giveUp: () => FbxPolygonSplitFile.SourceFingerprint(full) != stamp);
                 UiJob.UnityCall("importing the model in metres");
                 AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
                 note?.Invoke(notes);

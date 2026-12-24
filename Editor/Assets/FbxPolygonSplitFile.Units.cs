@@ -99,10 +99,13 @@ namespace SashaRX.UnityMeshLab
             foreach (var record in roots.First(n => n.name == ObjectsRecord).children)
                 if (Id(record) is long id && id != 0) records[id] = record;
             var links = Connections(roots).Where(c => c.kind == "OP" && records.ContainsKey(c.child) && records.ContainsKey(c.parent)).ToList();
+            // Whether Unity counts the unit into a moving plane twice as well was never seen.
+            if (links.Any(c => records[c.child].name == CurveNodeRecord && records[c.parent].name == AttributeRecord && CameraPlanes.ContainsKey(MovedProperty(c.record) ?? "")))
+                return "it animates a camera's clipping planes, which are not converted";
             var lengths = new HashSet<long>();
             foreach (var byNode in links.Where(c => records[c.child].name == CurveNodeRecord).GroupBy(c => c.child))
             {
-                var moves = byNode.Select(c => IsLength(records[c.parent], c.record.properties.Count > 3 ? StringValue(c.record.properties[3]) : null)).Distinct().ToList();
+                var moves = byNode.Select(c => IsLength(records[c.parent], MovedProperty(c.record))).Distinct().ToList();
                 if (moves.Count > 1) return "one animation curve moves a place and something else";
                 if (!moves[0]) continue;
                 lengths.Add(byNode.Key);
@@ -122,10 +125,13 @@ namespace SashaRX.UnityMeshLab
             return null;
         }
 
+        // The property a curve node's connection names.
+        static string MovedProperty(Node connection) => connection.properties.Count > 3 ? StringValue(connection.properties[3]) : null;
+
         static int ArrayLength(Node node) => BitConverter.ToInt32(node.properties[0], 1);
 
         static bool IsLength(Node target, string property)
-            => property != null && (target.name == ModelRecord && NodeLengths.Contains(property) || target.name == AttributeRecord && (AttributeLengths.Contains(property) || CameraPlanes.ContainsKey(property)));
+            => property != null && (target.name == ModelRecord && NodeLengths.Contains(property) || target.name == AttributeRecord && AttributeLengths.Contains(property));
 
         /// <summary>
         /// Writes the binary FBX at <paramref name="source"/> to <paramref name="destination"/> in metres. Throws when it cannot
