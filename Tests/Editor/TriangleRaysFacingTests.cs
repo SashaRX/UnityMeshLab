@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // TriangleRays' facing queries (Remesh & Bake's CPU resolver): the plugin's answers against TriangleBvh's
     // RaycastFacingFiltered, RaycastClosestToTarget and FindNearestNormalFiltered on the same triangles, normals and two-sided

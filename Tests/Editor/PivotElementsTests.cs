@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The pieces reStruct shows and takes out of a mesh: how many of them the picked keys name.
     public class PivotElementsTests

@@ -33,7 +33,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What <see cref="FbxSceneCleanup"/> takes out of a model's FBX.</summary>
     [Flags]

@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The passes of a change over the files that use a model, against one Rewrite or Drop of a text at a time, and those
     // made ahead of the write. The files stand in a folder of Assets/ that Unity ignores (its name ends in ~).

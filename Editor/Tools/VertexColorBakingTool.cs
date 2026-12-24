@@ -13,7 +13,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("vertex_color_baking", MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
     internal sealed partial class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent,

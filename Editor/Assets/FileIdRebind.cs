@@ -13,7 +13,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class FileIdRebind
     {

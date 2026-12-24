@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Optional private-fixture artifacts; the same read-only metric as the Viewer.</summary>
     internal static class TransferBenchmarkExport

@@ -4,7 +4,7 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // What LOD Setup checks before a save: each finding in the words of the tab that repairs it.
     public sealed class BuildValidatorTests

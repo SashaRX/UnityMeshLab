@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// The coverage the transfer logs at Verbose: how much of a target shell lies on the source shell it was matched to.

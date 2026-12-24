@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Develops collapsed target boundaries within their selected donor, retaining unrelated atlas defects.</summary>
     internal static class TargetBevelUvRecovery

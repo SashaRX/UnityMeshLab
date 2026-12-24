@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Simplified collision by a triangle budget, Max Error as its cap, and the words of the estimate before Generate.</summary>
     public class CollisionTriangleBudgetTests

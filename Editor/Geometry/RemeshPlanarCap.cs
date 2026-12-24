@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Opt-in planar disks on a welded, geometry-only support. Original
     /// donor arrays are never mutated. Each closure candidate is accepted atomically.</summary>

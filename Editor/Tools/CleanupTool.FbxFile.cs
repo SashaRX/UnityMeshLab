@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class CleanupTool
     {

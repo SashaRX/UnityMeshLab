@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The hub's two rows of tabs: which tab stands in which group, and what a press on a group opens.
     public class HubTabGroupsTests

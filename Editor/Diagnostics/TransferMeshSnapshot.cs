@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Binary floats preserve the exact inputs used by the transfer worker.</summary>
     internal static class TransferMeshSnapshot

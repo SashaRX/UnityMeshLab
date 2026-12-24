@@ -8,7 +8,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class UvChartMergeTests
     {

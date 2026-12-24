@@ -17,7 +17,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class FbxNodeRename
     {
@@ -2635,7 +2635,11 @@ namespace SashaRX.UnityMeshLab
                 collision.AddRange(data.collisionEntries.Select(e => (e.sourceMeshName, e.meshGroupKey)));
             }
 
-            /// <summary>Gives the entries of <paramref name="data"/> the names read, then those <paramref name="meshNames"/> makes of them. True when one is another than it was.</summary>
+            /// <summary>
+            /// Gives the entries of <paramref name="data"/> the names read, then those <paramref name="meshNames"/> makes of
+            /// them. A name that the entry of another mesh bears and keeps is not given: the import finds an entry by its
+            /// mesh's name, and would take the one of the two that comes first for both. True when one is another than it was.
+            /// </summary>
             internal bool Take(Uv2DataAsset data, Dictionary<string, string> meshNames)
             {
                 var had = new SidecarMeshNames(data);
@@ -2645,7 +2649,9 @@ namespace SashaRX.UnityMeshLab
                     for (int i = 0; i < uv2.Count; i++) data.entries[i].meshName = uv2[i];
                     for (int i = 0; i < collision.Count; i++) (data.collisionEntries[i].sourceMeshName, data.collisionEntries[i].meshGroupKey) = collision[i];
                 }
-                RenameMeshes(data, meshNames);
+                var kept = new HashSet<string>(data.entries.Select(e => e.meshName).Concat(data.collisionEntries.Select(e => e.sourceMeshName))
+                    .Where(name => name != null && !meshNames.ContainsKey(name)));
+                RenameMeshes(data, meshNames.Where(names => !kept.Contains(names.Value)).ToDictionary(names => names.Key, names => names.Value));
                 var now = new SidecarMeshNames(data);
                 return !had.uv2.SequenceEqual(now.uv2) || !had.collision.SequenceEqual(now.collision);
             }

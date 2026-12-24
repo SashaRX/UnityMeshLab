@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal enum FoliageFaceSelection { AllTriangleSubmeshes, SelectedMaterials, SelectedSubmeshIndices }
     internal enum FoliageNormalSource { VoxelEnvelope, Sphere, Hemisphere }

@@ -19,7 +19,7 @@ using UnityEditor;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 using CompressionLevel = System.IO.Compression.CompressionLevel;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Post-run aggregator: consumes per-cell CSVs written by

@@ -5,7 +5,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// Escape held while the editor is held asks the cancelable operation in flight to stop, from the watch thread,

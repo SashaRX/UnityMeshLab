@@ -12,7 +12,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>An operation of a tab and the levels it can change.</summary>
     internal sealed class EditOperation

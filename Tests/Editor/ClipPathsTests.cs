@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The clips that name a changed node by its path: read from a clip's text, held against the nodes that moved, and
     // found through what the model's users name.

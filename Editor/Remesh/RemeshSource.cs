@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // All Unity objects are read on the main thread. Workers only see these snapshots.
     // Geometry is expressed in the capture space (the source root or a hierarchy node).

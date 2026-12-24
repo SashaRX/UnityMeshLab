@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Bounded plane evidence on continuous rims. Evidence does not
     /// choose disk versus Bridge intent or reconstruct missing feature vertices.</summary>

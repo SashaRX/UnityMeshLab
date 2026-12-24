@@ -4,10 +4,10 @@ using System.Reflection;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
-using Issue = SashaRX.UnityMeshLab.TransferValidator.TriIssue;
-using Place = SashaRX.UnityMeshLab.UvTransferWorkflow.Uv2Place;
+using Issue = SashaRX.MeshLab.TransferValidator.TriIssue;
+using Place = SashaRX.MeshLab.UvTransferWorkflow.Uv2Place;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// What the UV2 Transfer tab says of its result: where the lightmap UV is, what a save writes, whether it is good for a

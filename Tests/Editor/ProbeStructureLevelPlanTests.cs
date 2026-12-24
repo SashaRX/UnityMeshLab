@@ -12,7 +12,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Opt-in, real Level_Plan evidence. The runner supplies an isolated physical copy; no result is applied, no
     // LightProbeGroup is edited, and no scene is saved. Both feature modes run the same StartCalculation entry point.

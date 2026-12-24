@@ -5,7 +5,7 @@
 // item, it does not hide one, so the submenu stands last.
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class DiagnosticsMenu
     {

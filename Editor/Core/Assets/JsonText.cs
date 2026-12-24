@@ -18,7 +18,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class JsonText
     {

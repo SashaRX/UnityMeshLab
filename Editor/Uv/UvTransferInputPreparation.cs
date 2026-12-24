@@ -4,7 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Read from a fresh Unity import, not from buffers that were already quantized.
     // Only explicit UV stage actions call this; selection and package installation do not.

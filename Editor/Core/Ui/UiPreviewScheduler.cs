@@ -4,7 +4,7 @@ using System.Diagnostics;
 using UnityEditor;
 using Unity.Profiling;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One cooperative budget for preview reads, uploads and retired Unity objects.
     /// A Unity call cannot be interrupted; an overrun is measured, never hidden by starting

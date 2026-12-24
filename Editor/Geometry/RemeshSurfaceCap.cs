@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Explicit disk filling on a curved 3D rim. Fixed source vertices,
     /// bounded ear search, and atomic acceptance after topology/contact audits.</summary>

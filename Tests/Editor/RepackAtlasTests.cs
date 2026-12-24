@@ -7,7 +7,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>What a repack promises of its atlas, on arrays alone (<see cref="XatlasRepack.PackMeshes"/>).</summary>
     public sealed class RepackAtlasTests

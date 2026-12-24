@@ -13,7 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public partial class FbxNodeRenameTests
     {
@@ -290,6 +290,8 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, scenePath));
             var last = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             Assert.IsTrue(EditorSceneManager.SaveScene(last, lastPath));
+            // The editor may make a scene added to the open ones the active one.
+            Assert.IsTrue(SceneManager.SetActiveScene(scene));
 
             var outcome = FbxNodeRename.Apply(model, CrateAndHolder);
             Assert.IsTrue(outcome.Done, outcome.refusal);
@@ -2336,7 +2338,10 @@ namespace SashaRX.UnityMeshLab.Tests
                     data.collisionEntries.Add(new CollisionMeshEntry { sourceMeshName = name, meshGroupKey = name });
                 }
                 var names = new FbxNodeRename.SidecarMeshNames(data);
-                Assert.IsTrue(names.Take(data, new Dictionary<string, string> { { "Crate", "Lid" } }), "foreseen: Crate takes the name another mesh bears");
+                Assert.IsFalse(names.Take(data, new Dictionary<string, string> { { "Crate", "Lid" } }), "foreseen under the name another mesh bears");
+                CollectionAssert.AreEqual(new[] { "Crate", "Lid" }, data.entries.Select(e => e.meshName));
+                Assert.IsTrue(names.Take(data, new Dictionary<string, string> { { "Crate", "Lid" }, { "Lid", "Crate" } }), "the two change places");
+                CollectionAssert.AreEqual(new[] { "Lid", "Crate" }, data.entries.Select(e => e.meshName));
                 Assert.IsTrue(names.Take(data, new Dictionary<string, string> { { "Crate", "Box" } }), "the import named it otherwise");
                 CollectionAssert.AreEqual(new[] { "Box", "Lid" }, data.entries.Select(e => e.meshName));
                 CollectionAssert.AreEqual(new[] { ("Box", "Box"), ("Lid", "Lid") }, data.collisionEntries.Select(e => (e.sourceMeshName, e.meshGroupKey)));

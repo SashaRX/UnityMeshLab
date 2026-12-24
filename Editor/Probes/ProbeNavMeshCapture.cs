@@ -9,7 +9,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.AI;
 #endif
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The baked NavMesh of the open scenes as triangles: where the level's author let agents walk, the seed of the open space's
     // reachability. Without a baked one in the region, one is built from the colliders that stop the player, for the player's

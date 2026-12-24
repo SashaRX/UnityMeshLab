@@ -7,7 +7,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Who refers to objects about to leave a scene, read in steps: what is found, and what changes while it is read.</summary>
     public sealed class SceneReferrersTests

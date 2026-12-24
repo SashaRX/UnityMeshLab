@@ -20,10 +20,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class CollisionConsumers
     {
@@ -43,6 +44,13 @@ namespace SashaRX.UnityMeshLab
         readonly Dictionary<string, DateTime> stamps = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
         static DateTime Stamp(string prefab) => File.GetLastWriteTimeUtc(prefab);
+
+        // Open in Prefab Mode with changes that are not saved yet: its file written now would go under them.
+        static bool EditedInPrefabMode(string prefab)
+        {
+            var stage = PrefabStageUtility.GetCurrentPrefabStage();
+            return stage != null && stage.scene.isDirty && string.Equals(stage.assetPath, prefab, StringComparison.OrdinalIgnoreCase);
+        }
 
         /// <summary>Why the change must not happen; empty when it may.</summary>
         internal IReadOnlyList<string> Refusals => refusals;
@@ -186,7 +194,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var (path, uses) = (prefabs[p].Key, prefabs[p].Value);
                 // Saved by someone since it was read (the editor runs between the steps): the places read would go over that change.
-                if (!Stamp(path).Equals(stamps[path]))
+                if (!Stamp(path).Equals(stamps[path]) || EditedInPrefabMode(path))
                 {
                     UvtLog.Warn($"[Collision] '{path}' was changed while the collision was moved and is left as it is: check that its collision stands where it did.");
                     continue;

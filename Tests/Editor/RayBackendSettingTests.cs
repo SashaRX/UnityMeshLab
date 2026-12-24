@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Fast Ray Queries is shown only where the project has its library, for whatever system: the build for the Asset Store
     // (Tools~/store_package.py) has none.

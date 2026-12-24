@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The defect rows of Cleanup's Mesh check table (CleanupTool.MeshDefects.cs), run as the
     // row buttons run them, on a mesh that has one defect for each row.

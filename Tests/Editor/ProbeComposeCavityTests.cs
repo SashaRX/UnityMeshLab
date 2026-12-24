@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Delaunay insertion locality on non-degenerate sets, and taking an inserted probe back out. Co-spherical ties need a
     // separate check against the actual new topology: ProbeRoomMeasurementTests compares the reused measures with full ones.

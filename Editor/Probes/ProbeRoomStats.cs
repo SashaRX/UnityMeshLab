@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // One room of the room list: its object, its key (ProbeZoneKeys), its box and whether another room has its name. Probes carry
     // the room's key; a probe of an earlier draft carries its name only, and where another room shares the name the room's box

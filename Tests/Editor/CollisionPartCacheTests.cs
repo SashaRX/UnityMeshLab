@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // What a part's collider came to is kept by what it was made of: the same geometry under the same settings is
     // one key, anything its build reads makes another, and a result nobody asks for any more is let go.

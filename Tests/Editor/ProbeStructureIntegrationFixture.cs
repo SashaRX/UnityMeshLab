@@ -12,7 +12,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The test adapter presses the real Calculate action and advances its actual UiJob and ProbeRun. It never supplies
     // a scope, a room list or a calculation result. Only inputs (test geometry, preferences and project rules) are arranged.

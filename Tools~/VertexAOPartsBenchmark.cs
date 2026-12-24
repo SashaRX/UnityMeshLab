@@ -33,7 +33,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Profiling;
 using UnityEngine.SceneManagement;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 using Debug = UnityEngine.Debug;
 using Object = UnityEngine.Object;
 
@@ -72,8 +72,8 @@ public static class VertexAOPartsBenchmark
             if (value == null) missing.Add(what);
             return value;
         }
-        ToolT = Need(() => asm.GetType("SashaRX.UnityMeshLab.VertexColorBakingTool"), "VertexColorBakingTool");
-        AccessT = Need(() => asm.GetType("SashaRX.UnityMeshLab.MeshAccess"), "MeshAccess");
+        ToolT = Need(() => asm.GetType("SashaRX.MeshLab.VertexColorBakingTool"), "VertexColorBakingTool");
+        AccessT = Need(() => asm.GetType("SashaRX.MeshLab.MeshAccess"), "MeshAccess");
         CpuT = Need(() => typeof(VertexAOBaker).GetNestedType("CpuBake", All), "VertexAOBaker.CpuBake");
         JobT = Need(() => typeof(VertexAOBaker).GetNestedType("GpuAOBakeJob", All), "VertexAOBaker.GpuAOBakeJob");
         fGroundBaseY = Need(() => typeof(VertexAOSettings).GetField("groundBaseY", All), "VertexAOSettings.groundBaseY");

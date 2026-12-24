@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
-namespace SashaRX.UnityMeshLab.Tests {
+namespace SashaRX.MeshLab.Tests {
  public class ForwardUvContinuityTests {
   static (Vector3[] p,Vector2[] legacy,Vector2[] uv) Fan() {
    var p=new[] {Vector3.zero,Vector3.right,Vector3.up, Vector3.zero,Vector3.up,Vector3.left,

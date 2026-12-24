@@ -14,7 +14,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class FbxNodeRename
     {
@@ -199,8 +199,11 @@ namespace SashaRX.UnityMeshLab
             /// the files that use the model worked out on a worker, so that the step after it only writes it.
             /// </summary>
             internal IEnumerator<float> RebindAhead(float progress)
-                => files == null ? Enumerable.Empty<float>().GetEnumerator()
-                    : FileIdRebind.ApplyAhead(files, files.guid, MovedIds(plan.modelPath, oldIds, new List<string>()), null, progress);
+            {
+                if (files == null) yield break;
+                using var rebind = FileIdRebind.ApplyAhead(files, files.guid, MovedIds(plan.modelPath, oldIds, new List<string>()), null, progress);
+                while (rebind.MoveNext()) yield return rebind.Current;
+            }
 
             /// <summary>
             /// Once the written file is imported: the LOD slots noted take the renamed renderers, and the scenes and

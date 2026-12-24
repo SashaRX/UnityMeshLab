@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// The menu of the package as a user meets it: what is for the developer works only with Show Debug UI on, and no
@@ -27,7 +27,7 @@ namespace SashaRX.UnityMeshLab.Tests
         // Every item of the package: its path, whether the method answers for it or runs it, and the method.
         static List<(MenuItem item, MethodInfo method)> Items() =>
             TypeCache.GetMethodsWithAttribute<MenuItem>()
-                .Where(m => m.DeclaringType?.Namespace == "SashaRX.UnityMeshLab")
+                .Where(m => m.DeclaringType?.Namespace == "SashaRX.MeshLab")
                 .SelectMany(m => m.GetCustomAttributes<MenuItem>().Select(a => (a, m)))
                 .ToList();
 

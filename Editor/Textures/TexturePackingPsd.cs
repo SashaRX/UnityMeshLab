@@ -4,7 +4,7 @@ using System.IO.Compression;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Reads the saved PSD composite without importing an asset or invoking Unity APIs.</summary>
     internal static class TexturePackingPsd

@@ -4,7 +4,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The camera's view in one event of the Scene view: read by <see cref="Of"/>, good until the next one is read.</summary>
     internal readonly struct InView

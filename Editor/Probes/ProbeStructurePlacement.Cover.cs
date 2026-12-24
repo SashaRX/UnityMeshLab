@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class ProbeStructurePlacement
     {

@@ -7,7 +7,7 @@ using System.Globalization;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // What the Scene view leaves out of a set of probes, in words.
     internal static class LightProbesShown

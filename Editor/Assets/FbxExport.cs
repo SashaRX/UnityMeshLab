@@ -18,7 +18,7 @@ using Object = UnityEngine.Object;
 using Autodesk.Fbx;
 #endif
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// What a save into an FBX came to. A caller that keeps records of the file (a sidecar, the
