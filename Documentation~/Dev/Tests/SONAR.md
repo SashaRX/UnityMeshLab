@@ -52,9 +52,11 @@ Code in `Editor/Burst` (`SashaRX.UnityMeshLab.Burst.Editor`) gets no coverage fr
 **A new suite does not count until it is added to the script's lists.** This is separate from the Unity Tests workflow,
 which runs everything without coverage.
 
-Of Light Probes sixteen suites are measured (`$probeSuites`): the light ones and those that the changes to the placement
-touch. `ProbeCandidatesTests`, `ProbeFillAndLampTests`, `ProbeCornerTests` and `ProbeDiagonalStairTests` are left out
-for the run's time limit (35 minutes in the script, 40 for the job). Code that only they reach counts as not covered.
+Of Light Probes four suites are measured (`$probeSuites`): `ProbeOutdoorTests`, `ProbeDraftTests`,
+`ProbeAreaUiRegressionTests` and `ProbeRoomStructureTests`, the lightest ones. With sixteen suites the run did not end
+within its time limit (35 minutes in the script, 40 for the job), and a run that times out leaves main with no analysis
+at all. Code that only the other Light Probes suites reach counts as not covered. Before adding a suite, compare the
+duration of the job `Unity coverage for main` with and without it.
 
 | Repository variable | What it holds |
 |---|---|
