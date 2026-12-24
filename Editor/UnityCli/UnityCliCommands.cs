@@ -201,7 +201,7 @@ namespace SashaRX.UnityMeshLab
             Name = "prepare_apply", Effect = CliEffect.Destructive)]
         public static Task<ExitCode> PrepareApply(CommandContext cmd,
             [CliArg("preview", "The run of the prepare_preview to carry out.", Required = true)] string preview,
-            [CliArg("models", "Only these of the preview's models, parted by ;. Left out: all of them.")] string models = "",
+            [CliArg("models", "Only these of the preview's models, parted by ;. Left out or empty: all of them.")] string models = "",
             [CliArg("copies", "Whether the files are copied before they are changed.")] bool copies = true,
             [CliArg("confirm", Confirm)] bool confirm = false,
             [CliArg("timeout", Timeout)] double timeout = Patience)

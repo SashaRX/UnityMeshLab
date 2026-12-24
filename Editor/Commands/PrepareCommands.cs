@@ -302,7 +302,7 @@ namespace SashaRX.UnityMeshLab
                 plan = ((List<object>)t["plan"]).Cast<Dictionary<string, object>>().Select(PreparePromise.From).ToList(),
             }).ToList();
             if (agreed.Count == 0) throw new CommandRefusedException($"The preview {previewed} has nothing to do: no model would change, or errors stop those that would.");
-            var names = run.Arguments.Texts(PrepareAnswers.Models);
+            var names = run.Arguments.SomeTexts(PrepareAnswers.Models);
             var asked = CommandArguments.Take(CommandCatalogue.Find(PreviewId), (Dictionary<string, object>)record["arguments"], new List<string>());
             Carry(run, new Consent
             {

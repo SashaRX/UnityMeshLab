@@ -110,7 +110,8 @@ namespace SashaRX.UnityMeshLab.Tests
 
         [TestCase("", null)]
         [TestCase("  ", null)]
-        [TestCase(";", null)]
+        [TestCase(";", new string[0])]
+        [TestCase("[]", new string[0])]
         [TestCase("Assets/A.fbx", new[] { "Assets/A.fbx" })]
         [TestCase("Assets/A, B.fbx; scene:Props/SM_C ;", new[] { "Assets/A, B.fbx", "scene:Props/SM_C" })]
         [TestCase("[\"Assets/A;B.fbx\", \"LOD\"]", new[] { "Assets/A;B.fbx", "LOD" })]

@@ -211,6 +211,7 @@ namespace SashaRX.UnityMeshLab.Tests
         [TestCase("prepare.preview", "{\"models\": [\"scene:There/Is/None\"]}", "No open scene has an object")]
         [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"only\": [\"LOD\"], \"with\": [\"UV2\"]}", "give it alone")]
         [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"recipe\": \"There is none\"}", "There is no recipe")]
+        [TestCase("prepare.preview", "{\"models\": [\"Assets\"], \"only\": []}", "only is an empty list")]
         [TestCase("prepare.apply", "{\"preview\": \"../../ProjectSettings/x\"}", "There is no run")]
         [TestCase("models.find", "{\"folder\": \"Assets/There/Is/None\"}", "There is no folder")]
         public void WhatCannotRunIsRefusedWithTheReason(string command, string arguments, string reason)
@@ -508,6 +509,11 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual("left out of this run", ((Dictionary<string, object>)model["left_out"])["Prefab"]);
             Assert.AreEqual(0, crate.GetComponentsInChildren<Collider>(true).Length, "a preview changes nothing");
             StringAssert.Contains((string)preview["run"], (string)preview["next"]);
+
+            var none = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\", \"models\": []}");
+            Assert.AreEqual("refused", none["state"], "no model named is not every model");
+            StringAssert.Contains("models is an empty list", (string)none["error"]);
+            Assert.AreEqual(0, crate.GetComponentsInChildren<Collider>(true).Length);
 
             var applied = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
 

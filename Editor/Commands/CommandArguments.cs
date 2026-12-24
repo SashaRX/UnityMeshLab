@@ -52,6 +52,16 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The texts given; none where the argument was left out.</summary>
         internal IReadOnlyList<string> Texts(string name)
             => values.TryGetValue(name, out object value) && value is List<string> texts ? texts : (IReadOnlyList<string>)Array.Empty<string>();
+        /// <summary>
+        /// The same of a list that means everything when it is left out: an empty one (a caller's own filter left nothing) is
+        /// refused, never taken for everything.
+        /// </summary>
+        internal IReadOnlyList<string> SomeTexts(string name)
+        {
+            var texts = Texts(name);
+            if (texts.Count == 0 && Has(name)) throw new CommandRefusedException($"{name} is an empty list: name at least one, or leave {name} out, which means all of them.");
+            return texts;
+        }
         /// <summary>Whether the argument was given, also with nothing in it.</summary>
         internal bool Has(string name) => Given.TryGetValue(name, out object value) && value != null;
 

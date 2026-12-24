@@ -1,6 +1,6 @@
 // FlatArguments.cs — a command's arguments from a caller whose values are single words, numbers and switches, as those of a
 // command line are (the Unity CLI): put together as the JSON object CommandRuns takes. A value that says nothing (an empty
-// text, a 0 where the number is the recipe's) is an argument left out.
+// text, a 0 where the number is the recipe's) is an argument left out; a list with nothing in it (; or []) is an empty list.
 
 using System;
 using System.Collections.Generic;
@@ -35,8 +35,7 @@ namespace SashaRX.UnityMeshLab
             if (value.StartsWith("[", StringComparison.Ordinal))
                 try { return JsonText.Parse(value) as List<object>; }
                 catch (FormatException) { /* A name in brackets, not a JSON array: taken as it stands. */ }
-            var texts = value.Split(';').Select(text => (object)text.Trim()).Where(text => ((string)text).Length > 0).ToList();
-            return texts.Count == 0 ? null : texts;
+            return value.Length == 0 ? null : value.Split(';').Select(text => text.Trim()).Where(text => text.Length > 0).ToList<object>();
         }
     }
 }
