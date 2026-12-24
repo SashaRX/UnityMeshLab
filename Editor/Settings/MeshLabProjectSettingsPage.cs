@@ -1,7 +1,7 @@
 // MeshLabProjectSettingsPage.cs — Project Settings ▸ Mesh Lab, the page over MeshLabProjectSettings: which tabs
-// are shown, how files are saved, the values new work starts with, how a level is read, the recipes of Prepare
+// are shown, how files are saved, the values new work starts with, how a level is read, the player, the recipes of Prepare
 // with what they share, the instructions for AI agents, and the settings for whoever works on Mesh Lab itself. Each
-// part is a fold whose closed header says what is set in it, so the page is a list of nine lines to begin with.
+// part is a fold whose closed header says what is set in it, so the page is a list of ten lines to begin with.
 //
 // A tab opens the page at the part it is about: Open(Recipes), Open(SceneRules). The other parts fold then, so
 // the one asked for is what the page shows. The recipes are drawn in MeshLabProjectSettingsPage.Recipes.cs, the
@@ -22,11 +22,11 @@ namespace SashaRX.UnityMeshLab
         internal const string Path = "Project/Mesh Lab";
 
         // The parts of the page, by the names Open takes: in the page's order.
-        internal const string Tabs = "Tabs", Saving = "Saving", Defaults = "Defaults", SceneRules = "SceneRules",
+        internal const string Tabs = "Tabs", Saving = "Saving", Defaults = "Defaults", SceneRules = "SceneRules", Player = "Player",
             Recipes = "Recipes", Surfaces = "Surfaces", LodComponents = "LodComponents", Agents = "Agents", Debug = "Debug";
 
         /// <summary>The parts in the order they stand on the page.</summary>
-        internal static readonly IReadOnlyList<string> Sections = new[] { Tabs, Saving, Defaults, SceneRules, Recipes, Surfaces, LodComponents, Agents, Debug };
+        internal static readonly IReadOnlyList<string> Sections = new[] { Tabs, Saving, Defaults, SceneRules, Player, Recipes, Surfaces, LodComponents, Agents, Debug };
 
         static string FoldKey(string section) => "Settings." + section;
 
@@ -65,7 +65,7 @@ namespace SashaRX.UnityMeshLab
                     "mesh", "lab", "tab", "atlas", "repack", "padding",
                     "uv", "sidecar", "ao", "vertex", "lightmap", "fbx", "binary",
                     "prepare", "collider", "surface", "preset", "recipe", "requirement",
-                    "probe", "light", "room", "zone", "glass", "scene", "rules", "visibility", "log", "debug", "embree",
+                    "probe", "light", "room", "zone", "glass", "scene", "rules", "visibility", "player", "log", "debug", "embree",
                     "agent", "ai", "codex", "claude", "mcp",
                 },
             };
@@ -91,6 +91,7 @@ namespace SashaRX.UnityMeshLab
                 DrawSaving(settings);
                 DrawDefaults(settings);
                 DrawSceneRules(settings.probeScene ??= new ProbeSceneRules());
+                DrawPlayer(settings.visibilityPlayer ??= new VisibilityPlayer());
                 DrawRecipes(settings.recipes ??= new List<PrepareRecipe>());
                 DrawSurfaces(settings.surfaceBinding ??= new SurfaceBindingSettings());
                 DrawLodComponents(settings.lodGroupComponents ??= new List<string>());
@@ -291,6 +292,19 @@ namespace SashaRX.UnityMeshLab
                     rules.playerLayer = EditorGUILayout.LayerField(Mathf.Clamp(rules.playerLayer, 0, 31), GUILayout.Width(UiFields.FieldWidth));
                     GUILayout.FlexibleSpace();
                 }
+            });
+        }
+
+        static void DrawPlayer(VisibilityPlayer player)
+        {
+            var settings = new VisibilitySettings();
+            player.PutInto(settings);
+            Part(Player, "Player", () => VisibilityPlayerFields.Summary(settings), () =>
+            {
+                UiStatus.Note("The player of this game, whose eyes the tab Visibility looks through. Everyone in the project starts from these numbers, "
+                    + "so a level gives all of you the same result. Numbers typed in the tab itself are a try: they stay on the computer they were typed on.");
+                VisibilityPlayerFields.Draw(settings);
+                player.Take(settings);
             });
         }
 
