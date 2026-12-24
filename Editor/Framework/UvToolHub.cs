@@ -584,10 +584,14 @@ namespace SashaRX.UnityMeshLab
             var meshPanel = ActiveTool as IUvToolMeshPanel;
             bool toolMeshPanel;
             using (UiHoldMeter.Part("mesh list")) toolMeshPanel = meshPanel != null && meshPanel.HasMeshPanel;
-            bool showGroupPanel = toolMeshPanel || (ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1);
-            // A mesh picked in a list no longer shown stops hiding the others (the canvas and 3D view show one
+            bool atlasPerMesh = ctx.RepackPerMesh && ctx.MeshGroupCount(ctx.PreviewLod) > 1;
+            // Over a tab's own meshes (reStruct's) the picker picks nothing, in the 3D view or in a flat one, and its lit mesh
+            // would read as the part picked in the tab. Said by the layout, for both passes.
+            if (layoutPass) pickerHidden = toolOwns3DContent;
+            bool showGroupPanel = toolMeshPanel || (atlasPerMesh && !pickerHidden);
+            // A mesh picked in a list the model no longer has stops hiding the others (the canvas and 3D view show one
             // mesh whenever one is picked).
-            if (!showGroupPanel && (ctx.IsolatedMeshGroup >= 0 || ctx.IsolatedMeshGroupKey != null))
+            if (!toolMeshPanel && !atlasPerMesh && (ctx.IsolatedMeshGroup >= 0 || ctx.IsolatedMeshGroupKey != null))
             {
                 ctx.IsolatedMeshGroup = -1;
                 ctx.IsolatedMeshGroupKey = null;
@@ -1273,7 +1277,13 @@ namespace SashaRX.UnityMeshLab
             viewportItems.Clear(); viewportEntries.Clear();
             canvas.DisplayMeshes.Clear();
             canvas.DisplayMaterials.Clear();
-            if (ActiveTool is IUvTool3D tool3D && tool3D.Get3DContent(viewportItems))
+            bool ownContent = ActiveTool is IUvTool3D tool3D && tool3D.Get3DContent(viewportItems);
+            if (ownContent != toolOwns3DContent)
+            {
+                toolOwns3DContent = ownContent;
+                Repaint();
+            }
+            if (ownContent)
             {
                 viewportItems.RemoveAll(item => !item.mesh);
                 // A tool item showing the same mesh as one of the tool's UV entries gets
@@ -1327,6 +1337,8 @@ namespace SashaRX.UnityMeshLab
         }
 
         bool toolOwnsUvContent;
+        // The tab shown draws meshes of its own in the 3D view, as the last collection found; whether the atlas picker is left out for it.
+        bool toolOwns3DContent, pickerHidden;
 
         // The canvas entries for this frame: a tool's own UV canvas content (the Remesh &
         // Bake result) or the preview LOD's renderers; resolved every frame so it follows

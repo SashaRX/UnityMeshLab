@@ -798,54 +798,31 @@ namespace SashaRX.UnityMeshLab
             => steps == null ? null : string.Join("\n", steps.Select(s => s.ToString()));
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        // The scenes named, if still open with unsaved changes, saved as Ctrl+S saves them; then the same write again, if
-        // the draft still holds the steps that were refused for them. False when a scene could not be saved. Each scene's
-        // file as it was before this save is in the backup already (copied on a worker), and the save is said in the log,
-        // the result and the backup's README: the scene's unsaved changes go to its file, and can be taken back from there.
-        bool SaveScenesAndWriteAgain(List<string> paths, string stepsKey, string modelPath, FileBackup backup)
+        // What saving the scenes for a write came to: the ones saved, and the one that could not be.
+        internal sealed class SceneSaves
         {
-            if (draft == null || target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
-                || StepsKey(draft.Steps(out _)) != stepsKey)
-            {
-                backup.Discard();
-                return false;
-            }
-            var saved = new List<string>();
-            foreach (string path in paths)
-            {
-                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
-                if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
-                // Copied on the worker; a scene not copied there (a failure noted in the backup) is copied now.
-                backup.Add(path);
-                if (!UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene))
-                {
-                    // The scenes saved before this one stay saved: said, with the backup of their files before the save.
-                    backup.Dispose();
-                    Say(Place.Tree, UiState.Error, $"Nothing written: the scene '{scene.name}' holds the model, has unsaved changes and could not be saved"
-                        + (saved.Count > 0 ? $"; saved before it with their unsaved changes: {string.Join(", ", saved)} (their files before that save are kept: Show Backup)" : ""), true);
-                    if (saved.Count > 0) TookBackup(backup.Folder, $"scenes saved for the tree of '{System.IO.Path.GetFileName(modelPath)}'");
-                    UvtLog.Warn("[reStruct] " + resultLine + (saved.Count > 0 ? $" in '{backup.Folder}'" : ""));
-                    return false;
-                }
-                saved.Add(path);
-                backup.AddNote($"'{path}' was saved with its unsaved changes so that the write could rebind it; the copy here is its file before that save");
-                UvtLog.Warn($"[reStruct] Saved the scene '{path}' with its unsaved changes before writing the hierarchy of '{modelPath}', since the write " +
-                    $"rebinds its file. Its file as it was before this save: '{backup.Folder}'");
-            }
-            if (saved.Count == 0)
-            {
-                backup.Discard();
-                return StartHierarchyWrite(true);
-            }
-            savedScenes = saved;
-            // One backup for the saves and the write after them: the write goes on in this folder, and its README says both.
-            carriedBackup = backup;
-            FileBackup.Carry(backup);
-            if (StartHierarchyWrite(true)) return true;
-            EndCarriedBackup();
-            TookBackup(backup.Folder, $"scenes saved for the tree of '{System.IO.Path.GetFileName(modelPath)}'");
-            savedScenes = null;
-            return false;
+            internal readonly List<string> saved = new List<string>();
+            internal string failed;
+        }
+
+        // Whether the draft still holds the steps that were refused for unsaved scenes, on the same model.
+        bool StillWanted(string stepsKey, string modelPath)
+            => draft != null && target != null && string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal)
+                && StepsKey(draft.Steps(out _)) == stepsKey;
+
+        // The model as it stands now. Saving a scene makes Unity tell of a changed hierarchy, by which the tab takes what it
+        // read as out of date until it is drawn again: the write after the save was refused for that, with nothing changed.
+        void ReadUpToDate()
+        {
+            if (maybeStale && !stale) Recheck();
+            if (stale || pending) ReadTarget();
+        }
+
+        // Why the write did not start after the scenes were saved for it.
+        string WriteNotStarted()
+        {
+            if (renaming >= 0) return "a name is being typed in the tree";
+            return HierarchyBlockedBy() ?? "another operation is running";
         }
 
         void EndCarriedBackup()
@@ -856,38 +833,123 @@ namespace SashaRX.UnityMeshLab
         }
 
         // The open scenes holding the model with unsaved changes, copied as their files are on a worker (a level's scene is
-        // large), then saved and the write run again.
+        // large), then saved as Ctrl+S saves them, one scene a step, and the write run again.
         void BackUpAndSaveScenes(List<string> scenes, string stepsKey, string modelPath, FbxNodeRename.Outcome refused)
         {
             int queuedIn = lifetime;
             var backup = FileBackup.Detached($"scenes saved before a reStruct write of '{modelPath}'", modelPath);
-            var job = new UiJob("reStruct").OnWorker("Keeping the scenes' files before saving them", worker =>
-            {
-                foreach (string path in scenes)
+            var saves = new SceneSaves();
+            var job = new UiJob("reStruct")
+                .OnWorker("Keeping the scenes' files before saving them", worker =>
                 {
-                    worker.Token.ThrowIfCancellationRequested();
-                    backup.Add(path);
-                }
-            });
+                    foreach (string path in scenes)
+                    {
+                        worker.Token.ThrowIfCancellationRequested();
+                        backup.Add(path);
+                    }
+                })
+                .InSlices("Saving the open scenes that hold the model", () => SavingScenes(scenes, stepsKey, modelPath, backup, saves));
             bool started = Run(job.Then((how, error) => Later(() =>
             {
-                // The window closed meanwhile, the copy was cancelled or failed: nothing is saved or written after it.
-                if (queuedIn != lifetime || how != UiJobOutcome.Done)
-                {
-                    backup.Discard();
-                    if (queuedIn != lifetime) return;
-                    if (how == UiJobOutcome.Cancelled) Say(Place.Tree, UiState.NotRun, "Cancelled before the scenes were saved: nothing written", true);
-                    else Say(Place.Tree, UiState.Error, $"Nothing written: the scenes' files could not be kept before saving them ({error?.Message})", true);
-                    return;
-                }
-                if (!SaveScenesAndWriteAgain(scenes, stepsKey, modelPath, backup) && resultState == UiState.Running)
-                    RefusedHierarchy(refused);
+                bool saved = how == UiJobOutcome.Done && queuedIn == lifetime && saves.failed == null;
+                if (saved) ReadUpToDate();
+                bool goesOn = saved && StillWanted(stepsKey, modelPath);
+                if (goesOn) WriteAfterScenes(saves.saved, modelPath, backup);
+                else NotWrittenAfterScenes(how, error, queuedIn == lifetime, saves, modelPath, backup, refused);
             })));
             if (!started)
             {
                 backup.Discard();
                 RefusedHierarchy(refused);
             }
+        }
+
+        // Each of the scenes still open with unsaved changes, saved: one call of Unity's that cannot be split, a scene a step.
+        // Its file as it was before this save is in the backup already, and the save is said in the log, the result and the
+        // backup's README: the scene's unsaved changes go to its file, and can be taken back from there.
+        IEnumerator<float> SavingScenes(List<string> paths, string stepsKey, string modelPath, FileBackup backup, SceneSaves saves)
+        {
+            for (int i = 0; i < paths.Count; i++)
+            {
+                // Another model picked or the tree edited meanwhile: the write they are saved for does not come.
+                if (!StillWanted(stepsKey, modelPath)) yield break;
+                string path = paths[i];
+                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneByPath(path);
+                if (!scene.IsValid() || !scene.isLoaded || !scene.isDirty) continue;
+                // Copied on the worker; a scene not copied there (a failure noted in the backup) is copied now.
+                backup.Add(path);
+                UiJob.UnityCall($"saving the scene '{scene.name}'");
+                bool done = UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
+                UiJob.Doing("the save noted");
+                if (!done)
+                {
+                    saves.failed = scene.name;
+                    yield break;
+                }
+                saves.saved.Add(path);
+                backup.AddNote($"'{path}' was saved with its unsaved changes so that the write could rebind it; the copy here is its file before that save");
+                UvtLog.Warn($"[reStruct] Saved the scene '{path}' with its unsaved changes before writing the hierarchy of '{modelPath}', since the write " +
+                    $"rebinds its file. Its file as it was before this save: '{backup.Folder}'");
+                yield return (i + 1f) / paths.Count;
+            }
+        }
+
+        // The scenes are saved: the same write again. One that does not start says why itself: what refused it before, the
+        // scenes' unsaved changes, is settled, and said again it would send the user to save them once more.
+        void WriteAfterScenes(List<string> saved, string modelPath, FileBackup backup)
+        {
+            bool any = saved.Count > 0;
+            if (any)
+            {
+                savedScenes = saved;
+                // One backup for the saves and the write after them: the write goes on in this folder, and its README says both.
+                carriedBackup = backup;
+                FileBackup.Carry(backup);
+            }
+            else backup.Discard();
+            if (StartHierarchyWrite(true)) return;
+            string why = WriteNotStarted();
+            Say(Place.Tree, UiState.Error, $"Nothing written: {why}. The edits still wait: press Apply Names & Hierarchy again"
+                + (any ? SavedWords(saved) : ""), true);
+            UvtLog.Warn(LogTag + resultLine + (any ? $" in '{backup.Folder}'" : ""));
+            if (!any) return;
+            EndCarriedBackup();
+            TookBackup(backup.Folder, SavedFor(modelPath));
+            savedScenes = null;
+        }
+
+        static string SavedWords(List<string> saved)
+            => $"; saved before it with their unsaved changes: {string.Join(", ", saved)} (their files before that save are kept: Show Backup)";
+
+        static string SavedFor(string modelPath) => $"scenes saved for the tree of '{System.IO.Path.GetFileName(modelPath)}'";
+
+        // The write does not come after all: said (to a window still open) with the scenes saved before it stopped, whose
+        // files as they were stay kept.
+        void NotWrittenAfterScenes(UiJobOutcome how, Exception error, bool open, SceneSaves saves, string modelPath, FileBackup backup,
+            FbxNodeRename.Outcome refused)
+        {
+            bool any = saves.saved.Count > 0;
+            if (any) backup.Dispose();
+            else backup.Discard();
+            if (!open) return;
+            string saved = any ? SavedWords(saves.saved) : "";
+            bool elsewhere = how == UiJobOutcome.Done && saves.failed == null
+                && (target == null || !string.Equals(target.fbxPath, modelPath, StringComparison.Ordinal));
+            if (how == UiJobOutcome.Cancelled)
+                Say(Place.Tree, UiState.NotRun, (any ? "Cancelled: the FBX is not written" : "Cancelled before the scenes were saved: nothing written") + saved, true);
+            else if (how != UiJobOutcome.Done)
+                Say(Place.Tree, UiState.Error, $"Nothing written: the scenes could not be saved, or their files not kept before it ({error?.Message}){saved}", true);
+            else if (saves.failed != null)
+                Say(Place.Tree, UiState.Error, $"Nothing written: the scene '{saves.failed}' holds the model, has unsaved changes and could not be saved{saved}", true);
+            else if (elsewhere)
+                Say(Place.Tree, UiState.Error, $"Nothing written: another object was selected before '{System.IO.Path.GetFileName(modelPath)}' could be written. " +
+                    $"Its edits still wait: select it and press Apply Names & Hierarchy again{saved}", true);
+            else if (any)
+                Say(Place.Tree, UiState.Error, $"Nothing written: the tree changed while the scenes were saved for it{saved}", true);
+            else if (resultState == UiState.Running) RefusedHierarchy(refused);
+            if (!any && saves.failed == null && !elsewhere) return;
+            if (any) TookBackup(backup.Folder, SavedFor(modelPath));
+            UvtLog.Warn(LogTag + resultLine + (any ? $" in '{backup.Folder}'" : ""));
         }
 
 #endif
@@ -943,12 +1005,12 @@ namespace SashaRX.UnityMeshLab
                 Say(Place.Tree, UiState.Error, FbxNodeRename.WrittenBefore(error)
                     ? $"The FBX is written, but bringing it back into Unity failed: {error.Message}. See the Console"
                     : $"Nothing written: {error.Message}. The FBX is as it was, the edits still wait", true);
-                UvtLog.Error("[reStruct] " + error);
+                UvtLog.Error(LogTag + error);
             }
             else if (!outcome.Done)
             {
                 // Refused only for open scenes with unsaved changes that hold the model: they are saved and the write runs
-                // again, once (a scene that changes again meanwhile is said, not saved in a loop).
+                // again, once (another scene that changes meanwhile is said, not saved in a loop).
                 if (!scenesSaved && outcome.unsavedScenes.Count > 0 && ReferenceEquals(draft, submittedDraft))
                 {
                     var scenes = outcome.unsavedScenes.ToList();
@@ -995,8 +1057,13 @@ namespace SashaRX.UnityMeshLab
 
         void RefusedHierarchy(FbxNodeRename.Outcome outcome)
         {
-            Say(Place.Tree, UiState.Error, "Nothing written: " + outcome.refusal, true);
-            UvtLog.Warn("[reStruct] " + resultLine);
+            // "Save it first" of a scene saved a moment ago for this very write would send the user round in a circle.
+            var again = savedScenes == null ? null : outcome.unsavedScenes.Where(savedScenes.Contains).ToList();
+            Say(Place.Tree, UiState.Error, again == null || again.Count == 0 ? "Nothing written: " + outcome.refusal
+                : $"Nothing written: {string.Join(", ", again)} was saved for this write and has unsaved changes again (an edit of yours, or a script of the project " +
+                    "that changes the scene when it is saved). The edits of the tree still wait: press Apply Names & Hierarchy again. If a script changes the scene " +
+                    "after every save, turn that script off first", true);
+            UvtLog.Warn(LogTag + resultLine);
         }
 #endif
     }

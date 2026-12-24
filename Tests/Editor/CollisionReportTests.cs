@@ -67,10 +67,11 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(CollisionPresets.Matching(plan), System.Array.FindIndex(CollisionPresets.All, preset => preset.name == "Dynamic Prop"));
             }
 
-            // A plan that sets a row, a limit or a body that moves is the model's own.
+            // A plan that sets a row, one surface, a limit or a body that moves is the model's own.
             var withRow = new CollisionPlan.Model();
             CollisionPlan.Edit(withRow, "").method = CollisionPlan.Method.Wrap;
-            foreach (var saved in new[] { withRow, new CollisionPlan.Model { maxTriangles = 200 }, new CollisionPlan.Model { target = CollisionPlan.Target.Dynamic } })
+            var ground = new CollisionPlan.Model { surface = CollisionPlan.OneSurface.Of(CollisionPresets.All[CollisionPresets.All.Length - 1].simplified) };
+            foreach (var saved in new[] { withRow, ground, new CollisionPlan.Model { maxTriangles = 200 }, new CollisionPlan.Model { target = CollisionPlan.Target.Dynamic } })
             {
                 Assert.AreSame(saved, CollisionPresets.PlanFor(saved, "Static Prop", out bool fromSaved));
                 Assert.IsTrue(fromSaved);

@@ -81,7 +81,7 @@ namespace SashaRX.UnityMeshLab
                 .InSlices($"Looking for a copy of {name} in the open scenes", () => ModelInstances.Looking(assetPath, found => copy = found))
                 .Then((outcome, error) =>
                 {
-                    if (error != null) UvtLog.Error("[reStruct] " + error);
+                    if (error != null) UvtLog.Error(LogTag + error);
                     if (outcome != UiJobOutcome.Done) return;
                     if (copy != null) SelectCopy(copy);
                     else LookedLine($"No copy of '{name}' stands in the open scenes: drag it from the Project window into one.");

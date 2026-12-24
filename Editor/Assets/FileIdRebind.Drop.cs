@@ -22,8 +22,12 @@ namespace SashaRX.UnityMeshLab
             internal int added;
             /// <summary>References to a removed object or to what was added to one, now pointing at nothing.</summary>
             internal int cleared;
+            /// <summary>Slots of a LODGroup's level that show the nearest LOD left of a removed renderer's part (<see cref="DropPass.Levels"/>).</summary>
+            internal int stoodIn;
+            /// <summary>Levels that left a LODGroup of the file with the last renderer they showed of their own.</summary>
+            internal int levels;
 
-            internal bool Any => overrides + added + cleared > 0;
+            internal bool Any => overrides + added + cleared + stoodIn + levels > 0;
 
             internal string Words()
             {
@@ -31,19 +35,19 @@ namespace SashaRX.UnityMeshLab
                 if (overrides > 0) parts.Add($"{overrides} override(s)");
                 if (added > 0) parts.Add($"{added} added component(s)/object(s)");
                 if (cleared > 0) parts.Add($"{cleared} reference(s) cleared");
+                if (stoodIn > 0) parts.Add($"{stoodIn} LOD slot(s) now show the nearest LOD left of the same part");
+                if (levels > 0) parts.Add($"{levels} LOD level(s) with nothing of their own taken out");
                 return string.Join(", ", parts);
             }
         }
 
         // The time limit of a match, here: a field of another file of this partial class may not be set yet when these are.
         static readonly TimeSpan DropMatchTimeout = TimeSpan.FromMinutes(1);
-        static readonly Regex LineHeader = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex TargetItem = new Regex(@"^\s*- target: \{fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex ReferenceItem = new Regex(@"^\s*- \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}\s*$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex AddedItem = new Regex(@"^\s*- targetCorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex AddedObject = new Regex(@"^\s*addedObject: \{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex LocalItem = new Regex(@"^\s*- (?:component: )?\{fileID: (-?\d+)\}\s*$", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex Owner = new Regex(@"^\s*(m_GameObject|m_Father|m_PrefabInstance|m_TransformParent): \{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex KeyOnly = new Regex(@"^(\s*)([A-Za-z_][A-Za-z0-9_]*):\s*$", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex LocalReference = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex SourceReference = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: (\d+)\}", RegexOptions.Compiled, DropMatchTimeout);
@@ -54,9 +58,12 @@ namespace SashaRX.UnityMeshLab
         // A scalar that opens with a quote: its quote, after the indent, a list's dash, a key.
         static readonly Regex QuotedStart = new Regex(@"^\s*(?:- )?(?:" + ScalarKey + @": )?(['""])", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex BlockScalarStart = new Regex(@"^(\s*)(- )?(" + ScalarKey + @": )?[|>](?:[1-9][+-]?|[+-][1-9]?)?\s*(?:#.*)?$", RegexOptions.Compiled, DropMatchTimeout);
-        static readonly Regex Corresponding = new Regex(@"^  m_CorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
+        static readonly Regex Corresponding = new Regex(@"^  m_CorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32})", RegexOptions.Compiled, DropMatchTimeout);
         static readonly Regex InstanceSource = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}", RegexOptions.Compiled, DropMatchTimeout);
         const int GameObjectClass = 1, TransformClass = 4, RectTransformClass = 224, SceneRootsClass = 1660057539;
+
+        // The fields a document hangs on something by, and the one that says what it stands for.
+        [Flags] enum OwnFields { None = 0, CorrespondingSourceObject = 1, GameObject = 2, Father = 4, PrefabInstance = 8, TransformParent = 16 }
 
         // A document of a YAML asset: its lines [start, end), class and ID, and what it hangs on.
         sealed class Doc
@@ -72,7 +79,15 @@ namespace SashaRX.UnityMeshLab
             // A Transform (or RectTransform) takes its GameObject with it.
             internal bool IsTransform => type == TransformClass || type == RectTransformClass;
             // The fields of what it hangs on read so far: Unity writes its own before a script's, which may share a name.
-            internal readonly HashSet<string> read = new HashSet<string>(StringComparer.Ordinal);
+            internal OwnFields read;
+
+            // Whether it is the first of its name; noted as read.
+            internal bool First(OwnFields field)
+            {
+                if ((read & field) != 0) return false;
+                read |= field;
+                return true;
+            }
 
             internal bool HangsOn(HashSet<long> gone)
                 => gone.Contains(id) || gone.Contains(gameObject) || gone.Contains(father)
@@ -89,59 +104,79 @@ namespace SashaRX.UnityMeshLab
         /// built on this one loses in turn. Pure text; any thread.
         /// </summary>
         internal static string Drop(string text, string source, ICollection<long> removed, Dropped count, out HashSet<long> gone)
-            => Drop(text, source, removed, count, null, out gone);
+            => Drop(text, source, new Removal(removed), count, null, out gone);
 
         /// <summary>
         /// As above; <paramref name="objectsOf"/> answers, by an asset's GUID, the IDs of every object the asset holds (those
         /// of the prefabs nested in it as it names them): a nested instance deleted from the file takes them with it, under
         /// the IDs this file gives them, which have no document of their own here (a reference or override of one is
-        /// dropped as of a removed object). Null: only the objects with a document leave.
+        /// dropped as of a removed object). Null: only the objects with a document leave. In a LODGroup the renderer that
+        /// stands in for a removed one (<see cref="Removal.standIns"/>) takes its slot, and a level left with nothing of its
+        /// own goes (<see cref="DropPass.Levels"/>).
         /// </summary>
         internal static string Drop(string text, string source, ICollection<long> removed, Dropped count,
             Func<string, ICollection<long>> objectsOf, out HashSet<long> gone)
+            => Drop(text, source, new Removal(removed), count, objectsOf, out gone);
+
+        internal static string Drop(string text, string source, Removal removal, Dropped count,
+            Func<string, ICollection<long>> objectsOf, out HashSet<long> gone)
         {
-            if (removed == null || removed.Count == 0 || text.IndexOf(source, StringComparison.Ordinal) < 0)
+            string after = Drop(text, source, removal, count, objectsOf, out Removal inner);
+            gone = inner.ids;
+            return after;
+        }
+
+        /// <summary>
+        /// As above; <paramref name="inner"/> is what the file's own objects lose with it, for the files built on this one.
+        /// <paramref name="setByNumber"/> answers whether one of those sets levels of the LODGroup of that ID by their number:
+        /// its levels and slots keep their places then.
+        /// </summary>
+        internal static string Drop(string text, string source, Removal removal, Dropped count, Func<string, ICollection<long>> objectsOf,
+            out Removal inner, Func<long, bool> setByNumber = null)
+        {
+            if (removal.ids.Count == 0 || text.IndexOf(source, StringComparison.Ordinal) < 0)
             {
-                gone = new HashSet<long>();
+                inner = new Removal(null);
                 return text;
             }
-            var pass = new DropPass(text, source, removed, count) { objectsOf = objectsOf };
+            var pass = new DropPass(text, source, removal, count) { objectsOf = objectsOf, setByNumber = setByNumber };
             pass.Instances();
+            pass.Followed();
             pass.Subtrees();
+            pass.Levels();
             pass.Clear();
             pass.EmptyLists();
-            gone = pass.gone;
+            inner = pass.Inner;
             return pass.Text();
         }
 
         // One file's drop: its lines, the ones cut, the lists that lost entries, its documents, the IDs gone.
-        sealed class DropPass
+        sealed partial class DropPass
         {
-            readonly List<string> lines;
+            readonly YamlLines lines;
             readonly bool[] cut;
             readonly HashSet<int> emptied = new HashSet<int>();
             readonly List<Doc> docs;
-            // The document each line is of (null before the first header).
-            readonly Doc[] docOf;
             // Lines that continue a quoted or block scalar from above: text, never a reference or ownership field.
             readonly bool[] inString;
             readonly string source;
-            readonly ICollection<long> removed;
+            readonly HashSet<long> removed;
+            readonly Dictionary<long, long[]> standIns;
+            readonly Dictionary<long, long> followedBy;
             readonly Dropped count;
-            internal readonly HashSet<long> gone = new HashSet<long>();
+            readonly HashSet<long> gone = new HashSet<long>();
             internal Func<string, ICollection<long>> objectsOf;
 
-            internal DropPass(string text, string source, ICollection<long> removed, Dropped count)
+            internal DropPass(string text, string source, Removal removal, Dropped count)
             {
-                lines = new List<string>(text.Split('\n'));
+                lines = new YamlLines(text);
                 cut = new bool[lines.Count];
                 inString = StringLines(lines);
                 docs = ReadDocs(lines, inString);
-                docOf = new Doc[lines.Count];
-                foreach (var doc in docs)
-                    for (int i = doc.start; i < doc.end; i++) docOf[i] = doc;
                 this.source = source;
-                this.removed = removed;
+                removed = removal.ids;
+                standIns = removal.standIns;
+                followedBy = removal.followedBy;
                 this.count = count;
             }
 
@@ -154,6 +189,9 @@ namespace SashaRX.UnityMeshLab
                     for (int i = doc.start + 1; i < doc.end; i++)
                         if (!cut[i] && !inString[i]) InstanceLine(i, doc.end);
                     foreach (long id in removed) gone.Add((doc.id ^ id) & InstanceMask);
+                    foreach (var pair in standIns)
+                        innerStandIns[(doc.id ^ pair.Key) & InstanceMask] = Array.ConvertAll(pair.Value, id => (doc.id ^ id) & InstanceMask);
+                    foreach (var pair in followedBy) innerFollowedBy[(doc.id ^ pair.Key) & InstanceMask] = (doc.id ^ pair.Value) & InstanceMask;
                 }
                 // A scene names an instance's object by an ID of its own (not the instance's ^ the source's): the document
                 // that stands for a removed object of the asset goes by what it says it stands for.
@@ -162,8 +200,22 @@ namespace SashaRX.UnityMeshLab
                 gone.Remove(0);
             }
 
+            // The document the line is of; null before the first header.
+            Doc DocOf(int line)
+            {
+                int from = 0, to = docs.Count;
+                while (from < to)
+                {
+                    int middle = (from + to) / 2;
+                    if (docs[middle].start <= line) from = middle + 1; else to = middle;
+                }
+                return from == 0 ? null : docs[from - 1];
+            }
+
             void InstanceLine(int i, int end)
             {
+                // Each kind of entry opens with a dash and names the object it is about in braces.
+                if (!lines.HoldsBrace(i) || !lines.At(i).Has(lines.At(i).First, "- ")) return;
                 string line = lines[i].TrimEnd('\r');
                 var target = TargetItem.Match(line);
                 var listed = target.Success ? target : ReferenceItem.Match(line);
@@ -226,9 +278,11 @@ namespace SashaRX.UnityMeshLab
             // bones and bind poses) still holds.
             internal void Clear()
             {
+                Func<long, bool> left = gone.Contains, leftSource = removed.Contains;
                 for (int i = 0; i < lines.Count; i++)
                 {
-                    if (cut[i] || inString[i]) continue;
+                    if (cut[i] || inString[i] || !lines.HoldsBrace(i) || !MayName(lines.At(i), source, left, leftSource)
+                        || SaysWhatFollowed(i)) continue;
                     var item = LocalItem.Match(lines[i].TrimEnd('\r'));
                     if (item.Success && long.TryParse(item.Groups[1].Value, out long itemId) && gone.Contains(itemId)
                         && Structural(i))
@@ -245,7 +299,7 @@ namespace SashaRX.UnityMeshLab
             // children, a scene's roots, as the object's own field (a script's list of the same name keeps its slots).
             bool Structural(int i)
             {
-                var doc = docOf[i];
+                var doc = DocOf(i);
                 string key = ListKey(i, out int keyIndent);
                 if (doc == null || key == null || keyIndent != 2) return false;
                 return (key == "m_Component" && doc.type == GameObjectClass)
@@ -283,31 +337,25 @@ namespace SashaRX.UnityMeshLab
                 int next = key + 1;
                 while (next < lines.Count && cut[next]) next++;
                 if (next >= lines.Count) return false;
-                string following = lines[next].TrimEnd('\r');
-                int at = Indent(following);
+                var following = lines.Trimmed(next);
+                int at = following.Indent;
                 return at > indent || (at == indent && IsEntry(following, at));
             }
 
-            internal string Text()
-            {
-                var kept = new List<string>(lines.Count);
-                for (int i = 0; i < lines.Count; i++)
-                    if (!cut[i]) kept.Add(lines[i]);
-                return string.Join("\n", kept);
-            }
+            internal string Text() => lines.Text(cut);
 
             // The key of the list whose entry starts at line i: the nearest line above at the entry's indent that is no entry.
             string ListKey(int i, out int indent)
             {
-                indent = Indent(lines[i]);
+                indent = lines.At(i).Indent;
                 for (int k = i - 1; k >= 0; k--)
                 {
                     if (cut[k]) continue;
-                    string line = lines[k].TrimEnd('\r');
-                    int at = Indent(line);
+                    var line = lines.Trimmed(k);
+                    int at = line.Indent;
                     if (at < indent) return null;
                     if (at > indent || IsEntry(line, at)) continue;
-                    var m = KeyOnly.Match(line);
+                    var m = KeyOnly.Match(line.ToString());
                     return m.Success ? m.Groups[2].Value : null;
                 }
                 return null;
@@ -317,9 +365,9 @@ namespace SashaRX.UnityMeshLab
             // list's key so that an emptied list is written as []. Answers the line after the entry.
             int CutItem(int i, int limit)
             {
-                int indent = Indent(lines[i]);
+                int indent = lines.At(i).Indent;
                 int end = i + 1;
-                while (end < limit && !EndsEntry(lines[end].TrimEnd('\r'), indent)) end++;
+                while (end < limit && !EndsEntry(lines.Trimmed(end), indent)) end++;
                 for (int j = i; j < end; j++) cut[j] = true;
                 int key = KeyAbove(i, indent);
                 if (key >= 0) emptied.Add(key);
@@ -331,8 +379,8 @@ namespace SashaRX.UnityMeshLab
                 for (int k = i - 1; k >= 0; k--)
                 {
                     if (cut[k]) continue;
-                    string line = lines[k].TrimEnd('\r');
-                    int at = Indent(line);
+                    var line = lines.Trimmed(k);
+                    int at = line.Indent;
                     if (at > indent || (at == indent && IsEntry(line, at))) continue;
                     return at == indent ? k : -1;
                 }
@@ -342,30 +390,37 @@ namespace SashaRX.UnityMeshLab
 
         // Lines that carry on a scalar opened above. A quoted string ends at its closing quote; a literal/folded block
         // ends at the next nonempty line outside its indentation. Neither contains YAML references or owner fields.
-        static bool[] StringLines(List<string> lines)
+        static bool[] StringLines(YamlLines lines)
         {
             var inString = new bool[lines.Count];
             char open = '\0';
             int blockIndent = -1;
             for (int i = 0; i < lines.Count; i++)
             {
-                string line = lines[i].TrimEnd('\r');
-                if (blockIndent >= 0 && (string.IsNullOrWhiteSpace(line) || Indent(line) > blockIndent))
+                if (blockIndent >= 0)
                 {
-                    inString[i] = true;
-                    continue;
+                    var line = lines.Trimmed(i);
+                    if (line.IsBlank || line.Indent > blockIndent)
+                    {
+                        inString[i] = true;
+                        continue;
+                    }
                 }
                 blockIndent = -1;
                 inString[i] = open != '\0';
-                open = OpenAfter(line, open);
-                if (!inString[i] && open == '\0')
-                {
-                    var block = BlockScalarStart.Match(line);
-                    if (block.Success)
-                        blockIndent = block.Groups[1].Value.Length + (block.Groups[2].Success && block.Groups[3].Success ? 2 : 0);
-                }
+                // Only a quote opens or closes a quoted string, only a bar or an angle bracket a block.
+                if (lines.HoldsQuote(i)) open = OpenAfter(lines[i].TrimEnd('\r'), open);
+                if (!inString[i] && open == '\0' && lines.HoldsBlock(i)) blockIndent = BlockIndent(lines[i].TrimEnd('\r'));
             }
             return inString;
+        }
+
+        // How far in the block scalar that the line opens has its key, or -1 when it opens none.
+        static int BlockIndent(string line)
+        {
+            var block = BlockScalarStart.Match(line);
+            if (!block.Success) return -1;
+            return block.Groups[1].Value.Length + (block.Groups[2].Success && block.Groups[3].Success ? 2 : 0);
         }
 
         // The quote a string is still open by after the line, given the one open before it ('\0' for none).
@@ -397,11 +452,11 @@ namespace SashaRX.UnityMeshLab
 
         // The GUID of the asset an instance document is of: the document's own field, at its indent, never text in an
         // override's value. Null when it names none.
-        static string NestedSource(List<string> lines, bool[] inString, Doc doc)
+        static string NestedSource(YamlLines lines, bool[] inString, Doc doc)
         {
             for (int i = doc.start + 1; i < doc.end; i++)
             {
-                if (inString[i]) continue;
+                if (inString[i] || !lines.HoldsBrace(i) || !lines.At(i).Has(0, SourcePrefabField)) continue;
                 var m = InstanceSource.Match(lines[i]);
                 if (m.Success) return m.Groups[1].Value;
             }
@@ -418,9 +473,9 @@ namespace SashaRX.UnityMeshLab
             return text.Substring(start);
         }
 
-        static bool EndsEntry(string line, int indent) => line.Length > 0 && Indent(line) <= indent;
+        static bool EndsEntry(Line line, int indent) => line.Length > 0 && line.Indent <= indent;
 
-        static bool IsEntry(string line, int at) => string.CompareOrdinal(line, at, "- ", 0, 2) == 0;
+        static bool IsEntry(Line line, int at) => line.Has(at, "- ");
 
         static string Cleared(ref int cleared)
         {
@@ -431,69 +486,90 @@ namespace SashaRX.UnityMeshLab
         static bool Names(Match match, string source, ICollection<long> removed)
             => match.Groups[2].Value == source && long.TryParse(match.Groups[1].Value, out long id) && removed.Contains(id);
 
-        static List<Doc> ReadDocs(List<string> lines, bool[] inString)
+        static List<Doc> ReadDocs(YamlLines lines, bool[] inString)
         {
             var docs = new List<Doc>();
             Doc doc = null;
-            string ownerGroup = null;
+            bool inModification = false;
             for (int i = 0; i < lines.Count; i++)
             {
                 if (inString[i]) continue;
-                var header = LineHeader.Match(lines[i]);
-                if (!header.Success)
+                var line = lines.At(i);
+                if (!HeaderAt(line, out int type, out long id))
                 {
-                    int indent = Indent(lines[i]);
-                    if (indent <= 2 && !string.IsNullOrWhiteSpace(lines[i]))
-                    {
-                        var key = KeyOnly.Match(lines[i]);
-                        ownerGroup = indent == 2 && key.Success ? key.Groups[2].Value : null;
-                    }
-                    if (doc != null) ReadOwner(doc, lines[i], ownerGroup);
+                    // Only an instance keeps what it hangs on in a group of its own fields.
+                    if (doc != null && doc.type == PrefabInstanceClass && line.Indent <= 2 && !line.IsBlank) inModification = IsModification(line);
+                    if (doc != null && lines.HoldsBrace(i)) ReadOwner(doc, line, inModification);
                     continue;
                 }
                 if (doc != null) doc.end = i;
-                doc = new Doc { start = i, end = lines.Count };
-                int.TryParse(header.Groups[1].Value, out doc.type);
-                long.TryParse(header.Groups[2].Value, out doc.id);
+                doc = new Doc { start = i, end = lines.Count, type = type, id = id };
                 docs.Add(doc);
-                ownerGroup = null;
+                inModification = false;
             }
             return docs;
         }
 
+        const string CorrespondingField = "  m_CorrespondingSourceObject: {", SourcePrefabField = "  m_SourcePrefab: {", ModificationField = "  m_Modification:";
+
+        // The line that opens an instance's m_Modification, with nothing after its key.
+        static bool IsModification(Line line) => line.Has(0, ModificationField) && KeyOnly.IsMatch(line.ToString());
+
         // What a document hangs on, from one of its lines: only its own fields (two spaces in), not a nested mapping's of
         // the same name; an instance's parent is in its m_Modification.
-        static void ReadOwner(Doc doc, string line, string ownerGroup)
+        static void ReadOwner(Doc doc, Line line, bool inModification)
         {
-            var corresponding = Corresponding.Match(line);
-            if (corresponding.Success && doc.read.Add("m_CorrespondingSourceObject")
-                && long.TryParse(corresponding.Groups[1].Value, out long source))
+            int indent = line.Indent;
+            if ((indent != 2 && indent != 4) || !line.Has(indent, "m_")) return;
+            if (line.Has(0, CorrespondingField))
             {
-                doc.correspondingId = source;
-                doc.correspondingGuid = corresponding.Groups[2].Value;
+                ReadCorresponding(doc, line.ToString());
                 return;
             }
-            var owner = Owner.Match(line);
-            if (!owner.Success || !long.TryParse(owner.Groups[2].Value, out long id)) return;
-            string field = owner.Groups[1].Value;
-            if (field == "m_TransformParent")
+            var field = OwnerField(line, indent, out long id);
+            if (field == OwnFields.None) return;
+            if (field == OwnFields.TransformParent)
             {
-                if (doc.type == PrefabInstanceClass && Indent(line) == 4 && ownerGroup == "m_Modification"
-                    && doc.read.Add(field)) doc.transformParent = id;
+                if (doc.type == PrefabInstanceClass && indent == 4 && inModification && doc.First(field)) doc.transformParent = id;
                 return;
             }
             // The object's own field: two spaces in, the first of its name (a script's field of that name comes later).
-            if (Indent(line) != 2 || !doc.read.Add(field)) return;
-            if (field == "m_GameObject" && doc.type != GameObjectClass) doc.gameObject = id;
-            else if (field == "m_Father" && doc.IsTransform) doc.father = id;
-            else if (field == "m_PrefabInstance") doc.prefabInstance = id;
+            if (indent == 2 && doc.First(field)) SetOwner(doc, field, id);
         }
 
-        static int Indent(string line)
+        static void SetOwner(Doc doc, OwnFields field, long id)
         {
-            int at = 0;
-            while (at < line.Length && line[at] == ' ') at++;
-            return at;
+            if (field == OwnFields.GameObject && doc.type != GameObjectClass) doc.gameObject = id;
+            else if (field == OwnFields.Father && doc.IsTransform) doc.father = id;
+            else if (field == OwnFields.PrefabInstance) doc.prefabInstance = id;
         }
+
+        static void ReadCorresponding(Doc doc, string line)
+        {
+            var corresponding = Corresponding.Match(line);
+            if (!corresponding.Success || !doc.First(OwnFields.CorrespondingSourceObject)
+                || !long.TryParse(corresponding.Groups[1].Value, out long source)) return;
+            doc.correspondingId = source;
+            doc.correspondingGuid = corresponding.Groups[2].Value;
+        }
+
+        // The field at a place of the line that names an object of this file ("m_Father: {fileID: 5}"), and the object's ID.
+        static OwnFields OwnerField(Line line, int at, out long id)
+        {
+            id = 0;
+            foreach (var (name, field) in OwnerFields)
+            {
+                if (!line.Has(at, name)) continue;
+                int number = at + name.Length + FileIdStart.Length;
+                return line.Has(at + name.Length, FileIdStart) && line.Number(number, out id, out int end) && line.Has(end, "}") ? field : OwnFields.None;
+            }
+            return OwnFields.None;
+        }
+
+        static readonly (string name, OwnFields field)[] OwnerFields =
+        {
+            ("m_GameObject: ", OwnFields.GameObject), ("m_Father: ", OwnFields.Father),
+            ("m_PrefabInstance: ", OwnFields.PrefabInstance), ("m_TransformParent: ", OwnFields.TransformParent),
+        };
     }
 }

@@ -1335,6 +1335,10 @@ namespace SashaRX.UnityMeshLab
         internal static readonly Color Pending = new Color(.35f, .75f, 1f, 1f);
         /// <summary>The point a click takes, under the cursor, and the new pivot while it is dragged.</summary>
         internal static readonly Color Hover = new Color(1f, .35f, .25f, 1f);
+        /// <summary>The meshes of the rows picked in the tree: where they are in front, what of them the model covers, their edges.</summary>
+        internal static readonly Color Picked = new Color(1f, .85f, .15f, .38f);
+        internal static readonly Color PickedBehind = new Color(1f, .85f, .15f, .14f);
+        internal static readonly Color PickedEdge = new Color(1f, .85f, .15f, .55f);
         /// <summary>A picked element of the mesh (Elements): lit, the others keep their own colours.</summary>
         internal static readonly Color ElementPicked = new Color(1f, .85f, .15f, 1f);
         /// <summary>The tint the element overlay is drawn with: its vertices carry the colours.</summary>
