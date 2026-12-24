@@ -91,6 +91,28 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void TheFixOfExtraAttributesKeepsACollisionMeshsQuads()
+        {
+            var root = new GameObject("Crate");
+            created.Add(root);
+            var mesh = MeshFacesTests.QuadsAndTriangle();
+            created.Add(mesh);
+            mesh.name = "Crate_COL";
+            mesh.RecalculateNormals();
+            var before = mesh.triangles;
+            var topologies = Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTopology).ToArray();
+            Collision(root.transform, "Crate_COL", mesh, renderer: false).AddComponent<MeshCollider>().sharedMesh = mesh;
+            var issues = new List<CleanupColliders.Issue>();
+            CleanupColliders.Scan(root.transform, issues);
+
+            CleanupColliders.Fix(issues.Where(i => i.kind == CleanupColliders.Issue.Kind.ExtraAttributes).ToList());
+
+            Assert.IsEmpty(mesh.normals);
+            CollectionAssert.AreEqual(topologies, Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTopology).ToArray());
+            CollectionAssert.AreEqual(before, mesh.triangles);
+        }
+
+        [Test]
         public void ACopyWithObjectsOfItsOwnIsNotDeleted()
         {
             var root = new GameObject("Crate");

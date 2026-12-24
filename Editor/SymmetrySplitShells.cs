@@ -485,6 +485,22 @@ namespace SashaRX.UnityMeshLab
             return totalSplit;
         }
 
+        // Per face the other half of its quad where a split takes the two to one side, so that it does not run along the
+        // diagonal; -1 for a triangle, and for a quad folded over itself in UV0: parting its halves is what a split is for.
+        static int[] HalvesOnOneSide(Mesh mesh, int[] tris)
+        {
+            var halves = SubmeshTopology.OtherHalves(mesh);
+            var uv = mesh.uv;
+            if (halves == null || uv.Length != mesh.vertexCount) return halves;
+            int Turn(int f) => System.Math.Sign(ForwardUvReference.Area(uv[tris[f * 3]], uv[tris[f * 3 + 1]], uv[tris[f * 3 + 2]]));
+            for (int f = 0; f < halves.Length; ++f)
+            {
+                int half = halves[f];
+                if (half > f && Turn(f) * Turn(half) < 0) halves[f] = halves[half] = -1;
+            }
+            return halves;
+        }
+
         static int ApplyBinarySplit(Mesh mesh, List<UvShell> shells, int shellIndex, int axis, float threshold)
         {
             return ApplyBinarySplit(mesh, shells, shellIndex, axis, threshold, -1f);
@@ -507,7 +523,7 @@ namespace SashaRX.UnityMeshLab
 
             var groupA = new List<int>();
             var groupB = new List<int>();
-            var halves = SubmeshTopology.OtherHalves(mesh);
+            var halves = HalvesOnOneSide(mesh, tris);
             float Centre(int f) => (verts[tris[f * 3]][axis] + verts[tris[f * 3 + 1]][axis] + verts[tris[f * 3 + 2]][axis]) / 3f;
             foreach (int f in shell.faceIndices)
             {
@@ -984,7 +1000,7 @@ namespace SashaRX.UnityMeshLab
             for (int k = 0; k < N; k++) sectors[k] = new List<int>();
 
             float sectorAngle = 2f * Mathf.PI / N;
-            var halves = SubmeshTopology.OtherHalves(mesh);
+            var halves = HalvesOnOneSide(mesh, tris);
 
             foreach (int f in faces)
             {

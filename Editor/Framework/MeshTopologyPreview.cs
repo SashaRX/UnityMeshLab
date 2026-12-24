@@ -106,7 +106,7 @@ namespace SashaRX.UnityMeshLab
                 }, data => {
                     cache.data = data;
                     cache.boundaries = Lines(data, e => e.uses == 1);
-                    cache.defects = Lines(data, e => e.uses > 2);
+                    cache.defects = Lines(data, e => e.uses > 2 && !e.diagonal);
                     Repaint?.Invoke();
                 });
             }

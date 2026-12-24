@@ -70,6 +70,43 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(Corners(mesh), Corners(cut));
         }
 
+        [TestCase(1f, true)]
+        [TestCase(4f, false)]
+        public void AQuadGoesIntoAPieceOnlyWhereBothItsHalvesFaceItsWay(float rise, bool whole)
+        {
+            // A large flat quad and one folded along its diagonal beside it: the near half lies in the plane, the far
+            // one faces 55 degrees away from it, or 80. The first is a piece of its own, and no piece holds the second.
+            var positions = new[] { new Vector3(-2, 0), Vector3.right, new Vector3(1, 1), new Vector3(-2, 1), new Vector3(2, 0), new Vector3(2, 1, rise) };
+            var mesh = Quads(positions, 0, 1, 2, 3, 4, 5, 2, 1);
+            mesh.uv = new Vector2[6];
+            var regions = UvCollapsedShellCuts.Find(mesh.uv, mesh.triangles, positions, SubmeshTopology.OtherHalves(mesh)).regions;
+            Assert.AreEqual(regions[0], regions[1]);
+            Assert.AreNotEqual(regions[0], regions[2], "the far half faces more than 45 degrees away from the flat quad");
+            Assert.AreEqual(whole ? regions[2] : regions[0], regions[3], "the near half");
+        }
+
+        static int SplitAcrossX(Mesh mesh, float threshold)
+        {
+            var split = typeof(SymmetrySplitShells).GetMethod("ApplyBinarySplit", BindingFlags.Static | BindingFlags.NonPublic, null,
+                new[] { typeof(Mesh), typeof(List<UvShell>), typeof(int), typeof(int), typeof(float) }, null);
+            Assert.IsNotNull(split);
+            return (int)split.Invoke(null, new object[] { mesh, UvShellExtractor.Extract(mesh.uv, mesh.triangles), 0, 0, threshold });
+        }
+
+        [Test]
+        public void ASymmetrySplitPartsAQuadFoldedOverItselfInUv0()
+        {
+            // A diamond whose UV0 is mirrored about its own diagonal: its halves lie on each other there, and the split
+            // is what takes them apart.
+            var mesh = Quads(new[] { Vector3.down, Vector3.right, Vector3.up, Vector3.left }, 0, 1, 2, 3);
+            mesh.uv = mesh.vertices.Select(p => new Vector2(Mathf.Abs(p.x), p.y)).ToArray();
+            var before = Corners(mesh);
+            Assert.AreEqual(1, SplitAcrossX(mesh, 0));
+            Assert.AreEqual(MeshTopology.Triangles, mesh.GetTopology(0));
+            Assert.AreEqual(6, mesh.vertexCount, "each half on corners of its own");
+            CollectionAssert.AreEqual(before, Corners(mesh));
+        }
+
         [Test]
         public void ASymmetrySplitPutsAQuadOnOneSide()
         {
@@ -77,11 +114,7 @@ namespace SashaRX.UnityMeshLab.Tests
             var mesh = Quads(new[] { Vector3.zero, Vector3.right, new Vector3(2, 0), Vector3.up, new Vector3(1, 1), new Vector3(2, 1) },
                 0, 1, 4, 3, 1, 2, 5, 4);
             var before = Corners(mesh);
-            var split = typeof(SymmetrySplitShells).GetMethod("ApplyBinarySplit", BindingFlags.Static | BindingFlags.NonPublic, null,
-                new[] { typeof(Mesh), typeof(List<UvShell>), typeof(int), typeof(int), typeof(float) }, null);
-            Assert.IsNotNull(split);
-            int splits = (int)split.Invoke(null, new object[] { mesh, UvShellExtractor.Extract(mesh.uv, mesh.triangles), 0, 0, 1.45f });
-            Assert.AreEqual(1, splits);
+            Assert.AreEqual(1, SplitAcrossX(mesh, 1.45f));
             Assert.AreEqual(MeshTopology.Quads, mesh.GetTopology(0));
             Assert.AreEqual(8, mesh.vertexCount, "the edge between the quads is split");
             CollectionAssert.AreEqual(before, Corners(mesh));
@@ -108,9 +141,12 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         (Mesh mesh, SharedLightmapFallback.Report report) PlaceCollapsed(Mesh source, Mesh target)
+            => Place(source, target, new Vector2[target.vertexCount]);
+
+        (Mesh mesh, SharedLightmapFallback.Report report) Place(Mesh source, Mesh target, Vector2[] given)
         {
             var report = new SharedLightmapFallback.Report();
-            var placed = SharedLightmapFallback.Apply(source, target, new Vector2[target.vertexCount],
+            var placed = SharedLightmapFallback.Apply(source, target, given,
                 Enumerable.Repeat(-1, target.vertexCount).ToArray(), report);
             Assert.IsNotNull(placed.mesh, report.ToString());
             Keep(placed.mesh);
@@ -144,6 +180,37 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(MeshTopology.Triangles, mesh.GetTopology(0));
             var expected = UvCorners(source); var uv = UvCorners(mesh);
             for (int c = 0; c < 6; ++c) Assert.That(Vector2.Distance(expected[c], uv[c]), Is.LessThan(1e-4));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AQuadWithAHoleUnderOneHalfLeavesTheOtherItsWholeLight(bool collapsed)
+        {
+            // A wall of 16 x 16 with a window under the first half, and one quad over it: to lie on the wall whole, the
+            // quad would have to shrink to a 64th of its area, both halves of it.
+            const int side = 16;
+            Vector2 Light(Vector3 p) => new Vector2(.05f, .05f) + (Vector2)p * .05f;
+            var positions = Enumerable.Range(0, (side + 1) * (side + 1)).Select(i => new Vector3(i % (side + 1), i / (side + 1))).ToArray();
+            var faces = new List<int>();
+            for (int y = 0; y < side; ++y)
+                for (int x = 0; x < side; ++x)
+                {
+                    if (x >= 9 && x < 12 && y >= 4 && y < 7) continue;
+                    int a = y * (side + 1) + x;
+                    faces.AddRange(new[] { a, a + 1, a + side + 2, a, a + side + 2, a + side + 1 });
+                }
+            var source = Keep(new Mesh { name = "LOD0", vertices = positions, triangles = faces.ToArray() });
+            source.uv = positions.Select(p => (Vector2)p / side).ToArray();
+            source.uv2 = positions.Select(Light).ToArray();
+            source.RecalculateNormals();
+            var target = Quads(new[] { Vector3.zero, new Vector3(side, 0), new Vector3(side, side), new Vector3(0, side) }, 0, 1, 2, 3);
+            // Either all of the quad lost its layout, or its second half alone, squashed onto the diagonal.
+            var given = target.vertices.Select(Light).ToArray();
+            if (collapsed) given = new Vector2[4]; else given[3] = (given[0] + given[2]) * .5f;
+            var (mesh, report) = Place(source, target, given);
+            Assert.AreEqual(collapsed ? 2 : 1, report.placed, report.ToString());
+            var uv = UvCorners(mesh); var expected = Corners(target).Select(Light).ToArray();
+            for (int c = collapsed ? 3 : 0; c < 6; ++c) Assert.That(Vector2.Distance(expected[c], uv[c]), Is.LessThan(1e-4), $"corner {c}");
         }
 
         [TestCase(false)]

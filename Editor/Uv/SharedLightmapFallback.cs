@@ -125,27 +125,28 @@ namespace SashaRX.UnityMeshLab
                 if (halves != null && halves[f] >= 0 && PlaceQuad(System.Math.Min(f, halves[f]))) { placedWhole.Add(halves[f]); continue; }
                 var corners = new[] {positions[triangles[f * 3]], positions[triangles[f * 3 + 1]], positions[triangles[f * 3 + 2]]};
                 bool far = farAway.Contains(f);
-                int atPoint = report.atPoint, without = report.withoutSurface;
-                if (!surface.Place(corners, report, out var placedUv, out int shell))
+                var own = new Report();
+                if (!surface.Place(corners, own, out var placedUv, out int shell))
                 {
                     // A face found only for lying far away had a layout: it is not counted as lost.
-                    if (far) report.withoutSurface = without;
+                    if (!far) ++report.withoutSurface;
                     continue;
                 }
-                if (far && report.atPoint > atPoint)
+                if (far && own.atPoint > 0)
                 {
                     // It has an area where it lies; one point of the right surface is not better.
-                    --report.atPoint; --report.placed; ++report.farAwayKept;
+                    ++report.farAwayKept;
                     continue;
                 }
+                report.Take(own, 1);
                 if (far) ++report.farAway;
                 for (int k = 0; k < 3; ++k) { cornerUv[f * 3 + k] = placedUv[k]; cornerSources[f * 3 + k] = shell; }
             }
             if (report.placed == 0) return default;
 
             // A quad with a face to place is placed whole, as one face on one chart: its halves placed one by one part
-            // along its diagonal. A half alone goes by itself where the quad finds no area and the other half has a
-            // layout of its own to lose.
+            // along its diagonal. A half alone goes by itself where the quad finds no area, or only part of its own, and
+            // the other half has a layout of its own to lose.
             bool PlaceQuad(int first)
             {
                 int start = first * 3;
@@ -154,7 +155,7 @@ namespace SashaRX.UnityMeshLab
                 int far = (farAway.Contains(first) ? 1 : 0) + (farAway.Contains(first + 1) ? 1 : 0);
                 var whole = new Report();
                 if (!surface.PlaceQuad(System.Array.ConvertAll(slots, slot => positions[triangles[slot]]), whole, out var placedUv, out int shell)) return false;
-                if (whole.atPoint > 0 && (count < 2 || far > 0)) return false;
+                if (count < 2 && whole.shrunk > 0 || whole.atPoint > 0 && (count < 2 || far > 0)) return false;
                 for (int k = 0; k < 4; ++k) cornerUv[slots[k]] = placedUv[k];
                 cornerUv[start + 3] = placedUv[0]; cornerUv[start + 4] = placedUv[2];
                 for (int c = start; c < start + 6; ++c) cornerSources[c] = shell;
@@ -537,13 +538,13 @@ namespace SashaRX.UnityMeshLab
 
             /// <summary>
             /// <see cref="Place"/> for the four corners of a quad as one face, on one chart: no seam parts its halves.
-            /// False also when it would give one half a point or a sliver while that half alone finds an area: that
-            /// light is worth the seam.
+            /// False also when it would give one half a point or a sliver, or make both smaller to fit the chart, while
+            /// that half alone finds an area many times as large: that light is worth the seam.
             /// </summary>
             internal bool PlaceQuad(Vector3[] corners, Report report, out Vector2[] uv, out int shell, bool anyFacing = false)
             {
                 if (!Place(corners, report, out uv, out shell, anyFacing)) return false;
-                if (Even(corners, uv)) return true;
+                if (report.shrunk == 0 && Even(corners, uv)) return true;
                 foreach (var half in Halves)
                 {
                     var alone = new Report();

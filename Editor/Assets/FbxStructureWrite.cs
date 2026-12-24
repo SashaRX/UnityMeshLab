@@ -127,8 +127,8 @@ namespace SashaRX.UnityMeshLab
         {
             public string name;
             public Mesh mesh;
-            /// <summary>The source's submesh the part holds.</summary>
-            public int submesh;
+            /// <summary>The source's submeshes the part holds, all of one material slot of the file (<see cref="MeshSplitRecords.Record.Submeshes"/>).</summary>
+            public int[] submeshes = { 0 };
             /// <summary>The part renderer's material where it differs from the submesh's at the split; null when it does not.</summary>
             public Material material, replaced;
             /// <summary>The part's mesh is the split's own, untouched since: its node takes the source's polygons as the file has them.</summary>
@@ -334,7 +334,7 @@ namespace SashaRX.UnityMeshLab
         static void RequireEveryPart(FbxStructurePlan plan, FbxStructurePlan.Split split)
         {
             // By submesh: two parts of one material carry one name, and one of them alone must not pass for both.
-            var missing = MeshSplitRecords.PartsOf(split.splitId).Where(r => !split.parts.Exists(p => p.submesh == r.submesh)).Select(r => $"'{r.name}'").Distinct().ToList();
+            var missing = MeshSplitRecords.PartsOf(split.splitId).Where(r => !split.parts.Exists(p => p.submeshes[0] == r.submesh)).Select(r => $"'{r.name}'").Distinct().ToList();
             if (missing.Count > 0)
                 plan.refusals.Add($"'{split.source.nodeName}' was split, but its part(s) {string.Join(", ", missing)} are not in this save " +
                     "(left out, or their objects deleted); save every part of a split together, or Undo the split");
@@ -625,18 +625,20 @@ namespace SashaRX.UnityMeshLab
                 plan.refusals.Add($"'{record.source.nodeName}' was split into two parts named '{record.name}' (two submeshes of one material); the file needs one name per node");
                 return;
             }
-            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submesh = record.submesh, exact = result == record.part && record.Untouched(result) };
+            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submeshes = record.Submeshes, exact = result == record.part && record.Untouched(result) };
             if (entry.renderer != null && ImportsMaterials(record.fbxPath))
             {
                 // Against the model's own material of the submesh: one given the renderer before
                 // the split is as much the renderer's as one given its part after it.
                 var original = ModelSubmeshMaterial(record) ?? record.material;
                 var materials = PreviewMaterials.Original(entry.renderer, forAssetWrite: true);
-                var now = WithoutStrayPreviews(materials, new[] { original }, entry.renderer.name);
+                var now = WithoutStrayPreviews(materials, Enumerable.Repeat(original, materials.Length).ToArray(), entry.renderer.name);
                 if (now.Length > 0 && now[0] != original) { part.material = now[0]; part.replaced = original; }
                 // A cleared material has no slot to write: the part would keep the source's.
                 if (now.Length > 0 && now[0] == null && original != null)
                     plan.refusals.Add($"'{record.name}': the part has no material; the FBX cannot hold an empty slot, so give it one first");
+                else if (now.Take(result.subMeshCount).Any(m => m != now[0]))
+                    plan.refusals.Add($"'{record.name}': its quads and its triangles share one material slot of the FBX and were given different materials; give them one");
             }
             split.parts.Add(part);
         }
@@ -1589,7 +1591,7 @@ namespace SashaRX.UnityMeshLab
 
         static void WriteSplitPart(FbxScene scene, FbxStructurePlan.Split split, FbxStructurePlan.SplitPart part, Reference r, Options options, List<string> log)
         {
-            int slot = r.submeshMaterials != null && part.submesh < r.submeshMaterials.Length ? r.submeshMaterials[part.submesh] : -1;
+            int slot = r.submeshMaterials != null && part.submeshes[0] < r.submeshMaterials.Length ? r.submeshMaterials[part.submeshes[0]] : -1;
             int[] slots = slot >= 0 ? new[] { 0 } : null;
             // An untouched part takes the source's polygons of its material as the file has them.
             var mesh = part.exact && slot >= 0 ? ExactSplitPart(scene, part, r, slot, 0, options) : null;
@@ -1607,7 +1609,7 @@ namespace SashaRX.UnityMeshLab
                 ? ReplaceSlots(scene, node, r.mesh.GetName(), slots, new[] { part.material }, new[] { part.replaced }, options) : 0;
             node.SetNodeAttribute(mesh);
             options.wholeMeshes.Add(mesh);
-            log.Add($"'{part.name}': {mesh.GetPolygonCount()} polygon(s) of '{split.source.nodeName}' (submesh {part.submesh}, {how}) " +
+            log.Add($"'{part.name}': {mesh.GetPolygonCount()} polygon(s) of '{split.source.nodeName}' (submesh {string.Join(" and ", part.submeshes)}, {how}) " +
                 (split.underSource ? "under it" : "next to it") + (own > 0 ? ", with the renderer's material" : ""));
         }
 

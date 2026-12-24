@@ -23,6 +23,8 @@ namespace SashaRX.UnityMeshLab
         {
             public MeshEntry entry;
             public bool include = true;
+            /// <summary>The names of the objects the split makes, one per material; a part without faces makes none.</summary>
+            internal List<string> parts;
         }
 
         /// <summary>Single-material renderers of one LOD level sharing a material: one mesh after the merge.</summary>
@@ -50,9 +52,10 @@ namespace SashaRX.UnityMeshLab
                 {
                     var mesh = e.originalMesh ?? e.fbxMesh;
                     if (mesh == null || e.renderer == null) continue;
-                    var mats = e.renderer.sharedMaterials;
+                    // The object's own materials, also while a preview shows its own on it.
+                    var mats = PreviewMaterials.Original(e.renderer, forAssetWrite: true);
                     int parts = SubmeshTopology.MaterialParts(mesh, mats).Count;
-                    if (parts > 1) report.split.Add(new SplitCandidate { entry = e });
+                    if (parts > 1) report.split.Add(new SplitCandidate { entry = e, parts = PartNames(e.renderer.name, mesh, mats) });
                     if (parts == 1 && mats.Length == mesh.subMeshCount && mats[0] != null)
                     {
                         var key = (li, mats[0].GetInstanceID());
@@ -75,6 +78,18 @@ namespace SashaRX.UnityMeshLab
             public void Add(Mesh mesh) => meshes.Add(mesh);
             public void Dispose() { foreach (var mesh in meshes) if (mesh != null) Object.DestroyImmediate(mesh); }
         }
+
+        static List<string> PartNames(string name, Mesh mesh, Material[] mats)
+        {
+            string baseName = MeshNaming.SplitLodSuffix(name, out string lodSuffix);
+            return SubmeshTopology.MaterialParts(mesh, mats).Where(piece => !NoFaces(mesh, piece))
+                .Select(piece => PartName(baseName, lodSuffix, mats, piece[0])).ToList();
+        }
+
+        static bool NoFaces(Mesh mesh, List<int> submeshes) => submeshes.TrueForAll(s => MeshFaces.TriangleCount(mesh, s) == 0);
+
+        static string PartName(string baseName, string lodSuffix, Material[] materials, int submesh)
+            => $"{baseName}_{(submesh < materials.Length && materials[submesh] != null ? materials[submesh].name : $"mat{submesh}")}{lodSuffix}";
 
         /// <summary>
         /// Replaces every included candidate by one child per part under one material, named
@@ -113,15 +128,14 @@ namespace SashaRX.UnityMeshLab
                 var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
                 var container = StandaloneContainer(ctx, source);
                 var created = new List<Renderer>();
-                var parts = new List<(Mesh mesh, int submesh, Material material)>();
+                var parts = new List<(Mesh mesh, List<int> submeshes, Material material)>();
                 foreach (var piece in pieces)
                 {
                     int s = piece[0];
-                    if (piece.TrueForAll(submesh => MeshFaces.TriangleCount(srcMesh, submesh) == 0)) continue;
-                    string matName = s < mats.Length && mats[s] != null ? mats[s].name : $"mat{s}";
+                    if (NoFaces(srcMesh, piece)) continue;
                     if (s < mats.Length && mats[s] == null)
                         UvtLog.Warn($"Split '{e.renderer.name}': material slot [{s}] is null — child '{baseName}_mat{s}{lodSuffix}' will have no material.");
-                    string childName = $"{baseName}_{matName}{lodSuffix}";
+                    string childName = PartName(baseName, lodSuffix, mats, s);
                     var mesh = ExtractSubmeshes(srcMesh, piece);
                     mesh.name = childName;
 
@@ -134,7 +148,7 @@ namespace SashaRX.UnityMeshLab
                     mr.sharedMaterials = Enumerable.Repeat(s < mats.Length ? mats[s] : null, piece.Count).ToArray();
                     RendererSettings.Copy(e.renderer, mr, includeMaterials: false);
                     created.Add(mr);
-                    parts.Add((mesh, s, mr.sharedMaterial));
+                    parts.Add((mesh, piece, mr.sharedMaterial));
                 }
                 if (created.Count == 0)
                 {
@@ -659,7 +673,7 @@ namespace SashaRX.UnityMeshLab
                 {
                     ReplaceInLodGroup(ctx.LodGroup, part, new List<Renderer> { imported }, undoLabel);
                     // The imported node takes what the part had: its materials and renderer settings.
-                    var materials = PreviewMaterials.Original(part, forAssetWrite: true);
+                    var materials = OnSubmeshesOf(imported.GetComponent<MeshFilter>().sharedMesh, record.part, PreviewMaterials.Original(part, forAssetWrite: true));
                     Undo.RecordObject(imported, undoLabel);
                     RendererSettings.Copy(part, imported, includeMaterials: false);
                     if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;
@@ -673,8 +687,15 @@ namespace SashaRX.UnityMeshLab
                 if (named.Count != 1 || filter == null) continue;
                 if (filter.sharedMesh != named[0])
                 {
+                    var own = part.sharedMaterials;
+                    var fitted = OnSubmeshesOf(named[0], record.part, own);
                     Undo.RecordObject(filter, undoLabel);
                     filter.sharedMesh = named[0];
+                    if (fitted.Length != own.Length)
+                    {
+                        Undo.RecordObject(part, undoLabel);
+                        part.sharedMaterials = fitted;
+                    }
                 }
                 adopted++;
             }
@@ -683,6 +704,17 @@ namespace SashaRX.UnityMeshLab
             foreach (var part in map.Keys.OfType<GameObject>().ToList()) Undo.DestroyObjectImmediate(part);
             if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");
             return adopted;
+        }
+
+        // A part's materials on the mesh the file gave back for it. The file has one slot for the part's quads and
+        // triangles, and an edit since the split can bring them back as one submesh, where a material too many draws it
+        // twice, or as two, where one too few leaves the second out.
+        static Material[] OnSubmeshesOf(Mesh written, Mesh part, Material[] materials)
+        {
+            if (written.subMeshCount == part.subMeshCount || materials.Length == 0) return materials;
+            int last = Mathf.Clamp(part.subMeshCount, 1, materials.Length) - 1;
+            return Enumerable.Range(0, written.subMeshCount).Select(s => materials[Mathf.Min(s, last)])
+                .Concat(materials.Skip(part.subMeshCount)).ToArray();
         }
 
         // The one renderer of the model's instance named <paramref name="name"/> next to the part,

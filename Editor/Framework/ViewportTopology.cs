@@ -79,7 +79,9 @@ namespace SashaRX.UnityMeshLab
             for (int i = 0; i < edges.Count; ++i) {
                 token.ThrowIfCancellationRequested();
                 var edge = edges[i];
-                if (edge.uses > 2) ++result.nonmanifoldEdges;
+                // A quad whose other half has no area ends at its diagonal; one lying on another shares its diagonal with it.
+                edge.diagonal &= edge.uses > 1;
+                if (edge.uses > 2 && !edge.diagonal) ++result.nonmanifoldEdges;
                 if (edge.uses != 1) continue;
                 foreach (int v in new[] { edge.a, edge.b }) {
                     if (!incident.TryGetValue(v, out var list)) incident[v] = list = new List<int>();

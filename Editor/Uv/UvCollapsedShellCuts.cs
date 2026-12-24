@@ -38,7 +38,7 @@ namespace SashaRX.UnityMeshLab
         /// collapsed strips extruded from the other shells; the rest of every shell is one piece.
         /// </summary>
         /// <param name="halves">Per face the other half of its quad (<see cref="SubmeshTopology.OtherHalves"/>):
-        /// a quad goes into one piece.</param>
+        /// a quad goes into one piece, unless it is folded along its diagonal so far that no piece holds both halves.</param>
         internal static Plan Find(Vector2[] uv, int[] triangles, Vector3[] positions, int[] halves = null)
         {
             int faceCount = triangles.Length / 3;
@@ -46,24 +46,70 @@ namespace SashaRX.UnityMeshLab
             var shells = UvShellExtractor.Extract(uv, triangles);
             var uvFlat = new float[uv.Length * 2];
             for (int v = 0; v < uv.Length; ++v) { uvFlat[v * 2] = uv[v].x; uvFlat[v * 2 + 1] = uv[v].y; }
-            var normals = MeshGeometry.FaceNormals(positions, triangles);
-            float cosMax = Mathf.Cos(MaxAngle * Mathf.Deg2Rad);
+            var sides = new Sides(triangles, positions, halves);
             int next = 0;
             foreach (var shell in shells)
             {
                 int first = next;
                 if (shell.faceIndices.Count > 1 && XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat))
-                    next = Grow(shell.faceIndices, triangles, positions, normals, cosMax, halves, plan.regions, next);
+                    next = Grow(shell.faceIndices, triangles, positions, sides, plan.regions, next);
                 // A shell mostly collapsed that faces one way keeps its UV area: its strips are cut as any shell's.
-                else if (!(shell.faceIndices.Count > 1 && MostlyCollapsed(shell.faceIndices, uv, triangles, positions, normals, halves)
-                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, normals, cosMax, halves, plan.regions, ref next)))
+                else if (!(shell.faceIndices.Count > 1 && MostlyCollapsed(shell.faceIndices, uv, triangles, positions, sides)
+                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, sides, plan.regions, ref next)))
                 {
                     foreach (int f in shell.faceIndices) plan.regions[f] = next;
-                    next = CutStrips(shell.faceIndices, uv, triangles, positions, normals, cosMax, halves, plan, next + 1);
+                    next = CutStrips(shell.faceIndices, uv, triangles, positions, sides, plan, next + 1);
                 }
                 if (next - first > 1) { plan.cuts += next - first - 1; ++plan.shells; }
             }
             return plan;
+        }
+
+        // The way every face faces, and the quads that go into pieces whole.
+        sealed class Sides
+        {
+            static readonly float CosMax = Mathf.Cos(MaxAngle * Mathf.Deg2Rad);
+
+            /// <summary>Per face its own normal, zero without 3D area.</summary>
+            internal readonly Vector3[] normals;
+            readonly Vector3[] seeds;
+            readonly int[] halves;
+
+            // A quad goes whole while both its halves are within the angle of the way it faces between them; one
+            // folded further goes as two triangles.
+            internal Sides(int[] triangles, Vector3[] positions, int[] otherHalves)
+            {
+                normals = seeds = MeshGeometry.FaceNormals(positions, triangles);
+                if (otherHalves == null) return;
+                seeds = (Vector3[])normals.Clone();
+                halves = (int[])otherHalves.Clone();
+                for (int f = 0; f < halves.Length; ++f)
+                {
+                    int half = halves[f];
+                    if (half < f) continue;
+                    // The halves are a b c and a c d.
+                    Vector3 a = positions[triangles[f * 3]], b = positions[triangles[f * 3 + 1]], c = positions[triangles[f * 3 + 2]], d = positions[triangles[half * 3 + 2]];
+                    var between = Vector3.Cross(c - a, d - b);
+                    float length = between.magnitude;
+                    if (length > 0 && Within(normals[f], between / length) && Within(normals[half], between / length))
+                        seeds[f] = seeds[half] = between / length;
+                    else if (normals[f] != Vector3.zero && normals[half] != Vector3.zero) halves[f] = halves[half] = -1;
+                }
+            }
+
+            /// <summary>The other half of a face's quad, -1 for a triangle and for a quad that goes as two.</summary>
+            internal int Half(int face) => halves == null ? -1 : halves[face];
+
+            /// <summary>The normal of a piece grown from a face: the face's, or its quad's.</summary>
+            internal Vector3 Seed(int face) => seeds[face];
+
+            /// <summary>Whether a face, with its quad, faces within the angle of a piece's normal.</summary>
+            internal bool Fits(int face, Vector3 seedNormal)
+                => Within(normals[face], seedNormal) && (Half(face) < 0 || Within(normals[Half(face)], seedNormal));
+
+            // A face without a normal (no area) goes with its neighbour.
+            static bool Within(Vector3 normal, Vector3 seedNormal)
+                => normal == Vector3.zero || seedNormal == Vector3.zero || Vector3.Dot(normal, seedNormal) >= CosMax;
         }
 
         // Whether the faces collapsed in UV0 hold most of a shell's 3D area. Its UV0 then
@@ -72,10 +118,10 @@ namespace SashaRX.UnityMeshLab
         // on faces with no UV area, the rest stretched 20 to 800 times) is cut like a collapsed
         // one. Kept whole, the faces left between its collapsed bevels faced seven ways and no
         // projection or ARAP could give it a shape: it stayed 200 times under the density.
-        static bool MostlyCollapsed(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Vector3[] normals, int[] halves)
+        static bool MostlyCollapsed(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Sides sides)
         {
             var collapsed = new List<int>();
-            Classify(faces, uv, triangles, positions, normals, halves, collapsed, new HashSet<int>());
+            Classify(faces, uv, triangles, positions, sides, collapsed, new HashSet<int>());
             if (collapsed.Count == 0) return false;
             double collapsedArea = collapsed.Sum(f => FaceArea(f, triangles, positions));
             double total = faces.Sum(f => FaceArea(f, triangles, positions));
@@ -83,10 +129,9 @@ namespace SashaRX.UnityMeshLab
         }
 
         // Grows a shell's pieces and keeps them when there is more than one; otherwise leaves next as it was.
-        static bool FacesMoreThanOneWay(List<int> faces, int[] triangles, Vector3[] positions, Vector3[] normals, float cosMax,
-            int[] halves, int[] regions, ref int next)
+        static bool FacesMoreThanOneWay(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, ref int next)
         {
-            int grown = Grow(faces, triangles, positions, normals, cosMax, halves, regions, next);
+            int grown = Grow(faces, triangles, positions, sides, regions, next);
             if (grown - next < 2) return false;
             next = grown;
             return true;
@@ -94,25 +139,24 @@ namespace SashaRX.UnityMeshLab
 
         // Grows pieces across shared edges from the largest unassigned face, each keeping the
         // faces within the angle of that face's normal; returns the next free piece id.
-        static int Grow(List<int> faces, int[] triangles, Vector3[] positions, Vector3[] normals, float cosMax,
-            int[] halves, int[] regions, int next)
+        static int Grow(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, int next)
         {
             var byEdge = FacesByEdge(faces, triangles);
             var assigned = new HashSet<int>();
             foreach (int seed in faces.OrderByDescending(f => FaceArea(f, triangles, positions)).ThenBy(f => f))
             {
                 if (assigned.Contains(seed)) continue;
-                GrowPiece(seed, next++, triangles, normals, cosMax, halves, byEdge, assigned, regions);
+                GrowPiece(seed, next++, triangles, sides, byEdge, assigned, regions);
             }
             return next;
         }
 
         // The piece of one seed: every face reached across shared edges that faces within the angle of the seed,
         // a quad with both its halves.
-        static void GrowPiece(int seed, int piece, int[] triangles, Vector3[] normals, float cosMax,
-            int[] halves, Dictionary<(int, int), List<int>> byEdge, HashSet<int> assigned, int[] regions)
+        static void GrowPiece(int seed, int piece, int[] triangles, Sides sides,
+            Dictionary<(int, int), List<int>> byEdge, HashSet<int> assigned, int[] regions)
         {
-            var seedNormal = normals[seed];
+            var seedNormal = sides.Seed(seed);
             var open = new Queue<int>();
             Take(seed);
             while (open.Count > 0)
@@ -120,7 +164,7 @@ namespace SashaRX.UnityMeshLab
                 int f = open.Dequeue();
                 for (int e = 0; e < 3; ++e)
                     foreach (int g in byEdge[EdgeKey(triangles, f, e)])
-                        if (!assigned.Contains(g) && Faces(normals[g], seedNormal, cosMax)) Take(g);
+                        if (!assigned.Contains(g) && sides.Fits(g, seedNormal)) Take(g);
             }
 
             void Take(int f)
@@ -128,24 +172,24 @@ namespace SashaRX.UnityMeshLab
                 assigned.Add(f);
                 regions[f] = piece;
                 open.Enqueue(f);
-                if (halves != null && halves[f] >= 0 && !assigned.Contains(halves[f])) Take(halves[f]);
+                int half = sides.Half(f);
+                if (half >= 0 && !assigned.Contains(half)) Take(half);
             }
         }
 
         // Cuts the collapsed strips off a shell that has UV area into pieces of their own;
         // returns the next free piece id.
-        static int CutStrips(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Vector3[] normals,
-            float cosMax, int[] halves, Plan plan, int next)
+        static int CutStrips(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Sides sides, Plan plan, int next)
         {
             var collapsed = new List<int>();
             var healthy = new HashSet<int>();
-            Classify(faces, uv, triangles, positions, normals, halves, collapsed, healthy);
+            Classify(faces, uv, triangles, positions, sides, collapsed, healthy);
             if (collapsed.Count == 0 || healthy.Count == 0) return next;
             foreach (var component in Components(collapsed, triangles))
             {
                 if (component.TrueForAll(f => OnHealthyFaces(f, triangles, healthy))) continue;
                 int before = next;
-                next = Grow(component, triangles, positions, normals, cosMax, halves, plan.regions, next);
+                next = Grow(component, triangles, positions, sides, plan.regions, next);
                 ++plan.strips;
                 plan.stripPieces += next - before;
             }
@@ -155,19 +199,19 @@ namespace SashaRX.UnityMeshLab
         // Splits a shell's faces into collapsed ones (UV0 anisotropy past BevelUvRecovery's limit)
         // and the vertices of the healthy ones; a face without 3D area is neither, and stays with the shell.
         // A quad is collapsed with either half: cut off alone, that half would part the quad.
-        static void Classify(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Vector3[] normals,
-            int[] halves, List<int> collapsed, HashSet<int> healthy)
+        static void Classify(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Sides sides,
+            List<int> collapsed, HashSet<int> healthy)
         {
             foreach (int f in faces)
             {
-                if (Collapsed(f) || halves != null && halves[f] >= 0 && Collapsed(halves[f])) collapsed.Add(f);
-                else if (normals[f] != Vector3.zero)
+                if (Collapsed(f) || sides.Half(f) >= 0 && Collapsed(sides.Half(f))) collapsed.Add(f);
+                else if (sides.normals[f] != Vector3.zero)
                     for (int k = 0; k < 3; ++k) healthy.Add(triangles[f * 3 + k]);
             }
 
             bool Collapsed(int f)
             {
-                if (normals[f] == Vector3.zero) return false;
+                if (sides.normals[f] == Vector3.zero) return false;
                 int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
                 double metric = ReverseUvTransfer.TriangleAnisotropy(positions[a], positions[b], positions[c], uv[a], uv[b], uv[c]);
                 return !double.IsFinite(metric) || metric > BevelUvRecovery.CollapsedAnisotropy;
@@ -189,10 +233,6 @@ namespace SashaRX.UnityMeshLab
                 for (int i = 1; i < shared.Count; ++i) sets.Union(slot[shared[0]], slot[shared[i]]);
             return faces.GroupBy(f => sets.Find(slot[f])).Select(g => g.ToList());
         }
-
-        // A face without a normal (no area) goes with its neighbour.
-        static bool Faces(Vector3 normal, Vector3 seedNormal, float cosMax)
-            => normal == Vector3.zero || seedNormal == Vector3.zero || Vector3.Dot(normal, seedNormal) >= cosMax;
 
         static Dictionary<(int, int), List<int>> FacesByEdge(List<int> faces, int[] triangles)
         {

@@ -1069,10 +1069,6 @@ namespace SashaRX.UnityMeshLab
             {
                 var sc = splitCandidates[i];
                 if (sc.entry.renderer == null) continue;
-                var mesh = sc.entry.originalMesh ?? sc.entry.fbxMesh;
-                if (mesh == null) continue;
-
-                var mats = sc.entry.renderer.sharedMaterials;
                 using (var scope = new EditorGUILayout.HorizontalScope())
                 {
                     if (UiList.Pressed(SplitKeys, scope.rect)) splitFocus = i;
@@ -1080,16 +1076,11 @@ namespace SashaRX.UnityMeshLab
                     sc.include = GUILayout.Toggle(sc.include, UiContent.Temp("", SplitTip), GUILayout.Width(UiTheme.CheckWidth));
                     UiLandmarks.MarkLast("Tick to split", SplitTip);
                     splitCandidates[i] = sc;
-                    EditorGUILayout.LabelField($"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {mesh.subMeshCount} submeshes", EditorStyles.miniLabel);
+                    EditorGUILayout.LabelField($"LOD{sc.entry.lodIndex} {sc.entry.renderer.name}: {sc.parts.Count} materials", EditorStyles.miniLabel);
                 }
                 if (!sc.include) continue;
 
-                // The output names, as FixMeshSplitByMaterial makes them.
-                string srcName = MeshNaming.SplitLodSuffix(sc.entry.renderer.name, out string lodSuffix);
-                var created = new List<string>();
-                for (int s = 0; s < mesh.subMeshCount && s < mats.Length; s++)
-                    created.Add($"{srcName}_{(mats[s] != null ? mats[s].name : $"mat{s}")}{lodSuffix}");
-                UiStatus.Note($"Removes {sc.entry.renderer.name}; creates {string.Join(", ", created)}.");
+                UiStatus.Note($"Removes {sc.entry.renderer.name}; creates {string.Join(", ", sc.parts)}.");
             }
 
             // Up / Down move the focused mesh, Space ticks it.
