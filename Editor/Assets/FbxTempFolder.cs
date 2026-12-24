@@ -37,7 +37,7 @@ namespace SashaRX.UnityMeshLab
             if (holds == 0)
             {
                 spent.Clear();
-                if (AssetDatabase.IsValidFolder(Folder)) DeleteFolder();
+                DeleteFolder();
             }
             holds++;
             return new Held();

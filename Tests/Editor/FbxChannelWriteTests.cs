@@ -1943,25 +1943,36 @@ namespace SashaRX.UnityMeshLab.Tests
             document.ExportScene(document.Scene, Path.GetFullPath(target), new FbxWriteSettings(true, true).WriterFormat(document.Manager), io);
         }
 
-        // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them.
-        [Test]
-        public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder()
+        // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them, also
+        // one that was written and not imported yet, which the asset database does not know.
+        [TestCase(true)] [TestCase(false)]
+        public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder(bool known)
         {
             const string leftFolder = "Assets/__MeshLabTemp";
             string left = leftFolder + "/corner_tags_left.mat";
             using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
-            if (!AssetDatabase.IsValidFolder(leftFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(leftFolder));
-            AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")), left);
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            if (known)
+            {
+                if (!AssetDatabase.IsValidFolder(leftFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(leftFolder));
+                AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")), left);
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            }
             var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
             var working = asset.Own(UnityEngine.Object.Instantiate(imported));
             working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            if (!known)
+            {
+                Directory.CreateDirectory(Path.GetFullPath(leftFolder));
+                File.WriteAllText(Path.GetFullPath(left), "a copy that was never imported");
+                Assert.IsFalse(AssetDatabase.IsValidFolder(leftFolder));
+            }
 
             Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
                 new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxExportIntent.VertexColors, null, null));
 
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<Material>(left));
             Assert.IsFalse(AssetDatabase.IsValidFolder(leftFolder));
+            Assert.IsFalse(Directory.Exists(Path.GetFullPath(leftFolder)));
         }
 
         [Test]
@@ -2012,7 +2023,6 @@ namespace SashaRX.UnityMeshLab.Tests
             var working = asset.Own(UnityEngine.Object.Instantiate(imported));
             working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
             if (editedUv) working.uv2 = working.uv2.Select(uv => uv + new Vector2(.05f, 0)).ToArray();
-            var expected = working.uv2;
             FbxImportCache.Clear();
 
             List<(string[] imported, string[] deleted)> passes;
@@ -2035,7 +2045,11 @@ namespace SashaRX.UnityMeshLab.Tests
 
             var saved = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
             Assert.IsTrue(saved.colors.All(color => color == Color.red));
-            foreach (var uv in saved.uv2) Assert.IsTrue(expected.Any(e => Vector2.Distance(e, uv) < 1e-5f), $"{uv}");
+            Assert.AreEqual(working.vertexCount, saved.vertexCount);
+            for (int v = 0; v < saved.vertexCount; v++)
+                Assert.IsTrue(Enumerable.Range(0, working.vertexCount).Any(w =>
+                    Vector3.Distance(working.vertices[w], saved.vertices[v]) < 1e-5f && Vector2.Distance(working.uv[w], saved.uv[v]) < 1e-5f
+                    && Vector2.Distance(working.uv2[w], saved.uv2[v]) < 1e-5f), $"{v}: {saved.uv2[v]}");
         }
 
         // UVs that are all the file's own leave the source as it is, and a file asked for beside it is made all the same.
