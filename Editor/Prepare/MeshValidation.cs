@@ -9,9 +9,9 @@ using System.Linq;
 using System.Globalization;
 using UnityEngine;
 using UnityEngine.Rendering;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class MeshValidation
     {

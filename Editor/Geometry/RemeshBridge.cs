@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Bounded, audited annular zipper. Rim vertices are never moved or resampled.</summary>
     internal static class RemeshBridge

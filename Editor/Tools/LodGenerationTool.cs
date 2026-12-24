@@ -18,7 +18,7 @@ using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("lod_generation", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
     internal sealed partial class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences, IUvToolPreviewLod, IUvToolSave

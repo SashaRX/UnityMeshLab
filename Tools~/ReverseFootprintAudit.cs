@@ -18,7 +18,7 @@ public static class ReverseFootprintAudit
     public static void Run()
     {
         string root=Environment.GetEnvironmentVariable("MESHLAB_FOOTPRINT_INPUT");
-        var type=AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("SashaRX.UnityMeshLab.ReverseUvNativeFamilyPacking")).First(t=>t!=null);
+        var type=AppDomain.CurrentDomain.GetAssemblies().Select(a=>a.GetType("SashaRX.MeshLab.ReverseUvNativeFamilyPacking")).First(t=>t!=null);
         var method=type.GetMethod("Footprint",BindingFlags.Static|BindingFlags.NonPublic);
         foreach(var model in new[]{"Modern_Kitchen_A","kamaz_Off"})
         {

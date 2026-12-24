@@ -60,7 +60,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal enum UiJobOutcome
     {

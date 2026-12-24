@@ -3,7 +3,7 @@
 // the guide explains it in the reader's language, and so do the buttons of the guide.
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class GuideWords
     {

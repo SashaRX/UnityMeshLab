@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Owned by the active Mesh Lab texture packing tab.
     internal sealed class TextureChannelPackerPanel : ScriptableObject

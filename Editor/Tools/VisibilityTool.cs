@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("visibility", MeshLabLibraries.Geometry)]
     internal sealed partial class VisibilityTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences

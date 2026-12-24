@@ -1,4 +1,4 @@
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A core level's account in words, as the LOD Gen tab and the log show it: what it

@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     [Category("ProbeStairAcceptance")]
     public sealed class ProbeOutlineStairAcceptanceTests

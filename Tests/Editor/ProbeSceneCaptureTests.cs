@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Objects are built far from the origin in whatever scene is open and removed afterwards; every check reads only them.
     public sealed class ProbeSceneCaptureTests

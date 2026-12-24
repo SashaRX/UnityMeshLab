@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A mesh as the LOD generator reads it: render vertices (a position split where an

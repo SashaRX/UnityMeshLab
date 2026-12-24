@@ -10,7 +10,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Real render meshes and colliders in an additive scene of its own, opened from a generated scene asset and closed
     // unsaved (the test runner's own scene is Untitled and unsaved, and Unity refuses NewScene(Additive) beside such a

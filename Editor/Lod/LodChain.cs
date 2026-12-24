@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What stopped a level where it stands.</summary>
     internal enum LodLimit

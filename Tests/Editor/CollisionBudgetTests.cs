@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A model's triangle limit over the parts of its collider: the proxies give, one step of tolerance at a
     // time, the one that gives the most for the distance it adds first; what cannot give counts as it is, and

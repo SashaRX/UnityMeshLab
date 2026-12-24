@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A moving object's probe: the centre of its renderers not baked into the lightmaps, one per object (an AudioSource stands in
     // for the project's marking component: one in an Editor folder cannot be added), far from the origin

@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Managed provenance of the selected forward result. Owns no Unity objects,
     // is never serialized, and is usable only with its exact ordered mesh/UVs.

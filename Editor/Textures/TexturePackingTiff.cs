@@ -7,7 +7,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Managed, worker-safe decoder for the first image in a classic TIFF file.</summary>
     internal static class TexturePackingTiff

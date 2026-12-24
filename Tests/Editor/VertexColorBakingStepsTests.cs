@@ -11,7 +11,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The Baking tab reads a root's meshes and checks what the colour layers paint in the editor ticks after a change,
     // never in a frame: the steps give what the one call gave.

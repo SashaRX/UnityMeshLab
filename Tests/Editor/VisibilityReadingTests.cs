@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The read of the open scenes as the Visibility tab's job runs it (VisibilityScene.Reading): an object a step, the
     // editor live between two. The walking is given, so no NavMesh is needed.

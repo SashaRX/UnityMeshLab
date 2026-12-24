@@ -7,7 +7,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public class TriangleBvh
     {

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using static System.FormattableString;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A model's collision as a plan over its parts: the rows of its hierarchy (the model, its

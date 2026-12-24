@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>How hard the reducer evens out triangle shapes.</summary>
     internal enum LodRegularize { Off, Light, Full }

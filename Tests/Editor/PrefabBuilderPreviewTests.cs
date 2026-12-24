@@ -3,7 +3,7 @@ using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>What LOD Setup draws over the model with Edges on: the edges of the level the canvas shows, not of all at once.</summary>
     public sealed class PrefabBuilderPreviewTests

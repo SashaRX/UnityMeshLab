@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // TriangleBvh's build on the cores (past 65,536 triangles) against the build on one thread: the same tree node
     // for node, and a cancel still reads as an OperationCanceledException.

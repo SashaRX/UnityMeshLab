@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Make Prefabs Without Them (HiddenMeshVariants): the hidden meshes of a prefab's instances are gone in a Prefab Variant named
     // <Prefab>_removeInvisible, its LODGroup listing what is left, and the instances are the variant's. The prefab stays.

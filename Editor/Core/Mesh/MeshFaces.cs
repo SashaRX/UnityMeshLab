@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The faces of a mesh's submeshes: triangles, and the quads a model imported with Keep Quads has.

@@ -15,7 +15,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The walking read in steps (VisibilityScene.WalkingRead, the Visibility tab's "Reading where the player walks"): the
     // same walking as the read in one call, short main-thread steps, Cancel and a scene opened mid-read leave nothing

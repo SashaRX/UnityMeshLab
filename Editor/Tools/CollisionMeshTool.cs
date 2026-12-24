@@ -13,7 +13,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("collision_mesh", MeshLabLibraries.Collision, MeshLabLibraries.Assets)]
     internal sealed partial class CollisionMeshTool : MeshLabTab, IUvTool3D, IUvToolFbxExport, IUvToolPreviewLod

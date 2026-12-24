@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Positions stay in UV space. Panning/zooming changes only DrawMeshNow's matrix;
     // colour/selection changes replace one batch, and topology invalidation clears all.

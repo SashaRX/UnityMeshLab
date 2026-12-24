@@ -3,7 +3,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public sealed class FbxReferenceFixture : MonoBehaviour
     {

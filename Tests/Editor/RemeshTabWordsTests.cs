@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests.Editor
+namespace SashaRX.MeshLab.Tests.Editor
 {
     /// <summary>What Remesh &amp; Bake says of a run: the meshes and holes it left out, and the part of the texture it missed.</summary>
     public sealed class RemeshTabWordsTests

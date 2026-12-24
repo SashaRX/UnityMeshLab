@@ -20,7 +20,7 @@ using Autodesk.Fbx;
 using UnityEditor;
 #endif
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The geometry faults <see cref="FbxGeometryCleanup"/> removes from an FBX.</summary>
     [Flags]

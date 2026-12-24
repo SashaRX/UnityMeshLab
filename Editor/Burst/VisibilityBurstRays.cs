@@ -3,7 +3,7 @@ using Unity.Burst;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A point's lines of sight to a slice of its eyes, compiled by Burst: VisibilityAnalysis.Sees and TriangleBvh.Occluded
     // (recent blockers first, then the tree, the children nearest first) step for step, through TriangleBvh's own

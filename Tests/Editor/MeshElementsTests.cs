@@ -1,7 +1,7 @@
 // MeshElementsTests.cs — a mesh's elements: polygons sharing a point are one element, numbered by first polygon.
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class MeshElementsTests
     {

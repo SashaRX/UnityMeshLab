@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public sealed class WindowPreferencesTests
     {
@@ -197,7 +197,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void TexturePackerHasOnlyAnEmbeddedTabEntryPoint()
         {
             var assembly = typeof(TextureChannelPackerTool).Assembly;
-            Assert.That(assembly.GetType("SashaRX.UnityMeshLab.TextureChannelPackerWindow"), Is.Not.Null, "Saved layouts require the migration adapter; the packer UI lives only in the hub tab.");
+            Assert.That(assembly.GetType("SashaRX.MeshLab.TextureChannelPackerWindow"), Is.Not.Null, "Saved layouts require the migration adapter; the packer UI lives only in the hub tab.");
             foreach (var type in assembly.GetTypes())
                 foreach (var method in type.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
                     foreach (MenuItem menu in method.GetCustomAttributes(typeof(MenuItem), false))

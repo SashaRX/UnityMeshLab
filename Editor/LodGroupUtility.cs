@@ -9,7 +9,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class LodGroupUtility
     {

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The one question before a save overwrites FBX files: the rows it lists and what each answer saves.
     public class FbxOverwritePromptTests

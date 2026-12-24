@@ -20,7 +20,7 @@ using System.IO.Compression;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class ProbeAstarCache
     {

@@ -2,7 +2,7 @@ using System;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // TriangleRays: the plugin's answers (Embree) against TriangleBvh's on the same triangles, and the managed path the
     // tree falls back to. The native half is skipped where the meshlab-rays plugin is not in the package (macOS for now).

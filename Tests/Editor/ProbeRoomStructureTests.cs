@@ -3,7 +3,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A room's probes from the structure of its air (ProbeRoomStructure): the room's corners as the outline's vertices, low and
     // high, every probe of the room inside it.

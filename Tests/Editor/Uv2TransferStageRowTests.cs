@@ -1,7 +1,7 @@
 using System.Reflection;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// The UV2 Transfer tab draws its pipeline as the shared layer's stage rows (Editor/Uv/UvTransferWorkflow.Panel.cs):

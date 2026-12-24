@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Editor-only (Unity objects): runs in the Unity test runner, not the console harness.
     public class MeshSplitMergeTests

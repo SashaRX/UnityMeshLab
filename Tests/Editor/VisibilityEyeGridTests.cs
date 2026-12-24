@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The eye grid answers as a walk over every eye: the same eyes in the same order (distance, then index), the same
     // nearest distance, on scattered eyes and on a lattice where many stand at one distance.

@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Separates overlapping chart branches by rotating about their sole shared UV vertex.</summary>
     internal static class UvPointJunctionRecovery

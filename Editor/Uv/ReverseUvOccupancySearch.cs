@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // An immutable occupancy snapshot can serve every rotation of one family.
     // Each Find owns its mask/cursors. Older plugins keep the legacy path.

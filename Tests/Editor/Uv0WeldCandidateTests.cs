@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The Cleanup scan offers Batch Weld for a mesh the weld changes, and for no other; by
     // position it welds across UVs but keeps a hard edge.

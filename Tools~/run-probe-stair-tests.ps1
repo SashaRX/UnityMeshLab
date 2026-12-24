@@ -133,7 +133,7 @@ try {
         New-Item -ItemType Directory -Path $metrics -Force | Out-Null
         [Environment]::SetEnvironmentVariable('MESHLAB_STAIR_METRICS_DIR', $metrics, 'Process')
         $package = if ($label -eq 'A') { $packages.A } else { $packages.B }
-        $filter = if ($label -eq 'B-Probe') { 'SashaRX.UnityMeshLab.Tests.Probe' } else { 'SashaRX.UnityMeshLab.Tests.ProbeDiagonalStairTests' }
+        $filter = if ($label -eq 'B-Probe') { 'SashaRX.MeshLab.Tests.Probe' } else { 'SashaRX.MeshLab.Tests.ProbeDiagonalStairTests' }
         $runError = $null
         try {
             & $runner -Root $package -TemplateProject $template -UnityPath $unity -Output $output `

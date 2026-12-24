@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Which edits put a visibility result out of date: those of what a run reads, named in words, and none of the rest.
     public sealed class VisibilitySceneChangesTests

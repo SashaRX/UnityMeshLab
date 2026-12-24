@@ -23,7 +23,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What a conversion to metres changes in a model's import without it being seen.</summary>
     [Flags]

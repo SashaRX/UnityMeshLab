@@ -3,7 +3,7 @@
 // beside them reads as another one.
 using System.Globalization;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class UiNumber
     {

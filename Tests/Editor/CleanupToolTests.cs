@@ -4,7 +4,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class CleanupToolTests
     {
@@ -15,7 +15,7 @@ namespace SashaRX.UnityMeshLab.Tests
         static bool TryParseLodIndex(string name, out int lodIndex)
         {
             var type = typeof(CleanupTool).Assembly.GetType(
-                "SashaRX.UnityMeshLab.MeshHygieneUtility");
+                "SashaRX.MeshLab.MeshHygieneUtility");
             Assert.IsNotNull(type, "MeshHygieneUtility not found in the editor assembly");
             var method = type.GetMethod(
                 "TryParseLodIndex", BindingFlags.NonPublic | BindingFlags.Static);

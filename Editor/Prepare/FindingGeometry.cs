@@ -8,7 +8,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What to draw of one finding, in the mesh's own space: triangles, edges and points as vertex indices.</summary>
     internal sealed class FindingShape

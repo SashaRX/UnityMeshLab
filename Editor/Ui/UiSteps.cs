@@ -20,7 +20,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One step of a tab that works in steps, as the list shows it.</summary>
     internal struct UiStep

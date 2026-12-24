@@ -3,7 +3,7 @@
 // split/merge (each used to carry its own subset).
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class RendererSettings
     {

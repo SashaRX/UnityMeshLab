@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Triangulation-independent subdivision in UV space, performed
     /// before any chart has descendants. Each new corner retains barycentric

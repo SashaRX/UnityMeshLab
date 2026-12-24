@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A probe's weight by its purpose and its place, and where the probe left of two merged ones stands.
     public sealed class ProbeWeightsTests

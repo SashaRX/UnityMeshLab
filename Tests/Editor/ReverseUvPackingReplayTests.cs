@@ -5,7 +5,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Optional isolated replay of a completed private chain: separates
     /// final packing from projection and retains exported Float32 geometry.</summary>

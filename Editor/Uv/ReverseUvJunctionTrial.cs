@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Prepare unpublished seed charts before projection. Refinement
     /// inside an established chain must preserve inherited regions and metric.</summary>

@@ -8,7 +8,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// RAII-style Undo group scope. Opens an undo group on construction, collapses

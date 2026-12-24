@@ -10,7 +10,7 @@ using System.Runtime.CompilerServices;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Persistence of <see cref="Uv2DataAsset"/> sidecars. Nothing here touches the

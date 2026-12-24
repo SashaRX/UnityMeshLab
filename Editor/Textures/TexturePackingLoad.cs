@@ -7,7 +7,7 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Networking;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Poll on the editor thread. File reads and image decompression do not block IMGUI.</summary>
     public sealed class TexturePackingLoad : IDisposable

@@ -16,7 +16,7 @@
 // Edit the List makes it), or Run Selected Models (the models and folders selected in the Project window).
 // Frame gaps are only meaningful in batch mode or with the editor in focus (an editor in the background ticks slowly).
 // Batch (no -quit: the run goes on from the editor update and exits when the report is written):
-//   Unity.exe -batchmode -projectPath P -executeMethod SashaRX.UnityMeshLab.SmokeRun.RunBatch
+//   Unity.exe -batchmode -projectPath P -executeMethod SashaRX.MeshLab.SmokeRun.RunBatch
 //     [-smokeList D:\smoke.txt]                      the list (default: ProjectSettings/MeshLabSmokeModels.txt)
 //     [-smokeModels "Assets/A.fbx;Assets/Props"]     entries in place of a list
 //     [-smokeOut D:\Temp\smoke]                      the report's folder (default: Library/MeshLab/Smoke/<time>)
@@ -36,7 +36,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Public only for Unity -executeMethod.</summary>
     public static class SmokeRun
