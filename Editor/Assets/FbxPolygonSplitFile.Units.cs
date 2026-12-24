@@ -39,9 +39,13 @@ namespace SashaRX.UnityMeshLab
         };
 
         // The lengths of a camera, a light, a dummy or a bone (the size it is drawn at in a 3D program).
+        // A camera's clipping planes, with the distance a camera has that says none. Unity's import counts the file's unit into them
+        // twice (the number times the unit in centimetres squared, over 100), so they are divided twice to stay where they are in Unity.
+        static readonly Dictionary<string, double> CameraPlanes = new Dictionary<string, double>(StringComparer.Ordinal) { ["NearPlane"] = 10, ["FarPlane"] = 4000 };
+
         static readonly HashSet<string> AttributeLengths = new HashSet<string>(StringComparer.Ordinal)
         {
-            "Position", "InterestPosition", "NearPlane", "FarPlane", "FrontPlaneDistance", "BackPlaneDistance", "FocusDistance",
+            "Position", "InterestPosition", "FrontPlaneDistance", "BackPlaneDistance", "FocusDistance",
             "DecayStart", "NearAttenuationStart", "NearAttenuationEnd", "FarAttenuationStart", "FarAttenuationEnd", "Size",
         };
 
@@ -120,7 +124,7 @@ namespace SashaRX.UnityMeshLab
         static int ArrayLength(Node node) => BitConverter.ToInt32(node.properties[0], 1);
 
         static bool IsLength(Node target, string property)
-            => property != null && (target.name == ModelRecord && NodeLengths.Contains(property) || target.name == AttributeRecord && AttributeLengths.Contains(property));
+            => property != null && (target.name == ModelRecord && NodeLengths.Contains(property) || target.name == AttributeRecord && (AttributeLengths.Contains(property) || CameraPlanes.ContainsKey(property)));
 
         /// <summary>
         /// Writes the binary FBX at <paramref name="source"/> to <paramref name="destination"/> in metres. Throws when it cannot
@@ -148,13 +152,14 @@ namespace SashaRX.UnityMeshLab
         static void ConvertLengths(List<Node> roots, double unitsPerMetre)
         {
             CurvesToConvert(roots, out var curveNodes, out var curves);
+            WritePlanes(roots);
             foreach (var record in roots.First(n => n.name == "Objects").children)
             {
                 switch (record.name)
                 {
                     case ModelRecord: DivideProperties(record, NodeLengths, unitsPerMetre); break;
                     case AttributeRecord:
-                        DivideProperties(record, AttributeLengths, unitsPerMetre);
+                        DivideAttribute(record, unitsPerMetre);
                         // A camera also keeps where it stands and looks as records of its own.
                         foreach (var place in record.children.Where(c => c.name == "Position" || c.name == "LookAt")) DivideValues(place, 0, unitsPerMetre);
                         break;
@@ -180,12 +185,45 @@ namespace SashaRX.UnityMeshLab
             foreach (var type in roots.FirstOrDefault(n => n.name == "Definitions")?.children.Where(n => n.name == "ObjectType") ?? Enumerable.Empty<Node>())
             {
                 string of = type.properties.Count > 0 ? StringValue(type.properties[0]) : null;
-                var names = of == ModelRecord ? NodeLengths : of == AttributeRecord ? AttributeLengths : null;
-                if (names == null) continue;
-                foreach (var template in type.children.Where(n => n.name == "PropertyTemplate")) DivideProperties(template, names, unitsPerMetre);
+                foreach (var template in type.children.Where(n => n.name == "PropertyTemplate"))
+                {
+                    if (of == ModelRecord) DivideProperties(template, NodeLengths, unitsPerMetre);
+                    else if (of == AttributeRecord) DivideAttribute(template, unitsPerMetre);
+                }
             }
             SetMetres(roots);
         }
+
+        static void DivideAttribute(Node record, double unitsPerMetre)
+        {
+            DivideProperties(record, AttributeLengths, unitsPerMetre);
+            DivideProperties(record, CameraPlanes.Keys, unitsPerMetre * unitsPerMetre);
+        }
+
+        // Gives a camera the planes that neither it nor its type's template says: left out, they would be the FBX's own numbers
+        // in metres.
+        static void WritePlanes(List<Node> roots)
+        {
+            var said = new HashSet<string>(roots.Where(n => n.name == "Definitions").SelectMany(n => n.children)
+                .SelectMany(type => type.children).Where(t => t.name == "PropertyTemplate" && t.properties.Count > 0 && StringValue(t.properties[0]) == "FbxCamera")
+                .SelectMany(PropertyNames), StringComparer.Ordinal);
+            foreach (var camera in roots.First(n => n.name == "Objects").children.Where(r => r.name == AttributeRecord && Kind(r) == "Camera"))
+            {
+                var missing = CameraPlanes.Where(p => !said.Contains(p.Key) && !PropertyNames(camera).Contains(p.Key)).ToList();
+                if (missing.Count == 0) continue;
+                var properties = camera.Child(PropertiesRecord);
+                if (properties == null)
+                {
+                    properties = new Node { name = PropertiesRecord };
+                    camera.children.Add(properties);
+                }
+                camera.terminated = properties.terminated = true;
+                foreach (var plane in missing) properties.children.Add(NumberProperty(plane.Key, "Number", "", "A", plane.Value));
+            }
+        }
+
+        static IEnumerable<string> PropertyNames(Node record)
+            => (record.Child(PropertiesRecord)?.children ?? new List<Node>()).Where(p => p.name == "P" && p.properties.Count >= 5).Select(p => StringValue(p.properties[0]));
 
         // The box a geometry may keep of itself.
         static readonly HashSet<string> BoxLengths = new HashSet<string>(StringComparer.Ordinal) { "BBoxMin", "BBoxMax" };
@@ -195,17 +233,23 @@ namespace SashaRX.UnityMeshLab
 
         static void SetMetres(List<Node> roots)
         {
-            byte[] metres = new byte[9];
-            metres[0] = (byte)'D';
-            Buffer.BlockCopy(BitConverter.GetBytes(Metre), 0, metres, 1, 8);
-            if (UnitRecord(roots) is Node unit) { unit.properties[4] = metres; return; }
-            var named = new Node { name = "P" };
-            foreach (string text in new[] { UnitProperty, "double", "Number", "" }) named.properties.Add(StringProperty(text));
-            named.properties.Add(metres);
-            roots.First(n => n.name == "GlobalSettings").Child(PropertiesRecord).children.Add(named);
+            var metres = NumberProperty(UnitProperty, "double", "Number", "", Metre);
+            if (UnitRecord(roots) is Node unit) unit.properties[4] = metres.properties[4];
+            else roots.First(n => n.name == "GlobalSettings").Child(PropertiesRecord).children.Add(metres);
         }
 
-        static void DivideProperties(Node record, HashSet<string> names, double by)
+        static Node NumberProperty(string name, string type, string label, string flags, double value)
+        {
+            var property = new Node { name = "P" };
+            foreach (string text in new[] { name, type, label, flags }) property.properties.Add(StringProperty(text));
+            byte[] number = new byte[9];
+            number[0] = (byte)'D';
+            Buffer.BlockCopy(BitConverter.GetBytes(value), 0, number, 1, 8);
+            property.properties.Add(number);
+            return property;
+        }
+
+        static void DivideProperties(Node record, ICollection<string> names, double by)
         {
             foreach (var p in record.Child(PropertiesRecord)?.children ?? new List<Node>())
                 if (p.name == "P" && p.properties.Count >= 5 && names.Contains(StringValue(p.properties[0]) ?? "")) DivideValues(p, 4, by);

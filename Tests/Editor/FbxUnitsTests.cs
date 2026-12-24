@@ -80,6 +80,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ACameraOrALightThatWouldShowOtherwise_IsADifference()
+        {
+            GameObject was = new GameObject("Was", typeof(Camera)), now = new GameObject("Now", typeof(Camera)), empty = new GameObject("Empty");
+            GameObject lamp = new GameObject("Lamp", typeof(Light)), dim = new GameObject("Dim", typeof(Light));
+            try
+            {
+                Assert.IsNull(FbxUnits.Viewpoint(was, now));
+                Assert.IsNull(FbxUnits.Viewpoint(empty, empty));
+                Assert.IsNotNull(FbxUnits.Viewpoint(was, empty));
+                now.GetComponent<Camera>().farClipPlane = was.GetComponent<Camera>().farClipPlane * 100;
+                StringAssert.Contains("clipping planes", FbxUnits.Viewpoint(was, now));
+                Assert.IsNull(FbxUnits.Viewpoint(lamp, dim));
+                dim.GetComponent<Light>().range = lamp.GetComponent<Light>().range / 100;
+                StringAssert.Contains("light", FbxUnits.Viewpoint(lamp, dim));
+            }
+            finally { foreach (var o in new[] { was, now, empty, lamp, dim }) UnityEngine.Object.DestroyImmediate(o); }
+        }
+
+        [Test]
         public void AHashOfTheFileAnotherToolKeeps_IsFound()
         {
             string path = Path.Combine(Path.GetTempPath(), "meshlab-units-" + Guid.NewGuid().ToString("N"));

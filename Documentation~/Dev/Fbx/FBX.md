@@ -195,7 +195,9 @@ Prepare's Fix changes the unit alone (`FbxUnits`, the recipe's Convert to Metres
 divided (`FbxPolygonSplitFile.ConvertToMetres`: points, shapes, places and pivots, the skin's and the bind pose's matrices, the
 curves that move a node, cameras and lights), and nothing is baked, turned or exported again. So the import, which multiplied
 by the unit before, comes out the same with the same IDs. Before the file is replaced both versions are imported and compared; a
-difference leaves the file as it was. The comparison is made without Mesh Compression, which rounds the normals anew at the
+difference leaves the file as it was. A camera's near and far planes are divided twice: Unity's import counts the file's unit into
+them twice (value × unit² / 100, the unit in centimetres; measured on five units), so in another program they stand nearer than
+they did. The comparison is made without Mesh Compression, which rounds the normals anew at the
 import. Points are multiplied as floats, the way Unity's import does it; where Unity still numbers the vertices anew, the
 model passes if every face is found again and nothing keeps data by vertex number. A text or pre-2011 file, a constraint, a point cache and a model with Convert Units off
 are refused, and so is a model whose `.meta` holds another tool's hash of the file. An import into a live 3ds Max was never checked: its batch start hung on the day.

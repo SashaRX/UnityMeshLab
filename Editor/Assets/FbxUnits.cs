@@ -124,9 +124,11 @@ namespace SashaRX.UnityMeshLab
                 else Convert();
 
                 // Uncompressed: compression rounds by a mesh's box, which rounds in another place itself.
-                var needs = new FbxTempImport.Needs { uncompressed = true };
+                var needs = new FbxTempImport.Needs { uncompressed = true, viewpoints = true };
+                UiJob.UnityCall("importing a copy of the model");
                 was = FbxChannelWrite.ImportTrial(first, assetPath, needs);
                 yield return .3f;
+                UiJob.UnityCall("importing the copy in metres");
                 now = FbxChannelWrite.ImportTrial(second, assetPath, needs);
                 yield return .5f;
                 bool generated = (AssetImporter.GetAtPath(assetPath) as ModelImporter)?.generateSecondaryUV ?? false;
@@ -161,6 +163,7 @@ namespace SashaRX.UnityMeshLab
                     File.Copy(converted, temporary, true);
                     if (FbxPolygonSplitFile.SourceFingerprint(full) != stamp) throw new IOException("the file was saved by something else meanwhile; run Fix again");
                 });
+                UiJob.UnityCall("importing the model in metres");
                 AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
                 note?.Invoke(notes);
                 UvtLog.Info($"[FBX Units] '{assetPath}' converted to metres; its size and places in Unity are as they were.");
@@ -199,7 +202,8 @@ namespace SashaRX.UnityMeshLab
             }
             float reach = Reach(before.Values.OfType<Mesh>());
             foreach (var pair in before)
-                if (pair.Value is GameObject at && Moved(at.transform, ((GameObject)after[pair.Key]).transform, reach) is string moved)
+                if (pair.Value is GameObject at && (Moved(at.transform, ((GameObject)after[pair.Key]).transform, reach)
+                    ?? Viewpoint(at, (GameObject)after[pair.Key])) is string moved)
                 {
                     // The root takes the name of its file, which differs for the two copies; its place does not.
                     found($"'{at.name}' {moved}");
@@ -241,6 +245,19 @@ namespace SashaRX.UnityMeshLab
             if (Quaternion.Angle(was.localRotation, now.localRotation) > .05f) return "would be turned";
             float scale = ValueTolerance * Mathf.Max(1f, Farthest(was.localScale, was.localScale));
             return Near(was.localScale, now.localScale, scale) ? null : "would have another scale";
+        }
+
+        /// <summary>What a camera or a light of <paramref name="was"/> would show otherwise on <paramref name="now"/>; null for nothing.</summary>
+        internal static string Viewpoint(GameObject was, GameObject now)
+        {
+            bool Same(float a, float b) => Mathf.Abs(a - b) <= 1e-3f * Mathf.Max(Mathf.Abs(a), Mathf.Abs(b));
+            bool camera = was.TryGetComponent(out Camera a), light = was.TryGetComponent(out Light l);
+            if (camera != now.TryGetComponent(out Camera b) || light != now.TryGetComponent(out Light m)) return "would have another camera or light";
+            if (camera && !(Same(a.nearClipPlane, b.nearClipPlane) && Same(a.farClipPlane, b.farClipPlane)))
+                return $"would have its camera's clipping planes at {F(b.nearClipPlane)} and {F(b.farClipPlane)} m, not {F(a.nearClipPlane)} and {F(a.farClipPlane)}";
+            if (camera && !(a.orthographic == b.orthographic && Same(a.fieldOfView, b.fieldOfView) && Same(a.orthographicSize, b.orthographicSize)))
+                return "would have its camera see another part of the scene";
+            return !light || l.type == m.type && Same(l.range, m.range) && Same(l.intensity, m.intensity) && Same(l.spotAngle, m.spotAngle) ? null : "would have its light shine otherwise";
         }
 
         /// <summary>
