@@ -296,13 +296,38 @@ namespace SashaRX.UnityMeshLab
             }
             RecordWhole(source, undoLabel);
             var flags = source.hideFlags;
-            // Emptied first: the copy's streams then come in place of the old ones whatever their layout.
-            source.Clear();
-            EditorUtility.CopySerialized(edited, source);
+            CopyContent(edited, source);
             source.hideFlags = flags;
             EditorUtility.SetDirty(source);
             UnityEngine.Object.DestroyImmediate(edited);
             return source;
+        }
+
+        // CopySerialized leaves a mesh with bone weights without a vertex, so what is skinned or has blend shapes is copied
+        // through the mesh's own calls.
+        static void CopyContent(Mesh from, Mesh to)
+        {
+            if (!MeshAccess.IsDeformed(from))
+            {
+                // Emptied first: the copy's streams then come in place of the old ones whatever their layout.
+                to.Clear();
+                EditorUtility.CopySerialized(from, to);
+                return;
+            }
+            to.name = from.name;
+            new MeshVertexStreams(from).Write(to, Enumerable.Range(0, from.vertexCount).ToArray());
+            to.indexFormat = from.indexFormat;
+            to.subMeshCount = from.subMeshCount;
+            for (int s = 0; s < from.subMeshCount; s++)
+                to.SetIndices(from.GetIndices(s, false), from.GetTopology(s), s, true, (int)from.GetBaseVertex(s));
+            var (positions, normals, tangents) = (new Vector3[from.vertexCount], new Vector3[from.vertexCount], new Vector3[from.vertexCount]);
+            for (int shape = 0; shape < from.blendShapeCount; shape++)
+                for (int frame = 0; frame < from.GetBlendShapeFrameCount(shape); frame++)
+                {
+                    from.GetBlendShapeFrameVertices(shape, frame, positions, normals, tangents);
+                    to.AddBlendShapeFrame(from.GetBlendShapeName(shape), from.GetBlendShapeFrameWeight(shape, frame), positions, normals, tangents);
+                }
+            to.bounds = from.bounds;
         }
 
         // How a mesh is edited: as it is, or as a clone in its place, of an asset, of a mesh of the scene, of a scene edit

@@ -171,6 +171,30 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ASkinnedMeshOfTheSceneKeepsItsBonesAndShapes()
+        {
+            scene.boneWeights = Enumerable.Range(0, 6).Select(i => new BoneWeight { boneIndex0 = i % 2, weight0 = 1f }).ToArray();
+            scene.bindposes = new[] { Matrix4x4.identity, Matrix4x4.Translate(Vector3.up) };
+            var moved = Enumerable.Range(0, 6).Select(i => Vector3.forward * i).ToArray();
+            scene.AddBlendShapeFrame("Bulge", 100f, moved, new Vector3[6], new Vector3[6]);
+            var (positions, triangles, uv) = (scene.vertices, scene.triangles, scene.uv);
+            Undo.IncrementCurrentGroup();
+            RunToEnd(Steps(BoundsButton));
+            owned.Add(ofAsset.sharedMesh);
+
+            Assert.AreSame(scene, ofScene.sharedMesh);
+            CollectionAssert.AreEqual(positions, scene.vertices);
+            CollectionAssert.AreEqual(triangles, scene.triangles);
+            CollectionAssert.AreEqual(uv, scene.uv);
+            CollectionAssert.AreEqual(new[] { 0, 1, 0, 1, 0, 1 }, scene.boneWeights.Select(w => w.boneIndex0));
+            CollectionAssert.AreEqual(new[] { Matrix4x4.identity, Matrix4x4.Translate(Vector3.up) }, scene.bindposes);
+            Assert.AreEqual(1, scene.blendShapeCount);
+            var read = new Vector3[6];
+            scene.GetBlendShapeFrameVertices(0, 0, read, new Vector3[6], new Vector3[6]);
+            CollectionAssert.AreEqual(moved, read);
+        }
+
+        [Test]
         public void AFixStoppedBeforeItsLastStepChangesNothing([Values(NormalsButton, TangentsButton, BoundsButton, OptimizeButton, ApplyButton)] string button)
         {
             var assetWas = Content(asset);
