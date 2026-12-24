@@ -203,15 +203,18 @@ Read this before changing any code that writes an FBX.
    into the file. A save of single channels (`FbxExport.WriteChannels`) takes the UV, colour, normal and tangent flags;
    an intent that also names `Materials`, `Collision`, `Hierarchy` or `LodGroup` is refused in the log.
 3. The file is replaced whole or not at all: written to `<file>.tmp`, its header checked, swapped in. The `.meta`
-   survives byte for byte, and with it the GUID. A failure after the swap is a `PostCommitException` that says what is
-   left to do by hand; it is never reported as "not written".
+   survives byte for byte, and with it the GUID; import settings the user applies while the file is written stay. A
+   failure after the swap is a `PostCommitException` that says what is left to do by hand; it is never reported as "not
+   written". A save stopped before the swap leaves the old file, no `.tmp` and none of the maps it made.
 4. The answer is an `FbxWriteOutcome`. A caller that keeps records of the file (the sidecar) follows
    `WrittenUnconfigured` as it follows `Written`.
 
 **The document.**
 
-5. The SDK loads on a worker, a copy and never the original. Unity's import and the exporter's call are the steps that
-   cannot be split (`Tools~/main_thread_holds.txt`).
+5. The SDK loads on a worker, a copy and never the original, and edits and writes the document there
+   (`FbxSourceDocument.Work`, `SaveAtomicSteps`); the swap is on the main thread. The editor is free until then: what
+   must still hold, above all that the file is the one read, is checked again right before the swap (`BeforeReplace`).
+   Unity's import and the exporter's call are the steps that cannot be split (`Tools~/main_thread_holds.txt`).
 6. The FBX version of the source is kept; older than 7.1 becomes 7.1, the oldest the SDK writes. The format is the
    project's (Project Settings ▸ Mesh Lab ▸ Saving ▸ **FBX Format**; Binary by default).
 7. Only a corner whose value changed is written. Others keep their stored doubles bit for bit, and a set stays per
@@ -222,7 +225,9 @@ Read this before changing any code that writes an FBX.
    welding and compression off, and a tight lightmap seam is gone.
 10. Quads and n-gons stay, except one that a new seam or a hard edge crosses: it is cut along the triangles Unity's
     import cut it into, never along a guessed diagonal. A mesh written whole keeps the polygons Unity still shows as the
-    file has them. N-gons always come into Unity as triangles.
+    file has them. N-gons always come into Unity as triangles. A quad of a Keep Quads import with two neighbouring
+    corners at one place shows a triangle and is written as a quad, on four points: a triangle in its place would be a
+    submesh of its own on the next import.
 11. The exporter gets quads only from a mesh imported with Keep Quads, so a rebuild turns it on and leaves it on.
 12. Colours are read and written on layer 0 only. Normals and tangents are written only where the importer reads them
     from the file: under Calculate, Unity would overwrite them.
@@ -231,8 +236,9 @@ Read this before changing any code that writes an FBX.
 14. Geometry goes back to the file's space through the map fitted to the import (`FbxSpaceFit`), never through assumed
     units and axes.
 15. Embedded media are extracted to `<file>.fbm`, in folders named by their content, and imported before the FBX is
-    replaced. An existing map is never overwritten, only image and video files are extracted, and what a failed write
-    created is removed again. A path of another platform keeps its spelling.
+    replaced. An existing map is never overwritten, only image and video files are extracted, and what a write that
+    failed, or was stopped or put back before its import, created is removed again. A path of another platform keeps its
+    spelling.
 
 **The import.**
 

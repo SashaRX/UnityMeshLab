@@ -12,7 +12,7 @@ The names, the assemblies and what each may reference are in `repo-conventions/S
 
 | Folder | What | Imported by Unity |
 |---|---|---|
-| `Editor/` | all code, in five assemblies | yes |
+| `Editor/` | all code, in six assemblies | yes |
 | `Shaders/`, `Plugins/` | shaders and compute; the native binaries | yes |
 | `Tests/` | EditMode tests and fixtures, kept on main and out of `upm` | yes |
 | `Documentation~/`, `Tools~/`, `Native~/` | documents, scripts, C++ and Rust sources | no: a name ending in `~` is skipped and takes no `.meta` |
@@ -35,7 +35,7 @@ A new entry at the root is named in `Tools~/upm_package.sh`: `SHIP` if a project
 - The file name equals `name`. `rootNamespace` is `SashaRX.UnityMeshLab` (tests: `.Tests`), the same for each assembly: the assemblies split what is compiled together, not the namespace.
 - `includePlatforms` and `excludePlatforms` are never both filled.
 - `versionDefines` defines a symbol when a package is there; `defineConstraints` drops the whole assembly when a symbol is missing. A symbol is known only inside the assembly that declares it: `MESHLAB_AI_MODULE` is declared in the Probes, the Editor and the tests' asmdef, `LIGHTMAP_UV_TOOL_FBX_EXPORTER` in the last two. See `_shared/version-gates.md`.
-- A reference to an assembly of a package that may be absent belongs in an assembly of its own behind `defineConstraints`, as `Editor/Burst` does. Unity ignores a missing reference, and the code that needs it then does not compile.
+- A reference to an assembly of a package that may be absent belongs in an assembly of its own behind `defineConstraints`, as `Editor/Burst` and `Editor/UnityCli` do. Unity ignores a missing reference, and the code that needs it then does not compile.
 - `allowUnsafeCode` only where there is unsafe code (Editor, Burst).
 
 ## A new assembly under `Editor/`

@@ -522,6 +522,29 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void AFileSavedBySomethingElseWhileItIsCleanedKeepsThatSave()
+        {
+            string path = Import(Strip(new[] { new[] { 8, 9, 10, 11 } }));
+            string full = Path.GetFullPath(path);
+            var edited = FbxGeometryCleanup.EditFile(FbxGeometryCleanup.ReadWrite(path, new[] { "Strip" }, FbxCleanupFaults.All));
+            Assert.IsTrue(edited.Changed);
+            // A modelling tool's save, as far as the cleanup can see: the file is not the one it read.
+            File.SetLastWriteTimeUtc(full, File.GetLastWriteTimeUtc(full).AddMinutes(1));
+            string hash = Hash(path);
+            bool done = false;
+            var error = Assert.Throws<IOException>(() =>
+            {
+                using var steps = FbxGeometryCleanup.CommitSteps(edited, null, true, _ => done = true);
+                while (steps.MoveNext()) { /* each step right after the last */ }
+            });
+            StringAssert.Contains("something else saved the file", error.Message);
+            Assert.IsFalse(done);
+            Assert.AreEqual(hash, Hash(path));
+            Assert.IsFalse(File.Exists(full + ".tmp"), "the copy written goes");
+            Assert.IsFalse(edited.Changed, "the document is let go");
+        }
+
+        [Test]
         public void AFileThatCannotBeReadIsNeitherCleanNorWritten()
         {
             string path = folder + "/broken.fbx";

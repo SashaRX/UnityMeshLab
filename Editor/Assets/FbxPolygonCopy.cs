@@ -624,10 +624,9 @@ namespace SashaRX.UnityMeshLab
             return p => byPolygon.TryGetValue(p, out var list) && list.Count == topology.polygonSizes[p] - 2 ? list : null;
         }
 
-        /// <summary>The polygons of <paramref name="mesh"/> on node material <paramref name="material"/>, in order.</summary>
-        internal static List<int> PolygonsOfMaterial(FbxMesh mesh, int material)
+        /// <summary>The polygons on node material <paramref name="material"/>, in order; <paramref name="materials"/>: the mesh's, one a polygon.</summary>
+        internal static List<int> PolygonsOfMaterial(int[] materials, int material)
         {
-            var materials = FbxStructureEdit.PolygonMaterials(mesh);
             var result = new List<int>();
             for (int p = 0; p < materials.Length; p++)
                 if (materials[p] == material || (materials[p] < 0 && material == 0)) result.Add(p);
@@ -645,7 +644,13 @@ namespace SashaRX.UnityMeshLab
         sealed class SharedScope : IDisposable
         {
             readonly Dictionary<(FbxMesh, bool), Read> outer = shared;
-            internal SharedScope() => shared = new Dictionary<(FbxMesh, bool), Read>();
+            SharedScope() { }
+            internal static SharedScope Open(Dictionary<(FbxMesh, bool), Read> meshes)
+            {
+                var scope = new SharedScope();
+                shared = meshes;
+                return scope;
+            }
             public void Dispose() => shared = outer;
         }
 
@@ -653,7 +658,18 @@ namespace SashaRX.UnityMeshLab
         /// While the scope lasts, each source mesh's topology and layers are read once for all the pieces taken from it.
         /// The source meshes must not change inside the scope.
         /// </summary>
-        internal static IDisposable ShareReads() => new SharedScope();
+        internal static IDisposable ShareReads() => new KeptReads().Share();
+
+        /// <summary>
+        /// What one <see cref="ShareReads"/> scope read, kept for the next: for a job that builds a mesh a step, since a
+        /// scope left open between two steps would serve whatever else runs on the thread meanwhile. The source meshes
+        /// must not change while it is used.
+        /// </summary>
+        internal sealed class KeptReads
+        {
+            readonly Dictionary<(FbxMesh, bool), Read> meshes = new Dictionary<(FbxMesh, bool), Read>();
+            internal IDisposable Share() => SharedScope.Open(meshes);
+        }
 
         static Read ReadPiece(Piece piece)
         {

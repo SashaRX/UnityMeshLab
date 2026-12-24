@@ -495,6 +495,19 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(saved, EditorJsonUtility.ToJson(SidecarStore.Load(model)), "Still-used mesh data must not be dropped.");
         }
 
+        // The new file is in place when its housekeeping fails: whenever it is imported, the sidecar has to name its nodes.
+        [Test]
+        [Platform("Win")]
+        public void TheSidecarFollowsAnFbxWhoseWriteEndsWithItsHousekeepingUndone()
+        {
+            var data = SidecarStore.LoadOrCreate(model);
+            AddReferenceSidecarEntries(data, "Pin", "Holder[0]/Pin[0]");
+            SidecarStore.Save(data);
+            using (new FileStream(Path.GetFullPath(model) + ".tmp.meta", FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+                Assert.Throws<FbxExport.PostCommitException>(() => FbxNodeRename.Apply(model, CrateAndHolder));
+            Assert.AreEqual("Mount[0]/Pin[0]", SidecarStore.Load(model).collisionEntries.Single().sourceHierarchyPath);
+        }
+
         Scene ReferenceScene(ReferenceKind kind, out Component component, out string property)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);

@@ -375,10 +375,12 @@ The window never freezes the editor.
   that is no import is also named with `UiJob.UnityCall`: its time is taken out of the
   step's budget, and the log names it. A stage that is nothing but one such call may be
   `AtOnce`; `Tools~/main_thread_holds.txt` lists it with its reason. Pure work is never
-  an `AtOnce` stage, and neither is an FBX SDK edit: the file is read and its channels
-  are written on a worker, and it is imported on the main thread. (The structure edit of
-  a save, `FbxStructureWrite.Apply`, is still a step on the main thread.) CI holds the
-  line: `Tools~/check_main_thread.py` fails on any `AtOnce`, sync `UvProgress.Begin`,
+  an `AtOnce` stage, and neither is an FBX SDK edit: the file is read, its channels
+  written and the document saved to a temporary file on a worker; the main thread swaps
+  that file in and imports it. (The structure edit of
+  a save, `FbxStructureWrite.ApplySteps`, reads Unity's meshes, so it goes a mesh a step on
+  the main thread; a level and a mesh written whole are built on a worker from what was
+  read.) CI holds the line: `Tools~/check_main_thread.py` fails on any `AtOnce`, sync `UvProgress.Begin`,
   blocking wait (`.GetAwaiter().GetResult()`, `.Wait()`, `Task.WaitAll`, `WaitForExit`),
   `Thread.Sleep`, modal progress bar, `AssetDatabase.Refresh`, synchronous import
   (`ImportAsset`, `SaveAndReimport`, `LoadPrefabContents`, `SaveAsPrefabAsset`,

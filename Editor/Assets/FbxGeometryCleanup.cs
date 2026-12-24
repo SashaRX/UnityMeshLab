@@ -126,30 +126,35 @@ namespace SashaRX.UnityMeshLab
             var newSizes = new List<int>(sizes.Length);
             var newCorners = new List<int>(cornerPoints.Length);
             var newPolygons = new List<int>(sizes.Length);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var seen = new SeenPolygons();
+            // One polygon's corners without the doubled ones and the place of each, filled anew for every polygon: a
+            // list of its own for each of a million polygons is what such a plan would spend its time on.
+            var kept = new List<int>();
+            var places = new List<int>();
             bool reshaped = false;
             for (int p = 0, start = 0; p < sizes.Length; start += sizes[p], p++)
             {
-                var corners = Enumerable.Range(start, sizes[p]).ToList();
-                if (corners.Exists(c => cornerPoints[c] < 0 || cornerPoints[c] >= pointCount))
-                    throw new ArgumentException($"Polygon {p} names a control point the mesh does not have.");
-                var kept = WithoutDoubledCorners(corners, c => slot[cornerPoints[c]]);
-                bool flat = kept.Select(c => slot[cornerPoints[c]]).Distinct().Count() < 3
-                    || (!deformed && Flat(points, kept.Select(c => cornerPoints[c]).ToList()));
+                for (int c = start; c < start + sizes[p]; c++)
+                    if (cornerPoints[c] < 0 || cornerPoints[c] >= pointCount)
+                        throw new ArgumentException($"Polygon {p} names a control point the mesh does not have.");
+                WithoutDoubledCorners(start, sizes[p], cornerPoints, slot, kept, places);
+                bool flat = FewerThanThree(places) || (!deformed && Flat(points, cornerPoints, kept));
                 if (flat && (fixes & FbxCleanupFaults.FlatPolygons) != 0) { plan.flatPolygons++; reshaped = true; continue; }
-                if (!flat && !seen.Add(Key(kept.Select(c => slot[cornerPoints[c]]).ToList(), materials != null && p < materials.Length ? materials[p] : -1))
-                    && (fixes & FbxCleanupFaults.RepeatedPolygons) != 0)
+                if (!flat && (fixes & FbxCleanupFaults.RepeatedPolygons) != 0
+                    && !seen.Add(places, materials != null && p < materials.Length ? materials[p] : -1))
                 {
                     plan.repeatedPolygons++; reshaped = true; continue;
                 }
-                if (kept.Count < corners.Count && kept.Count >= 3 && (fixes & FbxCleanupFaults.DoubledCorners) != 0)
+                bool doubled = kept.Count < sizes[p] && kept.Count >= 3 && (fixes & FbxCleanupFaults.DoubledCorners) != 0;
+                if (doubled)
                 {
-                    plan.doubledCorners += corners.Count - kept.Count;
+                    plan.doubledCorners += sizes[p] - kept.Count;
                     reshaped = true;
-                    corners = kept;
+                    newCorners.AddRange(kept);
                 }
-                newSizes.Add(corners.Count);
-                newCorners.AddRange(corners);
+                else
+                    for (int c = start; c < start + sizes[p]; c++) newCorners.Add(c);
+                newSizes.Add(doubled ? kept.Count : sizes[p]);
                 newPolygons.Add(p);
             }
             if (reshaped)
@@ -203,35 +208,76 @@ namespace SashaRX.UnityMeshLab
             return slot;
         }
 
-        // The corners left when each corner at the point of the corner kept before it goes (the
-        // last one against the first too).
-        static List<int> WithoutDoubledCorners(List<int> corners, Func<int, int> point)
+        // The corners left when each corner at the place of the corner kept before it goes (the
+        // last one against the first too), and their places.
+        static void WithoutDoubledCorners(int start, int size, int[] cornerPoints, int[] slot, List<int> kept, List<int> places)
         {
-            var kept = new List<int>(corners.Count);
-            foreach (int c in corners)
-                if (kept.Count == 0 || point(kept[kept.Count - 1]) != point(c)) kept.Add(c);
-            while (kept.Count > 1 && point(kept[kept.Count - 1]) == point(kept[0])) kept.RemoveAt(kept.Count - 1);
-            return kept;
+            kept.Clear();
+            places.Clear();
+            for (int c = start; c < start + size; c++)
+            {
+                int place = slot[cornerPoints[c]];
+                if (places.Count > 0 && places[places.Count - 1] == place) continue;
+                kept.Add(c);
+                places.Add(place);
+            }
+            while (kept.Count > 1 && places[places.Count - 1] == places[0])
+            {
+                kept.RemoveAt(kept.Count - 1);
+                places.RemoveAt(places.Count - 1);
+            }
+        }
+
+        // Whether the places are fewer than three different ones.
+        static bool FewerThanThree(List<int> places)
+        {
+            int second = -1;
+            foreach (int place in places)
+            {
+                if (place == places[0] || place == second) continue;
+                if (second >= 0) return false;
+                second = place;
+            }
+            return true;
+        }
+
+        // The polygons met so far, each told by its places in its winding and its material (Key). A triangle or a quad
+        // is kept as its numbers: written out as words, a dense mesh's polygons are most of a plan's time and memory.
+        sealed class SeenPolygons
+        {
+            readonly HashSet<(int, int, int, int, int)> small = new HashSet<(int, int, int, int, int)>();
+            readonly HashSet<string> large = new HashSet<string>(StringComparer.Ordinal);
+
+            // Whether the polygon was not met before; it has at least three corners.
+            internal bool Add(List<int> places, int material)
+            {
+                int n = places.Count;
+                if (n > 4) return large.Add(Key(places, material));
+                int first = SmallestRotation(places);
+                return small.Add((places[first], places[(first + 1) % n], places[(first + 2) % n], n == 4 ? places[(first + 3) % n] : -1, material));
+            }
         }
 
         // A polygon without area: every corner on the line through its two farthest points, as
         // close to it as Prepare's check holds a triangle to (twice the area against the longest
         // side squared). Never Newell's normal: a polygon that crosses itself (a bow tie) has none
         // and still covers area, so it stays.
-        static bool Flat(double[] points, List<int> polygon)
+        static bool Flat(double[] points, int[] cornerPoints, List<int> corners)
         {
             int a = -1, b = -1;
             double longest = 0;
-            for (int i = 0; i < polygon.Count; i++)
-                for (int j = i + 1; j < polygon.Count; j++)
+            for (int i = 0; i < corners.Count; i++)
+                for (int j = i + 1; j < corners.Count; j++)
                 {
-                    double d = DistanceSquared(points, polygon[i], polygon[j]);
-                    if (d > longest) { longest = d; a = polygon[i]; b = polygon[j]; }
+                    int from = cornerPoints[corners[i]], to = cornerPoints[corners[j]];
+                    double d = DistanceSquared(points, from, to);
+                    if (d > longest) { longest = d; a = from; b = to; }
                 }
             if (!(longest > 0)) return true;
             double ux = points[b * 3] - points[a * 3], uy = points[b * 3 + 1] - points[a * 3 + 1], uz = points[b * 3 + 2] - points[a * 3 + 2];
-            foreach (int p in polygon)
+            foreach (int c in corners)
             {
+                int p = cornerPoints[c];
                 double vx = points[p * 3] - points[a * 3], vy = points[p * 3 + 1] - points[a * 3 + 1], vz = points[p * 3 + 2] - points[a * 3 + 2];
                 double cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
                 if (Math.Sqrt(cx * cx + cy * cy + cz * cz) > MeshValidation.FlatRatio * longest) return false;
@@ -251,6 +297,15 @@ namespace SashaRX.UnityMeshLab
         // back to its smallest point ([0,1,3,0,2]) starts there twice.
         internal static string Key(IReadOnlyList<int> points, int material)
         {
+            int n = points.Count, best = SmallestRotation(points);
+            var rotated = new int[n];
+            for (int k = 0; k < n; k++) rotated[k] = points[(best + k) % n];
+            return material + ":" + string.Join(",", rotated);
+        }
+
+        // The corner the points read smallest from.
+        static int SmallestRotation(IReadOnlyList<int> points)
+        {
             int n = points.Count, best = 0;
             for (int start = 1; start < n; start++)
                 for (int k = 0; k < n; k++)
@@ -260,9 +315,7 @@ namespace SashaRX.UnityMeshLab
                     if (x < y) best = start;
                     break;
                 }
-            var rotated = new int[n];
-            for (int k = 0; k < n; k++) rotated[k] = points[(best + k) % n];
-            return material + ":" + string.Join(",", rotated);
+            return best;
         }
 
         /// <summary>
@@ -435,7 +488,10 @@ namespace SashaRX.UnityMeshLab
             var input = ReadWrite(assetPath, unityNames, fixes);
             if (input == null) return FbxWriteOutcome.NotWritten;
             using var edited = EditFile(input);
-            return Commit(edited, log);
+            var outcome = FbxWriteOutcome.NotWritten;
+            using (var steps = CommitSteps(edited, log, false, made => outcome = made))
+                while (steps.MoveNext()) { /* one call: each step right after the last */ }
+            return outcome;
         }
 
         /// <summary>What a cleanup's write reads of Unity, taken on the main thread by <see cref="ReadWrite"/>.</summary>
@@ -447,11 +503,13 @@ namespace SashaRX.UnityMeshLab
             internal HashSet<string> replayed;
         }
 
-        /// <summary>The file edited, not saved yet (<see cref="Commit"/> saves it); nothing to save when <see cref="Changed"/> is false.</summary>
+        /// <summary>The file edited, not saved yet (<see cref="CommitSteps"/> saves it); nothing to save when <see cref="Changed"/> is false.</summary>
         internal sealed class Edited : IDisposable
         {
             internal WriteInput input;
             internal FbxSourceDocument document;
+            /// <summary>The file as it was when it was loaded.</summary>
+            internal (long length, long written) source;
             internal readonly List<string> lines = new List<string>();
             internal bool Changed => document != null;
             public void Dispose()
@@ -482,7 +540,7 @@ namespace SashaRX.UnityMeshLab
         /// </summary>
         internal static Edited EditFile(WriteInput input, System.Threading.CancellationToken token = default)
         {
-            var edited = new Edited { input = input };
+            var edited = new Edited { input = input, source = FbxPolygonSplitFile.SourceFingerprint(input.full) };
             var document = FbxSourceDocument.Load(input.full);
             try
             {
@@ -530,19 +588,39 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// The main-thread half after the edit: the file saved whole or not at all and imported again (Unity's import cannot
-        /// be split). Disposes the document.
+        /// The half after the edit, in the steps of a job (<paramref name="sliced"/>: the file is written on a worker) or
+        /// drained in one call: the file saved whole or not at all and, in the step that puts it in place, imported again
+        /// (Unity's import cannot be split). Refused when something else saved the file since it was read.
+        /// <paramref name="done"/> hears the outcome. Disposes the document, also when the steps are stopped, which leaves
+        /// the file as it was.
         /// </summary>
-        internal static FbxWriteOutcome Commit(Edited edited, List<string> log = null)
+        internal static IEnumerator<float> CommitSteps(Edited edited, List<string> log, bool sliced, Action<FbxWriteOutcome> done)
         {
-            if (!edited.Changed) return FbxWriteOutcome.Unchanged;
+            if (!edited.Changed)
+            {
+                done(FbxWriteOutcome.Unchanged);
+                yield break;
+            }
             string assetPath = edited.input.path;
-            try { edited.document.SaveAtomic(edited.input.full); }
+            try
+            {
+                edited.document.BeforeReplace = () => RequireAsRead(edited);
+                using var save = edited.document.SaveAtomicSteps(edited.input.full, null, sliced);
+                while (save.MoveNext()) yield return save.Current;
+            }
             finally { edited.Dispose(); }
             AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
             log?.AddRange(edited.lines);
             foreach (string line in edited.lines) UvtLog.Info($"[FBX Cleanup] {line} -> {assetPath}");
-            return FbxWriteOutcome.Written;
+            done(FbxWriteOutcome.Written);
+        }
+
+        // The editor is free while the file is cleaned and written: one saved by a modelling tool meanwhile holds work the
+        // cleaned copy does not have.
+        static void RequireAsRead(Edited edited)
+        {
+            if (FbxPolygonSplitFile.SourceFingerprint(edited.input.full) != edited.source)
+                throw new IOException("something else saved the file while it was cleaned; run the fix again on the file as it is now.");
         }
 
         static string Quoted(IEnumerable<string> names) => string.Join(", ", names.Select(n => $"'{n}'"));

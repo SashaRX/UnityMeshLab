@@ -13,15 +13,25 @@ SashaRX.UnityMeshLab.MeshLabAgent.Status(run)               // how a run that ta
 SashaRX.UnityMeshLab.MeshLabAgent.Cancel(run)
 ```
 
-Each returns a JSON object as a string. Begin with `Run("help")`: it lists the commands of the installed version, what each changes, and the jobs that only a person can do in the window. `Run("help", "{\"command\": \"prepare.preview\"}")` gives a command's arguments as a JSON Schema. Trust it over this file.
+Each returns a JSON object as a string. Begin with `Run("help")`: it lists the commands of the installed version, what each changes, and the jobs that only a person can do in the window. `Run("help", "{\"command\": \"prepare.preview\"}")` gives a command's arguments as a JSON Schema. Trust it over this file. With the Unity CLI the same commands are in its own list, see below.
 
 ## Reach the editor
 
 Use the first of these the project has. All need the project open in Unity, but for the last.
 
-1. **Unity CLI** with the package `com.unity.pipeline` in `Packages/manifest.json`:
-   `unity command script eval "return SashaRX.UnityMeshLab.MeshLabAgent.Run(null);"` answers as `help` does, in any shell.
-   For a command with a name and arguments, write the code to a `.cs` file outside `Assets`, for example `Temp/meshlab.cs` in the Unity project's folder, and pass it with `--file`: no shell takes its quotes apart. `Run` also takes the path of a `.json` file in place of the JSON. Relative paths start at the Unity project's folder. The CLI prints the answer as a JSON string: decode it once more.
+1. **Unity CLI** with the package `com.unity.pipeline` in `Packages/manifest.json`. Mesh Lab's commands are in its list, in the group `meshlab`; as an MCP server (`unity mcp`) it gives them to you as well. Run it in the Unity project's folder:
+
+   ```
+   unity command meshlab describe --format json
+   unity command meshlab prepare_preview --models "Assets/Props;Assets/Rocks/SM_Rock.fbx" --with "LOD;Collision" --format json
+   unity command meshlab prepare_apply --preview <run> --confirm --format json
+   ```
+
+   - A command's name has `_` where this file has a dot; `help` is `describe`. Its arguments are the same; a list is one value parted by `;`.
+   - A call waits for its run to end, up to `--timeout` seconds (600). After that it fails as timed out, and the run goes on: `unity command meshlab wait --run <run>` waits again, `status` asks how it stands, `cancel` stops it. When your own shell allows a call less time than that, give a shorter `--timeout`.
+   - The CLI makes one call at a time. While a call waits, `status`, `cancel` and `editor_status` queue behind it and may time out unanswered. To look in on a long run, start it with a short `--timeout` (20) and ask with `status`. To stop a run whose own call still waits, end that call (Ctrl+C), or tell the person to press **Cancel** in the Mesh Lab window.
+   - `--confirm` says that the person has seen the preview's files and agreed. Never pass it on your own.
+   - No group `meshlab` in the list: `com.unity.pipeline` is older than 1.0.0 (its version is in `Packages/manifest.json`), or this Mesh Lab is older than these instructions. `unity command script eval "return SashaRX.UnityMeshLab.MeshLabAgent.Run(null);"` answers as `help` does. For a command with arguments write the C# to a `.cs` file outside `Assets`, for example `Temp/meshlab.cs`, and pass it with `--file`.
 2. **An MCP server for Unity** that runs C# (a tool named `execute_code`, `csharp-exec`, `script eval` or the like): the same line of code.
 3. **No editor open**, and the project is not open in another one:
    `Unity -batchmode -projectPath <project> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json -logFile unity.log`

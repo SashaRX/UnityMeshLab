@@ -549,6 +549,89 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void ReplaceAtomicallyWritesBesideAReadOnlyMetaAgainAndAgainAndLeavesNoCopyOfIt()
+        {
+            // The .meta is as it was after the write, so it is not written again: a read-only one is no failure, and
+            // its copy in the temporary folder never blocks the next save.
+            string name = "meshlab-readonly-" + System.Guid.NewGuid().ToString("N"), dir = Path.Combine(Path.GetTempPath(), name);
+            const string fbx = "; FBX 7.4.0 project file\n", guid = "guid: 1";
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, name + ".fbx"), meta = target + ".meta";
+            try
+            {
+                File.WriteAllText(target, fbx);
+                File.WriteAllText(meta, guid);
+                File.SetAttributes(meta, FileAttributes.ReadOnly);
+                foreach (string content in new[] { "first", "second" })
+                {
+                    FbxExport.ReplaceAtomically(target, tmp => File.WriteAllText(tmp, fbx + content));
+                    Assert.AreEqual(fbx + content, File.ReadAllText(target));
+                }
+                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, tmp => File.WriteAllText(tmp, "no FBX")));
+                Assert.AreEqual(guid, File.ReadAllText(meta));
+                Assert.IsTrue((File.GetAttributes(meta) & FileAttributes.ReadOnly) != 0);
+                Assert.IsEmpty(Directory.GetFiles(Path.GetTempPath(), name + "*"), "no copy of the .meta stays behind, of a write that failed either");
+            }
+            finally
+            {
+                if (File.Exists(meta)) File.SetAttributes(meta, FileAttributes.Normal);
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
+        public void ReplaceAtomicallyPutsBackAMetaTheWriteChanged()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "meshlab-meta-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            try
+            {
+                string target = Path.Combine(dir, "model.fbx"), meta = target + ".meta";
+                File.WriteAllText(target, "; FBX 7.4.0 project file\noriginal");
+                File.WriteAllText(meta, "guid: 1");
+                foreach (System.Action touch in new System.Action[] { () => File.WriteAllText(meta, "guid: 2"), () => File.Delete(meta) })
+                {
+                    FbxExport.ReplaceAtomically(target, tmp => { File.WriteAllText(tmp, "; FBX 7.4.0 project file\nreplaced"); touch(); });
+                    Assert.AreEqual("guid: 1", File.ReadAllText(meta));
+                }
+            }
+            finally { Directory.Delete(dir, true); }
+        }
+
+        [Test]
+        public void ABatchKeepsReadOnlyFilesInCopiesItCanReplaceAndDelete()
+        {
+            // Windows neither copies over a read-only file nor deletes it.
+            string dir = Path.Combine(Path.GetTempPath(), "meshlab-kept-" + System.Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            string target = Path.Combine(dir, "model.fbx");
+            var files = new[] { target, target + ".meta" };
+            try
+            {
+                foreach (string file in files)
+                {
+                    File.WriteAllText(file, "original");
+                    File.SetAttributes(file, FileAttributes.ReadOnly);
+                }
+                string[] copies;
+                using (var batch = new ModelImportBatch())
+                {
+                    batch.Keep(target);
+                    var kept = batch.Keep(target);
+                    copies = new[] { kept.file, kept.meta };
+                    foreach (string copy in copies) Assert.AreEqual(0, (int)(File.GetAttributes(copy) & FileAttributes.ReadOnly), copy);
+                }
+                foreach (string copy in copies) Assert.IsFalse(File.Exists(copy), copy);
+                foreach (string file in files) Assert.AreNotEqual(0, (int)(File.GetAttributes(file) & FileAttributes.ReadOnly), "the files stay as they were");
+            }
+            finally
+            {
+                foreach (string file in files) if (File.Exists(file)) File.SetAttributes(file, FileAttributes.Normal);
+                Directory.Delete(dir, true);
+            }
+        }
+
+        [Test]
         public void RelinkLeavesAMissingRendererAloneRatherThanGuessingBySubstring()
         {
             // A renderer whose mesh went Missing takes the file's mesh of its own name, never a
@@ -572,6 +655,50 @@ namespace SashaRX.UnityMeshLab.Tests
                 FbxExport.RelinkSceneMeshReferences(path, null, group);
                 Assert.IsNull(wheelFilter.sharedMesh, "'Wheel' does not take 'Wheel_COL' for sharing letters");
                 Assert.AreSame(fresh, colliderFilter.sharedMesh, "a Missing renderer takes the mesh of its own name");
+            }
+            finally { AssetDatabase.DeleteAsset(folder); }
+        }
+
+        [Test]
+        public void ARelinkLeavesTheMeshOfAnotherFileUnderTheGroupThoughItsNameIsTheSame()
+        {
+            // A file per LOD, both exported with the object named Rock: each level shows its own file's mesh.
+            string folderName = "MeshLabFbxTwoFiles_" + System.Guid.NewGuid().ToString("N");
+            string folder = "Assets/" + folderName;
+            AssetDatabase.CreateFolder("Assets", folderName);
+            try
+            {
+                Mesh Imported(string path)
+                {
+                    FbxExport.Write(path, Node("Rock", null, Quad("Rock"), renderer: true));
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                    return AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == "Rock");
+                }
+                string[] files = { folder + "/Rock_LOD0.fbx", folder + "/Rock_LOD1.fbx" };
+                var meshes = files.Select(Imported).ToArray();
+                var root = Node("Rock", null);
+                var group = root.AddComponent<LODGroup>();
+                var levels = meshes.Select((mesh, i) => Node("Rock_LOD" + i, root.transform, mesh, renderer: true)).ToArray();
+                foreach (var level in levels) level.AddComponent<MeshCollider>().sharedMesh = level.GetComponent<MeshFilter>().sharedMesh;
+                // A working copy the pipeline made of the second file's mesh is that file's too.
+                var copy = Object.Instantiate(meshes[1]);
+                copy.name = meshes[1].name;
+                scratch.Add(copy);
+                var edited = levels[1].GetComponent<MeshFilter>();
+                SceneEditRegistry.Register(edited, meshes[1], copy, workingCopy: true);
+                edited.sharedMesh = copy;
+
+                FbxExport.RelinkSceneMeshReferences(files[0], null, group);
+                Assert.AreSame(meshes[0], levels[0].GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(copy, edited.sharedMesh, "the save of the first file leaves the second's working copy");
+                Assert.AreSame(meshes[1], levels[1].GetComponent<MeshCollider>().sharedMesh);
+
+                FbxExport.RelinkSceneMeshReferences(files[1], null, group);
+                for (int i = 0; i < levels.Length; i++)
+                {
+                    Assert.AreSame(meshes[i], levels[i].GetComponent<MeshFilter>().sharedMesh, files[i]);
+                    Assert.AreSame(meshes[i], levels[i].GetComponent<MeshCollider>().sharedMesh, files[i]);
+                }
             }
             finally { AssetDatabase.DeleteAsset(folder); }
         }

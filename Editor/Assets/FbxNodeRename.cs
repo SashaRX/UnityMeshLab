@@ -91,6 +91,10 @@ namespace SashaRX.UnityMeshLab
             internal bool dropUses;
             /// <summary>The IDs of the removed objects whose uses the rebind drops (with <see cref="dropUses"/>).</summary>
             internal readonly HashSet<long> dropped = new HashSet<long>();
+            /// <summary>By the ID of a removed renderer: the kept ones a LODGroup may show in its place, the first best (<see cref="StandIns"/>).</summary>
+            internal readonly Dictionary<long, long[]> standIns = new Dictionary<long, long[]>();
+            /// <summary>By the ID of a removed renderer: the one that stands at its path after the write (<see cref="StandIns"/>).</summary>
+            internal readonly Dictionary<long, long> followedBy = new Dictionary<long, long>();
             /// <summary>The files that set something on the removed objects (filled by the removal check).</summary>
             internal readonly List<string> usersOfRemoved = new List<string>();
             /// <summary>The meshes of the removed nodes whose UV2 or collision the sidecar keeps: taken out of it with the
@@ -545,7 +549,7 @@ namespace SashaRX.UnityMeshLab
                 .OnWorker(what + ": reading the project's files", worker => staged.ReadFiles(worker.Token, (f, line) => worker.Report(f, line)))
                 // What the binary files depend on, from the asset database a few files a step (once per project: kept in
                 // Library/ until a file changes): the checks ask the index instead of every binary file in one step.
-                .InSlices(what + ": reading the binary files' dependencies", staged.BinaryNames)
+                .InSlices(what + ": reading the binary files' dependencies", () => staged.BinaryNames(true))
                 .InSlices(what + ": checking the open scenes", staged.CheckScenes)
                 // What the change reads ahead of its plan (BakeModelScale: the holder's file a few ms a step, then what the
                 // files using the model say of it on a worker): the plan takes it instead of reading it in one step.
@@ -577,7 +581,7 @@ namespace SashaRX.UnityMeshLab
                         if (sliced) yield return .05f;
                 using (var files = OnWorkerIf(sliced, what + ": reading the project's files", token => staged.ReadFiles(token, null), .1f))
                     while (files.MoveNext()) yield return files.Current;
-                using (var binary = staged.BinaryNames())
+                using (var binary = staged.BinaryNames(sliced))
                     while (binary.MoveNext())
                         if (sliced) yield return .1f;
                 using (var scenes = staged.CheckScenes())
@@ -672,8 +676,17 @@ namespace SashaRX.UnityMeshLab
             internal IEnumerator<float> CheckScenes()
                 => skipped ? Enumerable.Empty<float>().GetEnumerator() : project.CheckScenes();
 
-            internal IEnumerator<float> BinaryNames()
-                => project.files == null ? Enumerable.Repeat(1f, 1).GetEnumerator() : FileIdRebind.ReadBinaryNames(project.files, WalkStepSeconds);
+            internal IEnumerator<float> BinaryNames(bool sliced)
+            {
+                if (project.files == null) yield break;
+                bool added = false;
+                using (var names = FileIdRebind.ReadBinaryNames(WalkStepSeconds, () => added = true))
+                    while (names.MoveNext()) yield return .9f * names.Current;
+                if (!added) yield break;
+                // The index written to Library/ and the model's users taken from it again: file work, not the editor's.
+                using var kept = OnWorkerIf(sliced, "keeping what the binary files depend on", _ => project.files.KeepNames(), .95f);
+                while (kept.MoveNext()) yield return kept.Current;
+            }
 
             internal IEnumerator<float> Reading()
             {
@@ -772,6 +785,8 @@ namespace SashaRX.UnityMeshLab
                 else
                 {
                     running.plan.dropped.UnionWith(again.plan.dropped);
+                    foreach (var pair in again.plan.standIns) running.plan.standIns[pair.Key] = pair.Value;
+                    foreach (var pair in again.plan.followedBy) running.plan.followedBy[pair.Key] = pair.Value;
                     // The sidecar's data of a removed mesh saved meanwhile leaves with it too.
                     running.plan.sidecarDropped.UnionWith(again.plan.sidecarDropped);
                 }
@@ -1348,11 +1363,17 @@ namespace SashaRX.UnityMeshLab
         // the commit, which plans the change again before it writes, brings the whole index up to date.
         static void SaveAssets()
         {
+            // One call of Unity's: it writes what is unsaved and asks every asset for it, a second on a large project.
+            UiJob.UnityCall("AssetDatabase.SaveAssets");
             AssetDatabase.SaveAssets();
+            UiJob.Doing("looking again at the files that use the model");
             var files = current?.files;
-            if (files == null) return;
-            if (current.whole) files.Refresh();
-            else files.RefreshUsers();
+            if (files != null)
+            {
+                if (current.whole) files.Refresh();
+                else files.RefreshUsers();
+            }
+            UiJob.Doing("the change's own checks");
         }
 
         // One change of the file in its three parts: Read (main thread, in steps), Edit (any thread, no Unity object)
@@ -1483,7 +1504,9 @@ namespace SashaRX.UnityMeshLab
                 using var backup = FileBackup.Begin($"reStruct write of '{plan.modelPath}'", plan.modelPath);
                 backup.Add(plan.physicalPath);
                 backup.Add(SidecarStore.PathFor(plan.modelPath));
+                FbxExport.PostCommitException unfinished = null;
                 try { document.SaveAtomic(plan.physicalPath); }
+                catch (FbxExport.PostCommitException ex) { unfinished = ex; }
                 catch (Exception ex) when (ex is FbxStructureRefusalException || ex is InvalidOperationException || ex is System.IO.IOException)
                 {
                     outcome.refusal = ex.Message;
@@ -1498,7 +1521,7 @@ namespace SashaRX.UnityMeshLab
                 // Only the steps' own time is counted, not the editor's frames between them.
                 commitClock.Stop();
                 yield return .1f;
-                using (var after = AfterSave(backup))
+                using (var after = AfterSave(backup, unfinished))
                     while (true)
                     {
                         bool more;
@@ -1525,7 +1548,7 @@ namespace SashaRX.UnityMeshLab
             }
 
             // After the FBX is saved: the import, the rebind and the reloads, one Unity call a step.
-            IEnumerator<float> AfterSave(FileBackup backup)
+            IEnumerator<float> AfterSave(FileBackup backup, FbxExport.PostCommitException unfinished)
             {
                 string modelPath = plan.modelPath;
                 outcome.renamed = plan.hierarchySteps?.Count ?? (plan.changed.Count + (!(plan.mergeInto is null)
@@ -1533,6 +1556,9 @@ namespace SashaRX.UnityMeshLab
                 // The sidecar's node paths are read by the import (collision placed at the root): they follow first.
                 DropFromSidecar(plan, outcome.warnings);
                 RenameInSidecar(plan, null);
+                // The file is written, but not all that goes with it is done: the import waits until what the message names is
+                // done by hand. Without its .meta the model would take a new GUID.
+                if (unfinished != null) throw unfinished;
                 var importer = (ModelImporter)AssetImporter.GetAtPath(modelPath);
                 Reimport(importer);
                 Timed("the model's import");
@@ -1588,13 +1614,14 @@ namespace SashaRX.UnityMeshLab
                     if (!EditorSceneManager.SaveScene(scene))
                         throw new InvalidOperationException($"the scene '{path}' changed while the FBX was written and could not be saved, so its file was not rebound; " +
                             "save it, then put the FBX back from the backup or run the change again");
-                    outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (its file before that save is in the backup)");
+                    outcome.warnings.Add($"the scene '{path}' changed while the FBX was written: it was saved before its file was rebound (the backup holds its file as it was before the write)");
                 }
                 if (changed.Count > 0) Timed("scenes changed meanwhile saved");
 
+                UiJob.Doing("rebinding the scenes and prefabs");
                 var moved = MovedIds(modelPath, oldIds, outcome.warnings);
                 outcome.rebound.AddRange(FileIdRebind.Apply(AssetDatabase.AssetPathToGUID(modelPath), moved, outcome.warnings,
-                    plan.dropped, outcome.warnings));
+                    new FileIdRebind.Removal(plan.dropped, plan.standIns, plan.followedBy), outcome.warnings));
                 Timed($"{outcome.rebound.Count} file(s) rebound");
                 // Every rewritten file imported and every loaded scene among them opened again in this same step: an edit of
                 // one of them in a frame between the rewrite and its import or reload (a scene, a ScriptableObject held in
@@ -2519,17 +2546,25 @@ namespace SashaRX.UnityMeshLab
         // import cannot be split), and a loaded scene among them opened again from its file.
         static void ImportRewritten(List<string> rewritten)
         {
+            if (rewritten.Count == 0) return;
             // Imported together (one pass with their dependents), then the scenes opened again outside the batch.
+            UiJob.UnityCall("importing the rebound files");
             using (new AssetDatabase.AssetEditingScope())
                 foreach (string file in rewritten) ImportOne(file);
             foreach (var _ in ReloadingScenes(rewritten)) { }
+            UiJob.Doing("the write's end");
         }
 
         // One rewritten file imported now. The model's own imports and these are the write's only imports: each its own step.
         static void ImportOne(string file)
             => AssetDatabase.ImportAsset(file, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
 
-        static void Reimport(ModelImporter importer) => importer.SaveAndReimport();
+        static void Reimport(ModelImporter importer)
+        {
+            UiJob.UnityCall("importing the model");
+            importer.SaveAndReimport();
+            UiJob.Doing("reading what the import made");
+        }
 
         // A loaded scene whose file was rebound is opened again from that file (it had no unsaved changes): one scene a
         // step, since each opening holds the editor while it loads.
@@ -2543,6 +2578,7 @@ namespace SashaRX.UnityMeshLab
                 if (!scene.isLoaded || !files.Contains(scene.path)) continue;
                 string path = scene.path;
                 bool active = SceneManager.GetActiveScene() == scene;
+                UiJob.UnityCall($"opening the scene '{scene.name}' again");
                 if (SceneManager.sceneCount == 1) { EditorSceneManager.OpenScene(path, OpenSceneMode.Single); yield return i; continue; }
                 EditorSceneManager.CloseScene(scene, true);
                 var opened = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);

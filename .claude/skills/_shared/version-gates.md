@@ -26,8 +26,9 @@ There is no `_OR_NEWER` symbol for a patch release. CI runs the tests on `6000.2
 | `LIGHTMAP_UV_TOOL_FBX_EXPORTER` | com.unity.formats.fbx is present | yes, with and without |
 | `MESHLAB_AI_MODULE` | the module com.unity.modules.ai is present | no |
 | `MESHLAB_BURST`, `MESHLAB_COLLECTIONS` | com.unity.burst 1.8 and com.unity.collections 2.1 or newer (`Editor/Burst/` only) | no |
+| `MESHLAB_UNITY_CLI` | com.unity.pipeline 1.0.0 or newer (`Editor/UnityCli/` only) | yes: against a stub, and against the package on the runners |
 
-Code behind the last three is compiled neither by the licence-free check nor by the test project of the runners, which has none of these packages. After a change there, open the package in a project that has them, or run `Tools~/run-visibility-navmesh-tests.ps1` for the NavMesh half.
+Code behind the AI module, Burst and Collections symbols is compiled neither by the licence-free check nor by the test project of the runners, which has none of these packages. After a change there, open the package in a project that has them, or run `Tools~/run-visibility-navmesh-tests.ps1` for the NavMesh half.
 
 An expression in `versionDefines` is a bare version ("this or newer"), an interval (`[1.7,2.4.1)`), or empty (any version). `versionDefines` sets a symbol when the condition holds. `defineConstraints` leaves the whole assembly out unless every symbol listed is set.
 

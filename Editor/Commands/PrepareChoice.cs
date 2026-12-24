@@ -33,7 +33,7 @@ namespace SashaRX.UnityMeshLab
         {
             var choice = new PrepareChoice
             {
-                only = arguments.Texts("only"),
+                only = arguments.SomeTexts("only", "the recipe's steps"),
                 with = arguments.Texts("with"),
                 without = arguments.Texts("without"),
                 lodCount = arguments.Whole("lod_count"),

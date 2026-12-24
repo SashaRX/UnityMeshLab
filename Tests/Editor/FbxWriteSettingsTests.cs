@@ -290,6 +290,57 @@ namespace SashaRX.UnityMeshLab.Tests
             protected override void Dispose(bool disposing) { if (disposing) source.Dispose(); base.Dispose(disposing); }
         }
 
+        [Test]
+        public void ASaveWaitsForTheTemporaryFileOfOneThatWasStopped()
+        {
+            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
+            using var stop = new System.Threading.CancellationTokenSource();
+            FbxExport.WriteTemporary(temporary, path =>
+            {
+                File.WriteAllText(path, "half written");
+                Assert.IsTrue(FbxExport.StillWritten(target));
+                Assert.Throws<IOException>(() => FbxExport.ReplaceAtomically(target, _ => Assert.Fail("two saves would write one temporary file")));
+                stop.Cancel();
+            }, stop.Token);
+            Assert.IsFalse(File.Exists(temporary), "a stopped save's file goes once it is written");
+            Assert.IsFalse(FbxExport.StillWritten(target));
+        }
+
+        // The stop can come between the worker's look for one and its write. The next save has begun by then and writes that file.
+        [Test]
+        public void ASaveStoppedJustBeforeItsWriteLeavesTheNextSavesTemporaryFileAlone()
+        {
+            string target = Path.Combine(folder, "output.fbx"), temporary = target + ".tmp";
+            File.WriteAllText(temporary, "of the next save");
+            FbxExport.WriteTemporary(temporary, _ => Assert.Fail("two saves would write one temporary file"), new System.Threading.CancellationToken(true));
+            Assert.AreEqual("of the next save", File.ReadAllText(temporary));
+            Assert.IsFalse(FbxExport.StillWritten(target));
+        }
+
+        // The editor is free between the steps of a write: only what the write itself does to the .meta is put back.
+        [Test]
+        public void ImportSettingsAppliedWhileTheFileIsWrittenInStepsAreKept()
+        {
+            const string applied = "guid: 1\nglobalScale: 2";
+            string target = Path.Combine(folder, "output.fbx"), meta = target + ".meta";
+            File.WriteAllText(target, "; FBX 7.4.0 project file\noriginal");
+            File.WriteAllText(meta, "guid: 1");
+            IEnumerator<float> Write(string temporary)
+            {
+                yield return .5f;
+                File.WriteAllText(temporary, "; FBX 7.4.0 project file\nreplaced");
+                File.WriteAllText(meta, "of the exporter");
+            }
+            using (var steps = FbxExport.ReplaceAtomicallySteps(target, Write))
+            {
+                Assert.IsTrue(steps.MoveNext());
+                File.WriteAllText(meta, applied);
+                Assert.IsFalse(steps.MoveNext());
+            }
+            StringAssert.EndsWith("replaced", File.ReadAllText(target));
+            Assert.AreEqual(applied, File.ReadAllText(meta));
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
         public void MissingForeignAbsoluteMediaReferencesRemainAuthored()
@@ -298,19 +349,16 @@ namespace SashaRX.UnityMeshLab.Tests
             Directory.CreateDirectory(source); Directory.CreateDirectory(scratch);
             string[] foreign = Path.DirectorySeparatorChar == '/' ? new[] { @"C:\maps\albedo.png", "D:/maps/albedo.png", @"\\server\share\albedo.png", "//server/share/albedo.png" }
                 : new[] { "/Volumes/maps/albedo.png", "/home/author/maps/albedo.png" };
-            var originalMethod = typeof(FbxExternalMedia).GetMethod("SourcePaths", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-            var resolveMethod = typeof(FbxExternalMedia).GetMethod("ResolveBinaryPaths", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            var lookup = new FbxExternalMedia.PathLookup();
+            var none = new Dictionary<string, string>();
             foreach (string authored in foreign)
             foreach (var pair in new[] { (authored, (string)null), ((string)null, authored) })
             {
                 var references = new List<(string, string)> { pair };
-                var original = (Dictionary<string, string>)originalMethod.Invoke(null, new object[] { references, source });
-                var resolved = (IReadOnlyDictionary<string, string>)resolveMethod.Invoke(null,
-                    new object[] { pair, scratch, source, new Dictionary<string, string>(), original, false });
+                var original = FbxExternalMedia.SourcePaths(references, source, lookup);
+                var resolved = FbxExternalMedia.ResolveBinaryPaths(pair, scratch, source, none, original, false, lookup);
                 CollectionAssert.AreEqual(new[] { authored }, resolved.Values);
-                var exception = Assert.Throws<System.Reflection.TargetInvocationException>(() => resolveMethod.Invoke(null,
-                    new object[] { pair, scratch, source, new Dictionary<string, string>(), original, true }));
-                Assert.IsInstanceOf<IOException>(exception.InnerException);
+                Assert.Throws<IOException>(() => FbxExternalMedia.ResolveBinaryPaths(pair, scratch, source, none, original, true, lookup));
             }
         }
 
@@ -327,7 +375,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     [Path.Combine(folder, "authoring", name + ".png")] = foreign,
                     [Path.Combine(folder, "maps", name + ".png")] = foreign });
             using (var source = File.OpenRead(input))
-            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output);
+            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output, new FbxExternalMedia.PathLookup());
             foreach (var reference in FbxUvSetNames.ReadMediaReferences(output))
             {
                 Assert.AreEqual(foreign, reference.filename);
@@ -378,7 +426,7 @@ namespace SashaRX.UnityMeshLab.Tests
                 expected.Add((destination.Replace('\\', '/'), Path.GetRelativePath(folder, destination).Replace('\\', '/')));
             }
             using (var source = new BoundedReadStream(File.OpenRead(input)))
-            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output);
+            using (var saved = File.Create(output)) FbxExternalMedia.RewriteBinary(source, saved, paths, folder, output, new FbxExternalMedia.PathLookup());
             CollectionAssert.AreEqual(expected, FbxUvSetNames.ReadMediaReferences(output));
             CollectionAssert.AreEqual(PayloadHash(input, geometryStart, payload), PayloadHash(output, geometryStart, payload));
         }
@@ -482,6 +530,48 @@ namespace SashaRX.UnityMeshLab.Tests
             }
         }
 
+        // An edit of the polygons writes the document out and reads it back: its maps are taken out of that file again.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void MapsOfAFileWhosePolygonsWereEditedAreNamedWhereTheSavePutThem(bool twice)
+        {
+            string source = Source(true, embedded: true), output = Path.Combine(folder, "output.fbx");
+            File.Delete(Path.Combine(folder, "map.png"));
+            var made = new FbxSourceDocument.MediaOwnership();
+            using (var document = FbxSourceDocument.Load(source))
+            {
+                document.SplitPolygons(new Dictionary<int, FbxPolygonSplit>
+                    { [0] = new FbxPolygonSplit { sizes = new[] { 3, 3 }, corners = new[] { 0, 1, 2, 0, 2, 3 }, polygons = new[] { 0, 0 }, splitCount = 1 } });
+                if (twice) document.SmoothFromNormals(document.Meshes.ToList());
+                Assert.AreEqual(2, document.Meshes[0].GetPolygonCount());
+                document.SaveAtomic(output, made);
+            }
+            var references = FbxUvSetNames.ReadMediaReferences(output);
+            Assert.IsNotEmpty(references);
+            foreach (var (filename, relative) in references)
+            {
+                if (!string.IsNullOrEmpty(filename)) Assert.IsTrue(File.Exists(filename), filename);
+                if (!string.IsNullOrEmpty(relative)) Assert.IsTrue(File.Exists(Path.Combine(folder, relative)), relative);
+                StringAssert.Contains("output.fbm", filename + relative);
+            }
+            Assert.AreEqual(1, Directory.GetFiles(Path.Combine(folder, "output.fbm"), "*", SearchOption.AllDirectories).Length, "one map, one file");
+            Assert.AreEqual(1, made.files.Count, "made once, so a rollback removes it once");
+        }
+
+        [Test]
+        public void MapsTakenOutTwiceShareOnePlaceBesideTheFile()
+        {
+            string scratch = Path.Combine(folder, "scratch"), output = Path.Combine(folder, "output.fbx");
+            foreach (string media in new[] { "input.fbm", "split.fbm" })
+            {
+                Directory.CreateDirectory(Path.Combine(scratch, media));
+                File.WriteAllBytes(Path.Combine(scratch, media, "map.png"), new byte[] { 1, 2, 3 });
+            }
+            var maps = FbxExternalMedia.EmbeddedMaps(scratch, output);
+            CollectionAssert.AreEquivalent(new[] { "input.fbm", "split.fbm" }, maps.Select(map => Path.GetFileName(Path.GetDirectoryName(map.file))));
+            Assert.AreEqual(1, maps.Select(map => map.output).Distinct().Count());
+        }
+
         [TestCase(false, false)]
         [TestCase(true, false)]
         [TestCase(true, true)]
@@ -533,6 +623,28 @@ namespace SashaRX.UnityMeshLab.Tests
             string probe = Path.Combine(folder, "probe.fbx");
             Assert.DoesNotThrow(() => loaded.SaveForImport(probe));
             using (var saved = FbxSourceDocument.Load(probe)) Assert.IsTrue(saved.EmbedsMedia);
+        }
+
+        // Windows does not delete a read-only file: the document's own copy must not be one.
+        [Test]
+        public void AReadOnlyFileIsReadAndItsScratchFolderGoesWithTheDocument()
+        {
+            string source = Source(true, embedded: true);
+            // This document's own folder: another editor on the machine may have documents open in the same temporary folder.
+            var folderOf = typeof(FbxSourceDocument).GetField("scratch", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
+            try
+            {
+                string scratch;
+                using (var document = FbxSourceDocument.Load(source))
+                {
+                    scratch = (string)folderOf.GetValue(document);
+                    Assert.IsTrue(Directory.Exists(scratch));
+                }
+                Assert.IsFalse(Directory.Exists(scratch));
+                Assert.AreNotEqual(0, (int)(File.GetAttributes(source) & FileAttributes.ReadOnly), "the file itself stays read-only");
+            }
+            finally { File.SetAttributes(source, FileAttributes.Normal); }
         }
 
         [TestCase(false)]
@@ -717,6 +829,71 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual("original metadata", File.ReadAllText(metadata));
             }
             finally { locked?.Dispose(); }
+        }
+
+        // In a job the same save is made in steps, the SDK's part of it on a worker.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void SaveInStepsWritesWhatTheOneCallWrites(bool embedded)
+        {
+            string source = Source(true, embedded, external: !embedded);
+            string once = SavedTo("once", source, sliced: false), stepped = SavedTo("stepped", source, sliced: true);
+
+            Assert.AreEqual(embedded, Directory.Exists(Path.Combine(Path.GetDirectoryName(once), "output.fbm")));
+            CollectionAssert.AreEqual(FilesUnder(Path.GetDirectoryName(once)), FilesUnder(Path.GetDirectoryName(stepped)), "the file, its maps and nothing else");
+            CollectionAssert.AreEqual(FbxUvSetNames.ReadMediaReferences(once).Select(r => r.relative), FbxUvSetNames.ReadMediaReferences(stepped).Select(r => r.relative));
+            using var a = FbxSourceDocument.Load(once);
+            using var b = FbxSourceDocument.Load(stepped);
+            Assert.AreEqual((a.Major, a.Minor, a.Binary, a.EmbedsMedia), (b.Major, b.Minor, b.Binary, b.EmbedsMedia));
+            Assert.AreEqual(4, b.Meshes.Single().GetPolygonSize(0));
+            Assert.AreEqual(a.Meshes.Single().GetControlPointAt(0).X, b.Meshes.Single().GetControlPointAt(0).X);
+        }
+
+        string SavedTo(string name, string source, bool sliced)
+        {
+            string target = Path.Combine(folder, name, "output.fbx");
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            using var document = FbxSourceDocument.Load(source);
+            using var steps = document.SaveAtomicSteps(target, null, sliced);
+            while (steps.MoveNext()) Assert.IsFalse(File.Exists(target), "the file is put in place in the last step");
+            return target;
+        }
+
+        static string[] FilesUnder(string path) => Directory.GetFiles(path, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(path, file)).OrderBy(file => file, StringComparer.Ordinal).ToArray();
+
+        // Cancel at any moment before the file is replaced: while a worker copies the maps out, once they are imported, and
+        // while a worker still writes the new file. That worker takes its temporary file away, and never that of the next save.
+        [TestCase(.1f)]
+        [TestCase(.4f)]
+        [TestCase(.5f)]
+        public void SaveStoppedBeforeTheFileIsReplacedLeavesItAndNothingBesideIt(float at)
+        {
+            string source = Source(true, embedded: true), target = Path.Combine(folder, "target", "output.fbx");
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            byte[] before = File.ReadAllBytes(source);
+            File.WriteAllBytes(target, before);
+
+            using (var document = FbxSourceDocument.Load(source))
+            {
+                using var steps = document.SaveAtomicSteps(target, null, sliced: true);
+                bool reached = false;
+                while (!reached && steps.MoveNext()) reached = steps.Current >= at;
+                Assert.IsTrue(reached, "the save has a step there");
+            }
+            Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() =>
+            {
+                UiJob.WatchLeftBehind();
+                return UiJob.LeftBehind == 0;
+            }, 10000), "the worker ends on its own");
+            Assert.IsFalse(FbxExport.StillWritten(target));
+
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(target));
+            CollectionAssert.AreEqual(new[] { "output.fbx" }, FilesUnder(Path.GetDirectoryName(target)));
+            Assert.IsFalse(Directory.Exists(Path.Combine(folder, "target", "output.fbm")));
+
+            using (var document = FbxSourceDocument.Load(source)) document.SaveAtomic(target);
+            Assert.AreEqual(2, FilesUnder(Path.GetDirectoryName(target)).Length, "the next save writes the file and its map");
         }
 
         [Test]
@@ -949,16 +1126,19 @@ namespace SashaRX.UnityMeshLab.Tests
             File.Copy(source, output);
             string meta = output + ".meta", originalMeta = "fileFormatVersion: 2\nguid: 991c2ef843634137bdfc6f0e7949f4de\n";
             File.WriteAllText(meta, originalMeta);
+            // The .meta the exporter may leave for the temporary file, held by another program: a step after the replacement that fails.
+            string leftover = output + ".tmp.meta";
+            File.WriteAllText(leftover, originalMeta);
             using (var document = FbxSourceDocument.Load(source))
-            using (var locked = new FileStream(meta, FileMode.Open, FileAccess.Read, FileShare.Read))
-                Assert.Throws<FbxExport.PostCommitException>(() => document.SaveAtomic(output), "metadata restoration fails after the FBX rename committed");
+            using (var locked = new FileStream(leftover, FileMode.Open, FileAccess.Read, FileShare.Read))
+                Assert.Throws<FbxExport.PostCommitException>(() => document.SaveAtomic(output), "the housekeeping fails after the FBX rename committed");
             Assert.AreEqual(originalMeta, File.ReadAllText(meta));
             string media = Path.Combine(folder, "committed.fbm");
             Assert.IsTrue(Directory.Exists(media));
             Assert.IsNotEmpty(Directory.GetFiles(media, "*", SearchOption.AllDirectories), "installed FBX still owns the new external maps");
             using (var document = FbxSourceDocument.Load(output))
             {
-                Assert.IsFalse(document.EmbedsMedia, "replacement really committed before the injected metadata failure");
+                Assert.IsFalse(document.EmbedsMedia, "replacement really committed before the injected failure");
                 string inspection = Path.Combine(folder, "committed-inspection.fbx");
                 document.ExportScene(document.Scene, inspection, new FbxWriteSettings(false, false).WriterFormat(document.Manager), document.Manager.GetIOSettings());
                 var names = Regex.Matches(File.ReadAllText(inspection), "(?m)^\\s*(?:FileName|Filename):\\s*\"([^\"]+)\"")
@@ -966,12 +1146,10 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.IsNotEmpty(names);
                 foreach (string name in names) Assert.IsTrue(File.Exists(name), name);
             }
-            string pathHash = unchecked((uint)Path.GetFullPath(output).GetHashCode()).ToString("X8");
             var backups = Directory.GetFiles(folder, Path.GetFileName(output) + ".*.bak");
             Assert.AreEqual(1, backups.Length, "retain the old FBX on its volume until metadata restoration and cleanup succeed");
             CollectionAssert.AreEqual(File.ReadAllBytes(source), File.ReadAllBytes(backups[0]));
             File.Delete(backups[0]);
-            File.Delete(Path.Combine(Path.GetTempPath(), Path.GetFileName(output) + "." + pathHash + ".meta.bak"));
         }
 
         [Test]
@@ -1015,16 +1193,31 @@ namespace SashaRX.UnityMeshLab.Tests
             File.WriteAllText(Path.Combine(scratch, "input.fbx"), "Objects: {\n" +
                 "\tTexture: 1, \"Texture::A\", \"\" {\n\t\tFileName: \"" + staleFirst.Replace('\\', '/') + "\"\n\t\tRelativeFilename: \"A.png\"\n\t}\n" +
                 "\tTexture: 2, \"Texture::a\", \"\" {\n\t\tFileName: \"" + staleSecond.Replace('\\', '/') + "\"\n\t\tRelativeFilename: \"a.png\"\n\t}\n}\n");
-            var method = typeof(FbxExternalMedia).GetMethod("SourcePaths", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
             var references = FbxUvSetNames.ReadMediaReferences(Path.Combine(scratch, "input.fbx"));
-            var paths = (Dictionary<string, string>)method.Invoke(null, new object[] { references, document.SourceDirectory });
+            var paths = FbxExternalMedia.SourcePaths(references, document.SourceDirectory, new FbxExternalMedia.PathLookup());
             Assert.AreEqual(2, paths.Count);
             Assert.AreEqual(first, paths[staleFirst]); Assert.AreEqual(second, paths[staleSecond]);
         }
 
-        static string MediaPath(string name, string directory) => (string)typeof(FbxExternalMedia)
-            .GetMethod("MediaPath", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic)
-            .Invoke(null, new object[] { name, directory });
+        static string MediaPath(string name, string directory) => new FbxExternalMedia.PathLookup().Media(name, directory);
+
+        // One lookup for all the records of a file answers as a new one for each record does.
+        [Test]
+        public void OneLookupForManyMediaPathsAnswersAsOneForEach()
+        {
+            string maps = Path.Combine(folder, "Maps");
+            Directory.CreateDirectory(maps);
+            File.WriteAllBytes(Path.Combine(maps, "Albedo.png"), new byte[] { 1 });
+            File.WriteAllBytes(Path.Combine(maps, "Normal.png"), new byte[] { 2 });
+            var lookup = new FbxExternalMedia.PathLookup();
+            foreach (string name in new[]
+            {
+                "Maps/Albedo.png", @"Maps\Normal.png", "maps/ALBEDO.PNG", "Maps/Missing.png", "Gone/Albedo.png", "Maps", "Maps/../Maps/Albedo.png",
+                Path.Combine(maps, "Albedo.png"), Path.Combine(folder.ToUpperInvariant(), "MAPS", "normal.png"), "Maps/Albedo.png",
+            })
+                Assert.AreEqual(MediaPath(name, folder), lookup.Media(name, folder), name);
+            Assert.AreEqual(Path.Combine(maps, "Normal.png"), lookup.Media(@"Maps\Normal.png", folder));
+        }
 
         [Test]
         public void AMediaPathTakesTheNameTheFilesystemHasForItsCaseAlias()

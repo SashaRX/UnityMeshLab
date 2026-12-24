@@ -713,19 +713,32 @@ namespace SashaRX.UnityMeshLab
         static void SplitPointBinding(Node child, FbxUvPointSplit plan, int oldCount)
         {
             string kind = StringValue(child.properties[2]);
-            if (kind == "Skin" || kind == "BlendShape" || kind == "BlendShapeChannel") return;
-            if (kind != "Cluster" && kind != "Shape") throw new IOException($"FBX UV point split cannot preserve '{kind}' deformer.");
+            if (kind == "BlendShape" || kind == "BlendShapeChannel") return;
+            if (kind != "Cluster" && kind != "Shape" && kind != "Skin") throw new IOException($"FBX UV point split cannot preserve '{kind}' deformer.");
             var indexNode = child.Child("Indexes"); if (indexNode == null) return;
             var indices = IntArray(indexNode);
             if (indices.Length == 0) return;
             var map = Enumerable.Range(0, indices.Length).ToList();
-            var newIndices = indices.ToList(); var slots = indices.Select((v,i)=>(v,i)).ToDictionary(x=>x.v,x=>x.i);
+            // A point may be listed more than once: its new point takes every entry it has.
+            var newIndices = indices.ToList(); var slots = Enumerable.Range(0, indices.Length).ToLookup(i => indices[i]);
             for (int point = oldCount; point < plan.sources.Length; ++point)
-                if (slots.TryGetValue(plan.sources[point], out int slot)) { newIndices.Add(point); map.Add(slot); }
-            foreach (string field in kind == "Cluster" ? new[] { "Weights" } : new[] { "Vertices", "Normals" }) {
+                foreach (int slot in slots[plan.sources[point]]) { newIndices.Add(point); map.Add(slot); }
+            foreach (string field in PointFields(kind)) {
                 var array = child.Child(field); if (array != null) RemapArray(array, map.ToArray(), indices.Length, false);
             }
             SetInts(indexNode, newIndices.ToArray());
+        }
+
+        // The arrays with an entry per point of a deformer's Indexes. A skin's own hold its blend weights (linear against
+        // dual quaternion).
+        static string[] PointFields(string kind)
+        {
+            switch (kind)
+            {
+                case "Cluster": return new[] { "Weights" };
+                case "Skin": return new[] { "BlendWeights" };
+                default: return new[] { "Vertices", "Normals" };
+            }
         }
 
         static void SplitPointEdges(Node mesh, int[] original, int[] points)

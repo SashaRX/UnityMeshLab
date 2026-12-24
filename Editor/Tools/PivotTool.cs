@@ -38,6 +38,8 @@ namespace SashaRX.UnityMeshLab
         /// <summary>The tab's parts: what stands under the tree, each with its own write.</summary>
         internal enum Part { Pivot, Tree, Meshes }
 
+        // What a line of the tab in the Console starts with.
+        const string LogTag = "[reStruct] ";
         const string TreePart = "Names & Tree", MeshesPart = "Meshes", PivotPart = "Pivot";
 
         static readonly string[] PartNotes =
@@ -1181,6 +1183,7 @@ namespace SashaRX.UnityMeshLab
         {
             CanvasShows(false);
             if (!Shown) return;
+            DrawPickedIn3D(view);
             DrawElementsIn3D(view);
             var identity = Matrix4x4.identity;
             var frame = Frame;

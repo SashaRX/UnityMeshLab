@@ -212,6 +212,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void EndingTheHandOverLeavesABackupItsWriteHasTakenOpen()
+        {
+            Write("Assets/Level.unity", "scene");
+            Write("Assets/Prefabs/Box.prefab", "prefab before");
+            var scenes = FileBackup.Detached("scenes saved", "Assets/Models/Box.fbx", project);
+            scenes.Add("Assets/Level.unity");
+            FileBackup.Carry(scenes);
+            using (var write = FileBackup.Begin("write", "Assets/Models/Box.fbx", project))
+            {
+                // The window closed while the write goes on.
+                FileBackup.EndCarry(scenes);
+                Assert.AreSame(write, FileBackup.Current);
+                FileBackup.Keep("Assets/Prefabs/Box.prefab");
+            }
+            Assert.AreEqual("prefab before", File.ReadAllText(Copy(scenes, "Assets/Prefabs/Box.prefab")));
+            StringAssert.Contains("Assets/Prefabs/Box.prefab", File.ReadAllText(Path.Combine(scenes.Folder, "README.txt")));
+        }
+
+        [Test]
         public void ACarriedBackupIsNotTakenByAnotherModelsWrite()
         {
             Write("Assets/Level.unity", "scene");
