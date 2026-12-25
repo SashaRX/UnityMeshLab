@@ -32,7 +32,7 @@ namespace SashaRX.MeshLab.Tests
             {
                 float v = degenerateV ? 0 : coords[i].y;
                 input.inputVertGroup.Add(0); input.inputVertU.Add(coords[i].x); input.inputVertV.Add(v);
-                fit.Add(i, new Vector2(coords[i].x * .25f + .5f, v * .25f + .75f), input);
+                fit.Add(0, i, new Vector2(coords[i].x * .25f + .5f, v * .25f + .75f), input);
             }
             var placement = fit.Placement(0, input, 32f, 64);
             Assert.IsTrue(placement.valid);
@@ -49,7 +49,7 @@ namespace SashaRX.MeshLab.Tests
             input.pendingScale[0] = 1;
             input.inputVertGroup.Add(0); input.inputVertU.Add(0); input.inputVertV.Add(0);
             var fit = new HierarchicalRepack.DomainPlacementFit(2);
-            fit.Add(0, new Vector2(.4f, .7f), input);
+            fit.Add(0, 0, new Vector2(.4f, .7f), input);
             var placement = fit.Placement(0, input, 32f, 64);
             Assert.IsTrue(placement.valid);
             Assert.That(placement.su, Is.EqualTo(.5f).Within(1e-6));
@@ -229,6 +229,293 @@ namespace SashaRX.MeshLab.Tests
                 }
             }
             finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        [TestCase(4)]
+        [TestCase(12)] // At 64 px these islands need a larger square.
+        public void FourUvStripsInOneShellKeepTheirNativePlacesOnBothLods(int padding)
+        {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyFourStrips");
+            var coarse = Tube(4, 1, false);
+            var fine = Tube(8, 4, true);
+            try
+            {
+                var options = SmallOptions();
+                options.interDomainPaddingPx = padding;
+                var result = HierarchicalRepack.Build(Group(root, fine, coarse), options);
+                Assert.IsNull(result.error);
+                Assert.That(result.groups, Has.Length.EqualTo(1));
+                Assert.AreEqual(1, result.groups[0].canonicalLod);
+                Assert.AreEqual(2, result.groups[0].members.Count);
+                CheckStripCorners(result, coarse, fine, options.atlasResolutionPx, padding);
+                foreach (var m in result.stageEMetrics)
+                {
+                    Assert.AreEqual(0, m.unplacedFaces);
+                    Assert.AreEqual(0, m.overlapTexels);
+                    Assert.AreEqual(0, m.oobVerts);
+                    Assert.That(m.tpuSpread, Is.EqualTo(1).Within(.001));
+                }
+                var canonical = result.stageEMetrics[1];
+                Assert.That(result.stageEMetrics[0].tpuMean, Is.EqualTo(canonical.tpuMean).Within(.01 * canonical.tpuMean));
+                Assert.That(result.stageEMetrics[0].xLodContainedPct, Is.EqualTo(100).Within(.01));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(fine);
+                UnityEngine.Object.DestroyImmediate(coarse);
+            }
+        }
+
+        static void CheckStripCorners(HierarchicalRepack.Result r, Mesh coarse, Mesh fine, int side, int padding)
+        {
+            // The UV mesh bridge returns faces in input order. For this single
+            // domain that is the canonical shell's order, independent of LOD0.
+            var packed = new Vector2[coarse.vertexCount];
+            var tris = coarse.triangles;
+            int corner = 0;
+            foreach (int f in r.perLodShells[1][0].faceIndices)
+                for (int k = 0; k < 3; k++)
+                    packed[tris[3 * f + k]] = r.domainAtlasUv[r.domainAtlasTris[corner++]] * side;
+            Assert.AreEqual(tris.Length, corner);
+            for (int i = 0; i < r.finalUv2[1].Length; i++)
+                Assert.That((r.finalUv2[1][i] * side - packed[r.finalSourceVertexIdx[1][i]]).magnitude,
+                    Is.LessThan(.001f), $"canonical corner {i}");
+
+            // Each canonical strip has five columns and two rows. The finer
+            // strips run in reverse order and include fully interior triangles.
+            var uv = fine.uv;
+            for (int i = 0; i < r.finalUv2[0].Length; i++)
+            {
+                var p = uv[r.finalSourceVertexIdx[0][i]] * 4f;
+                int strip = Mathf.FloorToInt(p.x);
+                int start = 10 * strip;
+                var expected = packed[start] + (packed[start + 4] - packed[start]) * ((p.x - strip) / .75f)
+                    + (packed[start + 5] - packed[start]) * (p.y / .75f);
+                Assert.That((r.finalUv2[0][i] * side - expected).magnitude, Is.LessThan(.001f), $"fine corner {i}");
+            }
+            for (int i = 0; i < 40; i += 10)
+                for (int j = 0; j < i; j += 10)
+                {
+                    var gap = Vector2.Max(packed[i] - packed[j + 9], packed[j] - packed[i + 9]);
+                    Assert.That(Mathf.Max(gap.x, gap.y), Is.GreaterThanOrEqualTo(padding - .001f));
+                }
+        }
+
+        [Test]
+        public void ARegularTubeAtTheShellAngleLimitKeepsOneDomainAcrossLods()
+        {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyAngleLimit");
+            var coarse = Tube(6, 1, false, 2); // Twelve sides, exactly 30 degrees.
+            var fine = Tube(8, 4, true, 2);
+            try
+            {
+                var options = SmallOptions();
+                options.atlasResolutionPx = 128;
+                options.interDomainPaddingPx = 4;
+                var group = Group(root, fine, coarse);
+                var result = HierarchicalRepack.Build(group, options);
+                Assert.IsNull(result.error);
+                Assert.That(result.groups, Has.Length.EqualTo(1));
+                Assert.AreEqual(0, result.stageEMetrics[0].oobVerts);
+                Assert.AreEqual(0, result.stageEMetrics[0].overlapTexels);
+                Assert.That(result.stageEMetrics[0].xLodContainedPct, Is.EqualTo(100).Within(.01));
+
+                options.shellNormalThresholdDeg = 29.9f;
+                var sharper = HierarchicalRepack.Build(group, options);
+                Assert.IsNull(sharper.error);
+                Assert.That(sharper.perLodShells[1], Has.Length.EqualTo(12));
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(fine);
+                UnityEngine.Object.DestroyImmediate(coarse);
+            }
+        }
+
+        [Test]
+        public void ARegularTubeFarFromTheOriginOfTheSceneKeepsOneDomain() {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyFarTube");
+            var tube = Tube(6, 1, false, 2);
+            try {
+                var group = Group(root, tube, tube);
+                root.transform.localScale = Vector3.one * .03f;
+                root.transform.SetPositionAndRotation(new Vector3(153.37f, 21.7f, -248.9f), Quaternion.Euler(17, 53, 31));
+                var result = HierarchicalRepack.Build(group, SmallOptions());
+                Assert.IsNull(result.error);
+                Assert.That(result.perLodShells[0], Has.Length.EqualTo(1));
+                Assert.That(result.groups, Has.Length.EqualTo(1));
+            } finally {
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(tube);
+            }
+        }
+
+        // The finer level's left island bulges towards the right one, past the middle of the gap:
+        // its outermost quads stand nearer to the right one's chart than to their own.
+        [Test]
+        public void AnIslandThatRunsPastItsChartStaysWholeAndItsQuadsStayQuads() {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyBulge");
+            var coarse = Board(2, 1, 1, 0);
+            var fine = Board(2, 24, 6, .055f);
+            HierarchicalRepack.Result result = null;
+            try {
+                result = HierarchicalRepack.Build(Group(root, fine, coarse), BoardOptions());
+                Assert.IsNull(result.error);
+                Assert.That(result.groups, Has.Length.EqualTo(1));
+                CheckOnePlacePerUv0(result, 0, fine);
+                Assert.AreEqual(0, result.stageEMetrics[0].oobVerts);
+                Assert.AreEqual(0, result.stageEMetrics[0].overlapTexels);
+
+                HierarchicalRepack.BuildFinalMeshes(result);
+                var made = result.finalMeshes[0];
+                Assert.AreEqual(fine.vertexCount, made.vertexCount, "No vertex needs two places");
+                Assert.AreEqual(MeshTopology.Quads, made.GetTopology(0));
+                Assert.AreEqual(MeshTopology.Triangles, made.GetTopology(1));
+                Assert.AreEqual(fine.GetIndexCount(0), made.GetIndexCount(0));
+            } finally {
+                Destroy(root, result, fine, coarse);
+            }
+        }
+
+        [TestCase(1)]
+        [TestCase(2)]
+        public void AnIslandTheDeepestLodLacksGetsAPlaceOfItsOwnOnTheFinerOnes(int shared) {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyNewIsland");
+            var coarse = Board(shared, 1, 1, 0);
+            var middle = Board(shared + 1, 2, 2, 0, shared);
+            var fine = Board(shared + 1, 6, 6, 0, shared);
+            HierarchicalRepack.Result result = null;
+            try {
+                result = HierarchicalRepack.Build(Group(root, fine, middle, coarse), BoardOptions());
+                Assert.IsNull(result.error);
+                Assert.That(result.groups, Has.Length.EqualTo(1));
+                foreach (var level in result.stageEMetrics) {
+                    Assert.AreEqual(0, level.oobVerts);
+                    Assert.AreEqual(0, level.overlapTexels);
+                    Assert.AreEqual(0, level.unplacedFaces);
+                }
+                var places = CheckOnePlacePerUv0(result, 0, fine);
+                foreach (var corner in CheckOnePlacePerUv0(result, 1, middle)) {
+                    Assert.That((places[corner.Key] - corner.Value).magnitude, Is.LessThan(1e-5f), "One bake has to fit both levels");
+                }
+            } finally {
+                Destroy(root, result, fine, middle, coarse);
+            }
+        }
+
+        [Test]
+        public void AFaceWhoseUv0IsNoNumberDoesNotStopTheBuild() {
+            RequireNativeXatlas();
+            var root = new GameObject("HierarchyNaN");
+            var coarse = Board(2, 1, 1, 0);
+            var fine = Board(2, 4, 4, 0);
+            try {
+                var uv = fine.uv;
+                uv[12] = new Vector2(float.NaN, 0);
+                fine.uv = uv;
+                var result = HierarchicalRepack.Build(Group(root, fine, coarse), BoardOptions());
+                Assert.IsNull(result.error);
+                Assert.AreEqual(fine.triangles.Length, result.finalUv2[0].Length);
+                Assert.AreEqual(0, result.stageEMetrics[1].oobVerts);
+            } finally {
+                Destroy(root, null, fine, coarse);
+            }
+        }
+
+        static HierarchicalRepack.Options BoardOptions() {
+            var options = SmallOptions();
+            options.atlasResolutionPx = 256;
+            options.interDomainPaddingPx = 4;
+            return options;
+        }
+
+        static void Destroy(GameObject root, HierarchicalRepack.Result result, params Mesh[] meshes) {
+            UnityEngine.Object.DestroyImmediate(root);
+            foreach (var mesh in meshes) {
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+            if (result?.finalMeshes != null) {
+                foreach (var made in result.finalMeshes) {
+                    UnityEngine.Object.DestroyImmediate(made);
+                }
+            }
+        }
+
+        // An island torn over two charts would put one of its UV0 corners in two places.
+        static Dictionary<Vector2, Vector2> CheckOnePlacePerUv0(HierarchicalRepack.Result r, int level, Mesh mesh) {
+            var places = new Dictionary<Vector2, Vector2>();
+            var uv = mesh.uv;
+            for (int i = 0; i < r.finalUv2[level].Length; i++) {
+                var corner = uv[r.finalSourceVertexIdx[level][i]];
+                if (places.TryGetValue(corner, out var place)) {
+                    Assert.AreEqual(place, r.finalUv2[level][i], $"UV0 {corner} of LOD{level}");
+                } else {
+                    places.Add(corner, r.finalUv2[level][i]);
+                }
+            }
+            return places;
+        }
+
+        // A flat board cut into UV0 islands side by side, the ones from upper on lying above the others instead.
+        // The first island is quads, the others triangles. The bulge pushes the first one's right border out in UV0.
+        static Mesh Board(int islands, int columns, int rows, float bulge, int upper = int.MaxValue) {
+            var positions = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var quads = new List<int>();
+            var triangles = new List<int>();
+            for (int s = 0; s < islands; s++) {
+                for (int y = 0; y <= rows; y++) {
+                    for (int x = 0; x <= columns; x++) {
+                        float u = (float)x / columns, v = (float)y / rows;
+                        float pushed = s == 0 && x == columns ? bulge * 4 * v * (1 - v) : 0;
+                        positions.Add(new Vector3(s + u, 0, v));
+                        uv.Add(s < upper ? new Vector2(.36f * s + .3f * u + pushed, .5f * v) : new Vector2(.02f + .26f * u, .55f + .1f * v));
+                        if (x == 0 || y == 0) {
+                            continue;
+                        }
+                        int c = positions.Count - 1, b = c - columns - 1, d = c - 1, a = b - 1;
+                        if (s == 0) {
+                            quads.AddRange(new[] { a, d, c, b });
+                        } else {
+                            triangles.AddRange(new[] { a, c, b, a, d, c });
+                        }
+                    }
+                }
+            }
+            var mesh = new Mesh { name = "Board", vertices = positions.ToArray(), uv = uv.ToArray(), subMeshCount = 2 };
+            mesh.SetIndices(quads.ToArray(), MeshTopology.Quads, 0);
+            mesh.SetIndices(triangles.ToArray(), MeshTopology.Triangles, 1);
+            return mesh;
+        }
+
+        static Mesh Tube(int steps, int rows, bool reverse, int strips = 4)
+        {
+            var positions = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var triangles = new List<int>();
+            for (int s = 0; s < strips; s++)
+            {
+                int strip = reverse ? strips - 1 - s : s;
+                for (int y = 0; y <= rows; y++)
+                    for (int x = 0; x <= steps; x++)
+                    {
+                        float u = (float)x / steps, v = (float)y / rows;
+                        float angle = 2 * Mathf.PI * ((strip + u) % strips) / strips;
+                        positions.Add(new Vector3(Mathf.Cos(angle), 1.56f * v, Mathf.Sin(angle)));
+                        uv.Add(new Vector2((strip + .75f * u) / strips, .75f * v / strips));
+                        if (x == 0 || y == 0) continue;
+                        int c = positions.Count - 1, b = c - steps - 1, d = c - 1, a = b - 1;
+                        triangles.AddRange(new[] { a, b, c, a, c, d });
+                    }
+            }
+            return new Mesh { name = "Tube", vertices = positions.ToArray(), triangles = triangles.ToArray(), uv = uv.ToArray() };
         }
 
         [Test]
