@@ -84,8 +84,7 @@ namespace SashaRX.MeshLab
                         + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make it in the background, or in a batch run");
                 return;
             }
-            using var steps = Run(context, report, false);
-            while (steps.MoveNext()) { /* one call: nothing draws between the steps */ }
+            UiJob.RunToEnd(Run(context, report, false));
         }
 
         public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => Run(context, report, true);

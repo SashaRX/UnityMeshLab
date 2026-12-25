@@ -411,7 +411,7 @@ namespace SashaRX.MeshLab
                 if (kept[i])
                     relisted.Add(new LOD(keptHeights[relisted.Count], remaining[i]) { fadeTransitionWidth = lods[i].fadeTransitionWidth });
             group.SetLODs(relisted.ToArray());
-            if (PrefabUtility.IsPartOfPrefabInstance(group)) PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            MeshHygieneUtility.RecordOverride(group);
         }
 
         // False when the renderer could not be removed (a component that needs it) and was turned off instead.
@@ -425,7 +425,7 @@ namespace SashaRX.MeshLab
             if (renderer != null)
             {
                 renderer.enabled = false;
-                if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+                MeshHygieneUtility.RecordOverride(renderer);
                 return false;
             }
             // Its filter goes with it, unless a component beside it needs one: Unity would refuse and log an error.

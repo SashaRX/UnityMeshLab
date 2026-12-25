@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 using static SashaRX.MeshLab.FiniteValues;
@@ -22,20 +23,44 @@ namespace SashaRX.MeshLab
             var result = new ReverseUvInputs(sources.Length);
             try
             {
-                for (int level = 0; level < sources.Length; ++level)
+                foreach (var (level, node) in result.Nodes(sources)) result.Take(sources, level, node, token);
+                return result;
+            }
+            catch { result.Dispose(); throw; }
+        }
+
+        /// <summary>The same copies, with the editor's frames between them when <paramref name="useAsync"/> is set.</summary>
+        internal static async Task<ReverseUvInputs> PrepareAsync(ReverseUvTransfer.Level[] sources, bool useAsync, CancellationToken token)
+        {
+            var result = new ReverseUvInputs(sources.Length);
+            try
+            {
+                var slice = System.Diagnostics.Stopwatch.StartNew();
+                foreach (var (level, node) in result.Nodes(sources))
                 {
-                    var source = sources[level];
-                    var inputs = new ReverseUvTransfer.Input[source.inputs.Length];
-                    result.levels[level] = new ReverseUvTransfer.Level { lod = source.lod, inputs = inputs };
-                    for (int node = 0; node < inputs.Length; ++node)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        inputs[node] = result.Clean(source.inputs[node], source.lod, token);
-                    }
+                    result.Take(sources, level, node, token);
+                    await ReverseUvTransfer.FrameBetweenMeshes(slice, useAsync);
                 }
                 return result;
             }
             catch { result.Dispose(); throw; }
+        }
+
+        // Every node in order, each level made as its first one is asked for.
+        IEnumerable<(int level, int node)> Nodes(ReverseUvTransfer.Level[] sources)
+        {
+            for (int level = 0; level < sources.Length; ++level)
+            {
+                int count = sources[level].inputs.Length;
+                levels[level] = new ReverseUvTransfer.Level { lod = sources[level].lod, inputs = new ReverseUvTransfer.Input[count] };
+                for (int node = 0; node < count; ++node) yield return (level, node);
+            }
+        }
+
+        void Take(ReverseUvTransfer.Level[] sources, int level, int node, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            levels[level].inputs[node] = Clean(sources[level].inputs[node], sources[level].lod, token);
         }
 
         ReverseUvTransfer.Input Clean(ReverseUvTransfer.Input source, int lod, CancellationToken token)
@@ -45,8 +70,7 @@ namespace SashaRX.MeshLab
             // MeshData cannot retain these CPU-only streams on every unreadable
             // mesh. Keep the attribute-preservation contract instead of stripping
             // skinning/blend shapes through the shared static-mesh readback path.
-            if (!source.mesh.isReadable && (source.mesh.blendShapeCount > 0 ||
-                source.mesh.HasVertexAttribute(VertexAttribute.BlendWeight) || source.mesh.HasVertexAttribute(VertexAttribute.BlendIndices)))
+            if (!source.mesh.isReadable && MeshAccess.IsDeformed(source.mesh))
                 throw new InvalidOperationException($"Reverse UV input '{source.key ?? source.mesh.name}' is Read/Write-disabled with skinning or blend shapes. Enable Read/Write to preserve those attributes.");
             var mesh = MeshAccess.Readable(source.mesh, out bool ownsReadable, preserveVertexLayout: true);
             if (ownsReadable) owned.Add(mesh);
@@ -58,7 +82,11 @@ namespace SashaRX.MeshLab
             {
                 var topology = mesh.GetTopology(sub);
                 if (!MeshFaces.Is(topology))
-                    throw new InvalidOperationException($"Reverse UV input '{source.key ?? mesh.name}' LOD{lod}: submesh {sub} is {topology}, which has no faces to unwrap.");
+                {
+                    UvtLog.Warn($"[ReverseUV] '{source.key ?? mesh.name}' LOD{lod}: submesh {sub} is {topology}, which has no faces to unwrap. It is left out.");
+                    parts[sub] = Array.Empty<int>();
+                    continue;
+                }
                 // Two per quad on a model imported with Keep Quads.
                 var indices = mesh.GetTriangles(sub);
                 var kept = new List<int>(indices.Length);

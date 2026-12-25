@@ -488,8 +488,7 @@ namespace SashaRX.MeshLab
             if (input == null) return FbxWriteOutcome.NotWritten;
             using var edited = EditFile(input);
             var outcome = FbxWriteOutcome.NotWritten;
-            using (var steps = CommitSteps(edited, log, false, made => outcome = made))
-                while (steps.MoveNext()) { /* one call: each step right after the last */ }
+            UiJob.RunToEnd(CommitSteps(edited, log, false, made => outcome = made));
             return outcome;
         }
 

@@ -22,8 +22,7 @@ namespace SashaRX.MeshLab
             Func<MeshRenderer, Mesh> meshFor = null)
         {
             var result = new List<Target>();
-            using (var steps = ResolveSteps(root, settings, token, meshFor, result).GetEnumerator())
-                while (steps.MoveNext()) { /* every step at once */ }
+            UiJob.RunToEnd(ResolveSteps(root, settings, token, meshFor, result).GetEnumerator());
             return result;
         }
 

@@ -490,10 +490,10 @@ namespace SashaRX.MeshLab
             float srcDiag = (srcMax - srcMin).magnitude;
             float srcCellSize = Mathf.Max(srcDiag / Mathf.Max(Mathf.Pow(sVertCount, 0.333f), 1f), 1e-5f);
 
-            var srcGrid = new Dictionary<long, List<int>>();
+            var srcGrid = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int s = 0; s < sVertCount; s++)
             {
-                long key = SpatialKey(sVerts[s], srcCellSize);
+                var key = Vector3Int.FloorToInt(sVerts[s] / srcCellSize);
                 if (!srcGrid.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
@@ -508,9 +508,7 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < tVertCount; i++)
             {
                 Vector3 tp = tVerts[i];
-                int cx = Mathf.FloorToInt(tp.x / srcCellSize);
-                int cy = Mathf.FloorToInt(tp.y / srcCellSize);
-                int cz = Mathf.FloorToInt(tp.z / srcCellSize);
+                var cell = Vector3Int.FloorToInt(tp / srcCellSize);
 
                 float bestDist = float.MaxValue;
                 int bestSrc = -1;
@@ -519,10 +517,7 @@ namespace SashaRX.MeshLab
                 for (int dy = -1; dy <= 1; dy++)
                 for (int dz = -1; dz <= 1; dz++)
                 {
-                    long nKey = (long)(cx + dx) * 73856093L ^
-                                (long)(cy + dy) * 19349663L ^
-                                (long)(cz + dz) * 83492791L;
-                    if (!srcGrid.TryGetValue(nKey, out var bucket)) continue;
+                    if (!srcGrid.TryGetValue(cell + new Vector3Int(dx, dy, dz), out var bucket)) continue;
                     for (int bi = 0; bi < bucket.Count; bi++)
                     {
                         int s = bucket[bi];
@@ -554,10 +549,10 @@ namespace SashaRX.MeshLab
             //   Foldover (same UV0): weld unconditionally — genuinely duplicate verts
             //   Seam (different UV0): weld only if same source shell
             float cellSize = POS_EPS * 100f;
-            var cells = new Dictionary<long, List<int>>();
+            var cells = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int i = 0; i < tVertCount; i++)
             {
-                long key = SpatialKey(tVerts[i], cellSize);
+                var key = Vector3Int.FloorToInt(tVerts[i] / cellSize);
                 if (!cells.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
@@ -772,28 +767,28 @@ namespace SashaRX.MeshLab
 
             // ── 1. Build position groups ──
             // Vertices at same 3D position → same group ID.
-            // SpatialKey uses XOR hash which can have collisions, so we must verify
-            // actual position distance within each hash bucket to avoid merging
+            // A cell may hold two positions farther apart than posEps, so we must verify
+            // actual position distance within each cell to avoid merging
             // vertices at different positions (which causes geometric stretching).
             const float posEps = 1e-5f;
             int[] posGroup = new int[vertCount];
             int nextGroup = 0;
 
-            // Hash buckets: SpatialKey → list of vertex indices
-            var hashBuckets = new Dictionary<long, List<int>>();
+            // Buckets: cell → list of vertex indices
+            var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int i = 0; i < vertCount; i++)
             {
-                long h = SpatialKey(verts[i], posEps);
-                if (!hashBuckets.TryGetValue(h, out var bucket))
+                var cell = Vector3Int.FloorToInt(verts[i] / posEps);
+                if (!buckets.TryGetValue(cell, out var bucket))
                 {
                     bucket = new List<int>();
-                    hashBuckets[h] = bucket;
+                    buckets[cell] = bucket;
                 }
                 bucket.Add(i);
             }
 
             // Within each bucket, split into sub-groups by actual position distance
-            foreach (var bucket in hashBuckets.Values)
+            foreach (var bucket in buckets.Values)
             {
                 // Track which sub-group each bucket member belongs to
                 // subGroupLeaders[k] = first vertex index of sub-group k
@@ -852,9 +847,9 @@ namespace SashaRX.MeshLab
             try
             {
                 var uvShells = UvShellExtractor.Extract(uv0, tris);
-                if (uvShells != null && uvShells.Count >= 2)
+                shellCountForLog = uvShells.Count;
+                if (uvShells.Count >= 2)
                 {
-                    shellCountForLog = uvShells.Count;
                     for (int i = 0; i < vertCount; i++) vertShell[i] = -1;
                     for (int si = 0; si < uvShells.Count; si++)
                     {
@@ -984,9 +979,8 @@ namespace SashaRX.MeshLab
             }
 
             // ── 3b. VALIDATE: ensure merged vertices are actually co-located ──
-            // SpatialKey uses XOR hash which can have collisions — two vertices at
-            // DIFFERENT positions could end up in the same position group, causing
-            // incorrect merges that produce geometric stretching.
+            // Two vertices at DIFFERENT positions in the same position group would be
+            // merged incorrectly, which produces geometric stretching.
             {
                 int badMerges = 0;
                 int undone = 0;
@@ -1115,13 +1109,13 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            int shellsBefore = UvShellExtractor.Extract(uv0, tris).Count;
-            int shellsAfter  = UvShellExtractor.Extract(newUv0, newTris).Count;
+            // The shells are gone through once more for this line alone, so only where the log shows it.
+            int shellsAfter = UvtLog.Current >= UvtLog.Level.Verbose ? UvShellExtractor.Extract(newUv0, newTris).Count : 0;
             int removed = vertCount - newVertCount;
             UvtLog.Verbose($"[UV0Fix] UvEdgeWeld '{source.name}': " +
                       $"welded {weldCount} pairs, removed {removed} verts " +
                       $"({vertCount} → {newVertCount}), " +
-                      $"shells {shellsBefore} → {shellsAfter}");
+                      $"shells {shellCountForLog} → {shellsAfter}");
 
             // After the merge, run TBN sanity. UvEdgeWeld writes through Union-Find
             // groups so different merged vertices may have had opposing tangent.w —
@@ -1223,11 +1217,11 @@ namespace SashaRX.MeshLab
 
             // Spatial hash: quantize position to grid cells
             float cellSize = POS_EPS * 100f; // generous cell to catch all candidates
-            var cells = new Dictionary<long, List<int>>();
+            var cells = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
 
             for (int i = 0; i < vertCount; i++)
             {
-                long key = SpatialKey(verts[i], cellSize);
+                var key = Vector3Int.FloorToInt(verts[i] / cellSize);
                 if (!cells.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
@@ -1407,15 +1401,6 @@ namespace SashaRX.MeshLab
             float smallerArea = Mathf.Min(aArea, bArea);
             const float kInstanceOverlapFrac = 0.5f;
             return smallerArea > 0f && interArea / smallerArea >= kInstanceOverlapFrac;
-        }
-
-        static long SpatialKey(Vector3 v, float cellSize)
-        {
-            long x = (long)Mathf.FloorToInt(v.x / cellSize);
-            long y = (long)Mathf.FloorToInt(v.y / cellSize);
-            long z = (long)Mathf.FloorToInt(v.z / cellSize);
-            // Simple hash combine
-            return x * 73856093L ^ y * 19349663L ^ z * 83492791L;
         }
 
         static bool VecEqual(Vector3 a, Vector3 b, float eps)

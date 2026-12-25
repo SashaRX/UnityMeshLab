@@ -249,8 +249,7 @@ namespace SashaRX.MeshLab
             WeldWriteReport weld = null)
         {
             var run = new WriteRun();
-            using (var steps = WriteSteps(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, structure, shadingSelection, validationOnly, weld, run, sliced: false))
-                while (steps.MoveNext()) { }
+            UiJob.RunToEnd(WriteSteps(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, structure, shadingSelection, validationOnly, weld, run, sliced: false));
             return run.outcome;
         }
 
@@ -775,7 +774,22 @@ namespace SashaRX.MeshLab
             // The renamed nodes' objects have new IDs: the LOD slots and the scenes and prefabs using the model follow.
             if (!importFailed && nodeRenames != null)
             {
-                if (sliced) yield return 0.97f;
+                if (sliced)
+                {
+                    yield return 0.97f;
+                    using var rebind = nodeRenames.RebindAhead(0.97f);
+                    while (true)
+                    {
+                        // Work made ready early: without it the rebind below does all of it itself.
+                        try { if (!rebind.MoveNext()) break; }
+                        catch (Exception ex) when (!(ex is OutOfMemoryException))
+                        {
+                            UvtLog.Verbose($"[FBX Rename] '{targetFbxPath}': the files using it are rebound without the work done ahead: {ex}");
+                            break;
+                        }
+                        yield return rebind.Current;
+                    }
+                }
                 var warnings = new List<string>();
                 try { nodeRenames.AfterImport(sceneRoot, warnings); }
                 catch (Exception ex) when (!(ex is OutOfMemoryException))
@@ -1175,11 +1189,6 @@ namespace SashaRX.MeshLab
                 throw new InvalidOperationException($"'{name}' is instanced in the FBX. Capture every source-model node using this mesh with compatible foliage edits; excluded or unidentifiable instances cannot be changed. Nothing was written.");
         }
 
-        static void Drain(IEnumerator<float> steps)
-        {
-            using (steps) while (steps.MoveNext()) { }
-        }
-
         // The donors into donors, one mesh a step (a step's answer: the share of the meshes read), so a save in steps
         // reads a model of many meshes while the editor draws.
         static IEnumerator<float> CaptureDonorsSteps(IList<MeshEntry> entries, Capture capture, ICollection<string> skip, List<Donor> donors)
@@ -1328,7 +1337,7 @@ namespace SashaRX.MeshLab
         internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, ICollection<string> skip = null)
         {
             bool may = true;
-            Drain(MayWriteChannelsSteps(sourceFbxPath, entries as IList<MeshEntry> ?? entries.ToList(), intent, m => may = m, skip));
+            UiJob.RunToEnd(MayWriteChannelsSteps(sourceFbxPath, entries as IList<MeshEntry> ?? entries.ToList(), intent, m => may = m, skip));
             return may;
         }
 
@@ -1854,7 +1863,7 @@ namespace SashaRX.MeshLab
         {
             Dictionary<string, Tagged> tagged = null;
             HashSet<string> names = null;
-            Drain(ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, false, (t, n) => { tagged = t; names = n; }));
+            UiJob.RunToEnd(ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, false, (t, n) => { tagged = t; names = n; }));
             importedNames = names;
             return tagged;
         }

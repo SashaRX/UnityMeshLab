@@ -829,10 +829,7 @@ namespace SashaRX.MeshLab
         /// Called right after a change to <paramref name="target"/>: on a prefab instance the change is kept as an override of
         /// that instance (without this the scene, loaded again, has the prefab's value). Nothing on any other object.
         /// </summary>
-        internal static void RecordInstanceOverride(UnityEngine.Object target)
-        {
-            if (PrefabUtility.IsPartOfPrefabInstance(target)) PrefabUtility.RecordPrefabInstancePropertyModifications(target);
-        }
+        internal static void RecordInstanceOverride(UnityEngine.Object target) => MeshHygieneUtility.RecordOverride(target);
 
         /// <summary>
         /// The root's MeshCollider (added when missing, recorded when present) set to

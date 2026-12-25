@@ -308,16 +308,7 @@ namespace SashaRX.MeshLab
         internal void RunMeshRow(MeshCheck check, bool fix)
         {
             if (ctx == null) return;
-            RunToEnd(MeshRowSteps(check, fix));
-        }
-
-        // A job's slices run at once, for the callers that wait for the result.
-        static void RunToEnd(IEnumerator<float> steps)
-        {
-            while (steps.MoveNext())
-            {
-                // Each MoveNext does a step's work; the progress it yields has no reader here.
-            }
+            UiJob.RunToEnd(MeshRowSteps(check, fix));
         }
 
         // The button's run: the meshes read and fixed one a frame, never a frozen editor.

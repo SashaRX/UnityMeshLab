@@ -103,8 +103,7 @@ namespace SashaRX.MeshLab
         public static string Export(RemeshPipeline pipeline, RemeshSettings settings, string parentFolder, string outputFbxPath = null, bool fbxModel = false)
         {
             string status = null;
-            using var steps = ExportSteps(pipeline, settings, parentFolder, outputFbxPath, fbxModel, said => status = said, sliced: false);
-            while (steps.MoveNext()) { }
+            UiJob.RunToEnd(ExportSteps(pipeline, settings, parentFolder, outputFbxPath, fbxModel, said => status = said, sliced: false));
             return status;
         }
 

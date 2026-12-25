@@ -95,7 +95,7 @@ What the bars mean for the bake:
 - Not placed: part of the LOD found no island of LOD0. It gets wrong light. Usually its texture UVs are cut differently.
 - Collapsed: a face has only one pixel or none. A dark or flat spot.
 - Outside the square: its light is cut off or comes from elsewhere.
-- Overlapping: two places show each other's light.
+- Overlapping: two places show each other's light. "Not every overlap looked for" means that the check reached its limit of comparisons and stopped before the end, so there may be more. It happens where thousands of faces lie on one another or close together.
 - Stretched: a face is far larger or smaller in the lightmap than its neighbours. Shadows look blurred or blocky there.
 - Other density: a face gets far more or fewer pixels for its size than the rest of the mesh.
 - Mirrored: no harm to a bake.
@@ -301,6 +301,7 @@ If you select another model, the window keeps this one until you decide, see [Wi
 
 - "No mesh is ticked in the list at the right." or "LOD0 is not ticked, and the layout is made from it.": press **All** in the list. For a model of one mesh the ticks are in Fine-tuning, **LODs to work on**.
 - "1 of 3 meshes has no new UV2: Door_LOD2 (no texture UV (UV0))": that mesh was never unwrapped. Do it in the 3D program, or make the level again in LOD Gen.
+- "… (no triangles)": that mesh is empty. Take its tick off or delete the object: there is nothing to unwrap.
 - "… (no island of it matches LOD0)": the texture UVs of that level are cut differently or lie elsewhere. Make the level from LOD0 in LOD Gen, or try **Run Reverse UV**.
 - "Not run. The model must first be reimported …": some meshes or some of their LODs are not ticked, and the reimport would drop their UVs. Press **All** in the list and run once. For a model of one mesh, tick every level in **LODs to work on** instead. After that you can make single meshes again.
 - "Wait for … to finish, or cancel it": a run of this tab or other work of Mesh Lab is not over, a save for example. The buttons that change the model or save it are off until it ends. Its progress and **Cancel** are at the bottom of the window.

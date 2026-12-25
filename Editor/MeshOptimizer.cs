@@ -51,9 +51,10 @@ namespace SashaRX.MeshLab
         /// Run meshoptimizer full pipeline on a Unity Mesh (in-place).
         /// Each submesh is optimized independently. All vertex channels are preserved.
         /// A submesh of quads stays quads: its vertices are joined and its quads ordered
-        /// as the optimizer joined and ordered their triangles. A mesh with lines or points
-        /// is left as it is, with the reason in the result.
+        /// as the optimizer joined and ordered their triangles.
         /// Supports up to 8 UV channels with dynamic dimensions (Vector2/3/4).
+        /// A mesh with a skin or blend shapes, which the rewrite would lose, and one with lines or points are left as they
+        /// are, and the result says why.
         /// Does NOT use meshopt simplify — LOD generation is handled elsewhere.
         /// </summary>
         /// <param name="mesh">Mesh to optimize in-place.</param>
@@ -90,6 +91,9 @@ namespace SashaRX.MeshLab
             result.originalVertexCount = vertCount;
             result.submeshCount = subCount;
 
+            result.error = RefusalReason(mesh);
+            if (result.error != null) return result;
+
             // ── Detect channel layout ──
             if (!mesh.HasVertexAttribute(VertexAttribute.Position))
             {
@@ -103,12 +107,6 @@ namespace SashaRX.MeshLab
             if (!TryGetPackedByteCount(vertCount, layout.totalStride, out _))
             {
                 result.error = $"Mesh exceeds optimization budget ({vertCount} vertices, stride {layout.totalStride})";
-                return result;
-            }
-
-            if (!SubmeshTopology.OnlyFaces(mesh))
-            {
-                result.error = "Mesh has a submesh of lines or points";
                 return result;
             }
 
@@ -264,6 +262,8 @@ namespace SashaRX.MeshLab
             mesh.Clear();
 
             mesh.SetVertices(allOutPositions);
+            // Submeshes that shared vertices have a copy each now: there can be more than 16-bit indices reach.
+            if (totalOutVerts > 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             if (allOutNormals  != null) mesh.SetNormals(allOutNormals);
             if (allOutTangents != null) mesh.SetTangents(allOutTangents);
             if (allOutColors   != null) mesh.SetColors(allOutColors);
@@ -276,6 +276,7 @@ namespace SashaRX.MeshLab
                 int dim = layout.uvDim[ch];
                 switch (dim)
                 {
+                    case 1:   // no list of single floats goes into a mesh: the second component is the 0 it was read as
                     case 2:
                     {
                         var list2 = new List<Vector2>(allOutUv[ch].Count);
@@ -318,6 +319,13 @@ namespace SashaRX.MeshLab
                       $"({subCount} submeshes)");
 
             return result;
+        }
+
+        /// <summary>Why a mesh is no case for the rewrite, null for one that is.</summary>
+        static string RefusalReason(Mesh mesh)
+        {
+            if (MeshAccess.IsDeformed(mesh)) return "Mesh has a skin or blend shapes, which would be lost";
+            return SubmeshTopology.OnlyFaces(mesh) ? null : "Mesh has a submesh of lines or points";
         }
 
         // The quads of a submesh over the optimized vertices, in the order the optimizer gave their triangles.
@@ -460,7 +468,7 @@ namespace SashaRX.MeshLab
             var positions = order.positions;
             for (int submesh = 0; submesh < order.triangles.Count; ++submesh) {
                 var indices = order.triangles[submesh];
-                var ordered = OptimizeUvSubmesh(indices, positions, submesh, result);
+                var ordered = OptimizeUvSubmesh(indices, positions, submesh, ref result);
                 if (ordered == null) return result;
                 int baseVertex = order.baseVertices[submesh];
                 for (int i = 0; i < ordered.Length; ++i) ordered[i] -= baseVertex;
@@ -480,7 +488,7 @@ namespace SashaRX.MeshLab
             VertexChannels.RaiseChanged(mesh);
         }
 
-        static int[] OptimizeUvSubmesh(int[] indices, Vector3[] positions, int submesh, OptimizeResult result)
+        static int[] OptimizeUvSubmesh(int[] indices, Vector3[] positions, int submesh, ref OptimizeResult result)
         {
             if (indices.Length == 0) return indices;
             const int stride = 16;
@@ -502,12 +510,12 @@ namespace SashaRX.MeshLab
                 result.error = $"UV triangle ordering failed on submesh {submesh} (error {error}, vertices {count})";
                 return null;
             }
-            var originalIndices = DecodeOriginalIndices(output, count, stride, positions.Length, localVertices, result);
-            return originalIndices == null ? null : DecodeOrderedTriangles(outputIndices, count, originalIndices, result);
+            var originalIndices = DecodeOriginalIndices(output, count, stride, positions.Length, localVertices, ref result);
+            return originalIndices == null ? null : DecodeOrderedTriangles(outputIndices, count, originalIndices, ref result);
         }
 
         static int[] DecodeOriginalIndices(byte[] output, uint count, int stride, int vertexCount,
-            Dictionary<int, int> localVertices, OptimizeResult result)
+            Dictionary<int, int> localVertices, ref OptimizeResult result)
         {
             var originalIndices = new int[count];
             for (int i = 0; i < originalIndices.Length; ++i) {
@@ -521,7 +529,7 @@ namespace SashaRX.MeshLab
             return originalIndices;
         }
 
-        static int[] DecodeOrderedTriangles(uint[] outputIndices, uint count, int[] originalIndices, OptimizeResult result)
+        static int[] DecodeOrderedTriangles(uint[] outputIndices, uint count, int[] originalIndices, ref OptimizeResult result)
         {
             var ordered = new int[outputIndices.Length];
             for (int i = 0; i < ordered.Length; ++i) {

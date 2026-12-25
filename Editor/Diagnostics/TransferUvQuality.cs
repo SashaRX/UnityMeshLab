@@ -24,14 +24,15 @@ namespace SashaRX.MeshLab
             => Measure(mesh.vertices, mesh.triangles, uv, metric, localToWorld);
 
         /// <summary>The same audit of <paramref name="triangles"/> over a vertex array; every vertex is checked against [0,1].</summary>
-        internal static TransferUvQuality Measure(Vector3[] positions, int[] triangles, Vector2[] uv, Vector2 metric, Matrix4x4 localToWorld)
+        internal static TransferUvQuality Measure(Vector3[] positions, int[] triangles, Vector2[] uv, Vector2 metric, Matrix4x4 localToWorld,
+            CancellationToken token = default)
         {
             var report = MeasureTriangles(positions, triangles, uv, metric, localToWorld);
             if (uv == null || uv.Length != positions.Length) return report;
             // Includes positive-area overlaps within the same shell/source; shared edges are legal.
             var atlas = UvAtlasDiagnostics.Measure(new RemeshNative.Geometry {
                 positions = positions, uv = uv, indices = triangles, charts = new int[positions.Length]
-            }, CancellationToken.None, comparisonBudget: 2000000);
+            }, token, comparisonBudget: 2000000);
             report.overlapPairs = atlas.pairs; report.overlapPairArea = atlas.pairAreaSum;
             report.outOfBoundsVertices = atlas.outOfBoundsVertices;
             report.overlapScanComplete = atlas.complete; report.overlapComparisons = atlas.comparisons;

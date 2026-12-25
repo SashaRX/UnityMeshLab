@@ -20,6 +20,8 @@ namespace SashaRX.MeshLab
         PivotTarget problemTarget;
         int problemNode = -1;
         readonly HashSet<int> pickedElements = new HashSet<int>();
+        // How many are picked on each LOD, in words: made where the picks change, the section only draws it.
+        string pickedWords = "";
         Mesh[] elementOverlays;
         // The models of the LODs whose elements are shown: the 3D view shows only the chosen LOD of them.
         readonly HashSet<Transform> elementModels = new HashSet<Transform>();
@@ -79,8 +81,6 @@ namespace SashaRX.MeshLab
                     "How many pieces each LOD has. A piece of a lower LOD takes the colour of the nearest one of the first.");
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    string pickedWords = pickedElements.Count == 0 ? "Nothing picked: click a piece in the 3D view"
-                        : "Picked: " + string.Join(", ", elements.lods.Select((l, i) => $"{(l.lodIndex >= 0 ? "LOD" + l.lodIndex : l.name)} {elements.Count(i, pickedElements)}"));
                     UiStatus.Line(pickedElements.Count == 0 ? UiState.NotRun : UiState.Ok, pickedWords,
                         "Pieces picked on each LOD. A click picks or drops the piece under the cursor on every LOD at once.");
                     GUILayout.FlexibleSpace();
@@ -173,6 +173,8 @@ namespace SashaRX.MeshLab
             if (elements == null || elementOverlays == null) return;
             for (int i = 0; i < elementOverlays.Length; i++)
                 if (elementOverlays[i] != null) elementOverlays[i].colors = elements.Colours(i, pickedElements);
+            pickedWords = pickedElements.Count == 0 ? "Nothing picked: click a piece in the 3D view"
+                : "Picked: " + string.Join(", ", elements.lods.Select((l, i) => $"{(l.lodIndex >= 0 ? "LOD" + l.lodIndex : l.name)} {elements.Count(i, pickedElements)}"));
             Repaint();
         }
 

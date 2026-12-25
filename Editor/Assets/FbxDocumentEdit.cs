@@ -122,7 +122,7 @@ namespace SashaRX.MeshLab
             => SaveWithSettings(path, settings, false);
 
         internal void SaveAtomic(string path, MediaOwnership ownership = null)
-            => Drain(SaveSteps(path, FbxWriteSettings.FromProject(), true, null, null, ownership, false));
+            => UiJob.RunToEnd(SaveSteps(path, FbxWriteSettings.FromProject(), true, null, null, ownership, false));
 
         /// <summary>
         /// <see cref="SaveAtomic"/> in the steps of a job (<paramref name="sliced"/>): what only reads the document and the FBX
@@ -140,17 +140,17 @@ namespace SashaRX.MeshLab
         internal Action BeforeReplace { private get; set; }
 
         /// <summary>
+        /// The steps between the new file written out and <see cref="BeforeReplace"/>, on the main thread: what that look asks
+        /// brought up to date a few ms a step. Their end, the look and the replacement are one step.
+        /// </summary>
+        internal Func<IEnumerator<float>> BeforeReplaceSteps { private get; set; }
+
+        /// <summary>
         /// <see cref="Save(string, FbxWriteSettings)"/> in the steps of a job, for a file only this save uses (one still to be
         /// swapped in): stopped while it is written, the file goes.
         /// </summary>
         internal IEnumerator<float> SaveSteps(string path, FbxWriteSettings settings, bool sliced)
             => SaveSteps(path, settings, false, null, null, null, sliced);
-
-        static void Drain(IEnumerator<float> steps)
-        {
-            using (steps)
-                while (steps.MoveNext()) { /* one call: each step right after the last */ }
-        }
 
         // A caller discarding a successfully committed variant must remove only
         // the resources that save created, never reused or authored external maps.
@@ -169,7 +169,7 @@ namespace SashaRX.MeshLab
             => SaveWithSettings(path, new FbxWriteSettings(Binary, EmbedsMedia), false, importMedia, requireMedia: false);
 
         void SaveWithSettings(string path, FbxWriteSettings settings, bool atomic, Action<IEnumerable<string>> importMedia = null, bool? requireMedia = null)
-            => Drain(SaveSteps(path, settings, atomic, importMedia, requireMedia, null, false));
+            => UiJob.RunToEnd(SaveSteps(path, settings, atomic, importMedia, requireMedia, null, false));
 
         IEnumerator<float> SaveSteps(string path, FbxWriteSettings settings, bool atomic, Action<IEnumerable<string>> importMedia, bool? requireMedia,
             MediaOwnership ownership, bool sliced)
@@ -279,7 +279,11 @@ namespace SashaRX.MeshLab
                     string full = Path.GetFullPath(output);
                     using (var writing = Work("Writing " + file, stopped => FbxExport.WriteTemporary(full, Export, stopped), 0.5f, sliced))
                         while (writing.MoveNext()) yield return writing.Current;
-                    if (calls.atomic) BeforeReplace?.Invoke();
+                    if (!calls.atomic) yield break;
+                    if (BeforeReplaceSteps != null)
+                        using (var last = BeforeReplaceSteps())
+                            while (last.MoveNext()) yield return 0.9f;
+                    BeforeReplace?.Invoke();
                 }
                 using (var write = calls.atomic ? FbxExport.ReplaceAtomicallySteps(path, ExportSteps, calls.committed) : ExportSteps(path))
                     while (write.MoveNext()) yield return write.Current;

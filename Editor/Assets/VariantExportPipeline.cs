@@ -157,12 +157,9 @@ namespace SashaRX.MeshLab
             IReadOnlyDictionary<Mesh, Color[]> stackInput = null)
         {
             var results = new List<Result>();
-            using (var steps = ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy,
-                       results, modelRoot, stackInput))
-                while (steps.MoveNext())
-                {
-                    // Each step writes one variant whole; the wrapper only runs them to the end.
-                }
+            // Each step writes one variant whole.
+            UiJob.RunToEnd(ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy,
+                results, modelRoot, stackInput));
             return results;
         }
 
@@ -566,7 +563,7 @@ namespace SashaRX.MeshLab
         {
             if (instances == null) return 0;
             int swapped = 0;
-            MeshAssetOperations.RunToEnd(UseVariantSteps(instances.ToList(), variantPrefab, _ => swapped++));
+            UiJob.RunToEnd(UseVariantSteps(instances.ToList(), variantPrefab, _ => swapped++));
             return swapped;
         }
 

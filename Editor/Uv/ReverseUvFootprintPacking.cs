@@ -15,7 +15,6 @@ namespace SashaRX.MeshLab
         {
             internal long tighteningWork, repackingWork, validations;
             internal int tightenedFamilies, completedOrders, retainedFamilies;
-            internal bool nativePacked;
             internal List<string> refusedOrders = new List<string>();
         }
 
@@ -26,7 +25,6 @@ namespace SashaRX.MeshLab
             internal Vector2 minimum;
             internal double sourceWidth, sourceHeight, density;
             internal int turn;
-            internal float unit = 1;
 
             internal Vector2[] Place(int left, int bottom, float phase)
             {
@@ -49,8 +47,7 @@ namespace SashaRX.MeshLab
                         x = y;
                         y = sourceWidth - old;
                     }
-                    result[i] = new Vector2((float)((x * density + left + phase + padding) * unit),
-                        (float)((y * density + bottom + phase + padding) * unit));
+                    result[i] = new Vector2((float)(x * density + left + phase + padding), (float)(y * density + bottom + phase + padding));
                 }
                 return result;
             }
@@ -184,18 +181,16 @@ namespace SashaRX.MeshLab
             return work <= 128000000;
         }
 
-        internal static Vector2[][] Improve(Vector2[][] source, Vector2[][] baseline, int side, float scale,
+        internal static Vector2[][] Improve(Vector2[][] source, Vector2[][] baseline, int side,
             ReverseUvTransfer.Options options, CancellationToken token, Func<int, Vector2[], int, bool> validate,
-            out float finalScale, out bool improved, Diagnostics diagnostics = null, Action<int> preparedSide = null, bool testNative = true)
+            out bool improved, Diagnostics diagnostics = null)
         {
             using var profile = options.performance == null ? null : new SearchProfile(options.performance);
-            finalScale = scale;
             improved = false;
-            Mask[][] Masks(float density) => PackingMasks(source, options, density, token);
-            var masks = Masks(scale);
+            var masks = PackingMasks(source, options, 1, token);
             var best = baseline;
-            float bestScale = scale;
-            double bestCost = BoundsArea(best) / (scale * (double)scale);
+            // Every layout here has the density of the source, so the smaller box is the better one.
+            double bestCost = BoundsArea(best);
             long work = 0, validations = 0;
             var tightened = Tighten(baseline, masks, side, options, token, validate, ref work, ref validations, profile);
             if (diagnostics != null)
@@ -204,135 +199,37 @@ namespace SashaRX.MeshLab
                 diagnostics.tightenedFamilies = tightened == null ? 0 : Enumerable.Range(0, baseline.Length)
                     .Count(g => !baseline[g].SequenceEqual(tightened[g]));
             }
-            if (tightened != null && BoundsArea(tightened) / (scale * (double)scale) < bestCost)
+            if (tightened != null && BoundsArea(tightened) < bestCost)
             {
                 best = tightened;
-                bestCost = BoundsArea(best) / (scale * (double)scale);
+                bestCost = BoundsArea(best);
                 improved = true;
             }
-            bool nativePacked = false;
-            if (testNative && source.Length > 256 && options.fillFinalAtlas)
+            foreach (var order in PackingOrders(source, masks).GroupBy(o => string.Join(",", o.Select(m => m[0].id))).Select(g => g.First()))
             {
-                var native = ReverseUvNativeFamilyPacking.TryPack(source, side, options, token, validate, out float nativeScale, out int nativeSide,
-                    allowLargerCanvas: preparedSide != null);
-                if (native != null)
-                    UvtLog.Info(UvtLog.Category.Repack, $"[ReverseUV] Native family bbox cost {BoundsArea(native) / (nativeScale * (double)nativeScale):G6}; retained cost {bestCost:G6}; scale {nativeScale:G6}.");
-                if (native != null && BoundsArea(native) / (nativeScale * (double)nativeScale) < bestCost)
-                {
-                    best = native;
-                    bestScale = nativeScale;
-                    bestCost = BoundsArea(native) / (nativeScale * (double)nativeScale);
-                    improved = true;
-                    nativePacked = true;
-                    side = nativeSide;
-                }
-            }
-            if (diagnostics != null && nativePacked)
-            {
-                diagnostics.nativePacked = true;
-                ++diagnostics.completedOrders;
-            }
-            // A rectangle capacity scale can leave no room for conservative
-            // triangle masks. Repack also at requested density, then uniformly
-            // fill the completed placement. Compare bbox cost per unit density;
-            // merely shrinking islands cannot win this comparison.
-            bool completedFootprints = nativePacked;
-            if (source.Length > 256 && side > 1024 && options.fillFinalAtlas)
-            {
-                float cell = side / 1024f;
-                var rasterOptions = new ReverseUvTransfer.Options
-                {
-                    padding = (int)Math.Ceiling(options.padding / cell),
-                    rotateCharts = options.rotateCharts,
-                    performance = options.performance,
-                    indexFootprintSearch = options.indexFootprintSearch,
-                    cacheCollisionRows = options.cacheCollisionRows,
-                    nativeFootprintSearch = options.nativeFootprintSearch,
-                    footprintSearchApi = options.footprintSearchApi,
-                    reuseOccupancySnapshots = options.reuseOccupancySnapshots,
-                    burstFootprintRaster = options.burstFootprintRaster
-                };
-                foreach (float candidateScale in new[] { scale, scale * .85f, scale * .65f })
-                {
-                    var coarse = source.Select((points, id) => Enumerable.Range(0, options.rotateCharts ? 4 : 1)
-                        .Select(turn => Raster(points, id, turn, candidateScale / cell, rasterOptions.padding, token, cell,
-                            options.burstFootprintRaster, options.performance)).ToArray()).ToArray();
-                    // Work in a bounded occupancy grid; actual output corners
-                    // are always rebuilt from the originals in double precision.
-                    var order = coarse.OrderBy(m => ReverseUvFamilyPacking.MinimumAltitude(source[m[0].id]) < .001 ? 0 : 1)
-                        .ThenBy(m => ReverseUvFamilyPacking.MinimumAltitude(source[m[0].id]) < .001
-                            ? ReverseUvFamilyPacking.MinimumAltitude(source[m[0].id]) : 0)
-                        .ThenByDescending(m => Math.Max(m[0].width, m[0].height)).ThenBy(m => m[0].id).ToArray();
-                    long packingWork = 0, packingValidations = 0;
-                    var packed = TryPack(order, 1024, rasterOptions, token, validate, ref packingWork, ref packingValidations, diagnostics, profile: profile);
-                    work += packingWork;
-                    validations += packingValidations;
-                    if (packed == null)
-                        continue;
-                    if (diagnostics != null)
-                        ++diagnostics.completedOrders;
-                    double cost = BoundsArea(packed) / (candidateScale * (double)candidateScale);
-                    UvtLog.Info(UvtLog.Category.Repack, $"[ReverseUV] Coarse-grid family cost {cost:G6}; retained {bestCost:G6}.");
-                    if (cost >= bestCost)
-                        continue;
-                    best = packed;
-                    bestScale = candidateScale;
-                    bestCost = cost;
-                    improved = true;
-                    completedFootprints = true;
-                    if (diagnostics != null)
-                        diagnostics.nativePacked = false;
-                }
-            }
-            var scales = completedFootprints ? Array.Empty<float>() : options.fillFinalAtlas && scale > 1
-                ? new[] { scale, 1f } : new[] { scale };
-            foreach (float packingScale in scales.Distinct())
-            {
-                bool usesBaselineScale = packingScale.CompareTo(scale) == 0;
-                var variants = usesBaselineScale ? masks : Masks(packingScale);
-                foreach (var order in PackingOrders(source, variants).GroupBy(o => string.Join(",", o.Select(m => m[0].id))).Select(g => g.First()))
-                {
-                    token.ThrowIfCancellationRequested();
-                    // Every order is an independent bounded search.
-                    long packingWork = 0, packingValidations = 0;
-                    var packed = TryPack(order, side, options, token, validate, ref packingWork, ref packingValidations, diagnostics, usesBaselineScale ? baseline : null, profile);
-                    work += packingWork;
-                    validations += packingValidations;
-                    if (packed == null)
-                        continue;
-                    if (diagnostics != null)
-                        ++diagnostics.completedOrders;
-                    double cost = BoundsArea(packed) / (packingScale * (double)packingScale);
-                    if (cost >= bestCost)
-                        continue;
-                    bestCost = cost;
-                    best = packed;
-                    bestScale = packingScale;
-                    improved = true;
-                }
+                token.ThrowIfCancellationRequested();
+                // Every order is an independent bounded search.
+                long packingWork = 0, packingValidations = 0;
+                var packed = TryPack(order, side, options, token, validate, ref packingWork, ref packingValidations, diagnostics, baseline, profile);
+                work += packingWork;
+                validations += packingValidations;
+                if (packed == null)
+                    continue;
+                if (diagnostics != null)
+                    ++diagnostics.completedOrders;
+                double cost = BoundsArea(packed);
+                if (cost >= bestCost)
+                    continue;
+                bestCost = cost;
+                best = packed;
+                improved = true;
             }
             if (diagnostics != null)
             {
                 diagnostics.repackingWork = work - diagnostics.tighteningWork;
                 diagnostics.validations = validations;
             }
-            finalScale = bestScale;
-            preparedSide?.Invoke(side);
-            if (!improved || !options.fillFinalAtlas)
-                return best;
-            var pointsAll = best.SelectMany(p => p).ToArray();
-            var min = pointsAll.Aggregate(Vector2.Min);
-            var max = pointsAll.Aggregate(Vector2.Max);
-            double fit = (side - options.padding * 2) / Math.Max((double)max.x - min.x, (double)max.y - min.y);
-            if (fit <= 1)
-                return best;
-            var filled = best.Select(points => points.Select(p => new Vector2((float)(((double)p.x - min.x) * fit + options.padding),
-                (float)(((double)p.y - min.y) * fit + options.padding))).ToArray()).ToArray();
-            for (int group = 0; group < filled.Length; ++group)
-                if (validate != null && !validate(group, filled[group], side))
-                    return best;
-            finalScale = (float)(bestScale * fit);
-            return filled;
+            return best;
         }
 
         // Reuse the existing conservative masks and bounded search at a fixed
@@ -542,7 +439,7 @@ namespace SashaRX.MeshLab
             return ((double)max.x - min.x) * ((double)max.y - min.y);
         }
 
-        static Mask Raster(Vector2[] points, int id, int turn, double scale, int padding, CancellationToken token, float unit = 1,
+        static Mask Raster(Vector2[] points, int id, int turn, double scale, int padding, CancellationToken token,
             bool burst = true, TransferPerformanceProfile performance = null)
         {
             var min = points.Aggregate(Vector2.Min);
@@ -640,8 +537,7 @@ namespace SashaRX.MeshLab
                 sourceHeight = height,
                 turn = turn,
                 density = scale,
-                padding = padding,
-                unit = unit
+                padding = padding
             };
         }
 
@@ -831,8 +727,8 @@ namespace SashaRX.MeshLab
                             float offset = phase;
                             long started = profile == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
                             var points = mask.Place(x, y, offset);
-                            int canvas = (int)(rows.Length * mask.unit);
-                            float gutter = options.padding * mask.unit;
+                            int canvas = rows.Length;
+                            float gutter = options.padding;
                             bool valid = !points.Any(p => p.x < gutter || p.y < gutter || p.x > canvas - gutter || p.y > canvas - gutter)
                                 && (validate == null || validate(mask.id, points, canvas));
                             if (profile != null)

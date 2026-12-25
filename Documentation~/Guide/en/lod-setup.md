@@ -157,7 +157,7 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | Control | What it does |
 |---|---|
 | **Show on Model** | What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back. Only a view: nothing is saved. |
-| **Edges Found** | With Edges on: for each mesh, how many edges of each kind it has. A yellow line: edges shared by three or more faces, or split although their UVs agree. |
+| **Edges Found** | With Edges on: for each mesh, how many edges of each kind it has. A yellow line: edges shared by three or more faces. Edges split although their UVs agree are only counted: a hard edge, a lightmap seam or a colour edge needs the split. |
 | **Problems Found** | With Problems on: for each mesh, what was found. |
 | **Tiny face ≤ (m²)** | A face with less area counts as tiny. At first 0.00000001. Raise it to mark more faces. Applied when you press Enter or leave the field. Kept for you in every project. |
 | **Short edge ≤ (m)** | An edge shorter than this counts as short. At first 0.0001, a tenth of a millimetre. Raise it to mark more edges. Applied when you press Enter or leave the field. Kept for you in every project. |

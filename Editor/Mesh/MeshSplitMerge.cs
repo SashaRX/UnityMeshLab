@@ -127,16 +127,6 @@ namespace SashaRX.MeshLab
                 && EditorUtility.GetDirtyCount(mesh) == changes && PreviewMeshSwaps.StillShows(entry, shown);
         }
 
-        // The steps of an operation run at once, for a caller that waits for the result.
-        static void RunToEnd(IEnumerator<float> steps)
-        {
-            using (steps)
-                while (steps.MoveNext())
-                {
-                    // Each MoveNext does a step's work; the progress it yields has no reader here.
-                }
-        }
-
         const string ReadAgain = "the model was read again while it ran, so nothing was changed. Run it again.";
 
         /// <summary>
@@ -152,7 +142,7 @@ namespace SashaRX.MeshLab
         public static int SplitByMaterial(UvToolContext ctx, IEnumerable<SplitCandidate> candidates, string undoLabel)
         {
             int split = 0;
-            RunToEnd(SplitSteps(ctx, candidates, undoLabel, null, count => split = count));
+            UiJob.RunToEnd(SplitSteps(ctx, candidates, undoLabel, null, count => split = count));
             return split;
         }
 
@@ -352,7 +342,7 @@ namespace SashaRX.MeshLab
         public static int MergeSameMaterial(UvToolContext ctx, IEnumerable<MergeGroup> groups, string undoLabel)
         {
             int merged = 0;
-            RunToEnd(MergeSteps(ctx, groups, undoLabel, null, count => merged = count));
+            UiJob.RunToEnd(MergeSteps(ctx, groups, undoLabel, null, count => merged = count));
             return merged;
         }
 
@@ -895,14 +885,20 @@ namespace SashaRX.MeshLab
 
         // Every reference to an adopted part in the loaded scenes (the copied components, the moved
         // children, the nodes' own renderers, any other object) goes to the node. Transforms are left
-        // alone: their references are the hierarchy, which the parts leave by being destroyed.
-        static void RemapAdopted(Dictionary<Object, Object> map, string undoLabel)
+        // alone: their references are the hierarchy, which the parts leave by being destroyed. referrers: who refers to
+        // the parts, read before; null: every component is asked here.
+        static void RemapAdopted(Dictionary<Object, Object> map, string undoLabel, SceneReferrers referrers)
         {
             if (map.Count == 0) return;
-            foreach (var root in CollisionConsumers.LoadedSceneRoots())
-                foreach (var component in root.GetComponentsInChildren<Component>(true))
-                    if (component != null && !(component is Transform) && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
+            // The nodes took the parts' components a moment ago, with what they referred to.
+            if (referrers != null)
+                foreach (var node in map.Values.OfType<GameObject>()) referrers.Add(node);
+            foreach (var component in referrers?.Of(map.Keys) ?? SceneComponents())
+                if (component != null && !(component is Transform) && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
         }
+
+        static IEnumerable<Component> SceneComponents()
+            => CollisionConsumers.LoadedSceneRoots().SelectMany(root => root.GetComponentsInChildren<Component>(true));
 
         // The part's layer, tag and static flags (Split copies the node's onto the parts; the user
         // may have changed them since) go to the node: a collider keeps the layer it collides on.
@@ -966,7 +962,7 @@ namespace SashaRX.MeshLab
         // A component's references to the part's objects point at the node's instead.
         static void Remap(Component component, Dictionary<Object, Object> map, string undoLabel)
         {
-            if (RefersToNone(component, map)) return;
+            if (SceneReferrers.RefersToNone(component, map.Keys)) return;
             using var serialized = new SerializedObject(component);
             using var property = serialized.GetIterator();
             bool changed = false, enter = true;
@@ -983,26 +979,42 @@ namespace SashaRX.MeshLab
             serialized.ApplyModifiedProperties();
         }
 
-        // Told without reading the component's properties, for the kinds a scene has most of. A mesh filter and a collider
-        // refer to assets alone, a mesh renderer to two objects of the scene.
-        static bool RefersToNone(Component component, Dictionary<Object, Object> map)
+        // The entries that show a part of a split written into the file, each with its record.
+        static IEnumerable<(MeshEntry entry, MeshRenderer part, MeshSplitRecords.Record record)> WrittenParts(UvToolContext ctx, string fbxPath)
         {
-            bool Adopted(Object to) => to != null && map.ContainsKey(to);
-            return component is MeshFilter || component is Collider
-                || (component is MeshRenderer renderer && !Adopted(renderer.probeAnchor) && !Adopted(renderer.lightProbeProxyVolumeOverride));
+            foreach (var entry in ctx.MeshEntries.ToList())
+            {
+                var record = MeshSplitRecords.Find(entry?.fbxMesh ?? entry?.originalMesh, fbxPath);
+                if (record != null && !record.Refused && entry.renderer is MeshRenderer part && part != null) yield return (entry, part, record);
+            }
         }
 
-        internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath)
+        /// <summary>
+        /// The objects <see cref="AdoptWrittenSplits"/> will take out of the scene for these files, each with its components:
+        /// what <see cref="SceneReferrers.Read"/> asks the scenes for before it.
+        /// </summary>
+        internal static IEnumerable<Object> PartsToAdopt(UvToolContext ctx, IEnumerable<string> fbxPaths)
+        {
+            if (ctx?.MeshEntries == null) yield break;
+            foreach (string fbxPath in fbxPaths)
+                foreach (var (_, part, record) in WrittenParts(ctx, fbxPath))
+                {
+                    if (ImportedCounterpart(part, record.name, fbxPath) == null) continue;
+                    yield return part.gameObject;
+                    foreach (var component in part.GetComponents<Component>())
+                        if (component != null) yield return component;
+                }
+        }
+
+        internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath, SceneReferrers referrers = null)
         {
             if (ctx?.MeshEntries == null || string.IsNullOrEmpty(fbxPath)) return 0;
             const string undoLabel = "Adopt Written Split";
             var fileMeshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
             var map = new Dictionary<Object, Object>();
             int adopted = 0;
-            foreach (var entry in ctx.MeshEntries.ToList())
+            foreach (var (entry, part, record) in WrittenParts(ctx, fbxPath))
             {
-                var record = MeshSplitRecords.Find(entry?.fbxMesh ?? entry?.originalMesh, fbxPath);
-                if (record == null || record.Refused || !(entry.renderer is MeshRenderer part) || part == null) continue;
                 var imported = ImportedCounterpart(part, record.name, fbxPath);
                 if (imported != null)
                 {
@@ -1034,7 +1046,7 @@ namespace SashaRX.MeshLab
                 }
                 adopted++;
             }
-            RemapAdopted(map, undoLabel);
+            RemapAdopted(map, undoLabel, referrers);
             // The parts go only now: until every reference is remapped, one may still point at them.
             foreach (var part in map.Keys.OfType<GameObject>().ToList()) Undo.DestroyObjectImmediate(part);
             if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");

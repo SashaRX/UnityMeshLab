@@ -292,8 +292,7 @@ namespace SashaRX.MeshLab
             {
                 Undo.RecordObject(entry.meshFilter, "Prepare UV transfer input");
                 entry.meshFilter.sharedMesh = imported;
-                if (PrefabUtility.IsPartOfPrefabInstance(entry.meshFilter))
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(entry.meshFilter);
+                MeshHygieneUtility.RecordOverride(entry.meshFilter);
             }
         }
     }

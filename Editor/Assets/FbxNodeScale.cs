@@ -37,14 +37,7 @@ namespace SashaRX.MeshLab
                     : IsUnit(node.localScale) ? $"'{node.name}' is at scale 1 already: nothing to bake"
                     : FrameRefusal(plan, node, false, "change size", needsMesh: false);
                 plan.scaled = node;
-                if (outcome.Done)
-                    foreach (var t in root.GetComponentsInChildren<Transform>(true))
-                    {
-                        if (t == root) continue;
-                        string p = CollisionHierarchyAnalyzer.RelativePath(root, t);
-                        plan.nodes.Add(new Node { transform = t, oldName = t.name, newName = t.name, oldPath = p, newPath = p });
-                        plan.paths[p] = p;
-                    }
+                if (outcome.Done) KeepEveryNode(plan);
             }
             outcome.refusal ??= OpenWorkRefusal(modelPath);
             if (!outcome.Done) return outcome;
@@ -54,11 +47,9 @@ namespace SashaRX.MeshLab
         static bool IsUnit(Vector3 scale) => Mathf.Abs(scale.x - 1) < 1e-6f && Mathf.Abs(scale.y - 1) < 1e-6f && Mathf.Abs(scale.z - 1) < 1e-6f;
 
         // The node's scaling set to 1, its points scaled where it stood, its children given values that keep their places.
-        static void ScaleNode(FbxNode root, Plan plan)
+        static void ScaleNode(HierarchyPaths<FbxNode> nodes, Plan plan)
         {
-            string path = plan.PathOf(plan.scaled);
-            var node = FbxNodeAt(root, path)
-                ?? throw new FbxStructureRefusalException($"'{plan.NameOf(plan.scaled)}' was not found in the FBX at the place the import shows it");
+            var node = NodeOf(nodes, plan, plan.scaled);
             string name = node.GetName();
             var mesh = ScaledMesh(node);
             var scaling = node.LclScaling.Get();

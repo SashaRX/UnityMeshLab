@@ -163,8 +163,8 @@ namespace SashaRX.MeshLab
                 double metric=TriangleAnisotropy(frames[f],after[t],after[t+1],after[t+2]);
                 if(!double.IsFinite(metric) || metric>options.maxAnisotropy
                     || !UvTransferTolerance.MetricFits(metric,old,options.relativeStretchTolerance)) return false;
-                double originalArea=ForwardUvReference.Area(before[t],before[t+1],before[t+2]);
-                double finalArea=ForwardUvReference.Area(after[t],after[t+1],after[t+2]);
+                double originalArea=MeshGeometry.DoubledUvArea(before[t],before[t+1],before[t+2]);
+                double finalArea=MeshGeometry.DoubledUvArea(after[t],after[t+1],after[t+2]);
                 if(Math.Sign(originalArea)!=Math.Sign(finalArea) || !WholeDonorDensityFits(originalArea,finalArea)) return false;
             }
             return true;

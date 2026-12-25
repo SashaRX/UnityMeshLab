@@ -9,12 +9,12 @@ namespace SashaRX.MeshLab
     internal static partial class ReverseUvTransfer
     {
         static void InitializePreparedChain(Surface[][] chain,Options options,ref int nextChart,
-            ref float width,ref float height,CancellationToken token)
+            ref float width,ref float height,CancellationToken token,Dictionary<Surface,Vector2[]> preparedUv)
         {
             foreach(var surface in chain.SelectMany(l=>l))
             {
                 token.ThrowIfCancellationRequested();
-                var uv=surface.input.mesh.uv2;
+                var uv=preparedUv[surface];
                 if(!surface.input.usePreparedUv2 || uv.Length!=surface.positions.Length)
                     throw new InvalidOperationException("Reverse regrouping requires the complete ordinary Transfer output.");
                 surface.pixels=surface.indices.Select(i=>uv[i]*options.seedResolution).ToArray();
@@ -81,13 +81,18 @@ namespace SashaRX.MeshLab
                 var active=refs.Where(p=>p.s.faces[p.f].coordinateDomain==0).ToArray();
                 var scan=UvAtlasDiagnostics.Measure(CorrespondenceGeometry(active),token,comparisonBudget:options.comparisonBudget,collectConflicts:true);
                 if(!scan.complete) throw new InvalidOperationException("Prepared shell repair contact audit exceeded its budget.");
+                var regions=new Dictionary<Surface,Dictionary<int,int[]>>();
                 foreach(var (a,b) in scan.conflicts)
                     foreach(int index in new[] {a,b})
                     {
                         var (s,f)=active[index];
                         if(!s.faces[f].localFallback) continue;
                         int region=s.preparedRegions[f];
-                        for(int t=0;t<s.faces.Length;++t) if(s.preparedRegions[t]==region)
+                        // Detached by an earlier contact, with all of its faces.
+                        if(s.faces[f].coordinateDomain==region+1) continue;
+                        if(!regions.TryGetValue(s,out var faces))
+                        {faces=FacesByRegion(s);regions.Add(s,faces);}
+                        foreach(int t in faces[region])
                         {
                             s.faces[t].coordinateDomain=region+1;
                             for(int k=0;k<3;++k) s.pixels[t*3+k]=s.packingCoordinates[t*3+k];
@@ -117,33 +122,14 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static Vector2[] AlignPreparedRepair(Vector2[] repaired,Vector2[] original,
+        internal static Vector2[] AlignPreparedRepair(Vector2[] repaired,Vector2[] original,
             (double length,double x,double y)[] frames,Options options)
         {
             var healthy=Enumerable.Range(0,frames.Length).Where(f=>TriangleAnisotropy(frames[f],
                 original[f*3],original[f*3+1],original[f*3+2])<=options.maxAnisotropy)
                 .SelectMany(f=>Enumerable.Range(f*3,3)).ToArray();
-            if(healthy.Length<3) return null;
-            double sx=healthy.Average(i=>(double)repaired[i].x),sy=healthy.Average(i=>(double)repaired[i].y);
-            double tx=healthy.Average(i=>(double)original[i].x),ty=healthy.Average(i=>(double)original[i].y);
-            foreach(int sign in new[] {1,-1})
-            {
-                double length=0,dot=0,cross=0;
-                foreach(int i in healthy)
-                {
-                    double x=repaired[i].x-sx,y=(repaired[i].y-sy)*sign;
-                    double u=original[i].x-tx,v=original[i].y-ty;
-                    length+=x*x+y*y;dot+=x*u+y*v;cross+=x*v-y*u;
-                }
-                if(length<=0) continue;
-                double a=dot/length,b=cross/length;
-                var output=repaired.Select(p=>{
-                    double x=p.x-sx,y=(p.y-sy)*sign;
-                    return new Vector2((float)(a*x-b*y+tx),(float)(b*x+a*y+ty));
-                }).ToArray();
-                if(healthy.All(i=>(output[i]-original[i]).magnitude<=options.boundaryToleranceTexels)) return output;
-            }
-            return null;
+            return healthy.Length<3?null:FitShell(repaired,healthy.Select(i=>repaired[i]).ToArray(),
+                healthy.Select(i=>original[i]).ToArray(),options.boundaryToleranceTexels,out _);
         }
 
         static Vector2[] RepairPreparedShell(Vector3[] corners,Vector2[] uv,
@@ -278,20 +264,27 @@ namespace SashaRX.MeshLab
             return indices;
         }
 
+        // Unity's == takes two positions for one when they are nearer than this; a little over it, since
+        // the corners the grid finds are still compared with ==.
+        const float SamePositionSquared=1.01e-10f;
+
         internal static Vector2[] RepairPreparedSharedCorners(Vector3[] corners,Vector2[] uv,
             (double length,double x,double y)[] frames,float limit,CancellationToken token)
         {
             var output=(Vector2[])uv.Clone();
-            double Metric(int f,Vector2[] p)=>TriangleAnisotropy(frames[f],p[f*3],p[f*3+1],p[f*3+2]);
+            // Most shells have no face over the limit and need no search for shared corners.
+            PointGrid places=null;
+            var move=new SharedCornerMove(corners,output,frames);var best=new SharedCornerMove(corners,output,frames);
             for(int pass=0;pass<8;++pass)
             {
                 bool changed=false;
                 for(int f=0;f<frames.Length;++f)
                 {
-                    token.ThrowIfCancellationRequested();double old=Metric(f,output);
+                    token.ThrowIfCancellationRequested();double old=move.Metric(f);
                     if(old<=limit) continue;
+                    if(places==null) places=new PointGrid(corners,SamePositionSquared);
                     int t=f*3;var rest=new[] {(x:0d,y:0d),(x:frames[f].length,y:0d),(x:frames[f].x,y:frames[f].y)};
-                    Vector2[] best=null;double bestMetric=old;
+                    bool found=false;double bestMetric=old;
                     for(int third=0;third<3;++third)
                     {
                         int a=(third+1)%3,b=(third+2)%3;
@@ -306,24 +299,61 @@ namespace SashaRX.MeshLab
                         double sign=cross<0?-1:1;
                         var point=new Vector2((float)(output[t+a].x+ux*along-uy*height*sign),
                             (float)(output[t+a].y+uy*along+ux*height*sign));
-                        var trial=(Vector2[])output.Clone();var oldPoint=output[t+third];
-                        // One shared UV vertex moves everywhere in this chart;
-                        // no incident face is detached and no edge is cut.
-                        var affected=new HashSet<int>();
-                        for(int i=0;i<trial.Length;++i)
-                            if(corners[i]==corners[t+third] && output[i]==oldPoint)
-                            {trial[i]=point;affected.Add(i/3);}
-                        double metric=Metric(f,trial);
-                        if(!(metric<bestMetric) || affected.Any(n=>n!=f && Metric(n,trial)>Math.Max(limit,Metric(n,output)))) continue;
-                        best=trial;bestMetric=metric;
+                        move.Take(t+third,point,places);
+                        if(!move.Fits(f,limit,bestMetric,out double metric)) continue;
+                        (move,best)=(best,move);bestMetric=metric;found=true;
                     }
-                    if(best==null) continue;
-                    output=best;changed=true;
+                    if(!found) continue;
+                    best.Apply();changed=true;
                 }
                 if(!changed) break;
             }
             return output;
         }
+
+        // One shared UV vertex moves everywhere in its chart; no incident face is detached and no edge is
+        // cut. A move is tried in place and taken back, so that it costs its own faces and not the chart.
+        sealed class SharedCornerMove
+        {
+            readonly Vector3[] corners;
+            readonly Vector2[] uv;
+            readonly (double length,double x,double y)[] frames;
+            readonly List<int> near=new List<int>(),moved=new List<int>();
+            readonly List<Vector2> before=new List<Vector2>();
+            readonly HashSet<int> faces=new HashSet<int>();
+            Vector2 point;
+
+            internal SharedCornerMove(Vector3[] corners,Vector2[] uv,(double length,double x,double y)[] frames)
+            {this.corners=corners;this.uv=uv;this.frames=frames;}
+
+            internal double Metric(int f)=>TriangleAnisotropy(frames[f],uv[f*3],uv[f*3+1],uv[f*3+2]);
+
+            /// <summary>The move of the UV vertex at a corner, with every corner that shares its place in the model and in the chart.</summary>
+            internal void Take(int corner,Vector2 to,PointGrid places)
+            {
+                point=to;near.Clear();moved.Clear();before.Clear();faces.Clear();
+                places.Within(corners[corner],near);var from=uv[corner];
+                foreach(int c in near)
+                    if(corners[c]==corners[corner] && uv[c]==from)
+                    {moved.Add(c);before.Add(uv[c]);faces.Add(c/3);}
+            }
+
+            /// <summary>Whether the move brings a face under the best metric so far and leaves its neighbours within the limit or no worse.</summary>
+            internal bool Fits(int face,float limit,double bestMetric,out double metric)
+            {
+                var old=faces.Where(n=>n!=face).Select(n=>(n,metric:Metric(n))).ToArray();
+                Apply();metric=Metric(face);
+                bool fits=metric<bestMetric && !old.Any(n=>Metric(n.n)>Math.Max(limit,n.metric));
+                for(int i=0;i<moved.Count;++i) uv[moved[i]]=before[i];
+                return fits;
+            }
+
+            internal void Apply() {foreach(int c in moved) uv[c]=point;}
+        }
+
+        // The faces of each prepared region, in their order in the mesh.
+        static Dictionary<int,int[]> FacesByRegion(Surface surface)
+            =>Enumerable.Range(0,surface.faces.Length).GroupBy(f=>surface.preparedRegions[f]).ToDictionary(g=>g.Key,g=>g.ToArray());
 
         static void ProjectPreparedChain(Surface[] donor,Surface[] targets,Options options,CancellationToken token)
         {
@@ -335,16 +365,16 @@ namespace SashaRX.MeshLab
             ProjectFaces(donor,targets,charts,options,ref queries,token);
             using var shellTiming = options.performance?.Measure("Prepared-shell grouping and underlays", targets[0].lod);
             var moved=new HashSet<(Surface,int)>();
+            var regions=targets.ToDictionary(s=>s,FacesByRegion);
             foreach(var surface in targets)
-                foreach(var group in Enumerable.Range(0,surface.faces.Length).GroupBy(f=>surface.preparedRegions[f]))
+                foreach(var (region,faces) in regions[surface])
                 {
                     token.ThrowIfCancellationRequested();
-                    var faces=group.ToArray();
                     bool samePlace=faces.All(f=>surface.faces[f].inherited
                         && surface.faces[f].coordinateDomain==originalFaces[surface][f].coordinateDomain && Enumerable.Range(0,3).All(k=>
                         (surface.pixels[f*3+k]-originals[surface][f*3+k]).magnitude<=options.boundaryToleranceTexels));
                     if(!samePlace && TryKeepChartShape(surface,faces,parents,options,token))
-                    {moved.Add((surface,group.Key));continue;}
+                    {moved.Add((surface,region));continue;}
                     foreach(int f in faces)
                     {
                         var face=surface.faces[f];
@@ -364,7 +394,7 @@ namespace SashaRX.MeshLab
                 var refs=targets.SelectMany(s=>Enumerable.Range(0,s.faces.Length).Select(f=>(s,f))).ToArray();
                 var reject=new HashSet<(Surface,int)>();
                 foreach(var pair in moved)
-                    if(Enumerable.Range(0,pair.Item1.faces.Length).Any(f=>pair.Item1.preparedRegions[f]==pair.Item2 && !pair.Item1.faces[f].inherited)) reject.Add(pair);
+                    if(regions[pair.Item1][pair.Item2].Any(f=>!pair.Item1.faces[f].inherited)) reject.Add(pair);
                 foreach(var part in CorrespondenceDomains(refs))
                 {
                     var scan=UvAtlasDiagnostics.Measure(part.geometry,token,comparisonBudget:options.comparisonBudget,collectConflicts:true);
@@ -380,7 +410,7 @@ namespace SashaRX.MeshLab
                 }
                 foreach(var (surface,region) in reject)
                 {
-                    foreach(int f in Enumerable.Range(0,surface.faces.Length).Where(f=>surface.preparedRegions[f]==region))
+                    foreach(int f in regions[surface][region])
                     {
                         surface.faces[f]=originalFaces[surface][f].Copy();
                         for(int k=0;k<3;++k) surface.pixels[f*3+k]=originals[surface][f*3+k];

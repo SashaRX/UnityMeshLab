@@ -68,8 +68,7 @@ namespace SashaRX.MeshLab
 
             // Mark LODGroup settings as modified so prefab-instance overrides
             // for size / fade / lods are persisted.
-            if (PrefabUtility.IsPartOfPrefabInstance(lg))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(lg);
+            MeshHygieneUtility.RecordOverride(lg);
 
             return lg;
         }
@@ -106,8 +105,7 @@ namespace SashaRX.MeshLab
             if (lg == null || newLods == null) return;
             Undo.RecordObject(lg, "Update LODs");
             lg.SetLODs(NormalizeTransitions(newLods));
-            if (PrefabUtility.IsPartOfPrefabInstance(lg))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(lg);
+            MeshHygieneUtility.RecordOverride(lg);
         }
 
         /// <summary>
@@ -364,8 +362,7 @@ namespace SashaRX.MeshLab
             Undo.RecordObject(ctx.LodGroup, "Adopt Written LODs");
             ctx.LodGroup.SetLODs(lods);
             ctx.LodGroup.RecalculateBounds();
-            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            MeshHygieneUtility.RecordOverride(ctx.LodGroup);
             // Only the objects no slot holds any more go; the rest stay generated.
             foreach (var lod in lods)
                 foreach (var r in lod.renderers ?? System.Array.Empty<Renderer>())
@@ -392,8 +389,7 @@ namespace SashaRX.MeshLab
             if (go.activeSelf) return;
             Undo.RecordObject(go, "Adopt Written LODs");
             go.SetActive(true);
-            if (PrefabUtility.IsPartOfPrefabInstance(go))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(go);
+            MeshHygieneUtility.RecordOverride(go);
         }
 
         // The imported renderer shows what the generated one did: materials the import does not
@@ -405,8 +401,7 @@ namespace SashaRX.MeshLab
             if (materials.SequenceEqual(imported.sharedMaterials)) return;
             Undo.RecordObject(imported, "Adopt Written LODs");
             imported.sharedMaterials = materials;
-            if (PrefabUtility.IsPartOfPrefabInstance(imported))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
+            MeshHygieneUtility.RecordOverride(imported);
         }
 
         internal static void ClearGeneratedLods(UvToolContext ctx)
@@ -429,8 +424,7 @@ namespace SashaRX.MeshLab
         {
             Undo.RecordObject(ctx.LodGroup, "Clear Generated LODs");
             ctx.LodGroup.SetLODs(kept);
-            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            MeshHygieneUtility.RecordOverride(ctx.LodGroup);
             // The run may take this component away next (Rebuild): its levels are on the Undo stack before that.
             Undo.FlushUndoRecordObjects();
             DestroyGeneratedLodObjects(ctx, objects);
@@ -464,8 +458,7 @@ namespace SashaRX.MeshLab
                     cleanedLods.Add(new LOD(keptHeights[cleanedLods.Count], remaining[i].ToArray()) { fadeTransitionWidth = lods[i].fadeTransitionWidth });
             Undo.RecordObject(ctx.LodGroup, "Clear Generated LODs");
             ctx.LodGroup.SetLODs(cleanedLods.ToArray());
-            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            MeshHygieneUtility.RecordOverride(ctx.LodGroup);
         }
 
         static List<Renderer> RemainingLodRenderers(LOD lod, HashSet<GameObject> generatedSet)

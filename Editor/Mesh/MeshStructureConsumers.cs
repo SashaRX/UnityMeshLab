@@ -23,6 +23,8 @@
 // names holding only a collider. Each LODGroup takes the parts where the split renderer was and
 // drops the merged-away ones, and its bounds are calculated again. A scene object changes with
 // Undo; a prefab asset is saved.
+//
+// Both have a form in steps for a job (Scanning, Applying: a prefab a step), which the call in one piece runs out.
 
 using System;
 using System.Collections.Generic;
@@ -33,7 +35,7 @@ using UnityEngine.SceneManagement;
 
 namespace SashaRX.MeshLab
 {
-    internal sealed class MeshStructureConsumers
+    internal sealed class MeshStructureConsumers : IDisposable
     {
         /// <summary>A split written into the file: the node's mesh leaves it, its parts are new meshes of these names.</summary>
         internal sealed class Split
@@ -120,6 +122,7 @@ namespace SashaRX.MeshLab
             public string prefab;
             public readonly List<Use> uses = new List<Use>();
             public readonly List<LodSlots> lods = new List<LodSlots>();
+            public readonly List<string> refusals = new List<string>();
         }
 
         const string UndoLabel = "Keep Objects Bound To The Saved FBX";
@@ -150,10 +153,15 @@ namespace SashaRX.MeshLab
         // another name, and an object holding it for itself (not through its prefab) loses it.
         readonly Dictionary<string, string> keeperOf = new Dictionary<string, string>(StringComparer.Ordinal);
         readonly List<Root> roots = new List<Root>();
-        readonly List<string> refusals = new List<string>();
+        // The roots of the open scenes that changed since the reading began, until ReadingChanged reads them again.
+        readonly HashSet<GameObject> changed = new HashSet<GameObject>();
+        // The project's prefabs, watched from the reading on, and those that use the model and are to be read again.
+        CollisionConsumers.ProjectPrefabs project;
+        readonly HashSet<string> changedPrefabs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        ChangeWatch watch;
 
         /// <summary>Why the save must not happen; empty when it may.</summary>
-        internal IReadOnlyList<string> Refusals => refusals;
+        internal IEnumerable<string> Refusals => roots.SelectMany(root => root.refusals);
 
         MeshStructureConsumers(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
         {
@@ -203,20 +211,136 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// The consumers of the meshes the save takes out of <paramref name="fbxPath"/>, before it
-        /// writes: <paramref name="merges"/> pairs each merged-away node with the kept node that takes it in.
+        /// The consumers of the meshes the save takes out of <paramref name="fbxPath"/>, none read yet:
+        /// <see cref="Scanning"/> reads them, before the write. <paramref name="merges"/> pairs each merged-away node with
+        /// the kept node that takes it in.
         /// </summary>
+        internal static MeshStructureConsumers Begin(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
+            => new MeshStructureConsumers(fbxPath, splits, merges);
+
+        /// <summary>As <see cref="Begin"/>, with the consumers read in this call.</summary>
         internal static MeshStructureConsumers Scan(string fbxPath, List<Split> splits, IEnumerable<(MeshMergeRecords.Part absorbed, MeshMergeRecords.Part kept)> merges)
         {
-            var consumers = new MeshStructureConsumers(fbxPath, splits, merges);
-            if (!consumers.roles.Values.Any(r => r == Role.SplitSource || r == Role.Absorbed)) return consumers;
-            foreach (var root in CollisionConsumers.LoadedSceneRoots()) consumers.ScanRoot(root, null);
-            foreach (string prefab in CollisionConsumers.DependentPrefabs(fbxPath))
-                CollisionConsumers.WithContents(prefab, root => { consumers.ScanRoot(root, prefab); return false; });
+            var consumers = Begin(fbxPath, splits, merges);
+            using (consumers) UiJob.RunToEnd(consumers.Scanning());
             return consumers;
         }
 
-        bool IsFileMesh(Mesh mesh) => mesh != null && string.Equals(AssetDatabase.GetAssetPath(mesh), fbxPath, StringComparison.OrdinalIgnoreCase);
+        /// <summary>
+        /// Reads the consumers in the steps of a job: a scene root a step, the project's prefabs an asset a step to find
+        /// those that use the model, then a prefab that does a step. Yields the share done.
+        /// <paramref name="beforeScene"/> runs before each scene root is read: a preview switched on since the last step
+        /// would be taken for the object's own mesh and materials.
+        /// </summary>
+        internal IEnumerator<float> Scanning(Action beforeScene = null)
+        {
+            if (!roles.Values.Any(r => r == Role.SplitSource || r == Role.Absorbed)) yield break;
+            // The editor runs between the steps, here and until the file is written.
+            watch ??= new ChangeWatch(changed);
+            watch.Start();
+            var scenes = CollisionConsumers.LoadedSceneRoots().ToList();
+            for (int r = 0; r < scenes.Count; r++)
+            {
+                beforeScene?.Invoke();
+                if (scenes[r] != null) ScanRoot(scenes[r], null);
+                yield return .1f * (r + 1) / scenes.Count;
+            }
+            if (project == null)
+            {
+                project = new CollisionConsumers.ProjectPrefabs();
+                project.WatchProject();
+            }
+            using (var reading = project.Reading())
+                while (reading.MoveNext()) yield return .1f + .6f * reading.Current;
+            var prefabs = project.UsersOf(fbxPath);
+            for (int p = 0; p < prefabs.Count; p++)
+            {
+                string prefab = prefabs[p];
+                CollisionConsumers.WithContents(prefab, root => { ScanRoot(root, prefab); return false; });
+                yield return .7f + .3f * (p + 1) / prefabs.Count;
+            }
+        }
+
+        /// <summary>
+        /// Before each step of the write that follows <see cref="Scanning"/>, in the steps of a job: what changed in the open
+        /// scenes and the project's prefabs since is read again (an object made meanwhile may show a mesh the save takes
+        /// out). Nothing is left to read once it is over: the write's step follows in the same frame. Then
+        /// <see cref="RefusedNow"/> says why the save must not happen. <paramref name="beforeScene"/> as for <see cref="Scanning"/>.
+        /// </summary>
+        internal IEnumerator<float> ReadingChanged(Action beforeScene = null)
+        {
+            RefusedNow = null;
+            var again = new List<Root>();
+            var slice = System.Diagnostics.Stopwatch.StartNew();
+            while (changed.Count > 0 || changedPrefabs.Count > 0 || project?.HasChanged == true)
+            {
+                if (slice.Elapsed.TotalSeconds > UiJob.StepBudgetSeconds / 2)
+                {
+                    yield return 0f;
+                    slice.Restart();
+                }
+                if (changed.Count > 0) ReadAgain(changed.First(), again, beforeScene);
+                else if (project.HasChanged)
+                {
+                    using var reading = project.Reading();
+                    while (reading.MoveNext())
+                        if (slice.Elapsed.TotalSeconds > UiJob.StepBudgetSeconds / 2)
+                        {
+                            yield return 0f;
+                            slice.Restart();
+                        }
+                    var touched = project.TakeReadAgain();
+                    roots.RemoveAll(root => root.prefab != null && touched.Contains(root.prefab));
+                    changedPrefabs.RemoveWhere(touched.Contains);
+                    changedPrefabs.UnionWith(project.UsersOf(fbxPath).Where(touched.Contains));
+                }
+                else
+                {
+                    string prefab = changedPrefabs.First();
+                    changedPrefabs.Remove(prefab);
+                    CollisionConsumers.WithContents(prefab, root => { again.Add(ScanRoot(root, prefab)); return false; });
+                }
+            }
+            var refused = again.Where(roots.Contains).SelectMany(root => root.refusals).ToList();
+            if (refused.Count > 0) RefusedNow = string.Join("; ", refused);
+        }
+
+        /// <summary>Why the save must not happen, of what the last <see cref="ReadingChanged"/> read; null when it may.</summary>
+        internal string RefusedNow { get; private set; }
+
+        // One root of an open scene; one destroyed, or put under another, is read where it is now.
+        void ReadAgain(GameObject gone, List<Root> again, Action beforeScene)
+        {
+            changed.Remove(gone);
+            var top = gone != null ? gone.transform.root.gameObject : null;
+            changed.Remove(top);
+            roots.RemoveAll(root => root.prefab == null && (root.scene == null || root.scene.transform.root.gameObject == top));
+            if (top == null) return;
+            beforeScene?.Invoke();
+            again.Add(ScanRoot(top, null));
+        }
+
+        /// <summary>The file is written, or will not be: what changes from here on is not looked at.</summary>
+        public void Dispose()
+        {
+            watch?.Stop();
+            project?.Dispose();
+            changed.Clear();
+        }
+
+        // Whether each mesh met is of the file: a level shows a few meshes many times, and the asset database is asked once a mesh.
+        readonly Dictionary<Mesh, bool> ofFile = new Dictionary<Mesh, bool>();
+
+        bool IsFileMesh(Mesh mesh)
+        {
+            if (mesh == null) return false;
+            if (!ofFile.TryGetValue(mesh, out bool known))
+            {
+                known = string.Equals(AssetDatabase.GetAssetPath(mesh), fbxPath, StringComparison.OrdinalIgnoreCase);
+                ofFile.Add(mesh, known);
+            }
+            return known;
+        }
 
         Role RoleOf(Mesh mesh) => IsFileMesh(mesh) && roles.TryGetValue(mesh.name, out var role) ? role : Role.None;
 
@@ -236,7 +360,7 @@ namespace SashaRX.MeshLab
             => IsFileMesh(filter.sharedMesh) && keptMeshes.Contains(filter.sharedMesh.name) && filter.TryGetComponent<MeshRenderer>(out _)
                 && RoleOf(filter, filter.sharedMesh) != Role.Absorbed;
 
-        void ScanRoot(GameObject gameObject, string prefab)
+        Root ScanRoot(GameObject gameObject, string prefab)
         {
             var root = new Root { scene = prefab == null ? gameObject : null, prefab = prefab };
             var transform = gameObject.transform;
@@ -251,23 +375,24 @@ namespace SashaRX.MeshLab
                 {
                     if (role == Role.SplitSource) ScanInheritedSplit(root, transform, filter, Where);
                     else if (InstanceChanged(filter))
-                        refusals.Add($"{Where(filter)} changes '{filter.sharedMesh.name}', which the merge takes into {KeptNames(filter)} (its place, object or renderer); the merged faces would lose that change, so revert it first");
+                        root.refusals.Add($"{Where(filter)} changes '{filter.sharedMesh.name}', which the merge takes into {KeptNames(filter)} (its place, object or renderer); the merged faces would lose that change, so revert it first");
                     // The kept node of the same instance may be the one changed (moved, hidden, ...).
                     else if (!TakenIn(filter, shownKept))
-                        refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', and its {KeptNames(filter)}, which takes those faces in, is changed there (its place, object or renderer); revert that change first");
+                        root.refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', and its {KeptNames(filter)}, which takes those faces in, is changed there (its place, object or renderer); revert that change first");
                     continue;
                 }
                 if (role == Role.Absorbed && !TakenIn(filter, shownKept))
-                    refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it, shown, drawn alike and with its materials");
+                    root.refusals.Add($"{Where(filter)} shows '{filter.sharedMesh.name}', which the merge takes out of the file, and nothing beside it shows {KeptNames(filter)}, the node that takes its faces in, where the model has it, shown, drawn alike and with its materials");
                 root.uses.Add(new Use { path = PathOf(transform, filter), role = role, split = SplitOf(filter, filter.sharedMesh, role), mesh = filter.sharedMesh.name });
             }
             foreach (var collider in gameObject.GetComponentsInChildren<MeshCollider>(true))
                 ScanCollider(root, transform, collider, Where);
             foreach (var skinned in gameObject.GetComponentsInChildren<SkinnedMeshRenderer>(true))
-                ScanSkinned(skinned, Where);
+                ScanSkinned(root, skinned, Where);
             foreach (var group in gameObject.GetComponentsInChildren<LODGroup>(true))
                 ScanLods(root, transform, group);
-            if (root.uses.Count > 0 || root.lods.Count > 0) roots.Add(root);
+            if (root.uses.Count > 0 || root.lods.Count > 0 || root.refusals.Count > 0) roots.Add(root);
+            return root;
         }
 
         // An instance's object of the split node whose renderer it changed (materials, settings):
@@ -312,11 +437,11 @@ namespace SashaRX.MeshLab
 
         // A skinned renderer of a mesh the save takes out cannot be moved onto parts or a kept
         // node (bones, weights): the save is refused unless it follows its prefab.
-        void ScanSkinned(SkinnedMeshRenderer skinned, Func<Component, string> where)
+        void ScanSkinned(Root root, SkinnedMeshRenderer skinned, Func<Component, string> where)
         {
             var role = RoleOf(skinned, skinned.sharedMesh);
             if ((role != Role.SplitSource && role != Role.Absorbed) || Inherited(skinned, skinned.sharedMesh)) return;
-            refusals.Add($"{where(skinned)} has a SkinnedMeshRenderer using '{skinned.sharedMesh.name}', which the save takes out of the file; skinned objects are not moved to its new meshes, so give it another mesh first");
+            root.refusals.Add($"{where(skinned)} has a SkinnedMeshRenderer using '{skinned.sharedMesh.name}', which the save takes out of the file; skinned objects are not moved to its new meshes, so give it another mesh first");
         }
 
         // The material slots the renderer's instance overrides (a cleared slot too); a slot it
@@ -371,7 +496,7 @@ namespace SashaRX.MeshLab
             }
             if (role == Role.Absorbed)
             {
-                refusals.Add($"{where(collider)} has a MeshCollider using '{collider.sharedMesh.name}', which the merge takes out of the file; give it the kept node's mesh first");
+                root.refusals.Add($"{where(collider)} has a MeshCollider using '{collider.sharedMesh.name}', which the merge takes out of the file; give it the kept node's mesh first");
                 return;
             }
             int index = Array.IndexOf(collider.GetComponents<MeshCollider>(), collider);
@@ -504,13 +629,33 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal (int sceneObjects, int prefabs) Apply()
         {
-            if (roots.Count == 0) return (0, 0);
+            UiJob.RunToEnd(Applying());
+            return Applied;
+        }
+
+        /// <summary>How many scene objects and prefab assets <see cref="Applying"/> changed, once it is over.</summary>
+        internal (int sceneObjects, int prefabs) Applied { get; private set; }
+
+        /// <summary>
+        /// <see cref="Apply"/> in the steps of a job: a prefab asset a step, then the scenes' objects in one, so that one
+        /// Undo takes them back. Yields the share done.
+        /// </summary>
+        internal IEnumerator<float> Applying()
+        {
+            Applied = (0, 0);
+            if (roots.Count == 0) yield break;
+            ofFile.Clear();
             var meshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
             var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
             int sceneObjects = 0, prefabs = 0;
             // Prefab assets first: an instance of one in a scene then shows its parts.
-            foreach (var root in roots.Where(r => r.prefab != null))
+            var assets = roots.Where(r => r.prefab != null).ToList();
+            for (int p = 0; p < assets.Count; p++)
+            {
+                var root = assets[p];
                 if (CollisionConsumers.WithContents(root.prefab, contents => ApplyRoot(root, contents, meshes, model, false) > 0)) prefabs++;
+                yield return (p + 1f) / (assets.Count + 1);
+            }
             foreach (var root in roots.Where(r => r.prefab == null && r.scene != null))
             {
                 int changed = ApplyRoot(root, root.scene, meshes, model, true);
@@ -518,7 +663,7 @@ namespace SashaRX.MeshLab
             }
             if (sceneObjects + prefabs > 0)
                 UvtLog.Info($"[FBX Export] Kept bound to '{System.IO.Path.GetFileName(fbxPath)}': {sceneObjects} scene object(s), {prefabs} prefab asset(s).");
-            return (sceneObjects, prefabs);
+            Applied = (sceneObjects, prefabs);
         }
 
         static void EditorSceneManagerMarkDirty(Scene scene)
@@ -555,7 +700,7 @@ namespace SashaRX.MeshLab
             if (target == null || target.Mesh != null) return false;
             if (undo) Undo.RecordObject(target.Owner, UndoLabel);
             target.Mesh = kept.sharedMesh;
-            if (PrefabUtility.IsPartOfPrefabInstance(target.Owner)) PrefabUtility.RecordPrefabInstancePropertyModifications(target.Owner);
+            MeshHygieneUtility.RecordOverride(target.Owner);
             return true;
         }
 
@@ -667,7 +812,7 @@ namespace SashaRX.MeshLab
                 carried = true;
             }
             if (carried) renderer.sharedMaterials = materials;
-            if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            MeshHygieneUtility.RecordOverride(renderer);
             if (use.objectSettings) CarryObjectSettings(renderer.gameObject, use, undo);
             if (!use.active) SwitchOff(renderer.gameObject, undo);
         }
@@ -680,7 +825,7 @@ namespace SashaRX.MeshLab
             gameObject.layer = use.layer;
             gameObject.tag = use.tag;
             GameObjectUtility.SetStaticEditorFlags(gameObject, use.staticFlags);
-            if (PrefabUtility.IsPartOfPrefabInstance(gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
+            MeshHygieneUtility.RecordOverride(gameObject);
         }
 
         // An overridden slot goes to the part even when the instance cleared it; without a record of
@@ -696,7 +841,7 @@ namespace SashaRX.MeshLab
             if (!gameObject.activeSelf) return;
             if (undo) Undo.RecordObject(gameObject, UndoLabel);
             gameObject.SetActive(false);
-            if (PrefabUtility.IsPartOfPrefabInstance(gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
+            MeshHygieneUtility.RecordOverride(gameObject);
         }
 
         static Mesh FileMesh(List<Mesh> meshes, string name)
@@ -810,7 +955,7 @@ namespace SashaRX.MeshLab
             if (undo) Undo.RecordObject(group, UndoLabel);
             if (changed) group.SetLODs(lods);
             group.RecalculateBounds();
-            if (PrefabUtility.IsPartOfPrefabInstance(group)) PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            MeshHygieneUtility.RecordOverride(group);
             return true;
         }
 

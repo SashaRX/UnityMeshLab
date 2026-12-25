@@ -237,13 +237,19 @@ namespace SashaRX.MeshLab
             if (tech.hierarchicalProbe)
             {
                 yield return .7f;
-                try
+                using var probe = HierarchicalDiag.Probing(lg, hierDir, _ => didAnything = true);
+                while (true)
                 {
-                    Directory.CreateDirectory(hierDir);
-                    HierarchicalDiag.ProbeLodGroup(lg, hierDir);
-                    didAnything = true;
+                    bool more;
+                    try { more = probe.MoveNext(); }
+                    catch (Exception ex)
+                    {
+                        UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' probe threw: {ex.Message}");
+                        break;
+                    }
+                    if (!more) break;
+                    yield return .7f + .1f * probe.Current;
                 }
-                catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' probe threw: {ex.Message}"); }
             }
             if (tech.hierarchicalRepack)
             {

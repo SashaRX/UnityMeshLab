@@ -60,9 +60,7 @@ namespace SashaRX.MeshLab
                 List<(Mesh mesh, Matrix4x4 transform)> occluders,
                 VertexAOSettings settings)
             {
-                var reading = Reading(targets, occluders, settings, out var bake);
-                bool more = true;
-                while (more) more = reading.MoveNext();
+                UiJob.RunToEnd(Reading(targets, occluders, settings, out var bake));
                 return bake;
             }
 
