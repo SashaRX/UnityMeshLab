@@ -195,6 +195,49 @@ namespace SashaRX.MeshLab.Tests
             finally { Uv2ForOneImport.Give(path, null); }
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ARejectedPreviewNeverReportsSuccess(bool partial)
+        {
+            string path = Model();
+            var entries = NewUv2(path, out _);
+            if (!partial) entries.Clear();
+            entries.Add(new MeshUv2Entry { meshName = "Missing", uv2 = new[] { Vector2.zero } });
+            var groups = new Dictionary<string, List<MeshUv2Entry>> { [path] = entries };
+            var error = Assert.Throws<InvalidOperationException>(() => MeshAssetOperations.ImportPreviews(groups, Array.Empty<string>()));
+            StringAssert.Contains(path, error.Message);
+            Assert.IsFalse(Uv2ForOneImport.Waits(path));
+            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+            CollectionAssert.IsEmpty(Uv2(path));
+        }
+
+        [Test]
+        public void AnotherScriptReloadResumesTheRemainingModelsOnly()
+        {
+            string first = Model(), second = Folder + "/More.fbx";
+            Assert.IsTrue(AssetDatabase.CopyAsset(first, second));
+            string[] paths = { first, second };
+            try
+            {
+                using (UvTransferTriedImports.Begin(paths))
+                    foreach (string path in paths) UvTransferTriedImports.KeepEntries(path, NewUv2(path, out _));
+                string done;
+                using (var pass = UvTransferTriedImports.PutBackSteps())
+                {
+                    Assert.IsTrue(pass.MoveNext());
+                    done = pass.Current;
+                    Assert.IsNotEmpty(Uv2(done));
+                }
+                // The first iterator was lost with the scripts. Native meshes and SessionState survived.
+                using var resumed = UvTransferTriedImports.PutBackSteps();
+                Assert.IsTrue(resumed.MoveNext());
+                Assert.AreEqual(paths.Single(path => path != done), resumed.Current);
+                Assert.IsNotEmpty(Uv2(resumed.Current));
+                Assert.IsFalse(resumed.MoveNext());
+            }
+            finally { UvTransferTriedImports.Forget(paths); }
+        }
+
         // An editor started again reads the meshes from its import cache, without what was tried on them.
         [Test]
         public void WhatWasTriedIsPutOnTheModelAgainAfterARestart()

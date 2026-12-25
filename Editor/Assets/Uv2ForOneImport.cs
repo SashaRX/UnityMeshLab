@@ -23,14 +23,34 @@ namespace SashaRX.MeshLab
     internal static class Uv2ForOneImport
     {
         // By the model's path. The main editor's own: a domain reload drops what waits, as it stops who waits for it.
-        static readonly Dictionary<string, List<MeshUv2Entry>> waiting = new Dictionary<string, List<MeshUv2Entry>>(StringComparer.Ordinal);
+        static readonly Dictionary<string, Request> waiting = new Dictionary<string, Request>(StringComparer.Ordinal);
+
+        // Removed from the queue means the import ran. Only the caller knows whether it can discard its working meshes.
+        internal sealed class Request
+        {
+            internal readonly List<MeshUv2Entry> entries;
+            internal readonly bool byName;
+            internal bool applied;
+
+            internal Request(List<MeshUv2Entry> entries, bool byName)
+            {
+                this.entries = new List<MeshUv2Entry>(entries);
+                this.byName = byName;
+            }
+        }
 
         /// <summary>The next import of the model at <paramref name="path"/> shows <paramref name="entries"/>; none or empty takes back what waits.</summary>
-        internal static void Give(string path, List<MeshUv2Entry> entries)
+        internal static Request Give(string path, List<MeshUv2Entry> entries, bool byName = true)
         {
-            if (string.IsNullOrEmpty(path)) return;
-            if (entries == null || entries.Count == 0) waiting.Remove(path);
-            else waiting[path] = new List<MeshUv2Entry>(entries);
+            if (string.IsNullOrEmpty(path)) return null;
+            if (entries == null || entries.Count == 0)
+            {
+                waiting.Remove(path);
+                return null;
+            }
+            var request = new Request(entries, byName);
+            waiting[path] = request;
+            return request;
         }
 
         internal static bool Waits(string path) => !string.IsNullOrEmpty(path) && waiting.ContainsKey(path);
@@ -39,12 +59,16 @@ namespace SashaRX.MeshLab
         internal static void AfterImports(IEnumerable<string> imported)
         {
             if (waiting.Count == 0) return;
-            foreach (string path in imported.Where(path => Waits(path) && !ReadAsTheFileHasIt(path)).ToList())
+            foreach (string path in imported)
             {
-                var entries = waiting[path];
+                if (string.IsNullOrEmpty(path) || !waiting.TryGetValue(path, out var request) || ReadAsTheFileHasIt(path)) continue;
                 waiting.Remove(path);
                 // One model's failure is its own: the others still take theirs, and so do the other listeners of the import.
-                try { Put(path, entries); }
+                try
+                {
+                    request.applied = Put(path, request.entries, request.byName);
+                    if (request.applied && request.byName) UvTransferTriedImports.Shown(path);
+                }
                 catch (Exception error) { UvtLog.Error($"[UV2] '{path}': the new UV2 could not be put on the model: {error}"); }
             }
         }
@@ -55,23 +79,34 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Puts <paramref name="entries"/> on the meshes of the model at <paramref name="path"/> as they were imported;
-        /// how many took theirs. Never twice after one import: an entry fits the mesh as the file gives it.
+        /// true when every requested mesh took its UV2. A rebuilt FBX may have new names, so it keeps fingerprint fallback.
         /// </summary>
-        internal static int Put(string path, List<MeshUv2Entry> entries)
+        internal static bool Put(string path, List<MeshUv2Entry> entries, bool byName = true)
         {
             var root = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            if (root == null || entries == null || entries.Count == 0) return 0;
+            if (root == null || entries == null || entries.Count == 0) return false;
+            // A try reads and imports the same file. An unselected mesh (including collision) can have
+            // exactly the same fingerprint as the selected one. It must not take that mesh's UV2.
+            var names = byName ? new HashSet<string>(entries.Select(entry => entry.meshName), StringComparer.Ordinal) : null;
+            var received = byName ? new HashSet<string>(StringComparer.Ordinal) : null;
             // An asset object of no file, for this call alone: Unity keeps one that nothing destroys.
             var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
-            int put;
+            int put = 0;
+            bool refused = false;
             try
             {
                 data.entries = entries;
-                put = Uv2AssetPostprocessor.MeshesOf(root).Count(mesh => PutOn(mesh, data));
+                foreach (var mesh in Uv2AssetPostprocessor.MeshesOf(root))
+                {
+                    if (byName && !names.Contains(mesh.name)) continue;
+                    if (!PutOn(mesh, data)) { refused = true; continue; }
+                    received?.Add(mesh.name);
+                    put++;
+                }
             }
             finally { Object.DestroyImmediate(data); }
             if (put > 0) UvtLog.Info($"[UV2] '{path}': the new UV2 is on {MeshValidation.Plural(put, "mesh", "meshes")} until the model is imported again.");
-            return put;
+            return put > 0 && (!byName || (!refused && received.Count == names.Count));
         }
 
         // The entry goes on a readable copy, which then takes the imported mesh's place in the same object: the scenes and

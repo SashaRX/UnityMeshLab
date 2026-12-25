@@ -120,10 +120,11 @@ namespace SashaRX.MeshLab
                         tried = files;
                         return UvTransferTriedImports.Begin(files);
                     };
-                using (var apply = context.Assets.ApplyUv2Steps(trying))
+                bool previewApplied = false;
+                using (var apply = context.Assets.ApplyUv2Steps(trying, path => previewApplied |= path == modelPath))
                     while (apply.MoveNext())
                         if (sliced) yield return .9f + .1f * apply.Current;
-                result.applied = ModelUv2.Has(modelPath) || !ModelUv2.Kept;
+                result.applied = ModelUv2.Kept ? ModelUv2.Has(modelPath) : previewApplied;
                 if (!result.applied) result.refusal = "the new UV2 could not be stored (see the Console)";
                 over(result);
             }

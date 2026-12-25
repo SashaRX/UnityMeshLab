@@ -309,7 +309,7 @@ namespace SashaRX.MeshLab
         internal static void ArmTransientReplay(string fbxPath, List<MeshUv2Entry> entries)
         {
             if (string.IsNullOrEmpty(fbxPath) || entries == null || entries.Count == 0) return;
-            Uv2ForOneImport.Give(fbxPath, entries);
+            Uv2ForOneImport.Give(fbxPath, entries, byName: false);
         }
 
         /// <summary>
@@ -318,15 +318,12 @@ namespace SashaRX.MeshLab
         /// it is off. Either way that import may take the settings that keep the UV2 as it is
         /// (<see cref="Uv2AssetPostprocessor.PrepareImportSettings"/>).
         /// </summary>
-        internal static void StoreForImport(string fbxPath, List<MeshUv2Entry> entries, bool persistent)
+        internal static Uv2ForOneImport.Request StoreForImport(string fbxPath, List<MeshUv2Entry> entries, bool persistent)
         {
-            if (!persistent)
-            {
-                Uv2ForOneImport.Give(fbxPath, entries);
-                return;
-            }
+            if (!persistent) return Uv2ForOneImport.Give(fbxPath, entries);
             SaveEntries(fbxPath, entries);
             Uv2AssetPostprocessor.managedImportPaths.Add(fbxPath);
+            return null;
         }
 
         // ── Entry construction ──

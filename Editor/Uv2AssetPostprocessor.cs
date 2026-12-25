@@ -253,7 +253,9 @@ namespace SashaRX.MeshLab
             animatedPaths.Remove(modelPath);
 
             // Bypass: an apply of UV2 needs the raw FBX mesh without any modifications.
-            if (bypassPaths.Remove(modelPath))
+            // The caller clears the mark after the batch. The editor still needs it in
+            // OnPostprocessAllAssets, including when a worker runs this callback.
+            if (bypassPaths.Contains(modelPath))
             {
                 UvtLog.Verbose($"[UV2 Postprocess] Bypassed '{modelPath}' (raw FBX mesh requested)");
                 return;
@@ -279,7 +281,7 @@ namespace SashaRX.MeshLab
                 return;
             }
 
-            if (uvInputPaths.Remove(modelPath))
+            if (uvInputPaths.Contains(modelPath))
             {
                 UvtLog.Verbose($"[UV2 Postprocess] Skipped sidecar for '{modelPath}' (read as the input of a UV2 run)");
                 return;

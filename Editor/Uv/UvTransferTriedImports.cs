@@ -139,9 +139,8 @@ namespace SashaRX.MeshLab
         [InitializeOnLoadMethod]
         static void AfterReload()
         {
-            // A reload of the scripts leaves the meshes as they are: once for each start of the editor.
+            // UiLater loses its queue on a script reload. Only a finished pass can be skipped.
             if (AssetDatabase.IsAssetImportWorkerProcess() || SessionState.GetBool(PutBackKey, false)) return;
-            SessionState.SetBool(PutBackKey, true);
             UiLater.Run(() => PutBackNext(PutBackSteps()));
         }
 
@@ -149,7 +148,18 @@ namespace SashaRX.MeshLab
         static void PutBackNext(IEnumerator<string> models)
         {
             if (models.MoveNext()) UiLater.Run(() => PutBackNext(models));
-            else models.Dispose();
+            else
+            {
+                models.Dispose();
+                SessionState.SetBool(PutBackKey, true);
+            }
+        }
+
+        // Replaying a remap twice would apply it to vertices already moved by the first pass.
+        internal static void Shown(string path)
+        {
+            if (!SessionState.GetBool(PutBackKey, false))
+                SessionState.SetBool(PutBackKey + "." + AssetDatabase.AssetPathToGUID(path), true);
         }
 
         /// <summary>
@@ -160,11 +170,17 @@ namespace SashaRX.MeshLab
         {
             foreach (string guid in Tried.ToList())
             {
+                if (SessionState.GetBool(PutBackKey + "." + guid, false)) continue;
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 // Imported since: it shows what its file holds.
                 if (!Holds(path)) continue;
-                try { Uv2ForOneImport.Put(path, Entries(path)); }
+                try
+                {
+                    if (!Uv2ForOneImport.Put(path, Entries(path)))
+                        UvtLog.Warn($"[Try UV2] Could not restore all the lightmap UVs of '{path}'. Check the model before baking.");
+                }
                 catch (Exception error) { UvtLog.Error($"[Try UV2] What was tried on '{path}' could not be put on it again: {error}"); }
+                SessionState.SetBool(PutBackKey + "." + guid, true);
                 yield return path;
             }
         }
