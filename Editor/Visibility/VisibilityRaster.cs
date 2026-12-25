@@ -4,13 +4,13 @@
 // then verifies all remaining eyes before calling an object hidden. Main thread only: the tab advances
 // it a slice at a time from the editor's update while the worker waits for its answer (VisibilitySeen). The triangles come
 // split into pieces by the worker (VisibilityPieces); here each piece becomes a mesh, one at a time. The eyes go to the
-// graphics card in batches as large as fit the slice, and their answers are read back when they are there: nothing waits
-// for the card but a batch now and then that is timed.
+// graphics card in batches as large as fit the slice. Only timed batches and final editor teardown may wait for the card.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using Unity.Collections;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -69,9 +69,9 @@ namespace SashaRX.MeshLab
         // The answers are taken on a later step; off: each batch is waited for.
         readonly bool behind;
         // The buffers, those free for the next batch, and the batches sent, in their order.
-        readonly List<Rows> buffers = new List<Rows>();
+        readonly List<Rows> buffers = new List<Rows>(Flights);
         readonly Stack<Rows> free = new Stack<Rows>();
-        readonly Queue<Flight> flying = new Queue<Flight>();
+        readonly Queue<Flight> flying = new Queue<Flight>(Flights);
         // The first eye not sent yet, and how many are answered for.
         int next, answered;
         // The batch timed last, its eyes and its seconds (0 eyes: none yet), and the time since.
@@ -82,23 +82,25 @@ namespace SashaRX.MeshLab
         double silence;
 
         // Which objects each eye of a batch showed: a row of bits per eye, on the graphics card and as read back.
-        sealed class Rows
+        internal sealed class Rows
         {
             internal readonly ComputeBuffer seen;
             internal readonly uint[] read;
 
             internal Rows(int size)
             {
-                seen = new ComputeBuffer(size, 4);
                 read = new uint[size];
+                seen = new ComputeBuffer(size, 4);
             }
         }
 
         // A batch sent, until its answer is taken.
-        sealed class Flight
+        internal sealed class Flight
         {
             AsyncGPUReadbackRequest request;
+            int expected;
             bool there, dropped;
+            internal static int Draining { get; private set; }
 
             internal Flight(Rows rows, int first, int count)
             {
@@ -110,35 +112,81 @@ namespace SashaRX.MeshLab
             internal Rows Rows { get; }
             internal int First { get; }
             internal int Count { get; }
-            internal bool Failed { get; private set; }
+            internal Exception Error { get; private set; }
 
-            internal void Ask(int size) => request = AsyncGPUReadback.Request(Rows.seen, size * 4, 0, Answer);
+            internal void Ask(int size)
+            {
+                expected = size;
+                request = AsyncGPUReadback.Request(Rows.seen, size * 4, 0, Answer);
+            }
 
             // Copied as soon as it is there: Unity lets go of a finished request's data a frame later.
-            void Answer(AsyncGPUReadbackRequest done)
+            internal void Answer(AsyncGPUReadbackRequest done)
             {
                 if (there) return;
                 there = true;
-                if (dropped) { Rows.seen.Release(); return; }
-                Failed = done.hasError;
-                if (Failed) return;
-                var data = done.GetData<uint>();
-                NativeArray<uint>.Copy(data, Rows.read, data.Length);
+                if (dropped)
+                {
+                    EditorApplication.update -= CheckDropped;
+                    AssemblyReloadEvents.beforeAssemblyReload -= FinishDropped;
+                    EditorApplication.quitting -= FinishDropped;
+                    Draining--;
+                    Rows.seen.Release();
+                    return;
+                }
+                // Unity can call this outside Step. Never let a failed copy pass off the previous batch as this one.
+                try
+                {
+                    if (done.hasError) throw new InvalidOperationException("GPU readback failed");
+                    var data = done.GetData<uint>();
+                    if (data.Length != expected) throw new InvalidOperationException("incomplete GPU readback");
+                    NativeArray<uint>.Copy(data, Rows.read, expected);
+                }
+                catch (Exception ex) { Error = ex; }
             }
 
             internal bool There()
             {
                 if (there) return true;
-                request.Update();
-                if (!there && request.done) Answer(request);
+                if (!request.done && !request.hasError) request.Update();
+                if (!there && (request.done || request.hasError)) Answer(request);
                 return there;
             }
 
-            // The rendering is over without this answer: its buffer goes when the graphics card is done with it.
-            internal void Drop()
+            // No more Steps after cancellation. Keep just this batch alive until either callback or poll observes completion.
+            internal void Drop(bool shuttingDown)
             {
-                if (there) Rows.seen.Release();
-                else dropped = true;
+                if (dropped) return;
+                dropped = true;
+                if (there) { Rows.seen.Release(); return; }
+                Draining++;
+                EditorApplication.update += CheckDropped;
+                AssemblyReloadEvents.beforeAssemblyReload += FinishDropped;
+                EditorApplication.quitting += FinishDropped;
+                if (shuttingDown) FinishDropped();
+            }
+
+            void CheckDropped()
+            {
+                if (!there && (request.done || request.hasError)) Answer(request);
+            }
+
+            // The last chance before our managed callbacks disappear. Never wait on Cancel, timeout, or window close.
+            void FinishDropped()
+            {
+                if (there) return;
+                try
+                {
+                    if (!request.done && !request.hasError) request.WaitForCompletion();
+                }
+                catch (Exception ex)
+                {
+                    // Don't lose the other buffers on a device error, or assume the GPU has stopped using this one.
+                    UvtLog.Warn("[Visibility] Could not finish GPU readback at shutdown: " + ex.Message);
+                    CheckDropped();
+                    return;
+                }
+                Answer(request);
             }
         }
 
@@ -184,12 +232,19 @@ namespace SashaRX.MeshLab
         {
             why = Find(scene, out var shader, out var compute, out int mark, out int clear);
             if (why != null) return null;
+            if (behind && Flight.Draining >= Flights)
+            {
+                why = "the previous GPU readbacks are still pending";
+                return null;
+            }
             VisibilityRaster raster = null;
             try
             {
                 raster = new VisibilityRaster(scene, eyes, settings, progress, pieces ?? VisibilityPieces.Of(scene, settings.maxDistance),
                     behind && SystemInfo.supportsAsyncGPUReadback);
                 raster.Build(shader, compute, mark, clear);
+                AssemblyReloadEvents.beforeAssemblyReload += raster.Shutdown;
+                EditorApplication.quitting += raster.Shutdown;
                 return raster;
             }
             catch (Exception ex)
@@ -233,7 +288,8 @@ namespace SashaRX.MeshLab
                 hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, useMipMap = false, autoGenerateMips = false,
             };
             if (!view.Create()) throw new InvalidOperationException("the view texture could not be made");
-            for (int i = 0; i < (behind ? Flights : 1); i++) buffers.Add(new Rows(Batch * words));
+            int capacity = behind ? Flights - Flight.Draining : 1;
+            for (int i = 0; i < capacity; i++) buffers.Add(new Rows(Batch * words));
             foreach (var rows in buffers) free.Push(rows);
             commands = new CommandBuffer { name = "MeshLab Visibility" };
         }
@@ -377,7 +433,7 @@ namespace SashaRX.MeshLab
             {
                 silence = 0;
                 var flight = flying.Dequeue();
-                if (flight.Failed) throw new InvalidOperationException("the graphics card did not give the views back");
+                if (flight.Error != null) throw new InvalidOperationException("the graphics card did not give the views back", flight.Error);
                 Take(flight);
             }
             if (silence >= SilenceSeconds) throw new TimeoutException("the graphics card gave no answer");
@@ -485,12 +541,18 @@ namespace SashaRX.MeshLab
             return result;
         }
 
-        public void Dispose()
+        public void Dispose() => Release(false);
+
+        void Shutdown() => Release(true);
+
+        void Release(bool shuttingDown)
         {
+            AssemblyReloadEvents.beforeAssemblyReload -= Shutdown;
+            EditorApplication.quitting -= Shutdown;
             foreach (var flight in flying)
             {
                 buffers.Remove(flight.Rows);
-                flight.Drop();
+                flight.Drop(shuttingDown);
             }
             flying.Clear();
             free.Clear();

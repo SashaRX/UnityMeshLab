@@ -64,6 +64,24 @@ namespace SashaRX.MeshLab.Tests
 
         T Get<T>(string name) => (T)typeof(VisibilityTool).GetField(name, Private).GetValue(tool);
 
+        [TestCase(PlayModeStateChange.ExitingEditMode)]
+        [TestCase(PlayModeStateChange.ExitingPlayMode)]
+        public void LeavingEitherModeCancelsTheRenderEvenWithTheWindowOpen(PlayModeStateChange change)
+        {
+            using var cancel = new System.Threading.CancellationTokenSource();
+            var reply = new TaskCompletionSource<VisibilitySeen>();
+            Set("runSettings", new VisibilitySettings { render = true });
+            Set("cancel", cancel);
+            Set("task", new TaskCompletionSource<List<VisibilityResult>>().Task);
+            Set("renderReply", reply);
+            Set("renderEyes", new Vector3[1]);
+            Call("OnPlayMode", change);
+            Assert.IsTrue(cancel.IsCancellationRequested);
+            Assert.IsTrue(reply.Task.IsCanceled);
+            Assert.IsNull(Get<Vector3[]>("renderEyes"));
+            Assert.IsNull(Get<TaskCompletionSource<VisibilitySeen>>("renderReply"));
+        }
+
         void KeepShadows(bool keep)
         {
             object state = typeof(VisibilityTool).GetField("state", Private).GetValue(tool);

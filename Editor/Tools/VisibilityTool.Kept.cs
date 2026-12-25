@@ -150,7 +150,16 @@ namespace SashaRX.MeshLab
 
         void OnPlayMode(PlayModeStateChange change)
         {
-            if (change == PlayModeStateChange.EnteredEditMode || change == PlayModeStateChange.EnteredPlayMode) Later(ScenesChanged);
+            // With domain reload disabled the window can stay open across the transition.
+            if (change == PlayModeStateChange.EnteredEditMode || change == PlayModeStateChange.EnteredPlayMode)
+            {
+                Later(ScenesChanged);
+                return;
+            }
+            if (!Calculating || runSettings?.render != true) return;
+            if (task == null) CancelJob();
+            else CancelOwnWork();
+            DropRender();
         }
 
         // Whether every object of the result is gone: its scene was closed, or Play Mode loaded it anew.

@@ -59,6 +59,10 @@ and nothing in `VisibilityAnalysis` touches a Unity object.
    shader marks which objects each view shows. Up to 128 eyes are kept for an object. The eyes go to the graphics card
    in batches as large as fit a few ms, timed anew once a second, and the answers are read back frames later, in the
    order of the eyes. Without compute shaders the run is rays alone.
+   A failed or incomplete readback discards the views. Cancel releases idle buffers immediately. An unfinished
+   request keeps its own buffer until the callback or an editor update sees completion or error. The 120 s timeout
+   ends the calculation only. Retiring requests count against the three slots on a restart, with rays alone when
+   none are free. Only before assembly reload or editor exit can cleanup wait for a specific outstanding request.
 6. **Rays.** Points are spread over each object's surface by area, the same points every time. A point stops at the
    first eye that sees it. The eyes that showed the object are asked first. A face counts from the front; from behind
    too on an object whose material says it draws both faces (a cull mode that is not Back, a double-sided switch). A
@@ -179,6 +183,14 @@ Without `-ForceD3D11` the editor takes its default graphics API. Each run leaves
 What the GPU mode can say: whether the slit gives a pixel depends on the card, so the test only reports it and
 compares the final state with rays alone. Two controls keep a broken readback from passing: a target in the open
 must be marked by the views, and one behind a closed wall must not.
+
+The 400-eye case checks that the async run actually queued a request, checks cancellation and reuse, and compares
+the ordered sample with the synchronous run. Its measurements are main-thread Step elapsed times (p95 and max at
+the same 2 ms budget) and samples of memory allocated by Unity across the whole editor. These exclude time spent
+between Steps from the timings, including callbacks delivered between them. Memory samples are not VRAM usage.
+For a separate capture, add `-CaptureProfile` to either runner. Inspect `profile.raw` in the Unity Profiler,
+select the test interval on the Main Thread and exclude project import. Memory statistics are in `unity.log`.
+The NavMesh runner uses `-nographics` and does not exercise GPU readback.
 
 What the walking tests build, each with a control that has to fail:
 
