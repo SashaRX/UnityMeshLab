@@ -1377,6 +1377,19 @@ namespace SashaRX.MeshLab
             SelectActiveProxy(opts, result);
         }
 
+        /// <summary>Cuts the mirrored shells of a working copy in halves, found and cut on a worker while the
+        /// editor runs; how many it cut. A Cancel throws.</summary>
+        static async Task<int> SplitMirroredAsync(Mesh clone, bool interactive)
+        {
+            var cut = SymmetrySplitMesh.Read(clone);
+            if (cut == null) return 0;
+            int split = 0;
+            await XatlasRepack.OffMainThread(interactive, token => split = SymmetrySplitShells.Split(
+                cut, UvShellExtractor.Extract(cut.Uv0, cut.Triangles), 0.10f, token));
+            cut.Write(clone);
+            return split;
+        }
+
         static async Task ComputeCleanProxyAsync(SourceLod deep, Options opts, Result result, bool interactive)
         {
             string lgName = result.source.name;
@@ -1387,14 +1400,9 @@ namespace SashaRX.MeshLab
                 try
                 {
                     clone = WorkingCopy(deep.mesh, "_proxy_clean");
-                    var shells = UvShellExtractor.Extract(clone.uv, clone.triangles);
-                    if (shells != null && shells.Count > 0)
-                    {
-                        int split = SymmetrySplitShells.Split(clone, shells);
-                        if (split > 0)
-                            UvtLog.Info(UvtLog.Category.Benchmark,
-                                $"[HierRepack] proxy sym-split on '{lgName}': {split} shells split");
-                    }
+                    int split = await SplitMirroredAsync(clone, interactive);
+                    if (split > 0)
+                        UvtLog.Info(UvtLog.Category.Benchmark, $"[HierRepack] proxy sym-split on '{lgName}': {split} shells split");
                     // Call RepackSingle directly (bypass RepackUv) so we can
                     // disable xatlas's 90° chart rotation. The diagnostic
                     // operator reads chart orientation as a feature of the
@@ -1415,7 +1423,7 @@ namespace SashaRX.MeshLab
                         result.proxyWorldVertsClean = ToWorld(clone.vertices, deep.filter.transform.localToWorldMatrix);
                     }
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!(ex is OperationCanceledException))
                 {
                     UvtLog.Warn(UvtLog.Category.Benchmark,
                         $"[HierRepack] proxy clean variant failed on '{lgName}': {ex.Message}");
@@ -1563,14 +1571,9 @@ namespace SashaRX.MeshLab
                 // xatlas at the operator-configured resolution and
                 // padding. rotateCharts off so chart orientation
                 // stays comparable across LODs for the diagnostic.
-                var shells = UvShellExtractor.Extract(clone.uv, clone.triangles);
-                if (shells != null && shells.Count > 0)
-                {
-                    int split = SymmetrySplitShells.Split(clone, shells);
-                    if (split > 0)
-                        UvtLog.Info(UvtLog.Category.Benchmark,
-                            $"[HierRepack] lod{li} classical sym-split on '{lgName}': {split} shells split");
-                }
+                int split = await SplitMirroredAsync(clone, interactive);
+                if (split > 0)
+                    UvtLog.Info(UvtLog.Category.Benchmark, $"[HierRepack] lod{li} classical sym-split on '{lgName}': {split} shells split");
                 var packOpts = RepackOptions.Default;
                 packOpts.resolution   = (uint)opts.atlasResolutionPx;
                 packOpts.padding      = (uint)opts.interDomainPaddingPx;
@@ -1582,7 +1585,7 @@ namespace SashaRX.MeshLab
                     r.fineClassicalTris[li] = clone.triangles;
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!(ex is OperationCanceledException))
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark,
                     $"[HierRepack] lod{li} classical unwrap failed on '{lgName}': {ex.Message}");

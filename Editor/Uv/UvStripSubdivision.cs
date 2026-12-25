@@ -61,59 +61,43 @@ namespace SashaRX.MeshLab
             }
         }
 
-        sealed class Edge
-        {
-            internal int a,b;
-            internal readonly List<int> faces=new List<int>();
-        }
         sealed class Piece {internal int face;internal List<Point> points;}
-        static long Key(int a,int b)=>((long)Math.Min(a,b)<<32)|(uint)Math.Max(a,b);
-        static double Cross(Vector2 a,Vector2 b)=>(double)a.x*b.y-(double)a.y*b.x;
         static double Area(Point a,Point b,Point c)=>(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);
 
         internal static Result Build(Vector2[] uv,int[] triangles,CancellationToken token=default,Vector3[] positions=null,
             double minimumAltitude=0, HashSet<int> protectedFaces=null)
         {
-            var connected=new DisjointSet(triangles.Length/3);var edges=new Dictionary<long,Edge>(PackedKeyComparer.Instance);
-            for(int f=0;f<triangles.Length/3;++f)
+            var components=UvJunctionCuts.Charts(triangles,token);
+            var facesOut=new List<int>();var baryOut=new List<Vector3>();var uvOut=new List<Vector2>();var regionsOut=new List<int>();
+            var result=new Result {originalCharts=components.Count};
+            void KeepWhole(int[] faces)
+            {
+                foreach(int f in faces)
+                {
+                    facesOut.Add(f);regionsOut.Add(result.charts);
+                    for(int k=0;k<3;++k) {uvOut.Add(uv[triangles[f*3+k]]);baryOut.Add(k==0?Vector3.right:k==1?Vector3.up:Vector3.forward);}
+                }
+                ++result.charts;
+            }
+            foreach(var (faces,edges) in components)
             {
                 token.ThrowIfCancellationRequested();
-                for(int k=0;k<3;++k)
-                {
-                    int a=triangles[f*3+k],b=triangles[f*3+(k+1)%3];long key=Key(a,b);
-                    if(!edges.TryGetValue(key,out var edge)) {edge=new Edge {a=a,b=b};edges.Add(key,edge);}
-                    else connected.Union(f,edge.faces[0]);
-                    edge.faces.Add(f);
-                }
-            }
-            var groups=Enumerable.Range(0,triangles.Length/3).GroupBy(connected.Find).OrderBy(g=>g.Min()).ToArray();
-            var componentEdges=edges.Values.GroupBy(e=>connected.Find(e.faces[0])).ToDictionary(g=>g.Key,g=>g.ToArray());
-            var facesOut=new List<int>();var baryOut=new List<Vector3>();var uvOut=new List<Vector2>();var regionsOut=new List<int>();
-            var result=new Result {originalCharts=groups.Length};
-            foreach(var group in groups)
-            {
-                token.ThrowIfCancellationRequested();var faces=group.ToArray();
                 // This decomposition targets flat frame/branch charts. Cutting a
                 // curved strip changes donor domains without improving its surface
                 // parameterization; leave it to the curved-chart preparation.
                 var lines=faces.Length<=8192 && (protectedFaces==null || !faces.Any(protectedFaces.Contains))
                     && (positions==null || Planar(positions,triangles,faces,token))
-                    ?Propose(uv,triangles,faces,componentEdges[group.Key],token):Array.Empty<Line>();
+                    ?Propose(uv,triangles,faces,edges,token):Array.Empty<Line>();
                 if(positions!=null && minimumAltitude>0)
                     lines=lines.Where(line=>RepresentableLine(line,uv,triangles,faces,positions,minimumAltitude,token)).ToArray();
+                if(lines.Length==0) {KeepWhole(faces);continue;}
                 var pieces=Partition(uv,triangles,faces,lines,token);
                 var localFaces=new List<int>();var localBary=new List<Vector3>();var localUv=new List<Vector2>();
-                var canonical=new Dictionary<Vector2,Vector2>();
                 foreach(var piece in pieces)
                     foreach(var triangle in Triangulate(piece.points))
                     {
                         localFaces.Add(piece.face);
-                        foreach(var p in triangle)
-                        {
-                            var pixel=Pixel(p,uv,triangles,piece.face);
-                            if(!canonical.TryGetValue(pixel,out var value)) {value=pixel;canonical.Add(pixel,pixel);}
-                            localUv.Add(value);localBary.Add(p.Bary);
-                        }
+                        foreach(var p in triangle) {localUv.Add(Pixel(p,uv,triangles,piece.face));localBary.Add(p.Bary);}
                     }
                 var regions=MergeCompactNeighbours(localUv,Regions(localUv,localFaces.Count,lines),token);int charts=regions.Distinct().Count();
                 double original=UvJunctionCuts.BestBox(uv,triangles,faces,token).Area;
@@ -142,7 +126,7 @@ namespace SashaRX.MeshLab
                         if(complete && minimumAltitude>0 && partCounts[localFaces[i]]>1)
                             complete=Altitude(Position(0),Position(1),Position(2))>=minimumAltitude;
                     }
-                bool use=complete && lines.Length>0 && charts>1 && original>0 && divided<original*.85;
+                bool use=complete && charts>1 && original>0 && divided<original*.85;
                 if(use)
                 {
                     var mapping=new Dictionary<int,int>();
@@ -154,15 +138,7 @@ namespace SashaRX.MeshLab
                     }
                     result.cuts+=lines.Length;
                 }
-                else
-                {
-                    foreach(int f in faces)
-                    {
-                        facesOut.Add(f);regionsOut.Add(result.charts);
-                        for(int k=0;k<3;++k) {uvOut.Add(uv[triangles[f*3+k]]);baryOut.Add(k==0?Vector3.right:k==1?Vector3.up:Vector3.forward);}
-                    }
-                    ++result.charts;
-                }
+                else KeepWhole(faces);
             }
             // Mesh.triangles is in material order. A connected chart may span
             // material slots, so component iteration order is not output order.
@@ -198,25 +174,11 @@ namespace SashaRX.MeshLab
             return true;
         }
 
-        static Line[] Propose(Vector2[] uv,int[] triangles,int[] faces,Edge[] edges,CancellationToken token)
+        static Line[] Propose(Vector2[] uv,int[] triangles,int[] faces,List<UvJunctionCuts.Edge> edges,CancellationToken token)
         {
-            int sign=0;var next=new Dictionary<int,int>();var previous=new Dictionary<int,int>();
-            foreach(int f in faces)
-            {
-                int t=f*3;double area=Cross(uv[triangles[t+1]]-uv[triangles[t]],uv[triangles[t+2]]-uv[triangles[t]]);
-                if(double.IsNaN(area)||double.IsInfinity(area)||Math.Abs(area)<double.Epsilon) return Array.Empty<Line>();
-                int current=Math.Sign(area);
-                if(sign!=0 && sign!=current) return Array.Empty<Line>();
-                sign=current;
-            }
-            foreach(var edge in edges)
-            {
-                if(edge.faces.Count>2) return Array.Empty<Line>();
-                if(edge.faces.Count!=1) continue;
-                if(next.ContainsKey(edge.a)||previous.ContainsKey(edge.b)) return Array.Empty<Line>();
-                next.Add(edge.a,edge.b);previous.Add(edge.b,edge.a);
-            }
-            if(next.Count==0 || next.Keys.Any(v=>!previous.ContainsKey(v))) return Array.Empty<Line>();
+            var chart=UvJunctionCuts.BorderOf(uv,triangles,faces,edges);
+            if(chart==null) return Array.Empty<Line>();
+            var next=chart.next;var previous=chart.previous;
             var lines=new List<Line>();
             var border=edges.Where(e=>e.faces.Count==1).ToArray();long work=0;
             var origin=uv[next.Keys.First()];
@@ -224,25 +186,32 @@ namespace SashaRX.MeshLab
             foreach(int v in next.Keys.OrderBy(v=>v))
             {
                 token.ThrowIfCancellationRequested();
+                if(!chart.Reflex(uv,v)) continue;
                 var incoming=uv[v]-uv[previous[v]];var outgoing=uv[next[v]]-uv[v];
-                if(Cross(incoming,outgoing)*sign>=-1e-6*Math.Sqrt((double)incoming.sqrMagnitude*outgoing.sqrMagnitude)) continue;
-                double nearest=double.MaxValue;Vector2 direction=default;
-                foreach(var candidate in new[] {incoming.normalized,-outgoing.normalized})
+                double nearest=double.MaxValue;Vector2 direction=default;double off=UvJunctionCuts.Rounding(uv[v]);
+                foreach(var side in new[] {incoming,-outgoing})
+                {
+                    var candidate=side.normalized;double turn=off/side.magnitude;
                     foreach(var edge in border)
                     {
                         if(++work>2000000) return Array.Empty<Line>();
                         if(edge.a==v || edge.b==v) continue;
-                        var a=uv[edge.a]-uv[v];var d=uv[edge.b]-uv[edge.a];double denominator=Cross(candidate,d);
+                        var a=uv[edge.a]-uv[v];var d=uv[edge.b]-uv[edge.a];double denominator=MeshGeometry.Cross(candidate,d);
                         if(Math.Abs(denominator)<=1e-9*d.magnitude) continue;
-                        double along=Cross(a,d)/denominator,across=Cross(a,candidate)/denominator;
-                        if(along<=0 || across<0 || across>1 || along>=nearest) continue;
+                        double along=MeshGeometry.Cross(a,d)/denominator,across=MeshGeometry.Cross(a,candidate)/denominator;
+                        // A line that meets the border at a corner passes it by on either side with the rounding, more
+                        // the farther it goes and the shorter the edge it continues.
+                        double slack=(off+along*turn)/d.magnitude;
+                        if(along<=0 || across<-slack || across>1+slack || along>=nearest) continue;
                         nearest=along;direction=candidate;
                     }
+                }
                 if(nearest.CompareTo(double.MaxValue)==0) continue;
                 var end=uv[v]+direction*(float)nearest;
                 if(direction.x<0 || (Math.Abs(direction.x)<float.Epsilon && direction.y<0)) direction=-direction;
-                bool duplicate=lines.Any(l=>Math.Abs(Cross(l.direction,direction))<1e-5
-                    && Math.Abs(Cross(l.direction,uv[v]-l.start))<=span*4e-6
+                // Two corners across from each other give one line twice. Its ends tell it: the direction comes from an
+                // edge that may be so short that its rounding turns it by far more.
+                bool duplicate=lines.Any(l=>Math.Abs(MeshGeometry.Cross(l.direction,uv[v]-l.start))<=span*4e-6
                     && ((l.start-uv[v]).magnitude+(l.end-end).magnitude<=span*8e-6
                         || (l.end-uv[v]).magnitude+(l.start-end).magnitude<=span*8e-6));
                 if(!duplicate) lines.Add(new Line(uv[v],end,direction,span*2e-6));
@@ -413,7 +382,7 @@ namespace SashaRX.MeshLab
                     if(a==b || !visited.Add(key)) continue;
                     var faces=groups[a].Concat(groups[b]).ToArray();
                     work+=faces.Length*64L;if(work>2000000) break;
-                    double area=faces.Sum(f=>Math.Abs(Cross(uv[f*3+1]-uv[f*3],uv[f*3+2]-uv[f*3]))*.5);
+                    double area=faces.Sum(f=>Math.Abs(MeshGeometry.Cross(uv[f*3+1]-uv[f*3],uv[f*3+2]-uv[f*3]))*.5);
                     double rectangle=UvJunctionCuts.BestBox(coordinates,indices,faces,token).Area;
                     if(rectangle<=0 || area<rectangle*.98) continue;
                     union.Union(a,b);changed=true;break;

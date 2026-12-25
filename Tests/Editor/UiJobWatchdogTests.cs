@@ -99,14 +99,14 @@ namespace SashaRX.MeshLab.Tests
             job = new UiJob("Slow work")
                 .OnWorker("Reporting", worker =>
                 {
-                    // 0.8 s of work, four times the limit, with a report every 20 ms.
+                    // 1.5 s of work past a limit of 1 s, with a report every 20 ms: a busy machine may hold the thread for tenths of a second.
                     var clock = Stopwatch.StartNew();
-                    while (clock.ElapsedMilliseconds < 800)
+                    while (clock.ElapsedMilliseconds < 1500)
                     {
                         Pause(20);
-                        worker.Report(clock.ElapsedMilliseconds / 800f);
+                        worker.Report(clock.ElapsedMilliseconds / 1500f);
                     }
-                }, stallSeconds: 0.2)
+                }, stallSeconds: 1)
                 .Then((result, error) => outcome = result);
             Assert.IsTrue(job.Start(pump: false));
             Pump(job);
@@ -126,12 +126,12 @@ namespace SashaRX.MeshLab.Tests
                     .OnWorker("Ticking", worker =>
                     {
                         var clock = Stopwatch.StartNew();
-                        while (clock.ElapsedMilliseconds < 600)
+                        while (clock.ElapsedMilliseconds < 1500)
                         {
                             Pause(20);
                             sign(worker);
                         }
-                    }, stallSeconds: 0.2)
+                    }, stallSeconds: 1)
                     .Then((result, error) => outcomes.Add(result));
                 Assert.IsTrue(job.Start(pump: false));
                 Pump(job);

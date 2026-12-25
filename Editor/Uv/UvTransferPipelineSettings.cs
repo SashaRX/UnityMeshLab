@@ -38,6 +38,9 @@ namespace SashaRX.MeshLab
 
         // Experimental.
         public bool cutJunctions, unfoldMirrored, sewCut;
+        // Reverse UV, which only its own button runs.
+        public bool reversePrepare = true, reverseOverlap, reverseFill;
+        public float reverseReach = .05f;
 
         /// <summary>The settings a new model starts from: the package's, with the project's own for the layout's size (Project Settings).</summary>
         internal static UvTransferPipelineSettings Defaults()
@@ -74,6 +77,7 @@ namespace SashaRX.MeshLab
         {
             if (!Enum.IsDefined(typeof(SymmetrySplitShells.ThresholdMode), symmetryThreshold)) symmetryThreshold = 0;
             if (!Enum.IsDefined(typeof(ResolutionMode), resolutionMode)) resolutionMode = (int)ResolutionMode.AutoFromTexelDensity;
+            reverseReach = reverseReach > 0f ? MeshLabWindowPreferences.Clamp(reverseReach, 0f, float.MaxValue, .05f) : .05f;
             density = MeshLabWindowPreferences.Clamp(density, .5f, 100f, 10f);
             atlasResolution = UvTransferWorkflow.SanitizeAtlasResolution(atlasResolution);
             islandPadding = UvTransferWorkflow.SanitizePadding(islandPadding);
@@ -133,6 +137,10 @@ namespace SashaRX.MeshLab
             copy.cutJunctions = other.cutJunctions;
             copy.unfoldMirrored = other.unfoldMirrored;
             copy.sewCut = other.sewCut;
+            copy.reversePrepare = other.reversePrepare;
+            copy.reverseOverlap = other.reverseOverlap;
+            copy.reverseFill = other.reverseFill;
+            copy.reverseReach = other.reverseReach;
             return copy;
         }
 

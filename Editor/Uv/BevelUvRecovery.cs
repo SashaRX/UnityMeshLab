@@ -86,8 +86,8 @@ namespace SashaRX.MeshLab
                 double metric = ReverseUvTransfer.TriangleAnisotropy(
                     positions[a], positions[b], positions[c], candidate[a], candidate[b], point);
                 if (!double.IsFinite(metric) || metric > 4) continue;
-                double before = Area(original[a], original[b], original[c]);
-                double after = Area(candidate[a], candidate[b], point);
+                double before = MeshGeometry.DoubledUvArea(original[a], original[b], original[c]);
+                double after = MeshGeometry.DoubledUvArea(candidate[a], candidate[b], point);
                 if (!double.IsFinite(before) || !double.IsFinite(after)) continue;
                 if (before != 0 && Math.Sign(before) != Math.Sign(after)) continue;
                 candidate[c] = point;
@@ -104,7 +104,7 @@ namespace SashaRX.MeshLab
             point = default;
             var frame = TransferUvQuality.WorldFrame(a, b, c, Matrix4x4.identity);
             double x = (double)v.x - u.x, y = (double)v.y - u.y;
-            double side = Area(u, v, neighbour);
+            double side = MeshGeometry.DoubledUvArea(u, v, neighbour);
             if (!(frame.length > 0 && frame.y > 0) || side == 0) return false;
             double along = frame.x / frame.length;
             double height = frame.y / frame.length * -Math.Sign(side);
@@ -112,9 +112,5 @@ namespace SashaRX.MeshLab
                 (float)(u.y + along * y + height * x));
             return float.IsFinite(point.x) && float.IsFinite(point.y);
         }
-
-        /// <summary>Returns signed double UV area, promoting coordinates before subtraction to preserve narrow triangles.</summary>
-        static double Area(Vector2 a, Vector2 b, Vector2 c) =>
-            ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
     }
 }

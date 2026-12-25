@@ -326,6 +326,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         static void LogHardEdgeAnalysis(List<UvShell> shells, int[] tris, Vector3[] positions, string meshLabel)
         {
+            if (UvtLog.Current < UvtLog.Level.Info || !UvtLog.IsCategoryEnabled(UvtLog.Category.Repack)) return;
             var r = HardEdgeShellAnalyzer.Analyze(shells, tris, positions, angleThresholdDeg: 45f, minSubshellFaces: 2);
             if (r.shellsSplittable == 0)
             {

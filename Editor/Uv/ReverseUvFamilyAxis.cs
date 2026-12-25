@@ -82,11 +82,8 @@ namespace SashaRX.MeshLab
 
         static void Append(List<Vector2> hull,Vector2 point)
         {
-            while(hull.Count>=2 && Cross(hull[hull.Count-2],hull[hull.Count-1],point)<=0) hull.RemoveAt(hull.Count-1);
+            while(hull.Count>=2 && MeshGeometry.DoubledUvArea(hull[hull.Count-2],hull[hull.Count-1],point)<=0) hull.RemoveAt(hull.Count-1);
             hull.Add(point);
         }
-
-        static double Cross(Vector2 a,Vector2 b,Vector2 c)
-            =>((double)b.x-a.x)*((double)c.y-a.y)-((double)b.y-a.y)*((double)c.x-a.x);
     }
 }
