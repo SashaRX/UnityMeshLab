@@ -342,8 +342,8 @@ namespace SashaRX.MeshLab
             internal bool NoWalking { get; private set; }
 
             /// <summary>
-            /// The objects' triangles, then the terrains': a step each, its value the share done. An object destroyed between
-            /// two steps is left out. Dispose (also of a read given up half-way) drops the mesh cache and the baked mesh.
+            /// The objects' triangles, a step each, then the terrains', a band of rows a step; a step's value is the share done.
+            /// An object destroyed between two steps is left out. Dispose (also of a read given up half-way) drops the mesh cache and the baked mesh.
             /// </summary>
             internal IEnumerator<float> Objects()
             {
@@ -375,7 +375,11 @@ namespace SashaRX.MeshLab
 
                         for (int t = 0; t < terrains.Count; t++)
                         {
-                            if (TerrainBlocks(terrains[t])) AddTerrain(terrains[t], collected);
+                            if (TerrainBlocks(terrains[t]))
+                            {
+                                var bands = AddTerrain(terrains[t], collected);
+                                while (bands.MoveNext()) yield return (objects.Count + t + bands.Current) / steps;
+                            }
                             yield return (objects.Count + t + 1) / steps;
                         }
                     }
@@ -457,7 +461,7 @@ namespace SashaRX.MeshLab
                     steps.Dispose();
                     walkingRead = null;
                 }
-                walking = read.Walking;
+                walking = WalkingMade = read.Walking;
                 NoWalking = read.Error != null;
                 Error = read.Error ?? (walking == null ? "Where the player walks was not read." : null);
             }
@@ -466,6 +470,24 @@ namespace SashaRX.MeshLab
 
             /// <summary>What the walking's read does now, in words; null while it is not under way.</summary>
             internal string WalkingDoing => walkingRead?.Doing;
+
+            /// <summary>The walking WalkingSteps read from the scenes, for the caller to keep; null when it was given, or not read.</summary>
+            internal VisibilityWalking WalkingMade { get; private set; }
+
+            /// <summary>
+            /// Waits for a walking kept on disk (VisibilityWalkingCache.Load, started under this Generation) and takes it in
+            /// place of a read, unless the scenes changed since. A step a frame, on the main thread, before WalkingSteps.
+            /// </summary>
+            internal IEnumerator<float> Kept(System.Threading.Tasks.Task<VisibilityWalking> load, int generation)
+            {
+                while (!load.IsCompleted)
+                {
+                    UiJob.RestOfFrame();
+                    yield return 0f;
+                }
+                if (walking != null || load.Status != System.Threading.Tasks.TaskStatus.RanToCompletion) yield break;
+                if (VisibilityWalkingCache.Adopt(load.Result, generation)) walking = load.Result;
+            }
 
             /// <summary>
             /// The places on the walking's NavMesh (VisibilityPlaces), the fine grid under them and the notes into the scene;
@@ -1132,15 +1154,31 @@ namespace SashaRX.MeshLab
             return masks.Count > 0 ? masks.ToArray() : ClearOnly;
         }
 
-        // A terrain's heightmap and holes, read on the main thread; its grid is made in Gathered.Assemble.
-        static void AddTerrain(Terrain terrain, Gathered gathered)
+        // Rows of a terrain read in one step: half a million samples of the largest terrain there is.
+        const int TerrainBand = 128;
+
+        // A terrain's heightmap and holes, read on the main thread a band of rows a step, its value the share read: a large one
+        // holds millions of samples. Its grid is made in Gathered.Assemble. One destroyed or resized between two steps is left out.
+        static IEnumerator<float> AddTerrain(Terrain terrain, Gathered gathered)
         {
             var data = terrain.terrainData;
             int res = data.heightmapResolution;
-            if (res < 2) return;
-            var heights = data.GetHeights(0, 0, res, res);
+            if (res < 2) yield break;
+            var heights = new float[res, res];
             // Holes: true where the terrain is solid, one per heightmap cell.
-            var solid = data.GetHoles(0, 0, res - 1, res - 1);
+            int cells = res - 1;
+            var solid = new bool[cells, cells];
+            for (int z = 0; z < res; z += TerrainBand)
+            {
+                if (z > 0)
+                {
+                    yield return z / (float)res;
+                    if (terrain == null || data == null || data.heightmapResolution != res) yield break;
+                }
+                int rows = Mathf.Min(TerrainBand, res - z), cellRows = Mathf.Min(TerrainBand, cells - z);
+                Buffer.BlockCopy(data.GetHeights(0, z, res, rows), 0, heights, z * res * sizeof(float), rows * res * sizeof(float));
+                if (cellRows > 0) Buffer.BlockCopy(data.GetHoles(0, z, cells, cellRows), 0, solid, z * cells, cellRows * cells);
+            }
             gathered.AddTerrain(heights, solid, res, data.size, terrain.GetPosition());
         }
 
@@ -1187,7 +1225,7 @@ namespace SashaRX.MeshLab
         // The level's unwalkable part (its author's: an A* graph's nodes that are not Walkable) is never walked into: a built
         // triangle near it is dropped before the pieces are found, so no room is reached across it either.
         // workers: how many threads test the triangles at once (1: this one alone). Over 1 only when blocked may be asked from
-        // any thread (a wall test answered on the main thread through MainCalls): the result is the same either way.
+        // any thread, as the walls' tree may (VisibilityWalls): the result is the same either way.
         internal static List<ProbeTriangle> Joined(List<ProbeTriangle> built, List<ProbeTriangle> level, float reach,
             Func<Vector3, Vector3, bool> blocked = null, List<ProbeTriangle> unwalkable = null, System.Threading.CancellationToken cancel = default,
             int workers = 1, VisibilityCellHashes wallCells = null)
@@ -1553,7 +1591,8 @@ namespace SashaRX.MeshLab
         // include the floor below a raised target, even if it has no renderer; another scene's distant targets must not
         // enlarge this build or ground filter.
 
-        static bool AnyHole(bool[,] solid, int z0, int z1, int x0, int x1)
+        // Whether a terrain has a hole in its cells from (x0, z0) up to (x1, z1); solid: true where there is ground, by row.
+        internal static bool AnyHole(bool[,] solid, int z0, int z1, int x0, int x1)
         {
             for (int z = z0; z < z1; z++)
                 for (int x = x0; x < x1; x++)

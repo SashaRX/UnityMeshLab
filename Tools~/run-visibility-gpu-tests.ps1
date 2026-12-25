@@ -54,7 +54,7 @@ $visExpectedCases = [ordered]@{
     'SashaRX.MeshLab.Tests.VisibilityTurnOffTests' = 6
 }
 if ($Mode -eq 'Gpu') {
-    $visExpectedCases['SashaRX.MeshLab.Tests.VisibilityRasterVerificationTests'] = 3
+    $visExpectedCases['SashaRX.MeshLab.Tests.VisibilityRasterVerificationTests'] = 4
 }
 
 $visRunName = "UnityMeshLab-Visibility-$Mode-" + [Guid]::NewGuid().ToString('N')

@@ -1,8 +1,11 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Threading;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -322,6 +325,48 @@ namespace SashaRX.MeshLab.Tests
             if (sealedOpening) Assert.IsNull(readback.eyes[0], "The sealed wall must hide the target in the actual GPU result.");
             // A miss is deterministic in the injected tests above; raster coverage can differ across graphics APIs.
             if (readback.eyes[0] == null) Assert.AreEqual(8224L, progress.rays);
+        }
+
+        // The tab takes the answers on a later step than it asks, several batches on their way at once and as large as the
+        // time allows. More eyes see the panel than are kept for an object, and which are kept depends on their order.
+        [UnityTest]
+        public IEnumerator AnswersTakenOnALaterStepAreTheOnesWaitedFor()
+        {
+            if (!SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires asynchronous readback.");
+            var scene = VisibilityGpuFixture.Scene();
+            var settings = VisibilityGpuFixture.Settings();
+            var eyes = new Vector3[400];
+            for (int i = 0; i < eyes.Length; i++) eyes[i] = new Vector3(-1f + i % 20 * .1f, 1f + i / 20 * .07f, 3f + i % 7 * .5f);
+            int[] waitedFor;
+            using (var raster = VisibilityRaster.TryCreate(scene, eyes, settings, new VisibilityProgress(), out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                while (!raster.Step(.05)) { /* each batch is waited for */ }
+                waitedFor = raster.Result().eyes[0];
+            }
+            Assert.IsNotNull(waitedFor, "Every eye stands before the panel.");
+            Assert.GreaterOrEqual(waitedFor.Length, VisibilityRaster.EyesKept);
+
+            // One given up half way first: its answers still come, to nobody.
+            using (var raster = VisibilityRaster.TryCreate(scene, eyes, settings, new VisibilityProgress(), null, true, out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                for (int i = 0; i < 6 && !raster.Step(.002); i++) yield return null;
+            }
+
+            var progress = new VisibilityProgress();
+            using (var raster = VisibilityRaster.TryCreate(scene, eyes, settings, progress, null, true, out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                double until = EditorApplication.timeSinceStartup + 60;
+                while (!raster.Step(.002))
+                {
+                    Assert.Less(EditorApplication.timeSinceStartup, until, $"{progress.done} of {eyes.Length} eyes were answered for.");
+                    yield return null;
+                }
+                Assert.AreEqual(eyes.Length, progress.done);
+                CollectionAssert.AreEqual(waitedFor, raster.Result().eyes[0]);
+            }
         }
     }
 

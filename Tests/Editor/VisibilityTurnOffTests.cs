@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
@@ -104,6 +105,37 @@ namespace SashaRX.MeshLab.Tests
             AssertEnabled(true);
         }
 
+        // The read of the places is a job of the preview, not the tab's own: the window's closing ends it, and what it gives
+        // from scenes nobody watches is not kept.
+        [Test]
+        public void ClosingTheWindowEndsTheReadOfThePlaces()
+        {
+            Assert.IsNull(UiJob.BusyReason, "No other job may hold the strip.");
+            var preview = Get<VisibilityPlacePreview>("preview");
+            var settings = new VisibilitySettings { layers = 1 << 31, doorWords = new List<string> { "closing the window" } };
+            string key = VisibilityWalking.Key(settings);
+            try
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (!preview.Reading && clock.Elapsed.TotalSeconds < 10) preview.Step(settings);
+                Assert.IsTrue(preview.Reading, preview.Error);
+
+                tool.OnWindowClosing();
+                for (int i = 0; i < 200 && UiJob.Current != null; i++) UiJob.Current.Advance();
+
+                Assert.IsNull(UiJob.BusyReason);
+                Assert.IsFalse(preview.Reading);
+                Assert.IsTrue(preview.Walking == null && preview.Error == null, "Nobody takes its answer.");
+                Assert.IsFalse(VisibilityWalkingCache.Holds(key));
+            }
+            finally
+            {
+                UiJob.Current?.Cancel();
+                for (int i = 0; i < 200 && UiJob.Current != null; i++) UiJob.Current.Advance();
+                VisibilityWalkingCache.Forget(key);
+            }
+        }
+
         [Test]
         public void TurningBackOnRemainsAllowedForStaleAndUnfinishedResults()
         {
@@ -184,12 +216,10 @@ namespace SashaRX.MeshLab.Tests
 
         void LookAtTheScenes() => typeof(VisibilityTool).GetMethod("MarkOtherScenes", Private).Invoke(tool, null);
 
-        // The result is of the scenes open now; another scene is opened beside them, looked at, and closed again. It is made
-        // as an asset, as the other scene fixtures do: the editor opens no second untitled scene.
-        void BesideAnotherScene(System.Action meanwhile)
+        // A saved scene, open beside the others for the time of the test. It is made as an asset, as the other scene fixtures
+        // do: the editor opens no second untitled scene.
+        static void WithAScene(System.Action<Scene> test)
         {
-            Set("results", new List<VisibilityResult> { result });
-            Set("resultLoaded", VisibilityKeptResult.Loaded());
             string folder = "Assets/__MeshLabVisibility_" + System.Guid.NewGuid().ToString("N"), path = folder + "/Beside.unity";
             var beside = default(Scene);
             try
@@ -201,17 +231,199 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsTrue((bool)create.Invoke(null, new object[] { path, false }));
                 AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
                 beside = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
-                LookAtTheScenes();
-                Assert.AreEqual("other scenes are open", Get<string>("staleWhy"));
-                meanwhile();
-                EditorSceneManager.CloseScene(beside, true);
-                LookAtTheScenes();
+                test(beside);
             }
             finally
             {
                 if (beside.IsValid() && beside.isLoaded) EditorSceneManager.CloseScene(beside, true);
                 AssetDatabase.DeleteAsset(folder);
             }
+        }
+
+        // The result is of the scenes open now; another scene is opened beside them, looked at, and closed again.
+        void BesideAnotherScene(System.Action meanwhile)
+        {
+            Set("results", new List<VisibilityResult> { result });
+            Set("resultLoaded", VisibilityKeptResult.Loaded());
+            WithAScene(beside =>
+            {
+                LookAtTheScenes();
+                Assert.AreEqual("other scenes are open", Get<string>("staleWhy"));
+                meanwhile();
+                EditorSceneManager.CloseScene(beside, true);
+                LookAtTheScenes();
+            });
+        }
+
+        void Call(string method, params object[] arguments) => typeof(VisibilityTool).GetMethod(method, Private | BindingFlags.Static).Invoke(tool, arguments);
+
+        // The rows of Turned off, each as its status: Off, OnAgain, Gone.
+        string[] TurnedOff()
+        {
+            var words = new List<string>();
+            foreach (object row in Get<IEnumerable>("turnedOffRows")) words.Add(row.GetType().GetProperty("Status").GetValue(row).ToString());
+            return words.ToArray();
+        }
+
+        // The fixture's object in a scene that is saved: only such an object has a lasting id, and a record.
+        void InASavedScene(System.Action<Scene> test) => WithAScene(scene =>
+        {
+            SceneManager.MoveGameObjectToScene(root, scene);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Call("RefreshTurnedOff");
+            Call("TurnedOffEvents", tool, true);
+            try { test(scene); }
+            finally
+            {
+                Call("TurnedOffEvents", tool, false);
+                string record = VisibilityHiddenRecord.PathFor(VisibilityHiddenRecord.Folder, scene.path);
+                if (File.Exists(record)) File.Delete(record);
+            }
+        });
+
+        [Test]
+        public void WhatIsTurnedOffStaysListedUntilTheSceneIsSavedWithItOn()
+        {
+            InASavedScene(scene =>
+            {
+                Toggle(false);
+                CollectionAssert.AreEqual(new[] { "Off" }, TurnedOff());
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                CollectionAssert.AreEqual(new[] { "Off" }, TurnedOff());
+
+                Toggle(true);
+                CollectionAssert.AreEqual(new[] { "OnAgain" }, TurnedOff(), "The scene closed without saving has it off still.");
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                Assert.IsEmpty(TurnedOff());
+                Assert.IsEmpty(VisibilityHiddenRecord.Load(VisibilityHiddenRecord.Folder, scene.path).entries);
+                Assert.IsFalse(Get<bool>("turnedOffQueued"), "The save read the list, there is nothing left to read.");
+            });
+        }
+
+        // Turn Off Never Seen asks for the objects' lasting ids first, a few a step, the editor live meanwhile.
+        [TestCase(nameof(UiJobOutcome.Done), false, true)]
+        [TestCase(nameof(UiJobOutcome.Done), true, false, Description = "the scene changed meanwhile")]
+        [TestCase(nameof(UiJobOutcome.Cancelled), false, false)]
+        [TestCase(nameof(UiJobOutcome.Failed), false, false)]
+        public void TheNeverSeenGoOffOnceTheirIdsAreKnown(string outcome, bool stale, bool goes)
+        {
+            Set("results", new List<VisibilityResult> { result });
+            Set("stale", stale);
+            int group = Undo.GetCurrentGroup();
+
+            Call("TurnOffNoted", new List<VisibilityResult> { result }, new Dictionary<Object, string>(),
+                System.Enum.Parse(typeof(UiJobOutcome), outcome), null);
+
+            AssertEnabled(!goes);
+            Assert.AreEqual(goes, Undo.GetCurrentGroup() != group, "One Undo step, or none.");
+        }
+
+        [Test]
+        public void AnObjectTurnedOffTwiceStaysOneRowWithAllItsRenderers()
+        {
+            InASavedScene(scene =>
+            {
+                result.target.renderers = new[] { renderers[0] };
+                Toggle(false);
+                result.target.renderers = new[] { renderers[1] };
+                Toggle(false);
+                CollectionAssert.AreEqual(new[] { "Off" }, TurnedOff());
+
+                renderers[1].enabled = true;
+                CollectionAssert.AreEqual(new[] { "Off" }, TurnedOff(), "The first one still is.");
+                renderers[0].enabled = true;
+                CollectionAssert.AreEqual(new[] { "OnAgain" }, TurnedOff());
+                Call("RefreshTurnedOff");
+                CollectionAssert.AreEqual(new[] { "OnAgain" }, TurnedOff(), "The record on disk holds the same.");
+            });
+        }
+
+        [Test]
+        public void TheListIsReadForAFileAFewObjectsAStep()
+        {
+            var shown = new List<VisibilityResult>();
+            for (int i = 0; i < VisibilityHiddenRecord.IdsAtOnce + 2; i++)
+            {
+                var child = new GameObject("Listed " + i);
+                child.transform.SetParent(root.transform, false);
+                shown.Add(new VisibilityResult { target = new VisibilityTarget { gameObject = child, name = child.name, renderers = new Renderer[0] }, samples = 1 });
+            }
+            var rows = new List<VisibilityExport.Row>();
+            var steps = (IEnumerator<float>)typeof(VisibilityTool).GetMethod("ListedExportRows", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, new object[] { shown, rows });
+            using (steps)
+            {
+                Assert.IsTrue(steps.MoveNext());
+                Assert.AreEqual(VisibilityHiddenRecord.IdsAtOnce, rows.Count);
+                // Deleted by the user meanwhile.
+                Object.DestroyImmediate(shown[shown.Count - 1].target.gameObject);
+                Assert.IsTrue(steps.MoveNext());
+                Assert.IsFalse(steps.MoveNext());
+            }
+            CollectionAssert.AreEqual(shown.ConvertAll(r => r.target.name).GetRange(0, shown.Count - 1), rows.ConvertAll(row => row.name));
+        }
+
+        // One Undo of anything in the editor: the records of a large level hold ten thousand ids.
+        [Test]
+        public void AnUndoDoesNotReadTheTurnedOffAgain()
+        {
+            InASavedScene(scene =>
+            {
+                Toggle(false);
+                Set("turnableDirty", false);
+                Undo.PerformUndo();
+
+                CollectionAssert.AreEqual(new[] { "OnAgain" }, TurnedOff());
+                Assert.IsFalse(Get<bool>("turnedOffQueued"));
+                Assert.IsTrue(Get<bool>("turnableDirty"), "The button counts what is on now.");
+            });
+        }
+
+        [Test]
+        public void AnObjectAnUndoBringsBackIsOffInTheListAgain()
+        {
+            InASavedScene(scene =>
+            {
+                Toggle(false);
+                Undo.IncrementCurrentGroup();
+                Undo.DestroyObjectImmediate(root);
+                // The list as it is read when the tab is opened with the object gone.
+                Call("RefreshTurnedOff");
+                CollectionAssert.AreEqual(new[] { "Gone" }, TurnedOff());
+
+                Undo.PerformUndo();
+                Call("FindIfBack");
+
+                CollectionAssert.AreEqual(new[] { "Off" }, TurnedOff());
+            });
+        }
+
+        // The meshes the paint draws are looked for once per list, and an Undo leaves the list as it is.
+        [Test]
+        public void AnObjectAnUndoBringsBackIsPaintedAgain()
+        {
+            int Painted()
+            {
+                var meshes = Get<IDictionary>("painted");
+                if (meshes.Count == 0) Call("FindPainted");
+                int count = 0;
+                foreach (ICollection some in meshes.Values) count += some.Count;
+                return count;
+            }
+            Set("results", new List<VisibilityResult> { result });
+            Get<List<VisibilityResult>>("listed").Add(result);
+            Call("TurnedOffEvents", tool, true);
+            try
+            {
+                Undo.IncrementCurrentGroup();
+                Undo.DestroyObjectImmediate(root);
+                Assert.AreEqual(0, Painted());
+
+                Undo.PerformUndo();
+
+                Assert.AreEqual(renderers.Length, Painted());
+            }
+            finally { Call("TurnedOffEvents", tool, false); }
         }
 
         // What Unity tells of a change of the component, through the tab's own watch.
@@ -312,6 +524,36 @@ namespace SashaRX.MeshLab.Tests
                 while (steps.MoveNext()) Assert.GreaterOrEqual(steps.Current, 0f, "Nothing is written.");
 
             Assert.IsFalse(VisibilityKeptResult.Exists(VisibilityKeptResult.Folder, scenes));
+        }
+
+        // A run with the places not shown reads where the player walks itself: the next one takes it.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void WhereThePlayerWalksIsKeptFromARunUnlessItChangedMeanwhile(bool changed)
+        {
+            const string key = "a run's own walking";
+            int generation = VisibilityWalkingCache.Generation;
+            Set("task", new TaskCompletionSource<List<VisibilityResult>>().Task);
+            if (changed) SceneChanged(collider);
+            try
+            {
+                typeof(VisibilityTool).GetMethod("KeepWalking", Private).Invoke(tool, new object[] { new VisibilityWalking { key = key }, generation });
+                Assert.AreEqual(!changed, VisibilityWalkingCache.Holds(key));
+            }
+            finally { VisibilityWalkingCache.Forget(key); }
+        }
+
+        // Play Mode reloads the scripts right after the window closes: no editor update comes that would end the rendering.
+        [Test]
+        public void ClosingTheWindowEndsTheRenderingAtOnce()
+        {
+            var views = new TaskCompletionSource<VisibilitySeen>();
+            Set("renderReply", views);
+
+            tool.OnWindowClosing();
+
+            Assert.IsTrue(views.Task.IsCanceled, "The worker waits for views nobody draws.");
+            Assert.IsNull(Get<TaskCompletionSource<VisibilitySeen>>("renderReply"));
         }
 
         [Test]

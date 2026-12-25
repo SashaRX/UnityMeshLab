@@ -2,11 +2,15 @@
 // faces of a cube around it, every blocking triangle in the colour of the object it belongs to (VisibilityId.shader), and
 // a compute kernel (VisibilityMark.compute) sets a bit for each object a view shows. The analysis uses those eyes first,
 // then verifies all remaining eyes before calling an object hidden. Main thread only: the tab advances
-// it a slice at a time from the editor's update while the worker waits for its answer (VisibilitySeen).
+// it a slice at a time from the editor's update while the worker waits for its answer (VisibilitySeen). The triangles come
+// split into pieces by the worker (VisibilityPieces); here each piece becomes a mesh, one at a time. The eyes go to the
+// graphics card in batches as large as fit the slice, and their answers are read back when they are there: nothing waits
+// for the card but a batch now and then that is timed.
 
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -24,10 +28,15 @@ namespace SashaRX.MeshLab
 
     internal sealed class VisibilityRaster : IDisposable
     {
-        // Eyes rendered per command buffer and read back together.
+        // The most eyes rendered per command buffer and read back together.
         const int Batch = 32;
-        // Triangles of one drawn piece: the pieces outside a face's frustum or out of reach are not drawn.
-        const int ChunkTriangles = 1 << 17;
+        // Batches on their way through the graphics card at once: the next ones are drawn while an answer travels back, and
+        // the editor's own frame, drawn after them, waits for these few at most.
+        const int Flights = 3;
+        // A batch is timed anew this often: what an eye costs changes along the level.
+        const double TimedAgainSeconds = 1.0;
+        // The card gave no answer for this long: a request a lost device never answers.
+        const double SilenceSeconds = 120.0;
         public const int EyesKept = 128;
         const float Near = .05f;
 
@@ -40,19 +49,98 @@ namespace SashaRX.MeshLab
         readonly VisibilityProgress progress;
         readonly int size, words, targetCount;
         readonly float far;
+        // What the meshes are still to be made of.
+        readonly VisibilityPieces pieces;
         readonly List<Mesh> meshes = new List<Mesh>();
         readonly List<Bounds> bounds = new List<Bounds>();
         // Per mesh: the properties it is drawn with, its mask's (VisibilityScene.clip) or the solid ones.
         readonly List<MaterialPropertyBlock> drawnWith = new List<MaterialPropertyBlock>();
-        readonly List<Texture2D> maskTextures = new List<Texture2D>();
+        // One per image, shared by the masks that read it, by its first texel.
+        readonly Dictionary<int, Texture2D> maskTextures = new Dictionary<int, Texture2D>();
+        // The mask of the mesh made last and its properties: a mask's pieces come one after another.
+        int lastMask = -1;
+        MaterialPropertyBlock lastBlock;
         Material material;
         ComputeShader compute;
         int markKernel, clearKernel;
         RenderTexture view;
-        ComputeBuffer seen;
         CommandBuffer commands;
-        uint[] rows;
-        int next;
+        readonly Plane[] planes = new Plane[6];
+        // The answers are taken on a later step; off: each batch is waited for.
+        readonly bool behind;
+        // The buffers, those free for the next batch, and the batches sent, in their order.
+        readonly List<Rows> buffers = new List<Rows>();
+        readonly Stack<Rows> free = new Stack<Rows>();
+        readonly Queue<Flight> flying = new Queue<Flight>();
+        // The first eye not sent yet, and how many are answered for.
+        int next, answered;
+        // The batch timed last, its eyes and its seconds (0 eyes: none yet), and the time since.
+        int timedEyes;
+        double timedSeconds;
+        bool warm;
+        readonly Stopwatch sinceTimed = new Stopwatch(), sinceStep = new Stopwatch();
+        double silence;
+
+        // Which objects each eye of a batch showed: a row of bits per eye, on the graphics card and as read back.
+        sealed class Rows
+        {
+            internal readonly ComputeBuffer seen;
+            internal readonly uint[] read;
+
+            internal Rows(int size)
+            {
+                seen = new ComputeBuffer(size, 4);
+                read = new uint[size];
+            }
+        }
+
+        // A batch sent, until its answer is taken.
+        sealed class Flight
+        {
+            AsyncGPUReadbackRequest request;
+            bool there, dropped;
+
+            internal Flight(Rows rows, int first, int count)
+            {
+                Rows = rows;
+                First = first;
+                Count = count;
+            }
+
+            internal Rows Rows { get; }
+            internal int First { get; }
+            internal int Count { get; }
+            internal bool Failed { get; private set; }
+
+            internal void Ask(int size) => request = AsyncGPUReadback.Request(Rows.seen, size * 4, 0, Answer);
+
+            // Copied as soon as it is there: Unity lets go of a finished request's data a frame later.
+            void Answer(AsyncGPUReadbackRequest done)
+            {
+                if (there) return;
+                there = true;
+                if (dropped) { Rows.seen.Release(); return; }
+                Failed = done.hasError;
+                if (Failed) return;
+                var data = done.GetData<uint>();
+                NativeArray<uint>.Copy(data, Rows.read, data.Length);
+            }
+
+            internal bool There()
+            {
+                if (there) return true;
+                request.Update();
+                if (!there && request.done) Answer(request);
+                return there;
+            }
+
+            // The rendering is over without this answer: its buffer goes when the graphics card is done with it.
+            internal void Drop()
+            {
+                if (there) Rows.seen.Release();
+                else dropped = true;
+            }
+        }
 
         // Per target: the eyes kept, how many eyes showed it in all (for the even spread), the nearest one and its distance.
         readonly List<int>[] kept;
@@ -60,54 +148,77 @@ namespace SashaRX.MeshLab
         readonly float[] nearestDistance;
         uint random = 0x9E3779B9u;
 
-        /// <summary>Null with the reason when the GPU cannot do it (no compute shaders, a shader missing or not compiled).</summary>
-        public static VisibilityRaster TryCreate(VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, VisibilityProgress progress, out string why)
+        /// <summary>
+        /// Why the views cannot be rendered here (no compute shaders, a shader missing or not compiled); null when they can.
+        /// Asked before the triangles are split for them.
+        /// </summary>
+        public static string BlockedBy(VisibilityScene scene) => Find(scene, out _, out _, out _, out _);
+
+        static string Find(VisibilityScene scene, out Shader shader, out ComputeShader compute, out int mark, out int clear)
         {
-            why = null;
-            if (!SystemInfo.supportsComputeShaders) { why = "this GPU or graphics API has no compute shaders"; return null; }
-            if (scene.targets.Count >= (1 << 24) - 1) { why = "more objects than a view can tell apart"; return null; }
-            var shader = Shader.Find("Hidden/MeshLab/VisibilityId");
-            if (shader == null || !shader.isSupported) { why = "VisibilityId.shader is missing or does not compile here"; return null; }
-            var compute = ComputeShaders.Find("VisibilityMark");
-            if (compute == null) { why = "VisibilityMark.compute is missing"; return null; }
-            int mark = compute.FindKernel("Mark"), clear = compute.FindKernel("Clear");
-            if (!compute.IsSupported(mark) || !compute.IsSupported(clear)) { why = "VisibilityMark.compute does not compile here"; return null; }
-            var raster = new VisibilityRaster(scene, eyes, settings, progress);
+            shader = null;
+            compute = null;
+            mark = clear = 0;
+            if (!SystemInfo.supportsComputeShaders) return "this GPU or graphics API has no compute shaders";
+            if (scene.targets.Count >= (1 << 24) - 1) return "more objects than a view can tell apart";
+            shader = Shader.Find("Hidden/MeshLab/VisibilityId");
+            if (shader == null || !shader.isSupported) return "VisibilityId.shader is missing or does not compile here";
+            compute = ComputeShaders.Find("VisibilityMark");
+            if (compute == null) return "VisibilityMark.compute is missing";
+            if (compute.HasKernel("Mark") && compute.HasKernel("Clear"))
+            {
+                mark = compute.FindKernel("Mark");
+                clear = compute.FindKernel("Clear");
+                if (compute.IsSupported(mark) && compute.IsSupported(clear)) return null;
+            }
+            return "VisibilityMark.compute does not compile here";
+        }
+
+        /// <summary>
+        /// Null with the reason when the GPU cannot do it (BlockedBy, a texture that cannot be made). pieces: the scene's
+        /// triangles split on a worker (VisibilityPieces.Of); null: split here, in this call. behind: the answers are taken on
+        /// a later step, for a caller that gives the editor its frames between them; one that steps in a loop waits for each.
+        /// </summary>
+        public static VisibilityRaster TryCreate(VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, VisibilityProgress progress,
+            VisibilityPieces pieces, bool behind, out string why)
+        {
+            why = Find(scene, out var shader, out var compute, out int mark, out int clear);
+            if (why != null) return null;
+            VisibilityRaster raster = null;
             try
             {
+                raster = new VisibilityRaster(scene, eyes, settings, progress, pieces ?? VisibilityPieces.Of(scene, settings.maxDistance),
+                    behind && SystemInfo.supportsAsyncGPUReadback);
                 raster.Build(shader, compute, mark, clear);
                 return raster;
             }
             catch (Exception ex)
             {
-                raster.Dispose();
+                raster?.Dispose();
                 why = ex.Message;
                 return null;
             }
         }
 
-        VisibilityRaster(VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, VisibilityProgress progress)
+        public static VisibilityRaster TryCreate(VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, VisibilityProgress progress, out string why) =>
+            TryCreate(scene, eyes, settings, progress, null, false, out why);
+
+        VisibilityRaster(VisibilityScene scene, Vector3[] eyes, VisibilitySettings settings, VisibilityProgress progress, VisibilityPieces pieces, bool behind)
         {
             this.scene = scene;
             this.eyes = eyes;
             this.progress = progress;
+            this.pieces = pieces;
+            this.behind = behind;
             size = Mathf.Clamp(settings.renderSize, 32, 1024);
             targetCount = scene.targets.Count;
             words = Math.Max(1, (targetCount + 31) / 32);
-            far = settings.maxDistance > 0f ? settings.maxDistance : SceneReach(scene);
+            far = pieces.Reach;
             kept = new List<int>[targetCount];
             showed = new int[targetCount];
             nearest = new int[targetCount];
             nearestDistance = new float[targetCount];
             for (int t = 0; t < targetCount; t++) { nearest[t] = -1; nearestDistance[t] = float.MaxValue; }
-        }
-
-        static float SceneReach(VisibilityScene scene)
-        {
-            if (scene.vertices.Length == 0) return 1000f;
-            var all = new Bounds(scene.vertices[0], Vector3.zero);
-            foreach (var v in scene.vertices) all.Encapsulate(v);
-            return Mathf.Max(10f, all.size.magnitude);
         }
 
         void Build(Shader shader, ComputeShader compute, int mark, int clear)
@@ -117,115 +228,32 @@ namespace SashaRX.MeshLab
             clearKernel = clear;
             material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
 
-            // The number each vertex draws with: 1 + its object's index, 0 for a vertex of no judged object.
-            var ids = new int[scene.vertices.Length];
-            for (int t = 0; t < targetCount; t++)
-            {
-                var target = scene.targets[t];
-                for (int v = target.vertexStart; v < target.vertexEnd; v++) ids[v] = t + 1;
-            }
-            int faces = scene.occluders.Length / 3;
-            var order = new int[faces];
-            var centres = new Vector3[faces];
-            for (int f = 0; f < faces; f++)
-            {
-                order[f] = f;
-                centres[f] = (scene.vertices[scene.occluders[f * 3]] + scene.vertices[scene.occluders[f * 3 + 1]] + scene.vertices[scene.occluders[f * 3 + 2]]) / 3f;
-            }
-            var map = new int[scene.vertices.Length];
-            for (int i = 0; i < map.Length; i++) map[i] = -1;
-            Pieces(order, centres, ids, map);
-
             view = new RenderTexture(size * 3, size * 2, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear)
             {
                 hideFlags = HideFlags.HideAndDontSave, filterMode = FilterMode.Point, useMipMap = false, autoGenerateMips = false,
             };
             if (!view.Create()) throw new InvalidOperationException("the view texture could not be made");
-            seen = new ComputeBuffer(Batch * words, 4);
-            rows = new uint[Batch * words];
+            for (int i = 0; i < (behind ? Flights : 1); i++) buffers.Add(new Rows(Batch * words));
+            foreach (var rows in buffers) free.Push(rows);
             commands = new CommandBuffer { name = "MeshLab Visibility" };
         }
 
-        // The faces split into meshes, those of each mask apart (the solid ones first): a mesh is drawn with one mask.
-        void Pieces(int[] order, Vector3[] centres, int[] ids, int[] map)
+        // The next piece as a mesh in world space, its arrays let go.
+        void MakeMesh()
         {
-            int faces = order.Length;
-            var clip = scene.clip;
-            if (clip == null)
-            {
-                Split(order, 0, faces, centres, ids, map, Solid());
-                return;
-            }
-            var byMask = new int[faces];
-            for (int f = 0; f < faces; f++) byMask[f] = f < clip.maskOf.Length ? clip.maskOf[f] : -1;
-            Array.Sort((int[])byMask.Clone(), order);
-            var textures = new Dictionary<int, Texture2D>();
-            int start = 0;
-            while (start < faces)
-            {
-                int mask = byMask[order[start]], end = start;
-                while (end < faces && byMask[order[end]] == mask) end++;
-                var with = mask < 0 ? Solid() : Masked(clip, mask, textures);
-                Split(order, start, end - start, centres, ids, map, with);
-                start = end;
-            }
-        }
-
-        // The faces in [start, start + count) of order, split along the longest side of their centres until a piece is small
-        // enough, each piece one mesh in world space.
-        void Split(int[] order, int start, int count, Vector3[] centres, int[] ids, int[] map, MaterialPropertyBlock with)
-        {
-            if (count == 0) return;
-            if (count > ChunkTriangles)
-            {
-                var box = new Bounds(centres[order[start]], Vector3.zero);
-                for (int i = start + 1; i < start + count; i++) box.Encapsulate(centres[order[i]]);
-                var extent = box.size;
-                int axis = extent.x >= extent.y && extent.x >= extent.z ? 0 : extent.y >= extent.z ? 1 : 2;
-                // A slice of its own: Array.Sort's range indexes both arrays alike.
-                var keys = new float[count];
-                var slice = new int[count];
-                for (int i = 0; i < count; i++) { slice[i] = order[start + i]; keys[i] = centres[slice[i]][axis]; }
-                Array.Sort(keys, slice);
-                Array.Copy(slice, 0, order, start, count);
-                int half = count / 2;
-                Split(order, start, half, centres, ids, map, with);
-                Split(order, start + half, count - half, centres, ids, map, with);
-                return;
-            }
-            var positions = new List<Vector3>(count);
-            var uvs = new List<Vector2>(count);
-            var maskUvs = scene.clip != null ? new List<Vector2>(count) : null;
-            var used = new List<int>(count);
-            var indices = new int[count * 3];
-            for (int i = 0; i < count; i++)
-            {
-                int f = order[start + i];
-                for (int k = 0; k < 3; k++)
-                {
-                    int v = scene.occluders[f * 3 + k];
-                    if (map[v] < 0)
-                    {
-                        map[v] = positions.Count;
-                        positions.Add(scene.vertices[v]);
-                        uvs.Add(new Vector2(ids[v], 0f));
-                        maskUvs?.Add(v < scene.clip.uvs.Length ? scene.clip.uvs[v] : Vector2.zero);
-                        used.Add(v);
-                    }
-                    indices[i * 3 + k] = map[v];
-                }
-            }
-            foreach (int v in used) map[v] = -1;
+            var piece = pieces.Take();
+            if (lastBlock == null || piece.Mask != lastMask) lastBlock = piece.Mask < 0 ? Solid() : Masked(scene.clip, piece.Mask);
+            lastMask = piece.Mask;
             var mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
-            mesh.SetVertices(positions);
-            mesh.SetUVs(0, uvs);
-            if (maskUvs != null) mesh.SetUVs(1, maskUvs);
-            mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
+            meshes.Add(mesh);
+            mesh.SetVertices(piece.Positions);
+            mesh.SetUVs(0, piece.Numbers);
+            if (piece.MaskUvs != null) mesh.SetUVs(1, piece.MaskUvs);
+            mesh.SetIndices(piece.Indices, MeshTopology.Triangles, 0, false);
             mesh.RecalculateBounds();
             bounds.Add(mesh.bounds);
+            drawnWith.Add(lastBlock);
             mesh.UploadMeshData(true);
-            meshes.Add(mesh);
-            drawnWith.Add(with);
         }
 
         // A solid mesh's properties: a white mask no texel of which is under the threshold.
@@ -245,12 +273,12 @@ namespace SashaRX.MeshLab
             return wrap == TriangleAlphaClip.MirrorOnce ? TextureWrapMode.MirrorOnce : TextureWrapMode.Repeat;
         }
 
-        // A cutout mask's properties: its texels as a single-channel texture (one per image, shared by the masks that read
-        // it), sampled as the rays read it (nearest texel, wrapped or clamped), its tiling and its threshold.
-        MaterialPropertyBlock Masked(TriangleAlphaClip clip, int mask, Dictionary<int, Texture2D> textures)
+        // A cutout mask's properties: its texels as a single-channel texture, sampled as the rays read it (nearest texel,
+        // wrapped or clamped), its tiling and its threshold.
+        MaterialPropertyBlock Masked(TriangleAlphaClip clip, int mask)
         {
             var m = clip.masks[mask];
-            if (!textures.TryGetValue(m.start, out var texture))
+            if (!maskTextures.TryGetValue(m.start, out var texture))
             {
                 texture = new Texture2D(m.width, m.height, TextureFormat.R8, false, true)
                 {
@@ -258,12 +286,11 @@ namespace SashaRX.MeshLab
                     wrapModeU = WrapMode(m.wrapU),
                     wrapModeV = WrapMode(m.wrapV),
                 };
+                maskTextures[m.start] = texture;
                 var pixels = new byte[m.width * m.height];
                 Array.Copy(clip.texels, m.start, pixels, 0, pixels.Length);
                 texture.SetPixelData(pixels, 0);
                 texture.Apply(false, true);
-                textures[m.start] = texture;
-                maskTextures.Add(texture);
             }
             var block = new MaterialPropertyBlock();
             block.SetTexture("_Mask", texture);
@@ -272,21 +299,110 @@ namespace SashaRX.MeshLab
             return block;
         }
 
-        /// <summary>Renders batches of eyes for about the given time. True once every eye is done.</summary>
+        /// <summary>
+        /// Makes the meshes, then renders batches of eyes, for about the given time: a batch is as many eyes as take the
+        /// graphics card that long. True once every eye is answered for.
+        /// </summary>
         public bool Step(double seconds)
         {
             var clock = Stopwatch.StartNew();
-            while (next < eyes.Length && clock.Elapsed.TotalSeconds < seconds)
+            if (pieces.Count > 0)
             {
-                int count = Math.Min(Batch, eyes.Length - next);
-                RenderBatch(next, count);
-                next += count;
-                progress.done = next;
+                do MakeMesh();
+                while (pieces.Count > 0 && clock.Elapsed.TotalSeconds < seconds);
+                return false;
             }
-            return next >= eyes.Length;
+            TakeAnswers();
+            double last = 0;
+            while (next < eyes.Length && free.Count > 0 && clock.Elapsed.TotalSeconds + last < seconds)
+            {
+                double from = clock.Elapsed.TotalSeconds;
+                if (!Send(seconds)) break;
+                last = clock.Elapsed.TotalSeconds - from;
+            }
+            progress.done = answered;
+            return answered >= eyes.Length;
         }
 
-        void RenderBatch(int first, int count)
+        // Sends the next batch; false while one is to be timed and others are still on their way.
+        bool Send(double seconds)
+        {
+            int fit = Fit(timedEyes, timedSeconds, seconds);
+            // Timed again at once while the batches grow: a small one is mostly what a batch costs whatever its size.
+            bool timed = !behind || !warm || sinceTimed.Elapsed.TotalSeconds > TimedAgainSeconds || timedEyes < Batch && fit >= timedEyes * 2;
+            if (timed && flying.Count > 0) return false;
+            var flight = new Flight(free.Pop(), next, Math.Min(fit, eyes.Length - next));
+            next += flight.Count;
+            int asked = flight.Count * words;
+            var clock = Stopwatch.StartNew();
+            Render(flight.Rows.seen, flight.First, flight.Count);
+            if (!timed)
+            {
+                flight.Ask(asked);
+                flying.Enqueue(flight);
+                return true;
+            }
+            flight.Rows.seen.GetData(flight.Rows.read, 0, 0, asked);
+            // The first batch also waits for the meshes to reach the graphics card: its time says nothing of the next.
+            if (warm)
+            {
+                timedEyes = flight.Count;
+                timedSeconds = clock.Elapsed.TotalSeconds;
+                sinceTimed.Restart();
+            }
+            warm = true;
+            Take(flight);
+            return true;
+        }
+
+        /// <summary>
+        /// How many eyes take about the given time when the batch timed last took that long: at most four times as many, as
+        /// a small batch says little of a large one. One while none was timed.
+        /// </summary>
+        internal static int Fit(int timedEyes, double timedSeconds, double seconds)
+        {
+            if (timedEyes <= 0) return 1;
+            double most = Math.Min(Batch, timedEyes * 4.0);
+            return (int)Math.Max(1.0, Math.Min(most, timedEyes * seconds / Math.Max(timedSeconds, 1e-6)));
+        }
+
+        // Takes the answers that are there, in the order of the eyes: the sample kept for an object depends on it (Record).
+        void TakeAnswers()
+        {
+            // The editor may have stood still (a dialog, the machine asleep): that silence is not the graphics card's.
+            double since = Math.Min(1.0, sinceStep.Elapsed.TotalSeconds);
+            sinceStep.Restart();
+            silence = flying.Count > 0 ? silence + since : 0;
+            while (flying.Count > 0 && flying.Peek().There())
+            {
+                silence = 0;
+                var flight = flying.Dequeue();
+                if (flight.Failed) throw new InvalidOperationException("the graphics card did not give the views back");
+                Take(flight);
+            }
+            if (silence >= SilenceSeconds) throw new TimeoutException("the graphics card gave no answer");
+        }
+
+        void Take(Flight flight)
+        {
+            for (int slot = 0; slot < flight.Count; slot++)
+                for (int w = 0; w < words; w++)
+                {
+                    uint bits = flight.Rows.read[slot * words + w];
+                    while (bits != 0)
+                    {
+                        int bit = TrailingZeros(bits);
+                        bits &= bits - 1;
+                        int target = w * 32 + bit;
+                        if (target < targetCount) Record(target, flight.First + slot);
+                    }
+                }
+            answered += flight.Count;
+            free.Push(flight.Rows);
+        }
+
+        // Draws the eyes' views and marks what they show in seen, a row per eye.
+        void Render(ComputeBuffer seen, int first, int count)
         {
             var cmd = commands;
             cmd.Clear();
@@ -300,7 +416,6 @@ namespace SashaRX.MeshLab
             cmd.SetComputeIntParam(compute, "_Words", words);
             var projection = Matrix4x4.Perspective(90f, 1f, Near, far);
             var gpuProjection = GL.GetGPUProjectionMatrix(projection, true);
-            var planes = new Plane[6];
             float reach = far * 1.7320508f;
             for (int slot = 0; slot < count; slot++)
             {
@@ -326,22 +441,6 @@ namespace SashaRX.MeshLab
                 cmd.DispatchCompute(compute, markKernel, (size * 3 + 7) / 8, (size * 2 + 7) / 8, 1);
             }
             Graphics.ExecuteCommandBuffer(cmd);
-            seen.GetData(rows, 0, 0, count * words);
-            for (int slot = 0; slot < count; slot++)
-            {
-                int eye = first + slot;
-                for (int w = 0; w < words; w++)
-                {
-                    uint bits = rows[slot * words + w];
-                    while (bits != 0)
-                    {
-                        int bit = TrailingZeros(bits);
-                        bits &= bits - 1;
-                        int target = w * 32 + bit;
-                        if (target < targetCount) Record(target, eye);
-                    }
-                }
-            }
         }
 
         // Keeps an even sample of the eyes that showed the target (reservoir sampling, repeatable), and its nearest one.
@@ -388,17 +487,24 @@ namespace SashaRX.MeshLab
 
         public void Dispose()
         {
+            foreach (var flight in flying)
+            {
+                buffers.Remove(flight.Rows);
+                flight.Drop();
+            }
+            flying.Clear();
+            free.Clear();
+            foreach (var rows in buffers) rows.seen.Release();
+            buffers.Clear();
             foreach (var mesh in meshes) if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
             meshes.Clear();
             drawnWith.Clear();
-            foreach (var texture in maskTextures) if (texture != null) UnityEngine.Object.DestroyImmediate(texture);
+            foreach (var texture in maskTextures.Values) if (texture != null) UnityEngine.Object.DestroyImmediate(texture);
             maskTextures.Clear();
             if (material != null) UnityEngine.Object.DestroyImmediate(material);
             material = null;
             if (view != null) { view.Release(); UnityEngine.Object.DestroyImmediate(view); }
             view = null;
-            seen?.Release();
-            seen = null;
             commands?.Release();
             commands = null;
         }

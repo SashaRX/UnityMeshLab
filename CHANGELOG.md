@@ -283,6 +283,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: a chart that a LOD cut in pieces, a chart whose UV0 moved, tiled models and meshes of thousands of small charts transfer many times faster (a chart of 20,000 triangles in under a second instead of 25), and the LODs of a model share what is worked out from their source.
 - UV2 Transfer: a dense mirrored island is separated into its two halves. It was cut into many sectors, each with a seam and a place of its own in the lightmap.
 - UV2 Transfer: Separate Mirrored Halves works in the background, in Hierarchical UV2 too: a dense model no longer holds the editor, and Cancel stops it in the middle of a mesh.
+- Visibility: with **Show places** off, a run keeps where the player walks and the next one takes it instead of reading it again; **Read Again** stands there too and makes the next run read it anew.
+- Visibility: the end of a run is faster on a level with thousands of never seen objects, where the progress stood at its end while each was checked for lying under the ground.
+- Visibility: the first read of where the player walks is faster on large levels, as its workers no longer wait for each other.
+- Visibility: a large terrain is read in steps, so the editor stays live meanwhile.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -658,6 +662,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - After a save of generated LODs, writing LOD0's name into the FBX no longer holds the editor: the project is searched and the file edited in the background. Cancel before the file is replaced leaves the name to the next save, which writes it also when the model holds no other edit.
 - After a save of a mesh split by material, large open scenes no longer hold the editor while they are searched for what refers to the parts.
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
+- Visibility: places read while a scene had unsaved changes are no longer taken for the scene after those changes were discarded. A run on them could call objects never seen that the player does see.
+- Visibility: starting the rendered views no longer freezes the editor on a large level; the scene is split for them on a worker and handed to the graphics card a piece at a time.
+- Visibility: the editor stays responsive while the views are rendered; it no longer waits for the graphics card after every batch.
+- Visibility: Play Mode started, or the window closed, during a run no longer leaves the level's meshes in memory.
+- Visibility: closing the window ends the reading of the places. It went on unseen, kept other Mesh Lab work waiting, and could keep places of a scene that had changed meanwhile.
+- Visibility: **Turn Off Never Seen** no longer freezes the editor while it notes a long list; it shows its progress and can be cancelled, which leaves everything on.
+- Visibility: the export of a long list no longer holds the editor; it shows its progress and can be cancelled.
+- Visibility: an Undo or a Redo no longer reads the list of what was turned off again and searches the whole scene for it.
+- Visibility: the boxes and the paint of a long list slow the Scene view less.
+- Visibility: trying many values of the player's settings no longer fills the memory with a copy of the places for each, and a save of the scene no longer writes them all to disk.
+- Visibility: the collider meshes of a level no longer stay in memory after another level is opened.
 - Reverse UV with Fill the square keeps the atlas it has already packed when a denser try fails its check; the run ended without lightmap UVs for any LOD.
 - Reverse UV: faces a few millionths of a pixel thick no longer end the run without lightmap UVs for any LOD.
 - Reverse UV: a submesh of lines or points is left out of the result with a warning; it ended the run without lightmap UVs for any LOD.

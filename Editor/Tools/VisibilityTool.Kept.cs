@@ -86,7 +86,7 @@ namespace SashaRX.MeshLab
             if (Running)
             {
                 // The run goes on with the scenes it read. It gives a result of those, whatever is open when it ends.
-                if (!removing && VisibilityKeptResult.Loaded() != runLoaded) runStaleWhy ??= OtherScenes;
+                if (Calculating && VisibilityKeptResult.Loaded() != runLoaded) runStaleWhy ??= OtherScenes;
                 if (scenesWaiting) return;
                 scenesWaiting = true;
                 WhenIdle(ScenesSettled);

@@ -67,6 +67,23 @@ namespace SashaRX.MeshLab.Tests
         public void Forget() => VisibilityWalkingMemo.Clear();
 
         [Test]
+        public void AnswersKeptByManyWorkersAtOnceAreEachFound()
+        {
+            const int answers = 20000;
+            // Every other key twice: the answer kept is the one put last.
+            System.Threading.Tasks.Parallel.For(0, answers, i => VisibilityWalkingMemo.Put(new VisibilityWalkingMemo.Key((ulong)i, 1, 2), (byte)(i % 3)));
+            System.Threading.Tasks.Parallel.For(0, answers / 2, i => VisibilityWalkingMemo.Put(new VisibilityWalkingMemo.Key((ulong)i * 2, 1, 2), 7));
+            Assert.AreEqual((0L, (long)(answers + answers / 2)), VisibilityWalkingMemo.Take());
+            for (int i = 0; i < answers; i++)
+            {
+                Assert.IsTrue(VisibilityWalkingMemo.TryGet(new VisibilityWalkingMemo.Key((ulong)i, 1, 2), out byte answer));
+                Assert.AreEqual(i % 2 == 0 ? 7 : i % 3, answer);
+            }
+            VisibilityWalkingMemo.Clear();
+            Assert.IsFalse(VisibilityWalkingMemo.TryGet(new VisibilityWalkingMemo.Key(0, 1, 2), out _));
+        }
+
+        [Test]
         public void ColumnHashesDependOnTheTrianglesNearNotOnTheirOrder()
         {
             var near = new List<ProbeTriangle>(Quad(0, 0, 4, 4));

@@ -38,13 +38,13 @@ if ($navPackageInfo.name -ne 'com.sasharx.unitymeshlab') { throw 'PackagePath mu
 $navExpectedCases = [ordered]@{
     'SashaRX.MeshLab.Tests.VisibilityNavMeshTests' = 11
     'SashaRX.MeshLab.Tests.ProbeNavMeshCaptureTests' = 13
-    'SashaRX.MeshLab.Tests.VisibilityAnalysisTests' = 28
+    'SashaRX.MeshLab.Tests.VisibilityAnalysisTests' = 29
     'SashaRX.MeshLab.Tests.VisibilityRoomWalkTests' = 10
     'SashaRX.MeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
     'SashaRX.MeshLab.Tests.VisibilityParkourTests' = 15
     'SashaRX.MeshLab.Tests.VisibilityWalkingReadTests' = 10
     'SashaRX.MeshLab.Tests.VisibilityWallsTests' = 4
-    'SashaRX.MeshLab.Tests.VisibilityIncrementalTests' = 8
+    'SashaRX.MeshLab.Tests.VisibilityIncrementalTests' = 9
     'SashaRX.MeshLab.Tests.VisibilityCacheIntegrationTests' = 6
 }
 foreach ($navFixture in $navExpectedCases.Keys) {

@@ -1,6 +1,7 @@
 // VisibilityEyeGrid.cs — the eyes of a run filed in columns over the ground, so that an object asks only the eyes near it:
 // its nearest eyes, its nearest eye's distance, the eyes in reach of it. Every answer is the one a walk over all the eyes
-// gives; eyes at the same distance are taken in the order of their index. Built once per run, read by many threads.
+// gives; eyes at the same distance are taken in the order of their index. The places of the ground are filed the same way,
+// for the ones over an object (Around). Built once per run, read by many threads.
 
 using System;
 using System.Collections.Generic;
@@ -93,6 +94,23 @@ namespace SashaRX.MeshLab
                 }
             }
             return true;
+        }
+
+        /// <summary>
+        /// Calls take for each point of the columns under the rectangle: every point in it, and some around it. The order is
+        /// the columns' own.
+        /// </summary>
+        public void Around(float minX, float maxX, float minZ, float maxZ, Action<Vector3> take)
+        {
+            // Held to the grid before the column is worked out: a side out at infinity has none.
+            int x0 = ColumnX(Mathf.Max(minX, originX)), x1 = ColumnX(Mathf.Min(maxX, originX + columnsX * size));
+            int z0 = ColumnZ(Mathf.Max(minZ, originZ)), z1 = ColumnZ(Mathf.Min(maxZ, originZ + columnsZ * size));
+            for (int z = z0; z <= z1; z++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    int c = x + z * columnsX;
+                    for (int i = start[c]; i < start[c + 1]; i++) take(eyes[order[i]]);
+                }
         }
 
         /// <summary>

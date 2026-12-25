@@ -27,6 +27,7 @@ any place that was tried. A very small gap can be missed".
 | Keeping a walking that was read | `VisibilityWalkingCache`, `VisibilityWalkingChanges`, `VisibilityWalkingMemo`, `VisibilityCellHashes` | |
 | Places on the walking | `VisibilityPlaces`, live in the tab through `VisibilityPlacePreview` | worker |
 | Eyes, points, lines, a state per object | `VisibilityAnalysis`, `VisibilityEyeGrid` | worker |
+| The blocking triangles in the pieces the views are drawn in | `VisibilityPieces` | worker |
 | What each eye's rendered views show | `VisibilityRaster`, `Shaders/VisibilityId.shader`, `Shaders/VisibilityMark.compute` | main thread and GPU |
 | A line's setup, the Burst path | `VisibilityLine`, `VisibilityRayAcceleration`, `Editor/Burst/VisibilityBurstRays.cs` | worker |
 | Cutout materials | `VisibilityCutout` (a material's alpha as a mask), `TriangleAlphaClip` (the mask on a ray) | read on the main thread |
@@ -55,8 +56,9 @@ and nothing in `VisibilityAnalysis` touches a Unity object.
    step, and sparser in the open. Over the place limit the spacing is widened until they fit.
 4. **Eyes.** Standing, crouching and at the top of a jump over each place, under a ceiling lower.
 5. **Views.** With **Render on the GPU**, six 90° views from each eye, each object in its own number; the compute
-   shader marks which objects each view shows. Up to 128 eyes are kept for an object. Without compute shaders the
-   run is rays alone.
+   shader marks which objects each view shows. Up to 128 eyes are kept for an object. The eyes go to the graphics card
+   in batches as large as fit a few ms, timed anew once a second, and the answers are read back frames later, in the
+   order of the eyes. Without compute shaders the run is rays alone.
 6. **Rays.** Points are spread over each object's surface by area, the same points every time. A point stops at the
    first eye that sees it. The eyes that showed the object are asked first. A face counts from the front; from behind
    too on an object whose material says it draws both faces (a cull mode that is not Back, a double-sided switch). A
@@ -109,8 +111,10 @@ Prefabs Without Them** takes Never seen only. With **Keep their shadows** a rend
 off but set to Shadows Only, which a run leaves out as it does one that is off; the record keeps the shadow mode it had.
 
 `SetRenderers` refuses while a run is in flight, also one that is done and not published yet, and refuses an out of
-date result until the user takes it with **Use It Anyway**. A cancelled or failed run publishes no result. It does not
-check again: the full check was made by the run. Verifying only the chosen objects at the button was turned down,
+date result until the user takes it with **Use It Anyway**. **Turn Off Never Seen** asks Unity for the objects' lasting
+ids first, 32 a step with the editor live, and checks the same once more when it has them: nothing goes off that the
+record could not turn back on. A cancelled or failed run publishes no result. `SetRenderers` does not look at the views
+again: the full check was made by the run. Verifying only the chosen objects at the button was turned down,
 because it needs results marked as incomplete and both ways of turning off to know about them.
 
 A result goes out of date only through an edit that can change what is seen, and the tab names it: a mesh, a renderer
@@ -127,7 +131,9 @@ opened anew ends it. A reload of the scripts waits up to 60 s for the file.
 ## Keeping what was read
 
 Reading where the player walks takes seconds to minutes on a large level, so it is read once and kept in memory and,
-for saved scenes, in up to 12 files under `Library/`.
+for saved scenes, in up to 12 files under `Library/`: by the live places, and by a run that had to read it, unless the
+scenes changed there meanwhile. Memory holds as many, and no more than 8 million vertices together; what was longest not
+asked for goes first.
 
 - Only an edit that touches it drops it: a collider, a NavMesh or A* component, a renderer that reaches past the
   region built over. A mesh swapped for a working copy, a light or a script does not.
@@ -135,6 +141,9 @@ for saved scenes, in up to 12 files under `Library/`.
   near it, in columns over the ground, that does not depend on their order. Unity's NavMesh is rebuilt on its
   changed tiles only.
 - What cannot be told after the fact (an object destroyed, a scene changed as a whole) counts as touching it.
+- A file is taken for the scenes as they stood: their paths, saved files and NavMesh folders, and for a scene with
+  unsaved changes a mark of those changes. A scene opened again without saving starts a new mark, so the places of the
+  discarded changes are not taken for others.
 
 `VisibilityReadTimings` writes to the log where a read spent its time. To time the read itself, in one call against in
 steps, with a Cancel in the middle: *Tools ▸ Mesh Lab ▸ Diagnostics ▸ Visibility Walking Timing* on the open scenes

@@ -37,8 +37,6 @@ namespace SashaRX.MeshLab
 
         internal static Color Of(VisibilityState state) => UiTheme.StateColor(Ui(state));
 
-        internal static Color Of(VisibilityResult result) => UiTheme.StateColor(Ui(result));
-
         internal static Color Fill(VisibilityState state, bool throughWalls) => Fill(Ui(state), throughWalls);
 
         internal static Color Fill(UiState state, bool throughWalls)
