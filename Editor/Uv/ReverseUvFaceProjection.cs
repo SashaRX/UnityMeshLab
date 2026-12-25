@@ -292,9 +292,9 @@ namespace SashaRX.MeshLab
                     maxDistance = Math.Max(maxDistance, hit.distSq);
                 }
                 int donorCorner = best.triangleIndex * 3;
-                int expectedSign = Math.Sign(Cross(winner.pixels[donorCorner + 1] - winner.pixels[donorCorner],
+                int expectedSign = Math.Sign(MeshGeometry.Cross(winner.pixels[donorCorner + 1] - winner.pixels[donorCorner],
                     winner.pixels[donorCorner + 2] - winner.pixels[donorCorner])) * winner.orientations[best.triangleIndex];
-                int actualSign = Math.Sign(Cross(target.pixels[t + 1] - target.pixels[t], target.pixels[t + 2] - target.pixels[t])) * target.orientation;
+                int actualSign = Math.Sign(MeshGeometry.Cross(target.pixels[t + 1] - target.pixels[t], target.pixels[t + 2] - target.pixels[t])) * target.orientation;
                 return actualSign == expectedSign;
             }
 

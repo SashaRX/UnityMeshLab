@@ -56,7 +56,7 @@ namespace SashaRX.MeshLab
         {
             var atlas = UvAtlasDiagnostics.Measure(UvAtlasDiagnostics.ShellGeometry(shell.faceIndices, triangles,
                 vertex => candidate.TryGetValue(vertex, out var point) ? point : default),
-                CancellationToken.None, comparisonBudget: 200000);
+                CancellationToken.None, comparisonBudget: GroupedShellTransfer.OverlapScanBudget(shell.faceIndices.Count));
             overlapPairs = atlas.pairs; overlapArea = atlas.pairAreaSum; overlapScanComplete = atlas.complete;
         }
 

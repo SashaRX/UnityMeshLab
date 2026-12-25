@@ -127,13 +127,32 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // A bar three cells high on a stem two wide, its long straight borders in short edges: on a turned
+        // chart the rounding of their UVs bends them a little at every vertex, which is no corner to cut from.
+        [TestCase(17f)] [TestCase(30f)] [TestCase(45f)] [TestCase(211f)]
+        public void ATurnedChartOfShortEdgesIsCutAsTheUnturnedOne(float degrees)
+        {
+            const int length=60;
+            string bar=new string('#',length),stem=new string('.',length/2-1)+"##"+new string('.',length/2-1);
+            var data=Grid(string.Join("/",Enumerable.Repeat(bar,3).Concat(Enumerable.Repeat(stem,length))));
+            var uv=Array.ConvertAll(data.uv,p=>p*(1f/length));float angle=degrees*Mathf.Deg2Rad;
+            var turned=Array.ConvertAll(uv,p=>new Vector2(Mathf.Cos(angle)*p.x-Mathf.Sin(angle)*p.y,
+                Mathf.Sin(angle)*p.x+Mathf.Cos(angle)*p.y));
+            var expected=UvStripSubdivision.Build(uv,data.triangles);
+            var actual=UvStripSubdivision.Build(turned,data.triangles);
+            Assert.AreEqual((2,1),(expected.charts,expected.cuts),"charts, cut lines");
+            Assert.AreEqual((expected.charts,expected.cuts),(actual.charts,actual.cuts),"charts, cut lines");
+        }
+
         // No interior grid vertices: the cut must create barycentric corners in
         // the large triangles instead of following an already available seam.
+        // The stem is wider than the bar is high, so the shortest cut of each inner corner goes through the bar and
+        // not along the edge between the two corners; were they alike, rounding would choose.
         [TestCase(.001f,17f,false)] [TestCase(1f,0f,false)] [TestCase(1000f,43f,true)]
         public void SparseTRequiresInteriorCutsAndPreservesMeshAttributes(float scale,float degrees,bool mirror)
         {
-            var uv=new[] {new Vector2(0,0),new Vector2(5,0),new Vector2(5,1),new Vector2(3,1),
-                new Vector2(3,5),new Vector2(2,5),new Vector2(2,1),new Vector2(0,1)};
+            var uv=new[] {new Vector2(0,0),new Vector2(6,0),new Vector2(6,1),new Vector2(4,1),
+                new Vector2(4,5),new Vector2(2,5),new Vector2(2,1),new Vector2(0,1)};
             var triangles=new[] {0,1,3,1,2,3,0,3,6,0,6,7,3,4,5,3,5,6};
             float angle=degrees*Mathf.Deg2Rad;
             uv=Array.ConvertAll(uv,p=>scale*new Vector2(Mathf.Cos(angle)*p.x-Mathf.Sin(angle)*p.y,

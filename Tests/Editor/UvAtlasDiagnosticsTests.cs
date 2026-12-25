@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
@@ -86,6 +87,33 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(UvAtlasDiagnostics.Measure(g, CancellationToken.None, comparisonBudget: budget).complete,
                     UvAtlasDiagnostics.Measure(g, CancellationToken.None, comparisonBudget: budget, crossChartOnly: true).complete,
                     $"budget {budget}");
+        }
+
+        /// <summary>A fan round one corner: every pair of its faces shares a box, and none shares area.</summary>
+        [Test]
+        public void ADenseChartDoesNotUseUpTheBudgetForPairsOfDifferentCharts()
+        {
+            const int faces = 300;
+            var uv = new List<Vector2>(); var indices = new List<int>(); var charts = new List<int>();
+            void Face(int chart, params Vector2[] corners)
+            {
+                foreach (var corner in corners) { indices.Add(uv.Count); uv.Add(corner); charts.Add(chart); }
+            }
+            Vector2 Rim(int f) => new Vector2(.75f, .75f) + .1f * new Vector2(Mathf.Cos(f * 2 * Mathf.PI / faces), Mathf.Sin(f * 2 * Mathf.PI / faces));
+            for (int f = 0; f < faces; f++) Face(0, new Vector2(.75f, .75f), Rim(f), Rim(f + 1));
+            Face(1, Vector2.zero, Vector2.right, Vector2.up);
+            UvAtlasDiagnostics.Report Scan(long budget, bool charge) => UvAtlasDiagnostics.Measure(
+                Geometry(uv.ToArray(), indices.ToArray(), charts.ToArray()), CancellationToken.None, comparisonBudget: budget, crossChartOnly: true, chargeSameChart: charge);
+
+            Assert.IsFalse(Scan(faces, true).complete);
+            Assert.IsTrue(Scan(faces, false).complete);
+            Assert.AreEqual(0, Scan(faces, false).pairs);
+
+            Face(1, new Vector2(.7f, .7f), new Vector2(.8f, .7f), new Vector2(.7f, .8f));
+            Face(0, new Vector2(.1f, .1f), new Vector2(.2f, .1f), new Vector2(.1f, .2f));
+            Assert.AreEqual(Scan(-1, true).crossChartPairs, Scan(-1, false).crossChartPairs, "charts that take turns in a cell");
+            Assert.Greater(Scan(-1, false).crossChartPairs, 1);
+            Assert.IsFalse(Scan(1, false).complete);
         }
 
         [Test]

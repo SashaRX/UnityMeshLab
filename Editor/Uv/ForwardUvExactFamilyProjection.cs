@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.MeshLab.FiniteValues;
 
 namespace SashaRX.MeshLab
 {
@@ -89,7 +90,7 @@ namespace SashaRX.MeshLab
                 foreach(int v in shell.vertexIndices)
                 {
                     Check(token);
-                    if(v<0 || v>=positions.Length || !Finite(positions[v],uv[v])) continue;
+                    if(v<0 || v>=positions.Length || !Finite(positions[v]) || !Finite(uv[v])) continue;
                     if(!values.TryGetValue(positions[v],out var old)) values.Add(positions[v],uv[v]);
                     else if(old.HasValue && !old.Value.Equals(uv[v])) values[positions[v]]=null;
                 }
@@ -186,20 +187,12 @@ namespace SashaRX.MeshLab
 
         internal static bool Fits(Vector3 a,Vector3 b,Vector3 c,Vector2 x,Vector2 y,Vector2 z,Vector2 u,Vector2 v,Vector2 w)
         {
-            var frame=Frame(a,b,c);
+            var frame=ReverseUvTransfer.TriangleFrame(a,b,c);
             double before=ReverseUvTransfer.TriangleAnisotropy(frame,x,y,z);
             double after=ReverseUvTransfer.TriangleAnisotropy(frame,u,v,w);
             return double.IsFinite(after) && after<=4
                 && UvTransferTolerance.MetricFits(after,before,UvTransferTolerance.RelativeStretch)
-                && Math.Sign(ForwardUvReference.Area(x,y,z))==Math.Sign(ForwardUvReference.Area(u,v,w));
-        }
-
-        static (double length,double x,double y) Frame(Vector3 a,Vector3 b,Vector3 c)
-        {
-            double x=(double)b.x-a.x,y=(double)b.y-a.y,z=(double)b.z-a.z;
-            double u=(double)c.x-a.x,v=(double)c.y-a.y,w=(double)c.z-a.z;
-            double length=Math.Sqrt(x*x+y*y+z*z),cx=y*w-z*v,cy=z*u-x*w,cz=x*v-y*u;
-            return (length,(x*u+y*v+z*w)/length,Math.Sqrt(cx*cx+cy*cy+cz*cz)/length);
+                && Math.Sign(MeshGeometry.DoubledUvArea(x,y,z))==Math.Sign(MeshGeometry.DoubledUvArea(u,v,w));
         }
 
         static UvAtlasDiagnostics.Report Scan(Vector2[] uv,int[] indices,CancellationToken token,ref long remaining)
@@ -210,8 +203,6 @@ namespace SashaRX.MeshLab
             remaining-=scan.comparisons;return scan;
         }
 
-        static bool Finite(Vector3 p,Vector2 u)=>float.IsFinite(p.x) && float.IsFinite(p.y) && float.IsFinite(p.z)
-            && float.IsFinite(u.x) && float.IsFinite(u.y);
         static void Check(CancellationToken token)
         {token.ThrowIfCancellationRequested();if(UvProgress.CancelRequested) throw new OperationCanceledException();}
     }

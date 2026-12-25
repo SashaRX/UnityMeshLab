@@ -102,9 +102,9 @@ namespace SashaRX.MeshLab
                 && !(keepFaces && before.worstAnisotropy > options.maxAnisotropy)) return Refuse("no defective face");
             using var owned = shared == null ? new ForwardSeamShared() : null;
             var pass = shared ?? owned;
-            if (!pass.prepared) pass.Prepare(source, target, resolution, renderedFrame, token);
+            if (!pass.prepared) await pass.Prepare(source, target, resolution, renderedFrame, useAsync, token);
             if (pass.unusable) return Refuse("the donor has no UV2 face within 4:1");
-            var donorShells = pass.SourceFaceShells(source);
+            var donorShells = pass.sourceFaceShells;
             // A quad is replaced, reverted and sewn whole: with its halves apart it stays no quad.
             var halves = SubmeshTopology.OtherHalves(target);
             int Mate(int f) => halves == null ? -1 : halves[f];
@@ -282,8 +282,8 @@ namespace SashaRX.MeshLab
                     Vector2 la = legacyUv[indices[start]], lb = legacyUv[indices[start + 1]], lc = legacyUv[indices[start + 2]];
                     double oldMetric = ForwardAnisotropy(pa, pb, pc, la, lb, lc, renderedFrame);
                     double newMetric = ForwardAnisotropy(pa, pb, pc, uv[start], uv[start + 1], uv[start + 2], renderedFrame);
-                    bool sameWinding = System.Math.Sign(Cross(lb - la, lc - la))
-                        == System.Math.Sign(Cross(uv[start + 1] - uv[start], uv[start + 2] - uv[start]));
+                    bool sameWinding = System.Math.Sign(MeshGeometry.Cross(lb - la, lc - la))
+                        == System.Math.Sign(MeshGeometry.Cross(uv[start + 1] - uv[start], uv[start + 2] - uv[start]));
                     return sameWinding && newMetric <= System.Math.Max(options.maxAnisotropy, oldMetric);
                 }
 
@@ -325,7 +325,11 @@ namespace SashaRX.MeshLab
             Mesh candidate = ReverseUvRefinedMesh.Copy(target, faces, barycentrics, uv,
                 (vertex, corner) => sources.Add(cornerSources[corner]));
             try {
-                var after = TransferUvQuality.Measure(candidate, candidate.uv2, Vector2.one, renderedFrame);
+                var rescuedPositions = candidate.vertices;
+                var rescuedTriangles = candidate.triangles;
+                var rescuedUv = candidate.uv2;
+                var after = await RunForwardCpuWork(cancellation => TransferUvQuality.Measure(rescuedPositions, rescuedTriangles, rescuedUv, Vector2.one,
+                    renderedFrame, cancellation), useAsync, token);
                 if (!after.overlapScanComplete) return Refuse("the overlap scan of the rescued layout did not finish");
                 if (!keepFaces && (after.overlapPairs != 0 || after.invalidFaces != 0
                     || after.degenerateFaces != 0 || after.outOfBoundsVertices != 0

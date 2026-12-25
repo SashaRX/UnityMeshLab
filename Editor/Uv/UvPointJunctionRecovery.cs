@@ -170,8 +170,8 @@ namespace SashaRX.MeshLab
                 int a = indices[f * 3], b = indices[f * 3 + 1], c = indices[f * 3 + 2];
                 double before = ReverseUvTransfer.TriangleAnisotropy(positions[a], positions[b], positions[c], original[a], original[b], original[c]);
                 double after = ReverseUvTransfer.TriangleAnisotropy(positions[a], positions[b], positions[c], candidate[a], candidate[b], candidate[c]);
-                double oldArea = Area(original[a], original[b], original[c]);
-                double newArea = Area(candidate[a], candidate[b], candidate[c]);
+                double oldArea = MeshGeometry.DoubledUvArea(original[a], original[b], original[c]);
+                double newArea = MeshGeometry.DoubledUvArea(candidate[a], candidate[b], candidate[c]);
                 if (!double.IsFinite(before) || !double.IsFinite(after) || after > before * 1.01
                     || !double.IsFinite(oldArea) || !double.IsFinite(newArea) || oldArea == 0 || newArea == 0
                     || Math.Sign(oldArea) != Math.Sign(newArea)) return false;
@@ -188,9 +188,5 @@ namespace SashaRX.MeshLab
             budget -= scan.comparisons;
             return scan;
         }
-
-        /// <summary>Computes signed double area without Float32 subtraction.</summary>
-        static double Area(Vector2 a, Vector2 b, Vector2 c) =>
-            ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
     }
 }

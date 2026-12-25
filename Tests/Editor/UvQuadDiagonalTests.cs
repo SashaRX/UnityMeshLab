@@ -106,9 +106,12 @@ namespace SashaRX.MeshLab.Tests
         static int SplitAcrossX(Mesh mesh, float threshold)
         {
             var split = typeof(SymmetrySplitShells).GetMethod("ApplyBinarySplit", BindingFlags.Static | BindingFlags.NonPublic, null,
-                new[] { typeof(Mesh), typeof(List<UvShell>), typeof(int), typeof(int), typeof(float) }, null);
+                new[] { typeof(SymmetrySplitMesh), typeof(List<UvShell>), typeof(int), typeof(int), typeof(float) }, null);
             Assert.IsNotNull(split);
-            return (int)split.Invoke(null, new object[] { mesh, UvShellExtractor.Extract(mesh.uv, mesh.triangles), 0, 0, threshold });
+            var cut = SymmetrySplitMesh.Read(mesh);
+            int count = (int)split.Invoke(null, new object[] { cut, UvShellExtractor.Extract(mesh.uv, mesh.triangles), 0, 0, threshold });
+            cut.Write(mesh);
+            return count;
         }
 
         [Test]

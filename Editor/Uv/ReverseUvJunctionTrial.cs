@@ -15,8 +15,10 @@ namespace SashaRX.MeshLab
         {
             internal ReverseUvInputs inputs;
             internal ReverseUvTransfer.Result result;
+            /// <summary>The result's meshes as the layout check read them, with the quality it measured.</summary>
+            internal ReverseUvTransfer.OutputBuffers[][] outputs;
             internal string refusal;
-            public void Dispose() { result?.Dispose(); inputs?.Dispose(); }
+            public void Dispose() { result?.Dispose(); inputs?.Dispose(); outputs=null; }
         }
 
         internal static async Task<PreparedResult> Build(ReverseUvTransfer.Level[] sources,
@@ -55,33 +57,16 @@ namespace SashaRX.MeshLab
             {
                 if(UvProgress.IsActive) UvProgress.Report(.12f,compact?"Normalize seed and test compact packing":"Normalize and repair coarsest LOD");
                 using (options.performance?.Measure("Input cleanup"))
-                    state.inputs = ReverseUvInputs.Prepare(sources, token);
+                    state.inputs = await ReverseUvInputs.PrepareAsync(sources, useAsync, token);
                 int size;
                 using (options.performance?.Measure("Seed preparation"))
                     size = prepareSeed && !options.regroupPreparedAtlas ? state.inputs.PrepareSeed(options.seedResolution, options.padding, density, token, cuts,
                         options.rotateCharts, options.rotateChartsToAxis, compact, options.rebuildSeedWithUnity)
                         : options.seedResolution;
-                var trial = new ReverseUvTransfer.Options { seedResolution = size, padding = options.padding,
-                    performance = options.performance,
-                    cachePackingFootprints = options.cachePackingFootprints,
-                    cacheNativeCharts = options.cacheNativeCharts,
-                    indexFootprintSearch = options.indexFootprintSearch,
-                    cacheCollisionRows = options.cacheCollisionRows,
-                    nativeFootprintSearch = options.nativeFootprintSearch,
-                    reuseOccupancySnapshots = options.reuseOccupancySnapshots,
-                    burstFootprintRaster = options.burstFootprintRaster,
-                    footprintSearchApi = options.footprintSearchApi,
-                    maxAtlasSize = options.maxAtlasSize, projectionReach = options.projectionReach, normalDot = options.normalDot,
-                    maxAnisotropy = options.maxAnisotropy, preserveProjectedOverlap = options.preserveProjectedOverlap,
-                    boundaryToleranceTexels = options.boundaryToleranceTexels, relativeStretchTolerance = options.relativeStretchTolerance,
-                    comparisonBudget = options.comparisonBudget, cutNarrowJunctions = cuts,
-                    regroupPreparedAtlas=options.regroupPreparedAtlas,
-                    frozenShellCascade=options.frozenShellCascade, beforeFinalPacking=options.beforeFinalPacking,
-                    splitDonorSeams = options.splitDonorSeams, fillAtlasVacancies = options.fillAtlasVacancies,
-                    rotateCharts = options.rotateCharts, rotateChartsToAxis = options.rotateChartsToAxis,
-                    repackFinalAtlas = options.repackFinalAtlas, fillFinalAtlas = options.fillFinalAtlas, packPerMesh = options.packPerMesh,
-                    shareLod0Lightmap = options.shareLod0Lightmap,
-                    seedDensity=options.regroupPreparedAtlas?density:prepareSeed?state.inputs.seedDensity:options.seedDensity };
+                var trial = options.Copy();
+                trial.seedResolution = size;
+                trial.cutNarrowJunctions = cuts;
+                trial.seedDensity = options.regroupPreparedAtlas?density:prepareSeed?state.inputs.seedDensity:options.seedDensity;
                 if(UvProgress.IsActive) UvProgress.Report(.25f,cuts?"Project with junction cuts":"Validate packing across the LOD chain");
                 state.result = await ReverseUvTransfer.Build(state.inputs.levels, trial, useAsync, token);
                 state.result.report.seedPacking=prepareSeed?(compact?"compact":"normalized-original"):"existing";
@@ -89,38 +74,46 @@ namespace SashaRX.MeshLab
                     :options.regroupPreparedAtlas?"ordinary-transfer-charts":prepareSeed?(options.rebuildSeedWithUnity?"unity-unwrapping":"source-charts-local-repair"):"existing-uv2";
                 state.result.report.seedChartRotation=prepareSeed && compact && options.rotateCharts;
                 using var auditTiming = options.performance?.Measure("Final layout validation");
-                int reportNode=0;
-                for(int level=0;level<state.result.meshes.Count;++level)
-                    for(int node=0;node<state.result.meshes[level].Length;++node)
-                    {
-                        var mesh=state.result.meshes[level][node];
-                        var faces=state.result.report.nodes[reportNode].faces;
-                        int atlas=state.result.report.nodes[reportNode++].AtlasSide(state.result.report);
-                        var vertices=mesh.vertices;var indices=mesh.triangles;var uv=mesh.uv2;
-                        // A face reading the LOD0 surface under it overlaps by design and may meet at one point.
-                        var quality=TransferUvQuality.Measure(vertices,ReverseUvSharedLightmap.Audited(indices,faces),uv,
-                            Vector2.one,state.inputs.levels[level].inputs[node].toWorld);
-                        if(!quality.overlapScanComplete || quality.invalidFaces>0 || quality.degenerateFaces>0
-                            || quality.outOfBoundsVertices>0 || double.IsNaN(quality.worstAnisotropy))
-                            throw new InvalidOperationException($"Reverse layout metric failed for LOD{state.inputs.levels[level].lod} '{state.inputs.levels[level].inputs[node].key}' (anisotropy {quality.worstAnisotropy:G6}, invalid {quality.invalidFaces}, collapsed {quality.degenerateFaces}, outside {quality.outOfBoundsVertices}).");
-                        for(int f=0;f<indices.Length;f+=3)
-                        {
-                            if(faces!=null && faces[f/3].readsLod0) continue;
-                            var frame=TransferUvQuality.WorldFrame(vertices[indices[f]],vertices[indices[f+1]],vertices[indices[f+2]],
-                                state.inputs.levels[level].inputs[node].toWorld);
-                            if(!options.regroupPreparedAtlas && ReverseUvTransfer.TriangleAnisotropy(frame,uv[indices[f]],uv[indices[f+1]],uv[indices[f+2]])>4.001
-                                || options.regroupPreparedAtlas && !ReverseUvShellPrecision.Fits(frame,uv[indices[f]]*atlas,
-                                    uv[indices[f+1]]*atlas,uv[indices[f+2]]*atlas,4.001))
-                                throw new InvalidOperationException($"Reverse shell metric failed for LOD{state.inputs.levels[level].lod} '{state.inputs.levels[level].inputs[node].key}' face {f/3} "
-                                    + $"(anisotropy {ReverseUvTransfer.TriangleAnisotropy(frame,uv[indices[f]],uv[indices[f+1]],uv[indices[f+2]]):G9}; atlas {atlas}; "
-                                    + $"frame {frame.length:R}/{frame.x:R}/{frame.y:R}; pixels "
-                                    + string.Join("; ",Enumerable.Range(f,3).Select(c=>{var p=uv[indices[c]]*atlas;return $"{p.x:R}/{p.y:R}";}))+").");
-                        }
-
-                    }
+                state.outputs=await state.result.ReadBuffers(useAsync,token);
+                void Check() => CheckLayout(state,options.regroupPreparedAtlas,token);
+                if(useAsync) await Task.Run(Check,token); else Check();
                 return state;
             }
             catch { state.Dispose(); throw; }
+        }
+
+        // Works on the buffers alone and may run on a worker; the publication audit takes the quality measured here.
+        static void CheckLayout(PreparedResult state, bool regrouped, CancellationToken token)
+        {
+            var report=state.result.report;int reportNode=0;
+            for(int level=0;level<state.outputs.Length;++level)
+                for(int node=0;node<state.outputs[level].Length;++node)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var input=state.inputs.levels[level].inputs[node];int lod=state.inputs.levels[level].lod;
+                    var output=state.outputs[level][node];
+                    var faces=report.nodes[reportNode].faces;
+                    int atlas=report.nodes[reportNode++].AtlasSide(report);
+                    var vertices=output.positions;var indices=output.triangles;var uv=output.uv;
+                    // A face reading the LOD0 surface under it overlaps by design and may meet at one point.
+                    var quality=output.quality=TransferUvQuality.Measure(vertices,ReverseUvSharedLightmap.Audited(indices,faces),uv,
+                        Vector2.one,input.toWorld,token);
+                    if(!quality.overlapScanComplete || quality.invalidFaces>0 || quality.degenerateFaces>0
+                        || quality.outOfBoundsVertices>0 || double.IsNaN(quality.worstAnisotropy))
+                        throw new InvalidOperationException($"Reverse layout metric failed for LOD{lod} '{input.key}' (anisotropy {quality.worstAnisotropy:G6}, invalid {quality.invalidFaces}, collapsed {quality.degenerateFaces}, outside {quality.outOfBoundsVertices}).");
+                    for(int f=0;f<indices.Length;f+=3)
+                    {
+                        if(faces!=null && faces[f/3].readsLod0) continue;
+                        var frame=TransferUvQuality.WorldFrame(vertices[indices[f]],vertices[indices[f+1]],vertices[indices[f+2]],input.toWorld);
+                        if(!regrouped && ReverseUvTransfer.TriangleAnisotropy(frame,uv[indices[f]],uv[indices[f+1]],uv[indices[f+2]])>4.001
+                            || regrouped && !ReverseUvShellPrecision.Fits(frame,uv[indices[f]]*atlas,
+                                uv[indices[f+1]]*atlas,uv[indices[f+2]]*atlas,4.001))
+                            throw new InvalidOperationException($"Reverse shell metric failed for LOD{lod} '{input.key}' face {f/3} "
+                                + $"(anisotropy {ReverseUvTransfer.TriangleAnisotropy(frame,uv[indices[f]],uv[indices[f+1]],uv[indices[f+2]]):G9}; atlas {atlas}; "
+                                + $"frame {frame.length:R}/{frame.x:R}/{frame.y:R}; pixels "
+                                + string.Join("; ",Enumerable.Range(f,3).Select(c=>{var p=uv[indices[c]]*atlas;return $"{p.x:R}/{p.y:R}";}))+").");
+                    }
+                }
         }
 
         internal static string Compare(PreparedResult baseline, PreparedResult candidate, CancellationToken token = default)
@@ -224,11 +217,11 @@ namespace SashaRX.MeshLab
                 if(tolerance<=0 || selected.Length==0 || pixels==null) return false;
                 var region=Region(before,face);int start=face*3;
                 var triangle=new[] {pixels[indices[start]],pixels[indices[start+1]],pixels[indices[start+2]]};
-                double det=Cross(region[0],region[1],region[2]);
+                double det=MeshGeometry.DoubledUvArea(region[0],region[1],region[2]);
                 if(det==0) return false;
                 Vector2 Map(Vector2 p)
                 {
-                    double x=Cross(region[0],p,region[2])/det,y=Cross(region[0],region[1],p)/det;
+                    double x=MeshGeometry.DoubledUvArea(region[0],p,region[2])/det,y=MeshGeometry.DoubledUvArea(region[0],region[1],p)/det;
                     return new Vector2((float)(triangle[0].x+x*(triangle[1].x-triangle[0].x)+y*(triangle[2].x-triangle[0].x)),
                         (float)(triangle[0].y+x*(triangle[1].y-triangle[0].y)+y*(triangle[2].y-triangle[0].y)));
                 }
@@ -240,32 +233,29 @@ namespace SashaRX.MeshLab
         internal static bool Covered(ReverseUvTransfer.NodeReport before, int face, ReverseUvTransfer.NodeReport after,
             IEnumerable<int> pieces, CancellationToken token)
         {
-            var triangle = Region(before, face); double area = Math.Abs(Cross(triangle[0], triangle[1], triangle[2]));
+            var triangle = Region(before, face); double area = Math.Abs(MeshGeometry.DoubledUvArea(triangle[0], triangle[1], triangle[2]));
             double covered = 0;
             foreach (int piece in pieces)
             {
                 token.ThrowIfCancellationRequested();
                 var clip = Region(after, piece); var polygon = triangle.ToList();
-                int orientation = Math.Sign(Cross(clip[0], clip[1], clip[2]));
+                int orientation = Math.Sign(MeshGeometry.DoubledUvArea(clip[0], clip[1], clip[2]));
                 for (int e = 0; e < 3 && polygon.Count > 0; ++e)
                 {
                     var output = new List<Vector2>(); var previous = polygon[polygon.Count - 1];
-                    double last = orientation * Cross(clip[e], clip[(e + 1) % 3], previous);
+                    double last = orientation * MeshGeometry.DoubledUvArea(clip[e], clip[(e + 1) % 3], previous);
                     foreach (var point in polygon)
                     {
-                        double next = orientation * Cross(clip[e], clip[(e + 1) % 3], point);
+                        double next = orientation * MeshGeometry.DoubledUvArea(clip[e], clip[(e + 1) % 3], point);
                         if ((last >= 0) != (next >= 0)) output.Add(Vector2.LerpUnclamped(previous, point, (float)(last / (last - next))));
                         if (next >= 0) output.Add(point);
                         previous = point; last = next;
                     }
                     polygon = output;
                 }
-                for (int k = 1; k + 1 < polygon.Count; ++k) covered += Math.Abs(Cross(polygon[0], polygon[k], polygon[k + 1]));
+                for (int k = 1; k + 1 < polygon.Count; ++k) covered += Math.Abs(MeshGeometry.DoubledUvArea(polygon[0], polygon[k], polygon[k + 1]));
             }
             return area > 0 && covered >= area * (1 - 1e-5);
         }
-
-        static double Cross(Vector2 a, Vector2 b, Vector2 c)
-            => ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
     }
 }

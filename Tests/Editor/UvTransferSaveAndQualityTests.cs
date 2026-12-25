@@ -493,6 +493,19 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AnUnfinishedOverlapCheckIsNotCalledGood()
+        {
+            var entries = new[] { Checked(new TransferValidator.ValidationReport { totalTriangles = 50, overlapScanUnfinished = true }) };
+            entries[0].transferredMesh = NewMesh("Transferred");
+            var verdict = UvTransferQuality.Verdict(entries, false);
+            Assert.AreEqual(UiState.Warning, verdict?.state);
+            StringAssert.Contains("not every overlap looked for", verdict?.words);
+            Assert.AreEqual("not fully checked", UvTransferQuality.Short(entries, false));
+            Assert.AreEqual(UiState.Ok, UvTransferQuality.Verdict(entries, true)?.state, "faces on one another are no fault there");
+            Assert.AreEqual("good", UvTransferQuality.Short(entries, true));
+        }
+
+        [Test]
         public void AClosedLodSaysWhatItHolds()
         {
             var with = Checked(null, 100, 98);
@@ -544,6 +557,27 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(changed.Json(), read.Json(), "every setting of the context goes both ways");
         }
 
+        // Reverse UV's stand in the workflow, as the stages' switches do.
+        [Test]
+        public void TheTabTakesAndGivesEverySettingReverseUvIncluded()
+        {
+            var changed = UvTransferPipelineSettings.Defaults();
+            changed.oversample = 1; changed.splitTargets = true; changed.transfer = false;
+            changed.reversePrepare = false; changed.reverseOverlap = true; changed.reverseFill = true; changed.reverseReach = .2f;
+            var tab = new LightmapTransferTool();
+            tab.OnActivate(new UvToolContext(), new UvCanvasView());
+            try
+            {
+                tab.UseSettings(UvTransferPipelineSettings.Read(changed.Json()));
+                Assert.AreEqual(changed.Json(), tab.CurrentSettings().Json());
+            }
+            finally { tab.OnDeactivate(); }
+        }
+
+        [TestCase("-1")] [TestCase("0")]
+        public void ASearchDistanceNoRunWouldTakeIsReadAsTheDefault(string saved)
+            => Assert.AreEqual(.05f, UvTransferPipelineSettings.Read("{\"reverseReach\":" + saved + "}").reverseReach);
+
         [Test]
         public void ANewContextStartsFromTheDefaults()
         {
@@ -584,6 +618,7 @@ namespace SashaRX.MeshLab.Tests
         {
             var now = UvTransferPipelineSettings.Defaults();
             now.density = 35f; now.atlasPerMesh = !now.atlasPerMesh; now.cutJunctions = true;
+            now.reversePrepare = false; now.reverseOverlap = true; now.reverseFill = true; now.reverseReach = .2f;
             Assert.AreEqual(now.Json(), UvTransferPipelineSettings.Defaults().WithShownFrom(now).Json());
             Assert.AreEqual(1, now.Experimental);
             now.oversample = 1;

@@ -6,9 +6,10 @@ using static SashaRX.MeshLab.FiniteValues;
 namespace SashaRX.MeshLab
 {
     /// <summary>
-    /// Points bucketed in cells as wide as a search radius, for "nearest point within the radius" lookups
-    /// without a scan of every point. Answers as the full scan does: the point with the smallest squared
-    /// distance below the radius squared, the lowest index among equal distances, -1 when none is that close.
+    /// Points bucketed in cells as wide as a search radius, for "nearest point within the radius" and "every
+    /// point within the radius" lookups without a scan of every point. Answers as the full scan does: the point
+    /// with the smallest squared distance below the radius squared, the lowest index among equal distances, -1
+    /// when none is that close.
     /// </summary>
     internal sealed class PointGrid
     {
@@ -68,6 +69,21 @@ namespace SashaRX.MeshLab
                         }
                     }
             return best;
+        }
+
+        /// <summary>Adds the number of every point within the radius of <paramref name="p"/> to <paramref name="found"/>, in no order.</summary>
+        internal void Within(Vector3 p, List<int> found)
+        {
+            if (!TryCell(p, out var key)) return;
+            var (cx, cy, cz) = key;
+            for (long dx = -1; dx <= 1; dx++)
+                for (long dy = -1; dy <= 1; dy++)
+                    for (long dz = -1; dz <= 1; dz++)
+                    {
+                        if (!cells.TryGetValue((cx + dx, cy + dy, cz + dz), out var list)) continue;
+                        foreach (int i in list)
+                            if (Vector3.SqrMagnitude(points[i] - p) < radiusSquared) found.Add(i);
+                    }
         }
     }
 }

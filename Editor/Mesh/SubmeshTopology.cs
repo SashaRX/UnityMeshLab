@@ -152,6 +152,9 @@ namespace SashaRX.MeshLab
         {
             if (edited.Length != Triangles.Length)
                 throw new ArgumentException($"Edited triangles have {edited.Length} indices; the captured submeshes have {Triangles.Length}.");
+            // 16-bit indices reach no further than vertex 65,535, and the vertices written before the
+            // faces may be more than the mesh had, or were reached through a submesh's base vertex.
+            if (target.vertexCount > 65535) target.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             target.subMeshCount = topologies.Length;
             for (int s = 0, offset = 0; s < topologies.Length; offset += split[s].Length, ++s)
             {

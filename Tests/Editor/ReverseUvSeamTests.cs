@@ -91,6 +91,23 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(before,Snapshot(target));
         }
 
+        [UnityTest]
+        public IEnumerator ForwardProjectionIsDescribedOnAWorkerAsInTheCall()
+        {
+            var source=Quad();var target=Quad(.1f);var sources=new[] {0,0,-1,0};
+            var expected=ReverseUvTransfer.DescribeForwardProjection(target,source,sources);
+            var task=ReverseUvTransfer.DescribeForwardProjectionAsync(target,source,sources,true);
+            while(!task.IsCompleted) yield return null;
+            var actual=task.GetAwaiter().GetResult();
+            Assert.AreEqual((4,3,1),(actual.verticesTotal,actual.verticesTransferred,actual.shellsMatched));
+            CollectionAssert.AreEqual(expected.uv2,actual.uv2);
+            CollectionAssert.AreEqual(expected.targetShellCentroids,actual.targetShellCentroids);
+            CollectionAssert.AreEqual(expected.targetShellMatchDistSqr,actual.targetShellMatchDistSqr);
+            CollectionAssert.AreEqual(expected.targetShellStatus,actual.targetShellStatus);
+            CollectionAssert.AreEqual(expected.faceToTargetShell,actual.faceToTargetShell);
+            CollectionAssert.AreEqual(expected.vertexToSourceShell,actual.vertexToSourceShell);
+        }
+
         [Test]
         public void RaisingCapacityDoesNotRefuseRepresentableSeamsInTheWorkingAtlas()
         {

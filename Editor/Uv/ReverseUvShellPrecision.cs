@@ -44,8 +44,8 @@ namespace SashaRX.MeshLab
             int orientation=1;
             for(int f=0;f<frames.Length;++f)
             {
-                int t=f*3;double before=Area(source[t],source[t+1],source[t+2]);
-                double after=Area(placed[t],placed[t+1],placed[t+2]);
+                int t=f*3;double before=MeshGeometry.DoubledUvArea(source[t],source[t+1],source[t+2]);
+                double after=MeshGeometry.DoubledUvArea(placed[t],placed[t+1],placed[t+2]);
                 if(before!=0 && after!=0) {orientation=Math.Sign(before)*Math.Sign(after);break;}
             }
             for(int f=0;f<frames.Length;++f)
@@ -86,8 +86,8 @@ namespace SashaRX.MeshLab
                             {
                                 int n=c/3,j=n*3;
                                 if(!Fits(frames[n],placed[j],placed[j+1],placed[j+2],limit)) accepted=false;
-                                if(Math.Sign(Area(placed[j],placed[j+1],placed[j+2]))
-                                    !=Math.Sign(Area(source[j],source[j+1],source[j+2]))*orientation) accepted=false;
+                                if(Math.Sign(MeshGeometry.DoubledUvArea(placed[j],placed[j+1],placed[j+2]))
+                                    !=Math.Sign(MeshGeometry.DoubledUvArea(source[j],source[j+1],source[j+2]))*orientation) accepted=false;
                             }
                             if(accepted) break;
                             for(int i=0;i<connected.Count;++i) placed[connected[i]]=old[i];
@@ -103,14 +103,12 @@ namespace SashaRX.MeshLab
         static double Distance(Vector2 a,Vector2 b)
         {double x=(double)b.x-a.x,y=(double)b.y-a.y;return Math.Sqrt(x*x+y*y);}
 
-        static double Area(Vector2 a,Vector2 b,Vector2 c)
-            => ((double)b.x-a.x)*((double)c.y-a.y)-((double)b.y-a.y)*((double)c.x-a.x);
-
-        static double Altitude(Vector2 a,Vector2 b,Vector2 c)
+        /// <summary>The height of a UV triangle over its longest edge; zero for one that has shrunk to a point.</summary>
+        internal static double Altitude(Vector2 a,Vector2 b,Vector2 c)
         {
-            double longest=Math.Max(Distance(a,b),Math.Max(Distance(a,c),Distance(b,c)));
-            return longest>0?Math.Abs(((double)b.x-a.x)*((double)c.y-a.y)
-                -((double)b.y-a.y)*((double)c.x-a.x))/longest:0;
+            double ex=(double)b.x-a.x,ey=(double)b.y-a.y,dx=(double)c.x-a.x,dy=(double)c.y-a.y;
+            double longest=Math.Sqrt(Math.Max(ex*ex+ey*ey,Math.Max(dx*dx+dy*dy,(dx-ex)*(dx-ex)+(dy-ey)*(dy-ey))));
+            return longest>0?Math.Abs(ex*dy-ey*dx)/longest:0;
         }
     }
 }
