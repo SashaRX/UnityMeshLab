@@ -300,6 +300,47 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(fineBefore,TransferMeshSnapshot.Capture(fine));
         }
 
+        // A wide quad under needles a few millionths of a pixel thick, each under a quad of its own.
+        static ReverseUvTransfer.Surface Needles(int node,float width,float height,float thickness,int count)
+        {
+            var corners=new List<Vector2>();float top=0;
+            void Row(float tall)
+            {
+                var a=new Vector2(0,top);var b=new Vector2(width,top);top+=tall;
+                var c=new Vector2(width,top);corners.AddRange(new[] {a,b,c,a,c,new Vector2(0,top)});
+            }
+            Row(height);
+            for(int i=0;i<count;++i) {Row(thickness);Row(1.5f);}
+            var positions=corners.Select(p=>new Vector3(p.x,p.y)).ToArray();var faces=Enumerable.Range(0,corners.Count/3).ToArray();
+            return new ReverseUvTransfer.Surface {node=node,input=new ReverseUvTransfer.Input {key="Needles"+node},
+                pixels=corners.ToArray(),positions=positions,indices=Enumerable.Range(0,corners.Count).ToArray(),
+                packingFrames=faces.Select(f=>ReverseUvTransfer.TriangleFrame(positions[f*3],positions[f*3+1],positions[f*3+2])).ToArray(),
+                preparedRegions=new int[faces.Length],faces=faces.Select(f=>new ReverseUvTransfer.Face {chart=node,coordinateDomain=node+1}).ToArray()};
+        }
+
+        // A needle loses its thickness at most places of an atlas. The check of a family's place gives it one
+        // again, and the atlas has to be the one that was checked.
+        [TestCase(2e-6f,6)] [TestCase(2e-6f,7)] [TestCase(2e-6f,8)] [TestCase(2e-6f,9)] [TestCase(4e-6f,4)] [TestCase(4e-6f,9)]
+        public void FamiliesWithMicroscopicFacesArePackedAsTheyWereChecked(float thickness,int seed)
+        {
+            var random=new System.Random(seed);
+            var level=Enumerable.Range(0,20+random.Next(60)).Select(node=>Needles(node,4+(float)random.NextDouble()*40,
+                4+(float)random.NextDouble()*20,thickness,random.Next(4)==0?1+random.Next(4):0)).ToArray();
+            var report=new ReverseUvTransfer.Report {texelsPerUnit=1};
+            int side=ReverseUvFinalPacking.Pack(new List<ReverseUvTransfer.Surface[]> {level},new ReverseUvTransfer.Options {
+                regroupPreparedAtlas=true,frozenShellCascade=true,rotateChartsToAxis=true,padding=2,seedDensity=1},report,64,default);
+            Assert.IsNull(report.finalPackingRefusal);
+            foreach(var surface in level)
+                for(int f=0;f<surface.packingFrames.Length;++f)
+                    Assert.IsTrue(ReverseUvShellPrecision.Fits(surface.packingFrames[f],surface.pixels[f*3],
+                        surface.pixels[f*3+1],surface.pixels[f*3+2],4),$"family {surface.node} face {f}");
+            var corners=level.SelectMany(surface=>surface.pixels).ToArray();
+            Assert.IsTrue(corners.All(p=>p.x>=0 && p.y>=0 && p.x<=side && p.y<=side));
+            var scan=UvAtlasDiagnostics.Measure(new RemeshNative.Geometry {uv=corners,
+                indices=Enumerable.Range(0,corners.Length).ToArray(),charts=new int[corners.Length]},default);
+            Assert.IsTrue(scan.complete);Assert.AreEqual(0,scan.pairs);Assert.AreEqual(0,scan.degenerateFaces);
+        }
+
         [Test]
         public void FillGrowsTheGutterWithTheDensityItChooses()
         {
@@ -319,15 +360,43 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0,result.report.splitSourceFaces);
         }
 
+        // Three charts, each under a detail of its own shape. Laid out denser, their boxes meet in more pairs than at
+        // the density asked for, so with 17 to 32 comparisons to spend only the denser audits stay incomplete.
         [Test]
-        public void DenserOptionsGrowTheGutterAndStopFilling()
+        public void ADenserAtlasThatFailsItsAuditLeavesTheOneThatPassed()
         {
-            var options=new ReverseUvTransfer.Options {padding=2,fillFinalAtlas=true};
+            float Packed(long budget,bool fill)
+            {
+                var corners=new[] {new Vector2(15.7f,18),new Vector2(38.6f,8),new Vector2(26.4f,7.6f)}.SelectMany(size=>new[] {
+                    Vector2.zero,new Vector2(size.x,0),size,Vector2.zero,size,new Vector2(0,size.y)}).ToArray();
+                var positions=corners.Select(p=>new Vector3(p.x,p.y)).ToArray();var faces=Enumerable.Range(0,corners.Length/3).ToArray();
+                var level=Enumerable.Range(0,2).Select(node=>new ReverseUvTransfer.Surface {node=node,pixels=corners.ToArray(),
+                    input=new ReverseUvTransfer.Input {key="Detail"+node},positions=positions,indices=Enumerable.Range(0,corners.Length).ToArray(),
+                    packingFrames=faces.Select(f=>ReverseUvTransfer.TriangleFrame(positions[f*3],positions[f*3+1],positions[f*3+2])).ToArray(),
+                    preparedRegions=faces.Select(f=>f/2).ToArray(),
+                    faces=faces.Select(f=>new ReverseUvTransfer.Face {chart=f/2,coordinateDomain=1}).ToArray()}).ToArray();
+                var report=new ReverseUvTransfer.Report {texelsPerUnit=1};
+                foreach(int f in faces)
+                    report.overlaps.Add(new ReverseUvTransfer.OverlapRelation {lod=0,underMesh=0,underFace=f,overMesh=1,overFace=f});
+                ReverseUvFinalPacking.Pack(new List<ReverseUvTransfer.Surface[]> {level},new ReverseUvTransfer.Options {
+                    regroupPreparedAtlas=true,frozenShellCascade=true,padding=2,seedDensity=1,fillFinalAtlas=fill,comparisonBudget=budget},report,16,default);
+                return report.finalPackingRefusal==null?report.finalPackingScale:0;
+            }
+            var budgets=Enumerable.Range(1,48).Select(b=>(plain:Packed(b,false),filled:Packed(b,true))).ToArray();
+            Assert.IsTrue(budgets.Any(b=>b.plain==0) && budgets.Any(b=>b.plain>0 && b.filled>1),"the budgets reach from none to a filled atlas");
+            for(int b=0;b<budgets.Length;++b)
+                Assert.GreaterOrEqual(budgets[b].filled,budgets[b].plain,$"{b+1} comparisons: Fill lost the atlas it began with");
+        }
+
+        [Test]
+        public void DenserOptionsGrowTheGutter()
+        {
+            var options=new ReverseUvTransfer.Options {padding=2};
             var denser=options.AtDensity(3);
-            Assert.AreEqual((6,false),(denser.padding,denser.fillFinalAtlas));
+            Assert.AreEqual(6,denser.padding);
             Assert.AreEqual(3,options.AtDensity(1.4).padding,"A fractional density rounds the gutter up.");
             Assert.AreEqual(2,options.AtDensity(.5).padding,"A sparser atlas keeps the requested gutter.");
-            Assert.AreEqual((2,true),(options.padding,options.fillFinalAtlas),"The original options are unchanged.");
+            Assert.AreEqual(2,options.padding,"The original options are unchanged.");
         }
 
         [TestCase(1)]
@@ -372,6 +441,28 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(indices.Count,result.meshes[0][0].triangles.Length);
             Assert.AreEqual(6,result.meshes[1][0].triangles.Length);
             Assert.AreEqual(0,result.report.splitSourceFaces);
+        }
+
+        /// <summary>
+        /// The prepared chain is packed from its surfaces, before a mesh is made. A caller that looks at the
+        /// chain before the packing gets its meshes, and the packed chain is the same either way.
+        /// </summary>
+        [TestCase(false)] [TestCase(true)]
+        public void MeshesMadeBeforeThePackingChangeNothingInThePackedChain(bool overlap)
+        {
+            var tilted=Matrix4x4.TRS(new Vector3(1,2,3),Quaternion.Euler(20,30,40),new Vector3(1,2,.5f));
+            var levels=new[] {Level(1,Quad()),Level(0,Quad())};
+            foreach(var input in levels.SelectMany(l=>l.inputs)) input.toWorld=tilted;
+            ReverseUvTransfer.Options Options()=>new ReverseUvTransfer.Options {seedResolution=128,seedDensity=32,projectionReach=.1f,
+                regroupPreparedAtlas=true,frozenShellCascade = !overlap,preserveProjectedOverlap=overlap,repackFinalAtlas=true};
+            using var packed=ReverseUvTransfer.Build(levels,Options()).GetAwaiter().GetResult();
+            var watched=Options();int seen=0;
+            watched.beforeFinalPacking=r=>seen=r.meshes.Sum(l=>l.Count(m=>m));
+            using var made=ReverseUvTransfer.Build(levels,watched).GetAwaiter().GetResult();
+            Assert.AreEqual(2,seen,"The caller must see a mesh for every node.");
+            Assert.AreEqual(JsonUtility.ToJson(made.report),JsonUtility.ToJson(packed.report));
+            for(int l=0;l<levels.Length;++l)
+                CollectionAssert.AreEqual(TransferMeshSnapshot.Capture(made.meshes[l][0]),TransferMeshSnapshot.Capture(packed.meshes[l][0]));
         }
 
         static ReverseUvTransfer.Result BuildPerMesh(params ReverseUvTransfer.Level[] levels)=>ReverseUvTransfer.Build(levels,

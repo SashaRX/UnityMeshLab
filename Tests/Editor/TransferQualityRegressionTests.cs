@@ -1088,7 +1088,7 @@ namespace SashaRX.MeshLab.Tests
             var triangles = new[] { 0, 1, 2 };
             var method = typeof(GroupedShellTransfer).GetMethod("EnforceShellTopologyOnUv2", BindingFlags.Static | BindingFlags.NonPublic);
             Assert.IsNotNull(method);
-            method.Invoke(null, new object[] { uv, positions, triangles, UvShellExtractor.Extract(uv, triangles) });
+            method.Invoke(null, new object[] { uv, positions, triangles });
             CollectionAssert.AreEqual(original, uv, "A valid one-triangle island must not collapse onto its opposite edge.");
             Assert.AreEqual(0, GroupedShellTransfer.LastTopologyFixed);
         }

@@ -72,8 +72,8 @@ namespace SashaRX.MeshLab
             int winding=0;
             for(int i=0;i<faces.Length;++i)
             {
-                int t=i*3;double area=ForwardUvReference.Area(legacy[t],legacy[t+1],legacy[t+2]);
-                double now=ForwardUvReference.Area(current[t],current[t+1],current[t+2]);
+                int t=i*3;double area=MeshGeometry.DoubledUvArea(legacy[t],legacy[t+1],legacy[t+2]);
+                double now=MeshGeometry.DoubledUvArea(current[t],current[t+1],current[t+2]);
                 if(area==0)
                 {
                     if(!reference.rescued[faces[i]] || now==0) return false;
@@ -94,8 +94,8 @@ namespace SashaRX.MeshLab
                 token.ThrowIfCancellationRequested();int t=f*3;
                 double before=TriangleAnisotropy(frames[f],current[t],current[t+1],current[t+2]);
                 double after=TriangleAnisotropy(frames[f],proposal[t],proposal[t+1],proposal[t+2]);
-                double area=ForwardUvReference.Area(legacy[t],legacy[t+1],legacy[t+2]);
-                double next=ForwardUvReference.Area(proposal[t],proposal[t+1],proposal[t+2]);
+                double area=MeshGeometry.DoubledUvArea(legacy[t],legacy[t+1],legacy[t+2]);
+                double next=MeshGeometry.DoubledUvArea(proposal[t],proposal[t+1],proposal[t+2]);
                 if(!(after<=options.maxAnisotropy) || !UvTransferTolerance.MetricFits(after,before,options.relativeStretchTolerance)
                     || next==0 || area!=0 && Math.Sign(area)!=Math.Sign(next)) return false;
             }

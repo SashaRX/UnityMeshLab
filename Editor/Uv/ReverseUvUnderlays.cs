@@ -97,8 +97,8 @@ namespace SashaRX.MeshLab
                     :TriangleAnisotropy(positions[index*3],positions[index*3+1],positions[index*3+2],pixels[0],pixels[1],pixels[2],options.stretchFrame);
                 if (double.IsNaN(metric) || metric > options.maxAnisotropy) { states[index] = 2; return true; }
                 int parentStart = parentFaceIndex * 3;
-                if (Math.Sign(Cross(pixels[1] - pixels[0], pixels[2] - pixels[0])) * surface.orientation
-                    != Math.Sign(Cross(parentSurface.pixels[parentStart + 1] - parentSurface.pixels[parentStart],
+                if (Math.Sign(MeshGeometry.Cross(pixels[1] - pixels[0], pixels[2] - pixels[0])) * surface.orientation
+                    != Math.Sign(MeshGeometry.Cross(parentSurface.pixels[parentStart + 1] - parentSurface.pixels[parentStart],
                         parentSurface.pixels[parentStart + 2] - parentSurface.pixels[parentStart])) * parentSurface.orientation)
                 { states[index] = 2; return true; }
                 for (int p = 0; p < Interior.Length; ++p)

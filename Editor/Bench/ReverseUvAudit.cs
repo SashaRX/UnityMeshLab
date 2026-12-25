@@ -171,6 +171,15 @@ namespace SashaRX.MeshLab
         /// before anything is published.
         /// </summary>
         internal static Audit Measure(ReverseUvTransfer.Result result, ReverseUvTransfer.Level[] inputs)
+            => Measure(result, inputs, result.meshes.Select(level => Array.ConvertAll(level, mesh => new ReverseUvTransfer.OutputBuffers(mesh))).ToArray(),
+                System.Threading.CancellationToken.None);
+
+        /// <summary>
+        /// The same audit over the output meshes as already read, with the quality of those that were measured.
+        /// Reads no mesh, so it may run on a worker.
+        /// </summary>
+        internal static Audit Measure(ReverseUvTransfer.Result result, ReverseUvTransfer.Level[] inputs,
+            ReverseUvTransfer.OutputBuffers[][] outputs, System.Threading.CancellationToken token)
         {
             var audit = new Audit { report = result.report };
             int reportNode = 0;
@@ -178,8 +187,11 @@ namespace SashaRX.MeshLab
             {
                 var state = new LevelAudit(inputs[level].lod);
                 for (int node = 0; node < inputs[level].inputs.Length; ++node)
-                    AuditNode(result, inputs, level, node, audit, state, reportNode++);
-                AuditLevel(result, state);
+                {
+                    token.ThrowIfCancellationRequested();
+                    AuditNode(result.report, reportNode++, outputs[level][node], inputs[level].inputs[node], node, audit, state);
+                }
+                AuditLevel(result.report, state, token);
                 audit.levels.Add(state.measurement);
             }
             return audit;
@@ -219,36 +231,37 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static void AuditNode(ReverseUvTransfer.Result result, ReverseUvTransfer.Level[] inputs, int level, int node,
-            Audit audit, LevelAudit state, int reportNode)
+        static void AuditNode(ReverseUvTransfer.Report report, int reportNode, ReverseUvTransfer.OutputBuffers output,
+            ReverseUvTransfer.Input input, int node, Audit audit, LevelAudit state)
         {
-            var mesh = result.meshes[level][node];
-            var nodeReport = result.report.nodes[reportNode];
+            int lod = state.measurement.lod;
+            var nodeReport = report.nodes[reportNode];
             ValidateSourcePartition(nodeReport);
             state.measurement.splitSourceFaces += nodeReport.splitSourceFaces;
             state.measurement.refusedCutFaces += nodeReport.faces.Select((f, i) => (f, i)).Where(p => p.f.cutRefusal != null)
                 .Select(p => nodeReport.sourceFaces[p.i]).Distinct().Count();
-            var meshPositions = mesh.vertices; var meshUv = mesh.uv2; var meshTriangles = mesh.triangles;
+            var meshPositions = output.positions; var meshUv = output.uv; var meshTriangles = output.triangles;
             // A face reading the LOD0 surface under it overlaps by design and may meet at one point.
-            var quality = TransferUvQuality.Measure(meshPositions, ReverseUvSharedLightmap.Audited(meshTriangles, nodeReport.faces),
-                meshUv, Vector2.one, inputs[level].inputs[node].toWorld);
+            var quality = output.quality ?? TransferUvQuality.Measure(meshPositions, ReverseUvSharedLightmap.Audited(meshTriangles, nodeReport.faces),
+                meshUv, Vector2.one, input.toWorld);
             if (!quality.overlapScanComplete || quality.invalidFaces > 0 || quality.degenerateFaces > 0
                 || quality.outOfBoundsVertices > 0 || double.IsNaN(quality.worstAnisotropy) )
-                throw new InvalidOperationException($"Final reverse UV metric failed for LOD{inputs[level].lod} '{inputs[level].inputs[node].key}'; no result was published.");
-            audit.measurements.Add(new Measurement { lod = inputs[level].lod, key = inputs[level].inputs[node].key,
+                throw new InvalidOperationException($"Final reverse UV metric failed for LOD{lod} '{input.key}'; no result was published.");
+            audit.measurements.Add(new Measurement { lod = lod, key = input.key,
                 triangles = meshTriangles.Length / 3, invalidFaces = quality.invalidFaces,
                 degenerateFaces = quality.degenerateFaces, stretchedFaces = quality.stretchedFaces,
                 outOfBounds = quality.outOfBoundsVertices, worstAnisotropy = quality.worstAnisotropy,
                 overlapPairs = quality.overlapPairs, complete = quality.overlapScanComplete });
-            var transform = inputs[level].inputs[node].toWorld;
-            int atlasSize = nodeReport.AtlasSide(result.report);
-            AuditPrecision(meshPositions, meshUv, meshTriangles, nodeReport.faces, transform, atlasSize, inputs[level].lod, inputs[level].inputs[node].key);
+            var transform = input.toWorld;
+            int atlasSize = nodeReport.AtlasSide(report);
+            AuditPrecision(output, nodeReport.faces, transform, atlasSize, lod, input.key);
             AccumulateFaces(meshPositions, meshUv, meshTriangles, transform, atlasSize, nodeReport, node, state);
         }
 
-        static void AuditPrecision(Vector3[] positions, Vector2[] uv, int[] triangles, ReverseUvTransfer.Face[] faces,
+        static void AuditPrecision(ReverseUvTransfer.OutputBuffers output, ReverseUvTransfer.Face[] faces,
             Matrix4x4 transform, int atlasSize, int lod, string key)
         {
+            var positions = output.positions; var uv = output.uv; var triangles = output.triangles;
             for(int t=0;t<triangles.Length;t+=3)
             {
                 if(faces[t/3].readsLod0) continue;
@@ -282,7 +295,7 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static void AuditLevel(ReverseUvTransfer.Result result, LevelAudit state)
+        static void AuditLevel(ReverseUvTransfer.Report report, LevelAudit state, System.Threading.CancellationToken token)
         {
             var pixels = state.pixels; var faces = state.faces; var faceKeys = state.faceKeys; var measurement = state.measurement;
             double surfaceArea = state.surfaceArea, inheritedArea = state.inheritedArea;
@@ -290,7 +303,7 @@ namespace SashaRX.MeshLab
             measurement.inheritedAreaFraction = surfaceArea > 0 ? inheritedArea / surfaceArea : 0;
             measurement.charts = faces.Select(f => f.chart).Distinct().Count();
             measurement.groups = faces.Select(f => f.group).Distinct().Count();
-            var allowed = new HashSet<((int mesh,int face) under,(int mesh,int face) over)>(result.report.overlaps
+            var allowed = new HashSet<((int mesh,int face) under,(int mesh,int face) over)>(report.overlaps
                 .Where(r => r.lod == measurement.lod)
                 .Select(r => ((r.underMesh,r.underFace),(r.overMesh,r.overFace))));
             int collapsed = 0, invalid = 0, outside = 0; var samples = new List<string>();
@@ -300,7 +313,7 @@ namespace SashaRX.MeshLab
                 var ids = set.ToArray();
                 var uv = ids.SelectMany(f => Enumerable.Range(f * 3, 3).Select(c => pixels[c])).ToArray();
                 var scan = UvAtlasDiagnostics.Measure(new RemeshNative.Geometry { uv = uv,
-                    indices = Enumerable.Range(0, uv.Length).ToArray(), charts = new int[uv.Length] }, default,
+                    indices = Enumerable.Range(0, uv.Length).ToArray(), charts = new int[uv.Length] }, token,
                     comparisonBudget: 2000000, collectConflicts: true);
                 measurement.complete &= scan.complete;
                 collapsed += scan.degenerateFaces; invalid += scan.invalidFaces; outside += scan.outOfBoundsVertices;

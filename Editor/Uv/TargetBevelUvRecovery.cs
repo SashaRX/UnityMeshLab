@@ -119,8 +119,8 @@ namespace SashaRX.MeshLab
                 if (before > 10000) recovered = true;
                 else if (!allowPatch || !UvTransferTolerance.MetricFits(after, before)) return false;
                 healthyAnchor |= before <= 4;
-                double oldArea = Area(original[a], original[b], original[c]);
-                double newArea = Area(candidate[a], candidate[b], candidate[c]);
+                double oldArea = MeshGeometry.DoubledUvArea(original[a], original[b], original[c]);
+                double newArea = MeshGeometry.DoubledUvArea(candidate[a], candidate[b], candidate[c]);
                 if (!double.IsFinite(oldArea) || !double.IsFinite(newArea)
                     || (oldArea != 0 && Math.Sign(oldArea) != Math.Sign(newArea))) return false;
             }
@@ -181,10 +181,6 @@ namespace SashaRX.MeshLab
                 }
             }
         }
-
-        /// <summary>Computes signed stored area before any geometry-frame conversion.</summary>
-        static double Area(Vector2 a, Vector2 b, Vector2 c) =>
-            ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
 
         /// <summary>Tries bounded shorter steps toward intrinsic poses; every rounded candidate still needs the complete original audit.</summary>
         static IEnumerable<Dictionary<int, Vector2>> Refine(IEnumerable<Dictionary<int, Vector2>> candidates,

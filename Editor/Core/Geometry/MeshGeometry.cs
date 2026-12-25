@@ -107,7 +107,25 @@ namespace SashaRX.MeshLab
             return TriangleBvh.Watertight(in frame, a, p, q, r, 1f, out _, out _);
         }
 
-        static double Dot(Vector3 a, Vector3 b) => (double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z;
+        internal static double Dot(Vector3 a, Vector3 b) => (double)a.x * b.x + (double)a.y * b.y + (double)a.z * b.z;
+
+        /// <summary>The order of two positions by x, then y, then z: one order for the ends of an edge, whichever face names them.</summary>
+        internal static int ComparePositions(Vector3 a, Vector3 b)
+        {
+            int order = a.x.CompareTo(b.x);
+            if (order == 0) order = a.y.CompareTo(b.y);
+            return order == 0 ? a.z.CompareTo(b.z) : order;
+        }
+
+        /// <summary>The cross product of two UV vectors: positive when <paramref name="b"/> turns counter-clockwise from <paramref name="a"/>.</summary>
+        internal static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
+
+        /// <summary>
+        /// Twice the signed area of a UV triangle, positive when it winds counter-clockwise. The coordinates are
+        /// promoted before they are subtracted, so a triangle a few Float32 steps wide keeps its area and its sign.
+        /// </summary>
+        internal static double DoubledUvArea(Vector2 a, Vector2 b, Vector2 c)
+            => ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
 
         // Clamped segment/segment closest points; double intermediates avoid an
         // absolute parallelism threshold that would change with mesh scale.

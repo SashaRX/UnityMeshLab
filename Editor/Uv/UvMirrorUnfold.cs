@@ -21,6 +21,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -93,12 +94,26 @@ namespace SashaRX.MeshLab
             public bool cut;
         }
 
+        // A shell as it came: its faces, and the box they lie in where its group stands now.
+        sealed class Piece
+        {
+            public readonly List<int> faces = new List<int>();
+            public Vector2 min, max;
+        }
+
+        // The shells joined so far, which move as one.
         sealed class Group
         {
-            public List<int> faces = new List<int>();
-            public List<int> vertices = new List<int>();
-            public int sign;
+            public readonly List<Piece> pieces = new List<Piece>();
+            public readonly List<int> vertices = new List<int>();
+            /// <summary>The seams with a side in this group, by their place in the list of them all.</summary>
+            public readonly List<int> seams = new List<int>();
+            public int faces, sign;
+            /// <summary>Which group this is. Of two joined the one that stays goes on; the one laid against it, turned and scaled, is no more.</summary>
+            public int id;
         }
+
+        enum Fit { Joined, Misfit, Overlapping }
 
         /// <summary>
         /// Which shells are turned over and joined. <paramref name="sameVertex"/>: two vertices at one
@@ -124,8 +139,20 @@ namespace SashaRX.MeshLab
             if (seams.Count == 0)
                 return plan;
 
+            for (int i = 0; i < seams.Count; ++i)
+            {
+                groups[shells.Find(seams[i].a0)].seams.Add(i);
+                groups[shells.Find(seams[i].b0)].seams.Add(i);
+            }
+
             var state = new State { triangles = triangles, seams = seams, shells = shells, groups = groups, weld = new DisjointSet(uv.Length), kept = new DisjointSet(uv.Length) };
-            var tried = new HashSet<(int, int)>();
+            int id = 0;
+            foreach (var group in groups.Values)
+                group.id = id++;
+            // Pairs left apart. A group that stays where it is keeps them as it grows, since the edge that did not fit
+            // is still among those the two share. One laid against another has that one's density from then on, so
+            // what did not fit it before is tried again.
+            var refused = new Dictionary<(int, int), Fit>();
             bool progress = true;
             while (progress)
             {
@@ -134,10 +161,23 @@ namespace SashaRX.MeshLab
                 {
                     token.ThrowIfCancellationRequested();
                     int a = shells.Find(seam.a0), b = shells.Find(seam.b0);
-                    if (a != b && tried.Add((Math.Min(a, b), Math.Max(a, b))) && Attempt(plan, state, a, b))
+                    if (a == b)
+                        continue;
+                    int one = groups[a].id, other = groups[b].id;
+                    var pair = (Math.Min(one, other), Math.Max(one, other));
+                    if (refused.ContainsKey(pair))
+                        continue;
+                    var fit = Attempt(plan, state, a, b);
+                    if (fit == Fit.Joined)
                         progress = true;
+                    else
+                        refused.Add(pair, fit);
                 }
             }
+            var standing = new HashSet<int>(groups.Values.Select(group => group.id));
+            var apart = refused.Where(pair => standing.Contains(pair.Key.Item1) && standing.Contains(pair.Key.Item2)).ToList();
+            plan.misfit = apart.Count(pair => pair.Value == Fit.Misfit);
+            plan.overlapping = apart.Count - plan.misfit;
             for (int v = 0; v < plan.vertex.Length; ++v)
                 plan.vertex[v] = state.weld.Find(v);
             plan.kept = Enumerable.Range(0, uv.Length).Select(state.kept.Find).ToArray();
@@ -154,54 +194,56 @@ namespace SashaRX.MeshLab
         }
 
         // One pair of groups: the smaller is laid against the other and joined to it, unless it does not fit or would overlap.
-        static bool Attempt(Plan plan, State state, int a, int b)
+        static Fit Attempt(Plan plan, State state, int a, int b)
         {
-            int countA = state.groups[a].faces.Count, countB = state.groups[b].faces.Count;
+            int countA = state.groups[a].faces, countB = state.groups[b].faces;
             // Of two alike, the one that comes later in the mesh moves.
             bool moveB = countB < countA || countB == countA && b > a;
             int still = moveB ? a : b, moved = moveB ? b : a;
-            var pairs = Pairs(state.seams, state.shells, still, moved);
-            if (!Move(plan.uv, pairs, state.groups[still], state.groups[moved], out var trial, out double scale))
+            var into = state.groups[still];
+            var from = state.groups[moved];
+            var pairs = Pairs(state, still, moved);
+            if (!Move(plan.uv, pairs, into, from, out var before, out double scale))
+                return Fit.Misfit;
+            if (Overlap(plan.uv, state, into, from))
             {
-                plan.misfit++;
-                return false;
+                for (int i = 0; i < before.Length; ++i)
+                    plan.uv[from.vertices[i]] = before[i];
+                return Fit.Overlapping;
             }
-            if (Overlap(trial, state.triangles, state.groups[still].faces, state.groups[moved].faces, state.test))
-            {
-                plan.overlapping++;
-                return false;
-            }
-            plan.uv = trial;
             foreach (var (vertex, onto, cut) in pairs)
             {
                 state.weld.Union(vertex, onto);
                 if (!cut)
                     state.kept.Union(vertex, onto);
             }
-            var into = state.groups[still];
-            var from = state.groups[moved];
+            foreach (var piece in from.pieces)
+                Measure(piece, plan.uv, state.triangles);
             state.shells.Union(still, moved);
-            into.faces.AddRange(from.faces);
+            into.pieces.AddRange(from.pieces);
+            into.faces += from.faces;
             into.vertices.AddRange(from.vertices);
+            into.seams.AddRange(from.seams);
             state.groups.Remove(still);
             state.groups.Remove(moved);
             state.groups.Add(state.shells.Find(still), into);
             plan.joined++;
             if (Math.Abs(scale - 1) > 0.01)
                 plan.scaled++;
-            return true;
+            return Fit.Joined;
         }
 
         // The vertices of the moved group on the edges it shares with the still one, each with the vertex it lands on.
-        static List<(int vertex, int onto, bool cut)> Pairs(List<Seam> seams, DisjointSet shells, int still, int moved)
+        static List<(int vertex, int onto, bool cut)> Pairs(State state, int still, int moved)
         {
+            // Every edge the two share is a seam of the moved group, which is the smaller; the longest first, as they stand.
+            var shared = state.groups[moved].seams.Where(i => state.shells.Find(state.seams[i].a0) == still || state.shells.Find(state.seams[i].b0) == still).ToList();
+            shared.Sort();
             var pairs = new List<(int, int, bool)>();
-            foreach (var seam in seams)
+            foreach (int i in shared)
             {
-                int a = shells.Find(seam.a0), b = shells.Find(seam.b0);
-                bool forward = a == still && b == moved;
-                if (!forward && !(a == moved && b == still))
-                    continue;
+                var seam = state.seams[i];
+                bool forward = state.shells.Find(seam.a0) == still;
                 pairs.Add(forward ? (seam.b0, seam.a0, seam.cut) : (seam.a0, seam.b0, seam.cut));
                 pairs.Add(forward ? (seam.b1, seam.a1, seam.cut) : (seam.a1, seam.b1, seam.cut));
             }
@@ -219,10 +261,12 @@ namespace SashaRX.MeshLab
                 if (!groups.TryGetValue(root, out var group))
                 {
                     group = new Group();
+                    group.pieces.Add(new Piece());
                     groups.Add(root, group);
                 }
-                group.faces.Add(f);
-                int sign = Math.Sign(Area(uv[triangles[f * 3]], uv[triangles[f * 3 + 1]], uv[triangles[f * 3 + 2]]));
+                group.pieces[0].faces.Add(f);
+                ++group.faces;
+                int sign = Math.Sign(MeshGeometry.DoubledUvArea(uv[triangles[f * 3]], uv[triangles[f * 3 + 1]], uv[triangles[f * 3 + 2]]));
                 if (sign == 0)
                     continue;
                 if (group.sign != 0 && group.sign != sign)
@@ -231,14 +275,13 @@ namespace SashaRX.MeshLab
             }
             foreach (int root in mixed)
                 groups[root].sign = 0;
+            foreach (var group in groups.Values)
+                Measure(group.pieces[0], uv, triangles);
             for (int v = 0; v < uv.Length; ++v)
                 if (groups.TryGetValue(shells.Find(v), out var group))
                     group.vertices.Add(v);
             return groups;
         }
-
-        static double Area(Vector2 a, Vector2 b, Vector2 c) =>
-            ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)c.x - a.x) * ((double)b.y - a.y);
 
         // The edges two shells share in one plane that the joins asked for cover; the longest first.
         static List<Seam> Seams(Vector3[] positions, Vector2[] uv, int[] triangles, DisjointSet shells,
@@ -298,7 +341,7 @@ namespace SashaRX.MeshLab
                 int v = triangles[i], w = triangles[i - i % 3 + (i + 1) % 3];
                 if (positions[v].Equals(positions[w]))
                     continue;
-                bool ordered = Before(positions[v], positions[w]);
+                bool ordered = MeshGeometry.ComparePositions(positions[v], positions[w]) < 0;
                 int low = ordered ? v : w, high = ordered ? w : v;
                 var key = (positions[low], positions[high]);
                 if (!uses.TryGetValue(key, out var list))
@@ -311,21 +354,14 @@ namespace SashaRX.MeshLab
             return uses;
         }
 
-        static bool Before(Vector3 a, Vector3 b)
-        {
-            int order = a.x.CompareTo(b.x);
-            if (order == 0) order = a.y.CompareTo(b.y);
-            if (order == 0) order = a.z.CompareTo(b.z);
-            return order < 0;
-        }
-
-        // The UVs with the moved group laid against the still one: the move (turned over when the two are of
-        // opposite hand now, and made larger or smaller by up to MaxScale when they differ in UV0 density) that
-        // takes every edge they share onto its other side. False when no such move fits them all.
-        static bool Move(Vector2[] uv, List<(int vertex, int onto, bool cut)> pairs, Group still, Group moved, out Vector2[] trial,
+        // Lays the moved group against the still one: the move (turned over when the two are of opposite hand
+        // now, and made larger or smaller by up to MaxScale when they differ in UV0 density) that takes every
+        // edge they share onto its other side. before: where the group's vertices were, to put them back.
+        // False, with nothing moved, when no such move fits every edge.
+        static bool Move(Vector2[] uv, List<(int vertex, int onto, bool cut)> pairs, Group still, Group moved, out Vector2[] before,
             out double scale)
         {
-            trial = uv;
+            before = null;
             scale = 1;
             bool flip = still.sign != moved.sign;
             double fx = 0, fy = 0, tx = 0, ty = 0;
@@ -367,32 +403,68 @@ namespace SashaRX.MeshLab
             double tolerance = (max - min).magnitude * SeamTolerance;
             if (pairs.Any(pair => (Placed(uv[pair.vertex]) - uv[pair.onto]).magnitude > tolerance))
                 return false;
-            trial = (Vector2[])uv.Clone();
+            before = moved.vertices.Select(v => uv[v]).ToArray();
             scale = size;
             foreach (int v in moved.vertices)
-                trial[v] = Placed(uv[v]);
+                uv[v] = Placed(uv[v]);
             // The shared edges lie on the still group's exactly: their vertices become one.
             foreach (var (vertex, onto, _) in pairs)
-                trial[vertex] = uv[onto];
+                uv[vertex] = uv[onto];
             return true;
         }
 
         static double Mirror(double y, bool flip) => flip ? -y : y;
 
-        // Whether a face of one group lies over a face of the other (edges and corners that only touch do not count).
-        static bool Overlap(Vector2[] uv, int[] triangles, List<int> still, List<int> moved, UvAtlasDiagnostics.IntersectionTest test)
+        // The box a face's UVs lie in.
+        static void Box(Vector2[] uv, int[] triangles, int face, out Vector2 min, out Vector2 max)
         {
-            var geometry = new RemeshNative.Geometry { uv = uv, indices = triangles };
-            (float min, float max, int face)[] Spans(List<int> faces) => faces.Select(f =>
-            {
-                float a = uv[triangles[f * 3]].x, b = uv[triangles[f * 3 + 1]].x, c = uv[triangles[f * 3 + 2]].x;
-                return (Mathf.Min(a, Mathf.Min(b, c)), Mathf.Max(a, Mathf.Max(b, c)), f);
-            }).OrderBy(span => span.Item1).ToArray();
+            Vector2 a = uv[triangles[face * 3]], b = uv[triangles[face * 3 + 1]], c = uv[triangles[face * 3 + 2]];
+            min = Vector2.Min(a, Vector2.Min(b, c));
+            max = Vector2.Max(a, Vector2.Max(b, c));
+        }
 
-            var first = Spans(still);
-            foreach (var span in Spans(moved))
-                for (int i = 0; i < first.Length && first[i].min <= span.max; ++i)
-                    if (first[i].max >= span.min && test.OverlapsInAtlas(geometry, first[i].face, span.face))
+        static void Measure(Piece piece, Vector2[] uv, int[] triangles)
+        {
+            piece.min = new Vector2(float.MaxValue, float.MaxValue);
+            piece.max = new Vector2(float.MinValue, float.MinValue);
+            foreach (int f in piece.faces)
+            {
+                Box(uv, triangles, f, out var min, out var max);
+                piece.min = Vector2.Min(piece.min, min);
+                piece.max = Vector2.Max(piece.max, max);
+            }
+        }
+
+        static bool Meet(Vector2 minA, Vector2 maxA, Vector2 minB, Vector2 maxB) =>
+            minA.x <= maxB.x && minB.x <= maxA.x && minA.y <= maxB.y && minB.y <= maxA.y;
+
+        // Whether a face of the moved group lies over a face of the still one (edges and corners that only touch do
+        // not count). Of the still group, which grows with every join, only what is near the moved one is looked at.
+        static bool Overlap(Vector2[] uv, State state, Group still, Group moved)
+        {
+            var triangles = state.triangles;
+            var boxes = new List<(Vector2 min, Vector2 max, int face)>(moved.faces);
+            var low = new Vector2(float.MaxValue, float.MaxValue);
+            var high = new Vector2(float.MinValue, float.MinValue);
+            foreach (int f in moved.pieces.SelectMany(piece => piece.faces))
+            {
+                Box(uv, triangles, f, out var min, out var max);
+                boxes.Add((min, max, f));
+                low = Vector2.Min(low, min);
+                high = Vector2.Max(high, max);
+            }
+            var near = new List<(Vector2 min, Vector2 max, int face)>();
+            foreach (int f in still.pieces.Where(piece => Meet(piece.min, piece.max, low, high)).SelectMany(piece => piece.faces))
+            {
+                Box(uv, triangles, f, out var min, out var max);
+                if (Meet(min, max, low, high))
+                    near.Add((min, max, f));
+            }
+            near.Sort((a, b) => a.min.x.CompareTo(b.min.x));
+            var geometry = new RemeshNative.Geometry { uv = uv, indices = triangles };
+            foreach (var box in boxes)
+                for (int i = 0; i < near.Count && near[i].min.x <= box.max.x; ++i)
+                    if (Meet(near[i].min, near[i].max, box.min, box.max) && state.test.OverlapsInAtlas(geometry, near[i].face, box.face))
                         return true;
             return false;
         }
@@ -403,8 +475,10 @@ namespace SashaRX.MeshLab
         /// nothing is joined. The copy's own UV0 is the source's (at a cut, one of the two).
         /// <paramref name="cutJunctions"/>: narrow junctions are cut in the joined layout, which is where a
         /// surface sewn from its pieces shows them (a wall around a door is a frame only once it is one island).
+        /// <paramref name="useAsync"/>: the shells are matched on a worker, where the operation's Cancel stops them;
+        /// the meshes are read and made on the calling thread. Without it the task is over when the call returns.
         /// </summary>
-        internal static Unfolded CopyForRepack(Mesh source, Vector2 metric, Joins joins = Joins.Mirrored, bool cutJunctions = false,
+        internal static async Task<Unfolded> CopyForRepack(Mesh source, Vector2 metric, Joins joins, bool cutJunctions, bool useAsync,
             CancellationToken token = default)
         {
             // A skinned mesh's vertices are not compared by their weights here, and a one-component UV0 has no layout to unfold.
@@ -419,7 +493,9 @@ namespace SashaRX.MeshLab
             Mesh split = null;
             int folded = 0;
             var triangles = topology.Triangles;
-            var parts = (joins & Joins.Mirrored) != 0 && source.uv.Length == source.vertexCount ? FoldParts(source.uv, triangles, out folded) : null;
+            var uv = source.uv;
+            var parts = (joins & Joins.Mirrored) != 0 && uv.Length == source.vertexCount
+                ? await ReverseUvTransfer.RunForwardCpuWork(_ => FoldParts(uv, triangles, out folded), useAsync, token) : null;
             if (parts != null)
             {
                 split = ReverseUvMesh.Copy(source, triangles, triangles.Select((_, i) => new Vector2(parts[i / 3], 0)).ToArray(), topology);
@@ -427,7 +503,7 @@ namespace SashaRX.MeshLab
             }
             try
             {
-                return Joined(split ? split : source, topology, metric, joins, cutJunctions, folded, token);
+                return await Joined(split ? split : source, topology, metric, joins, cutJunctions, folded, useAsync, token);
             }
             finally
             {
@@ -448,7 +524,7 @@ namespace SashaRX.MeshLab
             var shells = new DisjointSet(uv.Length);
             for (int f = 0; f < faceCount; ++f)
             {
-                hand[f] = Math.Sign(Area(uv[triangles[f * 3]], uv[triangles[f * 3 + 1]], uv[triangles[f * 3 + 2]]));
+                hand[f] = Math.Sign(MeshGeometry.DoubledUvArea(uv[triangles[f * 3]], uv[triangles[f * 3 + 1]], uv[triangles[f * 3 + 2]]));
                 shells.Union(triangles[f * 3], triangles[f * 3 + 1]);
                 shells.Union(triangles[f * 3], triangles[f * 3 + 2]);
             }
@@ -482,13 +558,15 @@ namespace SashaRX.MeshLab
 
         // topology: the submeshes before the fold split. A quad folded along its diagonal is two triangles in the
         // split mesh, and a quad again once the join gives both halves the same corners.
-        static Unfolded Joined(Mesh source, SubmeshTopology topology, Vector2 metric, Joins joins, bool cutJunctions, int folded, CancellationToken token)
+        static async Task<Unfolded> Joined(Mesh source, SubmeshTopology topology, Vector2 metric, Joins joins, bool cutJunctions, int folded, bool useAsync, CancellationToken token)
         {
             var uv = source.uv.Select(p => Vector2.Scale(p, metric)).ToArray();
             if (uv.Length != source.vertexCount)
                 return null;
             var triangles = source.triangles;
-            var plan = Find(source.vertices, uv, triangles, SameVertex(source), joins, token);
+            var positions = source.vertices;
+            var sameVertex = SameVertex(source);
+            var plan = await ReverseUvTransfer.RunForwardCpuWork(t => Find(positions, uv, triangles, sameVertex, joins, t), useAsync, token);
             if (plan.joined == 0)
             {
                 // Sewing asked for and nothing sewn: say what the edges between the shells are, or the log shows nothing at all.
@@ -518,7 +596,8 @@ namespace SashaRX.MeshLab
                     kept = ReverseUvMesh.Copy(source, triangles.Select(v => plan.kept[v]).ToArray(), new Vector2[triangles.Length], topology);
                     kept.name = source.name;
                 }
-                var junctions = cutJunctions ? UvJunctionCuts.Find(unfolded, corners, token, topology.FirstHalves()) : null;
+                var junctions = cutJunctions
+                    ? await ReverseUvTransfer.RunForwardCpuWork(t => UvJunctionCuts.Find(unfolded, corners, t, topology.FirstHalves()), useAsync, token) : null;
                 if (junctions != null && junctions.cuts > 0)
                 {
                     var tags = new Vector2[corners.Length];

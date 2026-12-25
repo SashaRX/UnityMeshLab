@@ -27,7 +27,7 @@ Related: theme T3 ("absolute epsilons that don't scale") of [the audit of 2026-0
 | Judge | Used by | Frame | Precision | Scope |
 |---|---|---|---|---|
 | `CountShellIssues` (GST:4723) | every legacy candidate choice in grouped transfer: transform vs interpolation, merged passes, `SelectBestCandidate`, the >50% reject gate | mesh local | float | one shell |
-| `TransferCandidateQuality` (TCQ) | final-recovery trigger and acceptance, final shell status | mesh local | double, but `issues` comes from `CountShellIssues` | one shell, 200k-comparison overlap scan |
+| `TransferCandidateQuality` (TCQ) | final-recovery trigger and acceptance, final shell status | mesh local | double, but `issues` comes from `CountShellIssues` | one shell, overlap scan with a budget of 2M comparisons or 64 a face |
 | `TransferUvQuality` (TUQ) | workflow: donor-seam trial trigger and acceptance, auto-tune input, benchmarks | rendered (`ctx.PreviewMatrix`, the TRS chain to the LODGroup root) | double | whole mesh, 2M-comparison overlap scan |
 | `AutoTuneScore` (ATS) | picks the published auto-tune attempt and stops the search when `Perfect` | from TUQ | — | all targets |
 
@@ -93,9 +93,9 @@ not a union.
 | Location | Scope and budget | Decision |
 |---|---|---|
 | TUQ:33-35 | whole mesh, 2M | trigger, acceptance, auto-tune |
-| TCQ:54-59 | own shell only, 200k | recovery; an incomplete scan blocks `Improves` |
+| TCQ:54-59 | own shell only, 2M or 64 a face | recovery; an incomplete scan blocks `Improves` |
 | GST:3967 | own shell; pairs or an incomplete scan add one issue | status |
-| GST:2216-2221 | whole source atlas, 200k | recovery gate |
+| GST:2216-2221 | whole source atlas, 2M or 64 a face | recovery gate |
 | GST candidate AABB checks | UV2 bounding boxes, not triangles | merged and transform candidates rejected |
 | GST force3D report (after the safety net) | force3D shell AABB against other shells' AABBs | `shellsOverlapFixed`; auto-tune `Perfect` requires 0 |
 | PlanarTransferRecovery, FSP, ForwardUvRejectedCuts | whole mesh, 2M; any new contact or an incomplete scan reverts | recovery |
@@ -147,7 +147,9 @@ not a union.
    subtracts them. Seam preparation removes exactly zero-area faces, so the
    prepared mesh can reach zero degenerate faces and be accepted for the
    deletion alone (UNVERIFIED end to end). This is the zero-area case of F5.
-8. **Scan budgets.** A shell large enough to exhaust its 200k-comparison scan
+8. **Scan budgets.** *(Done 2026-12-23: the scans of a shell and of the source atlas
+   take 2M comparisons or 64 a face, `GroupedShellTransfer.OverlapScanBudget`; a clean
+   layout needs about ten a face.)* A shell large enough to exhaust its 200k-comparison scan
    gets one issue and a Degraded status while the 2M whole-mesh scan is
    complete and clean. The trial trigger ignores an incomplete scan; auto-tune
    ranks incomplete scans second.
@@ -195,7 +197,7 @@ furniture corpus (`report.py --baseline … --require-no-regressions`).
 
 ## Multi-agent audit of 2026-07-18
 
-Status: a partial audit of both transfer generations, kept for what is still in the code. Most findings were fixed on 2026-08-06 (PRs #156, #183, #171, #186, #128, #180). Still there on 2026-12-23: the `groupId` gate on both paths of `SymmetrySplitShells` (lines 380 and 400), the absolute `1e-10` area in `CountShellIssues` (`GroupedShellTransfer.cs:5288`), and in `HierarchicalRepack` the `0.35` UV-bbox cap (`GenerateProxySamples`), stage D voting without a normal gate (a thin panel's two sides mix), the floor of 3 samples per face, and a mesh without UV0 that never falls from `ProxyMode.Clean` to Auto; `BboxOverlapRatio` giving 0 for a degenerate box and `DetectFoldCount` taking its thresholds without a mesh. Check any other finding against the code before taking it as fixed. Line numbers below are those of 2026-07-18.
+Status: a partial audit of both transfer generations, kept for what is still in the code. Most findings were fixed on 2026-08-06 (PRs #156, #183, #171, #186, #128, #180). Still there on 2026-12-23: the `groupId` gate on both paths of `SymmetrySplitShells.NearestShell` (a shell it refuses has been looked at on its own since 2026-12-24), the absolute `1e-10` area in `CountShellIssues` (`GroupedShellTransfer.cs:5288`), and in `HierarchicalRepack` the `0.35` UV-bbox cap (`GenerateProxySamples`), stage D voting without a normal gate (a thin panel's two sides mix), the floor of 3 samples per face, and a mesh without UV0 that never falls from `ProxyMode.Clean` to Auto; and `BboxOverlapRatio` giving 0 for a degenerate box. Check any other finding against the code before taking it as fixed. Line numbers below are those of 2026-07-18.
 
 > Multi-agent audit of BOTH transfer generations. 4 of 9 subsystem
 > reviewers completed (classic core, classic repack, SymSplit,

@@ -155,10 +155,10 @@ namespace SashaRX.MeshLab
 
             // Build spatial grid for fast neighbor lookup
             float cellSize = radius;
-            var grid = new Dictionary<long, List<int>>();
+            var grid = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int i = 0; i < count; i++)
             {
-                long key = SpatialKey(positions[i], cellSize);
+                var key = Vector3Int.FloorToInt(positions[i] / cellSize);
                 if (!grid.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
@@ -176,9 +176,7 @@ namespace SashaRX.MeshLab
                 Parallel.For(0, count, v =>
                 {
                     Vector3 p = positions[v];
-                    int cx = Mathf.FloorToInt(p.x / cellSize);
-                    int cy = Mathf.FloorToInt(p.y / cellSize);
-                    int cz = Mathf.FloorToInt(p.z / cellSize);
+                    var own = Vector3Int.FloorToInt(p / cellSize);
 
                     float weightSum = 1f; // self weight
                     float aoSum = src[v];
@@ -188,8 +186,7 @@ namespace SashaRX.MeshLab
                     // cells cannot turn this into O(n²).
                     for (int k = 0; k < 27 && checks < MaxSpatialNeighborsPerVertex; k++)
                     {
-                        long nkey = PackKey(cx + k / 9 - 1, cy + k / 3 % 3 - 1, cz + k % 3 - 1);
-                        if (!grid.TryGetValue(nkey, out var cell)) continue;
+                        if (!grid.TryGetValue(own + new Vector3Int(k / 9 - 1, k / 3 % 3 - 1, k % 3 - 1), out var cell)) continue;
                         // Rotate the sample window per vertex so a cell that exceeds the
                         // budget does not always contribute its lowest indices.
                         int start = cell.Count > 0 ? v % cell.Count : 0;
@@ -244,19 +241,6 @@ namespace SashaRX.MeshLab
                 var blurred = Apply(channel, mesh, blur);
                 for (int i = 0; i < colors.Length; i++) { var col = colors[i]; col[c] = blurred[i]; colors[i] = col; }
             }
-        }
-
-        static long SpatialKey(Vector3 p, float cellSize)
-        {
-            return PackKey(
-                Mathf.FloorToInt(p.x / cellSize),
-                Mathf.FloorToInt(p.y / cellSize),
-                Mathf.FloorToInt(p.z / cellSize));
-        }
-
-        static long PackKey(int x, int y, int z)
-        {
-            return ((long)x * 73856093L) ^ ((long)y * 19349663L) ^ ((long)z * 83492791L);
         }
 
         /// <summary>

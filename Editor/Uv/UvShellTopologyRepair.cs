@@ -53,17 +53,6 @@ namespace SashaRX.MeshLab
             return Disk(indices,vertices,token);
         }
 
-        static (double length,double x,double y) Frame(Vector3 a,Vector3 b,Vector3 c)
-        {
-            double x=(double)b.x-a.x,y=(double)b.y-a.y,z=(double)b.z-a.z;
-            double u=(double)c.x-a.x,v=(double)c.y-a.y,w=(double)c.z-a.z;
-            double length=Math.Sqrt(x*x+y*y+z*z),dot=x*u+y*v+z*w;
-            double cx=y*w-z*v,cy=z*u-x*w,cz=x*v-y*u;
-            return (length,dot/length,Math.Sqrt(cx*cx+cy*cy+cz*cz)/length);
-        }
-        static double Area(Vector2 a,Vector2 b,Vector2 c)
-            =>((double)b.x-a.x)*((double)c.y-a.y)-((double)b.y-a.y)*((double)c.x-a.x);
-
         internal static bool IsGeometricDisk(Vector3[] corners,CancellationToken token)
         {
             if(corners==null || corners.Length<3 || corners.Length%3!=0) return false;
@@ -134,7 +123,7 @@ namespace SashaRX.MeshLab
             winding=0;
             for(int f=0;f<faceCount;++f)
             {
-                double a=Area(original[f*3],original[f*3+1],original[f*3+2]);
+                double a=MeshGeometry.DoubledUvArea(original[f*3],original[f*3+1],original[f*3+2]);
                 if(a==0) continue;
                 if(winding!=0 && Math.Sign(a)!=winding) {reason="mixed authored winding";return false;}
                 winding=Math.Sign(a);
@@ -156,7 +145,7 @@ namespace SashaRX.MeshLab
             for(int f=0;f<faces.Length;++f)
             {
                 int a=indices[f*3],b=indices[f*3+1],c=indices[f*3+2];
-                var frame=Frame(input[a],input[b],input[c]);restArea+=frame.length*frame.y;
+                var frame=ReverseUvTransfer.TriangleFrame(input[a],input[b],input[c]);restArea+=frame.length*frame.y;
                 seedArea+=Math.Abs(((double)flat[b*2]-flat[a*2])*((double)flat[c*2+1]-flat[a*2+1])
                     -((double)flat[b*2+1]-flat[a*2+1])*((double)flat[c*2]-flat[a*2]));
             }
@@ -178,12 +167,12 @@ namespace SashaRX.MeshLab
             improved=false;
             for(int f=0;f<original.Length/3;++f)
             {
-                int c=f*3;var frame=metricFrames==null?Frame(corners[c],corners[c+1],corners[c+2]):metricFrames[f];
+                int c=f*3;var frame=metricFrames==null?ReverseUvTransfer.TriangleFrame(corners[c],corners[c+1],corners[c+2]):metricFrames[f];
                 double before=ReverseUvTransfer.TriangleAnisotropy(frame,original[c],original[c+1],original[c+2]);
                 double after=ReverseUvTransfer.TriangleAnisotropy(frame,candidate[c],candidate[c+1],candidate[c+2]);
                 if(!double.IsFinite(after) || after>maxAnisotropy || !UvTransferTolerance.MetricFits(after,before,relativeStretchTolerance))
                 {reason=$"face {f} metric {before:G8}->{after:G8}";return false;}
-                if(winding!=0 && Math.Sign(Area(candidate[c],candidate[c+1],candidate[c+2]))!=winding)
+                if(winding!=0 && Math.Sign(MeshGeometry.DoubledUvArea(candidate[c],candidate[c+1],candidate[c+2]))!=winding)
                 {reason="winding change";return false;}
                 improved|=!double.IsFinite(before) || after<before*.999999;
             }

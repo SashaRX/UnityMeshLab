@@ -79,7 +79,7 @@ namespace SashaRX.MeshLab
                     for(int e=0;e<3;++e)
                     {
                         int a=f*3+e,b=f*3+(e+1)%3;var x=(points[a],uv[a]);var y=(points[b],uv[b]);
-                        if(Compare(x.Item1,y.Item1)>0) {(x,y)=(y,x);(a,b)=(b,a);}
+                        if(MeshGeometry.ComparePositions(x.Item1,y.Item1)>0) {(x,y)=(y,x);(a,b)=(b,a);}
                         var key=(x,y);
                         if(!edges.TryGetValue(key,out var uses))
                         {uses=new List<(int,int,int)>();edges.Add(key,uses);}
@@ -139,8 +139,8 @@ namespace SashaRX.MeshLab
                     int t=f*3;double after=TriangleAnisotropy(frames[f],candidate[t],candidate[t+1],candidate[t+2]);
                     double before=TriangleAnisotropy(frames[f],uv[t],uv[t+1],uv[t+2]);
                     if(!(after<=options.maxAnisotropy) || !UvTransferTolerance.MetricFits(after,before,options.relativeStretchTolerance)) return false;
-                    if(Math.Sign(Cross(candidate[t+1]-candidate[t],candidate[t+2]-candidate[t]))
-                        !=Math.Sign(Cross(uv[t+1]-uv[t],uv[t+2]-uv[t]))) return false;
+                    if(Math.Sign(MeshGeometry.Cross(candidate[t+1]-candidate[t],candidate[t+2]-candidate[t]))
+                        !=Math.Sign(MeshGeometry.Cross(uv[t+1]-uv[t],uv[t+2]-uv[t]))) return false;
                 }
                 return true;
             }
@@ -188,8 +188,8 @@ namespace SashaRX.MeshLab
                 double ex=((double)v.x-u.x)/length,ey=((double)v.y-u.y)/length,height=Math.Sqrt(height2);
                 third=new Vector2((float)(u.x+ex*x-ey*height),(float)(u.y+ey*x+ex*height));
                 var triangle=new Vector2[3];triangle[a]=u;triangle[b]=v;triangle[c]=third;
-                int winding=Math.Sign(Cross(uv[t+1]-uv[t],uv[t+2]-uv[t]));
-                if(Math.Sign(Cross(triangle[1]-triangle[0],triangle[2]-triangle[0]))!=winding)
+                int winding=Math.Sign(MeshGeometry.Cross(uv[t+1]-uv[t],uv[t+2]-uv[t]));
+                if(Math.Sign(MeshGeometry.Cross(triangle[1]-triangle[0],triangle[2]-triangle[0]))!=winding)
                     third=new Vector2((float)(u.x+ex*x+ey*height),(float)(u.y+ey*x-ex*height));
                 return true;
             }
@@ -208,13 +208,6 @@ namespace SashaRX.MeshLab
                     result[t+k]=value;
                 }
                 return true;
-            }
-
-            static int Compare(Vector3 a,Vector3 b)
-            {
-                int c=a.x.CompareTo(b.x);
-                if(c==0) c=a.y.CompareTo(b.y);
-                return c==0?a.z.CompareTo(b.z):c;
             }
         }
     }

@@ -40,10 +40,6 @@ namespace SashaRX.MeshLab
             report.finalPackingFootprints=false;report.finalPackingNative=false;
             report.finalPackingFamilies=0;report.finalPackingScale=0;
             report.resolutionLimitedFaces=0;
-            // Every path packs at the requested density; Fill then tests denser
-            // atlases whose gutter grows with the density (see the end).
-            bool fill=options.fillFinalAtlas;
-            options=options.AtDensity(1);
             var included=only==null?null:new HashSet<ReverseUvTransfer.Surface>(only);
             var surfaces = levels.SelectMany(l => l).Where(s=>included==null || included.Contains(s)).ToArray();
             // A region label can survive independent placement/rescue of its
@@ -190,8 +186,8 @@ namespace SashaRX.MeshLab
                             && !ReverseUvShellPrecision.Fits(metricFrames[group][f],uv[f*3],uv[f*3+1],uv[f*3+2],options.maxAnisotropy))
                             return Refuse(group,$"face {f}: final texel precision/absolute metric {metric:G6}");
                         if(!(options.regroupPreparedAtlas && ReverseUvShellPrecision.ResolutionLimited(metricFrames[group][f],uv[f*3],uv[f*3+1],uv[f*3+2])) && !MetricFits(metric,metrics[group][f],
-                            Altitude(s.pixels[t],s.pixels[t+1],s.pixels[t+2]),
-                            Altitude(uv[f*3],uv[f*3+1],uv[f*3+2]),options)) return Refuse(group,$"face {f}: metric {metrics[group][f]:G6} -> {metric:G6}");
+                            ReverseUvShellPrecision.Altitude(s.pixels[t],s.pixels[t+1],s.pixels[t+2]),
+                            ReverseUvShellPrecision.Altitude(uv[f*3],uv[f*3+1],uv[f*3+2]),options)) return Refuse(group,$"face {f}: metric {metrics[group][f]:G6} -> {metric:G6}");
                     }
                     foreach(var scanInput in scans[group])
                     {
@@ -260,7 +256,8 @@ namespace SashaRX.MeshLab
                 }
                 int side;float scale;
                 Vector2[][] packed;bool freshFootprints=false;
-                bool footprintImproved=false;var search=new ReverseUvFootprintPacking.Diagnostics();
+                bool footprintImproved=false,native=false;var search=new ReverseUvFootprintPacking.Diagnostics();
+                // Every path packs at the requested density; Fill then tests denser atlases (see the end).
                 if(options.frozenShellCascade && !options.preserveProjectedOverlap)
                 {
                     packed=ReverseUvNativeFamilyPacking.TryPack(coordinates,16,options,token,Valid,
@@ -268,7 +265,7 @@ namespace SashaRX.MeshLab
                     if(packed==null) throw new InvalidOperationException("Classic frozen-group Repack failed; no atlas or shell fragments were published. "
                         +string.Join("; ",refusals.Take(12).Select(p=>$"family {p.Key} '{groups[p.Key][0].surface.input.key}': {p.Value}")));
                     (packed,side)=AlignAndCompactFrozen(coordinates,groups,options,token,(packed,side,scale),Valid,AuditAtlas);
-                    search.nativePacked=true;footprintImproved=true;
+                    native=true;footprintImproved=true;
                     UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Frozen groups: classic Repack of {groups.Length} families, {side}px, {options.seedDensity*scale:G6} tex/m, final padding {options.padding}px.");
                 }
                 else if(options.regroupPreparedAtlas)
@@ -285,43 +282,39 @@ namespace SashaRX.MeshLab
                                 out scale,out side,allowLargerCanvas:true,fixedScale:density,validateAtlas:AuditAtlas,footprints:footprints,chartSession:chartSession);
                             if(packed!=null) break;
                         }
-                    bool nativeSelected=packed!=null;
+                    native=packed!=null;
                     // Different shells favour different packing orders and
                     // resolutions. Compare a complete contour repack with the
                     // native candidate; a smaller density alone cannot win.
                     try
                     {
-                        var candidate=ReverseUvFamilyPacking.Pack(coordinates,options,token,out int candidateSide,out float candidateScale,Valid);
-                        int completedSide=candidateSide;
-                        candidate=ReverseUvFootprintPacking.Improve(coordinates,candidate,candidateSide,candidateScale,
-                            options,token,Valid,out candidateScale,out _,search,resized=>completedSide=resized,testNative:false);
-                        if((packed==null || BoundsCost(candidate,candidateScale)<BoundsCost(packed,scale))
-                            && AuditAtlas(candidate,completedSide).Count==0)
-                        {packed=candidate;scale=candidateScale;side=completedSide;nativeSelected=search.nativePacked;}
+                        var candidate=ReverseUvFamilyPacking.Pack(coordinates,options,token,out int candidateSide,Valid);
+                        candidate=ReverseUvFootprintPacking.Improve(coordinates,candidate,candidateSide,options,token,Valid,out _,search);
+                        if((packed==null || BoundsCost(candidate,1)<BoundsCost(packed,scale))
+                            && AuditAtlas(candidate,candidateSide).Count==0)
+                        {packed=candidate;scale=1;side=candidateSide;native=false;}
                     }
                     catch(InvalidOperationException error)
                     {UvtLog.Info(UvtLog.Category.Repack,"[ReverseUV] Alternative complete shell repack refused: "+error.Message);}
                     if(packed==null) throw new InvalidOperationException("Complete shell Repack could not produce an audited atlas.");
-                    search.nativePacked=nativeSelected;footprintImproved=true;
-                    UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Complete shell Repack: {groups.Length} LOD groups, {side}px, scale {scale:G6}, native {nativeSelected}, {timing.ElapsedMilliseconds} ms.");
+                    footprintImproved=true;
+                    UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Complete shell Repack: {groups.Length} LOD groups, {side}px, scale {scale:G6}, native {native}, {timing.ElapsedMilliseconds} ms.");
                 }
                 else
                 {
-                try {packed=ReverseUvFamilyPacking.Pack(coordinates,options,token,out side,out scale,Valid);}
+                scale=1;
+                try {packed=ReverseUvFamilyPacking.Pack(coordinates,options,token,out side,Valid);}
                 catch(InvalidOperationException error)
                 {
                     report.finalPackingRectangleRefusal=error.Message;
                     packed=ReverseUvFootprintPacking.PackFresh(coordinates,previousSide,options,token,Valid,out side);
-                    scale=1;freshFootprints=true;
+                    freshFootprints=true;
                     UvtLog.Info(UvtLog.Category.Repack,"[ReverseUV] Rectangle trial refused; packed family footprints on an empty canvas: "+error.Message);
                 }
                 if(logTiming) UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Family rectangles: {timing.ElapsedMilliseconds} ms. Test triangle footprints.");
-                int completedSide=side;
-                packed = ReverseUvFootprintPacking.Improve(coordinates,packed,side,scale,options,token,Valid,
-                    out scale,out footprintImproved,search,resized=>completedSide=resized);
-                side=completedSide;
+                packed = ReverseUvFootprintPacking.Improve(coordinates,packed,side,options,token,Valid,out footprintImproved,search);
                 }
-                if(fill)
+                if(options.fillFinalAtlas)
                 {
                     // A denser atlas only packs tighter on a finer pixel grid: its
                     // gutter grows with the density, so a bake at the requested
@@ -331,18 +324,24 @@ namespace SashaRX.MeshLab
                     foreach(float multiple in new[] {1.5f,2f,3f,4f,6f,8f})
                     {
                         float density=requested*multiple;var denser=options.AtDensity(density);
-                        var candidate=ReverseUvNativeFamilyPacking.TryPack(coordinates,16,denser,token,Valid,
-                            out float candidateScale,out int candidateSide,allowLargerCanvas:true,fixedScale:density,
-                            validateAtlas:AuditAtlas,footprints:footprints,chartSession:chartSession);
-                        if(candidate==null || BoundsCost(candidate,candidateScale)>=cost*(1-1e-4)) continue;
-                        packed=candidate;scale=candidateScale;side=candidateSide;cost=BoundsCost(packed,scale);
-                        gutter=denser.padding;search.nativePacked=true;
+                        try
+                        {
+                            var candidate=ReverseUvNativeFamilyPacking.TryPack(coordinates,16,denser,token,Valid,
+                                out float candidateScale,out int candidateSide,allowLargerCanvas:true,fixedScale:density,
+                                validateAtlas:AuditAtlas,footprints:footprints,chartSession:chartSession);
+                            if(candidate==null || BoundsCost(candidate,candidateScale)>=cost*(1-1e-4)) continue;
+                            packed=candidate;scale=candidateScale;side=candidateSide;cost=BoundsCost(packed,scale);
+                            gutter=denser.padding;native=true;
+                        }
+                        // The atlas in hand has passed its audit: a denser one that does not is only not taken.
+                        catch(InvalidOperationException error)
+                        {UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Fill at {multiple:G3}x the packed density refused: {error.Message}");}
                     }
                     UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Fill: {scale/requested:G3}x the packed density, {side}px, gutter {gutter}px.");
                 }
                 if(AuditAtlas(packed,side).Count>0)
                     throw new InvalidOperationException("Complete shared-shell placement contains an unexpected UV overlap.");
-                if(logTiming) UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Final family packing: {timing.ElapsedMilliseconds} ms, footprint improvement {footprintImproved}; native {search.nativePacked}; moved {search.tightenedFamilies}; completed orders {search.completedOrders}; search work {search.tighteningWork}/{search.repackingWork}; validations {search.validations}.");
+                if(logTiming) UvtLog.Info(UvtLog.Category.Repack,$"[ReverseUV] Final family packing: {timing.ElapsedMilliseconds} ms, footprint improvement {footprintImproved}; native {native}; moved {search.tightenedFamilies}; completed orders {search.completedOrders}; search work {search.tighteningWork}/{search.repackingWork}; validations {search.validations}.");
                 if(logTiming && search.refusedOrders.Count>0) UvtLog.Info(UvtLog.Category.Repack,"[ReverseUV] Footprint trials: "+string.Join("; ",search.refusedOrders));
                 var replacements = surfaces.ToDictionary(s => s,s => new Vector2[s.pixels.Length]);
                 for (int g = 0; g < groups.Length; ++g)
@@ -369,7 +368,8 @@ namespace SashaRX.MeshLab
                         if(limited && !ReverseUvShellPrecision.Fits(frame,uv[t],uv[t+1],uv[t+2],options.maxAnisotropy))
                             throw new InvalidOperationException("Final UV precision adjustment exceeded the 0.01 texel budget.");
                         if (!limited && !MetricFits(newMetric,oldMetric,
-                            Altitude(input[t],input[t+1],input[t+2]),Altitude(uv[t],uv[t+1],uv[t+2]),options))
+                            ReverseUvShellPrecision.Altitude(input[t],input[t+1],input[t+2]),
+                            ReverseUvShellPrecision.Altitude(uv[t],uv[t+1],uv[t+2]),options))
                             throw new InvalidOperationException($"Final packing cannot preserve LOD{surface.lod} '{surface.input?.key}' face {f} at float precision (anisotropy {oldMetric:G6} -> {newMetric:G6}).");
                     }
                 foreach (var surface in surfaces) surface.pixels = replacements[surface];
@@ -378,7 +378,7 @@ namespace SashaRX.MeshLab
                 report.finalPackingFamilies=groups.Length;
                 report.finalPackingScale=scale;
                 report.finalPackingFootprints=freshFootprints || footprintImproved;
-                report.finalPackingNative=search.nativePacked;
+                report.finalPackingNative=native;
                 return side;
             }
             catch (InvalidOperationException error)
@@ -425,7 +425,7 @@ namespace SashaRX.MeshLab
                 :ReverseUvTransfer.TriangleAnisotropy(surface.positions[surface.indices[corner]],
                     surface.positions[surface.indices[corner+1]],surface.positions[surface.indices[corner+2]],a,b,c);
 
-        static double BoundsCost(Vector2[][] groups,float scale)
+        internal static double BoundsCost(Vector2[][] groups,float scale)
         {
             var points=groups.SelectMany(p=>p).ToArray();var min=points.Aggregate(Vector2.Min);var max=points.Aggregate(Vector2.Max);
             return ((double)max.x-min.x)*((double)max.y-min.y)/(scale*(double)scale);
@@ -442,12 +442,5 @@ namespace SashaRX.MeshLab
                 && (UvTransferTolerance.MetricFits(current,baseline,options.relativeStretchTolerance)
                     || (oldAltitude>0 && newAltitude>0
                         && Math.Max(oldAltitude,newAltitude)<=options.boundaryToleranceTexels));
-
-        static double Altitude(Vector2 a,Vector2 b,Vector2 c)
-        {
-            double ex=(double)b.x-a.x,ey=(double)b.y-a.y,dx=(double)c.x-a.x,dy=(double)c.y-a.y;
-            double longest=Math.Sqrt(Math.Max(ex*ex+ey*ey,Math.Max(dx*dx+dy*dy,(dx-ex)*(dx-ex)+(dy-ey)*(dy-ey))));
-            return longest>0?Math.Abs(ex*dy-ey*dx)/longest:0;
-        }
     }
 }
