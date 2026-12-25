@@ -73,6 +73,17 @@ namespace SashaRX.MeshLab.Tests
         public void TheCodeOfAProjectWithoutSidecarsHasNoStep() => Assert.IsFalse(PostprocessorDefineManager.InModelImport);
 #endif
 
+#if MESHLAB_SIDECAR_IMPORT
+        [Test]
+        public void WithTheDefineUnityHashesTheStep()
+        {
+            Assert.IsTrue(PostprocessorDefineManager.InModelImport);
+            var words = typeof(AssetPostprocessor).Assembly.GetType("UnityEditor.AssetPostprocessingInternal").GetMethod("GetMeshProcessorsHashString", BindingFlags.Static | BindingFlags.NonPublic);
+            string hashed = (string)words.Invoke(null, null);
+            Debug.Log("HASHED " + hashed);
+            StringAssert.Contains("SashaRX.MeshLab.Uv2AssetPostprocessor, SashaRX.UnityMeshLab.Editor", hashed);
+        }
+#endif
         [Test]
         public void TheDefineJoinsTheProjectsOwnAndLeavesThemAsTheyWere()
         {

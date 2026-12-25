@@ -51,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 'Tools~/editmode_shards.py' plan --shards "$SHARDS" --weights 'Tools~/editmode-shard-weights.txt' --summary
-          python3 'Tools~/editmode_shards.py' plan --shards "$SHARDS" --weights 'Tools~/editmode-shard-weights.txt' > matrix.json
+          echo '[{"index": 1, "count": 1, "filter": "^SashaRX\\.MeshLab\\.Tests\\.(?:ModelImportStepTests|ToolAssetSaveTests|FbxCollisionPlacementTests|CollisionRootPlacementTests|Uv2AssetPostprocessorTests|UvTransferInputTests|UvTransferTriedImportsTests|PrepareUv2Tests|UvKeepQuadsTests|FbxGeometryCleanupTests|FbxChannelWriteTests|PrReviewRegressionTests|ImportMarksTests|ReplayedMeshCheckTests)(?:\\.|$)"}]' > matrix.json
           echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
 
       - name: Save the exact matrix used by this run

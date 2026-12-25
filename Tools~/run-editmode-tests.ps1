@@ -151,6 +151,14 @@ try {
     foreach ($folder in @('Assets','ProjectSettings','Packages')) {
         Copy-Item -LiteralPath (Join-Path $TemplateProject $folder) -Destination $consumer -Recurse
     }
+    # TEMPORARY CHECK, never merged: the project as Sidecar UV2 Mode leaves it, with Mesh Lab's import step compiled.
+    $playerSettings = Join-Path $consumer 'ProjectSettings/ProjectSettings.asset'
+    $text = [IO.File]::ReadAllText($playerSettings)
+    if ($text -match '(?m)^  scriptingDefineSymbols: \{\}') { $text = $text -replace '(?m)^  scriptingDefineSymbols: \{\}', "  scriptingDefineSymbols:`n    Standalone: MESHLAB_SIDECAR_IMPORT" }
+    elseif ($text -match '(?m)^    Standalone: (?=.*$)' -and $text -match '(?ms)^  scriptingDefineSymbols:\s*?\n(?:    [^\n]*\n)*?    Standalone: ') { $text = $text -replace '(?ms)(^  scriptingDefineSymbols:\s*?\n(?:    [^\n]*\n)*?    Standalone: )', '$1MESHLAB_SIDECAR_IMPORT;' }
+    else { $text = $text -replace '(?m)^  scriptingDefineSymbols:', "  scriptingDefineSymbols:`n    Standalone: MESHLAB_SIDECAR_IMPORT" }
+    [IO.File]::WriteAllText($playerSettings, $text)
+    Write-Output ('Defines: ' + (($text -split "`n") | Select-String -Pattern 'scriptingDefineSymbols' -Context 0,3 | Out-String))
     $manifestPath = Join-Path $consumer 'Packages/manifest.json'
     $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable
     $manifest.dependencies['com.sasharx.unitymeshlab'] = 'file:' + $packageRoot.Replace('\','/')
