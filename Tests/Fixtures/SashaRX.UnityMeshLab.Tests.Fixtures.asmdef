@@ -1,16 +1,22 @@
 {
-  "name": "SashaRX.UnityMeshLab.Tests.Fixtures",
-  "rootNamespace": "SashaRX.MeshLab.Tests",
-  "references": [],
-  "includePlatforms": [],
-  "excludePlatforms": [],
-  "allowUnsafeCode": false,
-  "overrideReferences": false,
-  "precompiledReferences": [],
-  "autoReferenced": false,
-  "defineConstraints": [
-    "UNITY_INCLUDE_TESTS"
-  ],
-  "versionDefines": [],
-  "noEngineReferences": false
+    "name": "SashaRX.UnityMeshLab.Tests.Fixtures",
+    "rootNamespace": "SashaRX.MeshLab.Tests",
+    "references": [],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.test-framework",
+            "expression": "",
+            "define": "MESHLAB_SIDECAR_IMPORT"
+        }
+    ],
+    "noEngineReferences": false
 }

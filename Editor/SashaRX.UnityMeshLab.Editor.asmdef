@@ -1,31 +1,38 @@
 {
-  "name": "SashaRX.UnityMeshLab.Editor",
-  "rootNamespace": "SashaRX.MeshLab",
-  "references": [
-    "SashaRX.UnityMeshLab.Core",
-    "SashaRX.UnityMeshLab.Probes",
-    "SashaRX.UnityMeshLab.Visibility",
-    "Unity.Formats.Fbx.Editor",
-    "Autodesk.Fbx"
-  ],
-  "includePlatforms": ["Editor"],
-  "excludePlatforms": [],
-  "allowUnsafeCode": true,
-  "overrideReferences": false,
-  "precompiledReferences": [],
-  "autoReferenced": true,
-  "defineConstraints": [],
-  "versionDefines": [
-    {
-      "name": "com.unity.formats.fbx",
-      "expression": "",
-      "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER"
-    },
-    {
-      "name": "com.unity.modules.ai",
-      "expression": "",
-      "define": "MESHLAB_AI_MODULE"
-    }
-  ],
-  "noEngineReferences": false
+    "name": "SashaRX.UnityMeshLab.Editor",
+    "rootNamespace": "SashaRX.MeshLab",
+    "references": [
+        "SashaRX.UnityMeshLab.Core",
+        "SashaRX.UnityMeshLab.Probes",
+        "SashaRX.UnityMeshLab.Visibility",
+        "Unity.Formats.Fbx.Editor",
+        "Autodesk.Fbx"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": true,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.formats.fbx",
+            "expression": "",
+            "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER"
+        },
+        {
+            "name": "com.unity.modules.ai",
+            "expression": "",
+            "define": "MESHLAB_AI_MODULE"
+        },
+        {
+            "name": "com.unity.test-framework",
+            "expression": "",
+            "define": "MESHLAB_SIDECAR_IMPORT"
+        }
+    ],
+    "noEngineReferences": false
 }

@@ -1,24 +1,29 @@
 {
-  "name": "SashaRX.UnityMeshLab.Probes",
-  "rootNamespace": "SashaRX.MeshLab",
-  "references": [
-    "SashaRX.UnityMeshLab.Core"
-  ],
-  "includePlatforms": [
-    "Editor"
-  ],
-  "excludePlatforms": [],
-  "allowUnsafeCode": false,
-  "overrideReferences": false,
-  "precompiledReferences": [],
-  "autoReferenced": true,
-  "defineConstraints": [],
-  "versionDefines": [
-    {
-      "name": "com.unity.modules.ai",
-      "expression": "",
-      "define": "MESHLAB_AI_MODULE"
-    }
-  ],
-  "noEngineReferences": false
+    "name": "SashaRX.UnityMeshLab.Probes",
+    "rootNamespace": "SashaRX.MeshLab",
+    "references": [
+        "SashaRX.UnityMeshLab.Core"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.ai",
+            "expression": "",
+            "define": "MESHLAB_AI_MODULE"
+        },
+        {
+            "name": "com.unity.test-framework",
+            "expression": "",
+            "define": "MESHLAB_SIDECAR_IMPORT"
+        }
+    ],
+    "noEngineReferences": false
 }

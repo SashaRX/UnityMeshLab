@@ -1,40 +1,45 @@
 {
-  "name": "SashaRX.UnityMeshLab.Tests.Editor",
-  "rootNamespace": "SashaRX.MeshLab.Tests",
-  "references": [
-    "SashaRX.UnityMeshLab.Editor",
-    "SashaRX.UnityMeshLab.Core",
-    "SashaRX.UnityMeshLab.Probes",
-    "SashaRX.UnityMeshLab.Visibility",
-    "SashaRX.UnityMeshLab.Tests.Fixtures",
-    "Autodesk.Fbx",
-    "UnityEngine.TestRunner",
-    "UnityEditor.TestRunner"
-  ],
-  "includePlatforms": [
-    "Editor"
-  ],
-  "excludePlatforms": [],
-  "allowUnsafeCode": false,
-  "overrideReferences": true,
-  "precompiledReferences": [
-    "nunit.framework.dll"
-  ],
-  "autoReferenced": false,
-  "defineConstraints": [
-    "UNITY_INCLUDE_TESTS"
-  ],
-  "versionDefines": [
-    {
-      "name": "com.unity.modules.ai",
-      "expression": "",
-      "define": "MESHLAB_AI_MODULE"
-    },
-    {
-      "name": "com.unity.formats.fbx",
-      "expression": "",
-      "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER"
-    }
-  ],
-  "noEngineReferences": false
+    "name": "SashaRX.UnityMeshLab.Tests.Editor",
+    "rootNamespace": "SashaRX.MeshLab.Tests",
+    "references": [
+        "SashaRX.UnityMeshLab.Editor",
+        "SashaRX.UnityMeshLab.Core",
+        "SashaRX.UnityMeshLab.Probes",
+        "SashaRX.UnityMeshLab.Visibility",
+        "SashaRX.UnityMeshLab.Tests.Fixtures",
+        "Autodesk.Fbx",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.ai",
+            "expression": "",
+            "define": "MESHLAB_AI_MODULE"
+        },
+        {
+            "name": "com.unity.formats.fbx",
+            "expression": "",
+            "define": "LIGHTMAP_UV_TOOL_FBX_EXPORTER"
+        },
+        {
+            "name": "com.unity.test-framework",
+            "expression": "",
+            "define": "MESHLAB_SIDECAR_IMPORT"
+        }
+    ],
+    "noEngineReferences": false
 }

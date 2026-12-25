@@ -1,16 +1,22 @@
 {
-  "name": "SashaRX.UnityMeshLab.Core",
-  "rootNamespace": "SashaRX.MeshLab",
-  "references": [],
-  "includePlatforms": [
-    "Editor"
-  ],
-  "excludePlatforms": [],
-  "allowUnsafeCode": false,
-  "overrideReferences": false,
-  "precompiledReferences": [],
-  "autoReferenced": true,
-  "defineConstraints": [],
-  "versionDefines": [],
-  "noEngineReferences": false
+    "name": "SashaRX.UnityMeshLab.Core",
+    "rootNamespace": "SashaRX.MeshLab",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.test-framework",
+            "expression": "",
+            "define": "MESHLAB_SIDECAR_IMPORT"
+        }
+    ],
+    "noEngineReferences": false
 }

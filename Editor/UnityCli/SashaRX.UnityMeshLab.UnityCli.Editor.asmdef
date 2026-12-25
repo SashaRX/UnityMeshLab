@@ -1,14 +1,31 @@
 {
-  "name": "SashaRX.UnityMeshLab.UnityCli.Editor",
-  "rootNamespace": "SashaRX.MeshLab",
-  "references": ["SashaRX.UnityMeshLab.Editor", "SashaRX.UnityMeshLab.Core", "Unity.Pipeline.Attributes"],
-  "includePlatforms": ["Editor"],
-  "excludePlatforms": [],
-  "allowUnsafeCode": false,
-  "autoReferenced": false,
-  "defineConstraints": ["MESHLAB_UNITY_CLI"],
-  "versionDefines": [
-    {"name": "com.unity.pipeline", "expression": "1.0.0", "define": "MESHLAB_UNITY_CLI"}
-  ],
-  "noEngineReferences": false
+    "name": "SashaRX.UnityMeshLab.UnityCli.Editor",
+    "rootNamespace": "SashaRX.MeshLab",
+    "references": [
+        "SashaRX.UnityMeshLab.Editor",
+        "SashaRX.UnityMeshLab.Core",
+        "Unity.Pipeline.Attributes"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "autoReferenced": false,
+    "defineConstraints": [
+        "MESHLAB_UNITY_CLI"
+    ],
+    "versionDefines": [
+        {
+            "name": "com.unity.pipeline",
+            "expression": "1.0.0",
+            "define": "MESHLAB_UNITY_CLI"
+        },
+        {
+            "name": "com.unity.test-framework",
+            "expression": "",
+            "define": "MESHLAB_SIDECAR_IMPORT"
+        }
+    ],
+    "noEngineReferences": false
 }
