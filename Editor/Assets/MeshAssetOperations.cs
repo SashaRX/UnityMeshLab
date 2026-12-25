@@ -75,7 +75,8 @@ namespace SashaRX.MeshLab
         /// between, and an error puts back what the model showed. <paramref name="importing"/> takes the files and opens a
         /// scope held from the first import to the end.
         /// </summary>
-        internal IEnumerator<float> ApplyUv2Steps(Func<IReadOnlyCollection<string>, IDisposable> importing = null)
+        internal IEnumerator<float> ApplyUv2Steps(Func<IReadOnlyCollection<string>, IDisposable> importing = null,
+            Action<string> previewApplied = null)
         {
             if (!MayApply()) yield break;
             var paths = ApplySourceFbxPaths();
@@ -89,7 +90,7 @@ namespace SashaRX.MeshLab
             bool persistent = PostprocessorDefineManager.IsEnabled();
             var noted = paths.SelectMany(path => ImportsOf(path)).ToList();
             var fbxGroups = new Dictionary<string, List<MeshUv2Entry>>();
-            bool shown = false;
+            bool shown = false, previewStarted = false;
             try
             {
                 ImportRaw(paths, noted);
@@ -102,21 +103,35 @@ namespace SashaRX.MeshLab
 
                 BeforeImport($"Importing {Files(paths.Count)} with the new UV2", .5f);
                 yield return .5f;
-                foreach (var kv in fbxGroups)
-                {
-                    SidecarStore.StoreForImport(kv.Key, kv.Value, persistent);
-                    // Stored for one import: that import is the next thing that happens.
-                    if (persistent) yield return .5f;
-                    else UvTransferTriedImports.KeepEntries(kv.Key, kv.Value);
-                }
                 // A file read raw that nothing is stored for shows nothing of its sidecar until it is imported once more:
                 // the saved UV2, and with the sidecars off too the collision placed at the root.
-                ImportWithUv2(fbxGroups.Keys.Concat(paths.Where(path => !fbxGroups.ContainsKey(path) && SidecarStore.Exists(path))));
+                var restore = paths.Where(path => !fbxGroups.ContainsKey(path) && SidecarStore.Exists(path));
+                if (persistent)
+                {
+                    foreach (var kv in fbxGroups)
+                    {
+                        SidecarStore.StoreForImport(kv.Key, kv.Value, true);
+                        yield return .5f;
+                    }
+                    ImportWithUv2(fbxGroups.Keys.Concat(restore));
+                }
+                else
+                {
+                    previewStarted = true;
+                    ImportPreviews(fbxGroups, restore);
+                }
                 FindImportsAgain(noted, new ImportedMeshes());
+                // Keep the previous try intact until the entire batch has actually taken the new UV2.
+                if (!persistent)
+                    foreach (var kv in fbxGroups)
+                    {
+                        UvTransferTriedImports.KeepEntries(kv.Key, kv.Value);
+                        previewApplied?.Invoke(kv.Key);
+                    }
                 shown = true;
                 yield return .9f;
             }
-            finally { if (!shown) PutUv2Back(paths, persistent, noted); }
+            finally { if (!shown) PutUv2Back(paths, persistent, noted, previewStarted ? fbxGroups : null); }
 
             if (fbxGroups.Count == 0) { UvtLog.Warn("[Apply] No meshes with UV2 data."); yield break; }
             UvtLog.Info($"[Apply] Done — {fbxGroups.Count} FBX(es) updated.");
@@ -196,15 +211,41 @@ namespace SashaRX.MeshLab
             if (together.Count > 0) ModelReimport.ImportTogether("Apply", together);
         }
 
+        // One request per file. Even a callback that refused a mesh has consumed its request.
+        internal static void ImportPreviews(Dictionary<string, List<MeshUv2Entry>> groups, IEnumerable<string> restore)
+        {
+            var requests = new Dictionary<string, Uv2ForOneImport.Request>();
+            try
+            {
+                foreach (var kv in groups) requests[kv.Key] = SidecarStore.StoreForImport(kv.Key, kv.Value, false);
+                ImportWithUv2(groups.Keys.Concat(restore));
+                foreach (var kv in requests)
+                    if (kv.Value?.applied != true)
+                        throw new InvalidOperationException($"The new UV2 could not be applied to every requested mesh of '{kv.Key}'. See the Console.");
+            }
+            finally
+            {
+                foreach (string path in requests.Keys) Uv2ForOneImport.Give(path, null);
+            }
+        }
+
         // An error after the raw import: the files show again what their sidecars hold (UV2, collision placed at the root) or
         // the UV2 that was tried on them, and the new one stays in the entries. The error itself goes on to the caller.
-        void PutUv2Back(HashSet<string> paths, bool persistent, List<(MeshEntry entry, string fbxPath, string meshName, long localId)> noted)
+        void PutUv2Back(HashSet<string> paths, bool persistent, List<(MeshEntry entry, string fbxPath, string meshName, long localId)> noted,
+            Dictionary<string, List<MeshUv2Entry>> attempted)
         {
             try
             {
-                var tried = persistent ? new List<string>() : paths.Where(path => UvTransferTriedImports.Entries(path).Count > 0).ToList();
-                foreach (string path in tried) SidecarStore.StoreForImport(path, UvTransferTriedImports.Entries(path), false);
-                ImportWithUv2(tried.Concat(paths.Where(path => !tried.Contains(path) && SidecarStore.Exists(path))));
+                var tried = new Dictionary<string, List<MeshUv2Entry>>();
+                if (!persistent)
+                    foreach (string path in paths)
+                    {
+                        var entries = UvTransferTriedImports.Entries(path);
+                        if (entries.Count > 0) tried.Add(path, entries);
+                    }
+                // A partially applied first try has no earlier entries. Reload its file to undo it too.
+                ImportPreviews(tried, paths.Where(path => !tried.ContainsKey(path)
+                    && (attempted?.ContainsKey(path) == true || SidecarStore.Exists(path))));
             }
             catch (Exception error)
             {
@@ -331,6 +372,8 @@ namespace SashaRX.MeshLab
                         fbxGroups[fbxPath] = new List<MeshUv2Entry>();
                     fbxGroups[fbxPath].Add(sidecarEntry);
                 }
+                else if (tried != null && e.HasNewUv2)
+                    throw new InvalidOperationException($"Cannot prepare the new UV2 of '{pathMesh.name}' for '{fbxPath}'.");
                 yield return (i + 1f) / taken.Count;
                 // Released between two steps (a tab's own cleanup): the model is not given a part of its new UV2.
                 if (fresh.Any(entry => !entry.HasNewUv2))

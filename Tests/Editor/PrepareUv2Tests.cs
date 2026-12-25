@@ -207,7 +207,17 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void TheMaking_AppliesTheFullPipelinesUv2_AndASecondRunLeavesIt()
         {
-            Assume.That(ModelUv2.Kept, Is.True, "with sidecars off the UV2 is kept for one import only");
+            bool mode = ModelUv2.Kept;
+            try
+            {
+                if (!mode) PostprocessorDefineManager.SetEnabled(true);
+                CheckSavedUv2();
+            }
+            finally { if (!mode) PostprocessorDefineManager.SetEnabled(false); }
+        }
+
+        void CheckSavedUv2()
+        {
             int scenes = UnityEngine.SceneManagement.SceneManager.sceneCount;
             Assert.IsFalse(ModelUv2.Has(Model));
             int meshes = WorkingMeshes();
@@ -227,6 +237,53 @@ namespace SashaRX.MeshLab.Tests
                 "the pipeline's meshes go with the instance, also those of the entries Apply's refresh replaced");
             Assert.IsFalse(PrepareRunner.Preview(PrepareTarget.ForAsset(Model), new IPrepareStep[] { new Uv2Step(UvTransferWorkflow.MakeForModel) }).Changes,
                 "a second run changes nothing");
+        }
+
+        [Test]
+        public void PrepareWithoutSidecarsShowsBothLevelsUntilTheNextImport()
+        {
+            bool mode = ModelUv2.Kept;
+            string path = Model;
+            try
+            {
+                if (mode) PostprocessorDefineManager.SetEnabled(false);
+                ModelUv2 made = null;
+                using (var steps = UvTransferWorkflow.MakeForModel(path, false, result => made = result))
+                    while (steps.MoveNext()) { }
+                Assert.IsNotNull(made);
+                Assert.IsTrue(made.applied, made.refusal);
+                Assert.IsFalse(SidecarStore.Exists(path));
+                var entries = UvTransferTriedImports.Entries(path);
+                Assert.AreEqual(2, entries.Count);
+                var meshes = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToArray();
+                Assert.AreEqual(2, meshes.Length);
+                foreach (var mesh in meshes)
+                {
+                    var entry = entries.Single(saved => saved.meshName == mesh.name);
+                    var read = MeshAccess.Readable(mesh, out bool copy);
+                    try
+                    {
+                        // The importer can reorder vertices. Compare in the order of the mesh in the scene.
+                        var expected = Uv2AssetPostprocessor.RemapByPosition(entry, entry.uv2, read.vertices,
+                            read.uv.ToList(), mesh.name, "UV2").uv;
+                        var actual = read.uv2;
+                        Assert.IsNotNull(expected);
+                        Assert.AreEqual(read.vertexCount, actual.Length);
+                        Assert.AreEqual(expected.Length, actual.Length);
+                        for (int i = 0; i < actual.Length; i++)
+                            Assert.Less(Vector2.Distance(expected[i], actual[i]), 1e-4f, mesh.name + " vertex " + i);
+                    }
+                    finally { if (copy) Object.DestroyImmediate(read); }
+                }
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                Assert.IsFalse(UvTransferTriedImports.Holds(path));
+            }
+            finally
+            {
+                UvTransferTriedImports.Forget(new[] { path });
+                UvTransferInputPreparation.PutBack(path);
+                if (mode) PostprocessorDefineManager.SetEnabled(true);
+            }
         }
 
         [UnityTest]

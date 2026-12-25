@@ -200,6 +200,47 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void CollisionOnlyImportsLeaveThePreviewForTheFinalImport()
+        {
+            string path = ExportOffsetBench();
+            var bytes = File.ReadAllBytes(path);
+            MeshFilter Collision() => AssetDatabase.LoadAssetAtPath<GameObject>(path)
+                .GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            bool mode = PostprocessorDefineManager.IsEnabled();
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(false);
+                UvTransferInputPreparation.Reimport(new List<MeshEntry>(), new List<string> { path });
+                var before = WorldVertices(Collision());
+                var seat = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentsInChildren<MeshFilter>(true)
+                    .Single(f => f.name == "Seat").sharedMesh;
+                var uv2 = Enumerable.Repeat(new Vector2(.25f, .75f), seat.vertexCount).ToArray();
+                var entry = new MeshUv2Entry { meshName = seat.name, uv2 = uv2, targetUvChannel = 1 };
+                SidecarStore.SetCollisionAtRoot(path, new[] { "Seat_COL[0]" });
+                var request = Uv2ForOneImport.Give(path, new List<MeshUv2Entry> { entry });
+                FbxExport.ReimportWithoutSidecars(path, () => AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate));
+                Assert.IsTrue(Uv2ForOneImport.Waits(path), "raw import");
+                Assert.IsFalse(Uv2AssetPostprocessor.bypassPaths.Contains(path));
+                UvTransferInputPreparation.Reimport(new List<MeshEntry>(), new List<string> { path });
+                Assert.IsTrue(Uv2ForOneImport.Waits(path), "UV input import");
+                Assert.IsFalse(Uv2AssetPostprocessor.uvInputPaths.Contains(path));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                Assert.IsFalse(Uv2ForOneImport.Waits(path), "ordinary import");
+                Assert.IsTrue(request.applied);
+                var placed = Collision();
+                Assert.IsNull(LodHierarchy.OffsetFromRoot(placed.transform.root, placed.transform));
+                AssertNear(before, WorldVertices(placed), "collision surface");
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
+            }
+            finally
+            {
+                Uv2ForOneImport.Give(path, null);
+                UvTransferInputPreparation.PutBack(path);
+                PostprocessorDefineManager.SetEnabled(mode);
+            }
+        }
+
+        [Test]
         public void PlaceInSidecar_PutsTheNodeAtTheRootOnImportAndLeavesTheFbxAsItIs()
         {
             string fbxPath = ExportOffsetBench();

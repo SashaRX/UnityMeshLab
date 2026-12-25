@@ -463,6 +463,26 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void TryingOneMeshLeavesItsIdenticalNeighbourAlone()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var source = Source("Twins", secondMesh: true);
+            var selected = source.entry.fbxMesh;
+            var other = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single(mesh => mesh != selected);
+            Assert.IsTrue(MeshFingerprint.Compute(selected).Matches(MeshFingerprint.Compute(other)));
+            string first = selected.name, second = other.name;
+            var original = other.uv2;
+            var expected = NewUv2(source.entry, .25f);
+            Assert.IsTrue(SidecarStore.TryBuildEntry(source.entry, source.entry.repackedMesh, false,
+                SidecarStore.AoUvTarget.None, out var entry));
+            var groups = new Dictionary<string, List<MeshUv2Entry>> { [source.path] = new List<MeshUv2Entry> { entry } };
+            MeshAssetOperations.ImportPreviews(groups, Array.Empty<string>());
+            var after = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().ToDictionary(mesh => mesh.name);
+            CollectionAssert.AreEqual(expected, after[first].uv2);
+            CollectionAssert.AreEqual(original, after[second].uv2);
+        }
+
+        [Test]
         public void AnotherTryKeepsTheUv2TriedOnTheOtherMeshes()
         {
             PostprocessorDefineManager.SetEnabled(false);
