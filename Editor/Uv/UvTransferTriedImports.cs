@@ -71,6 +71,8 @@ namespace SashaRX.MeshLab
                 string guid = AssetDatabase.AssetPathToGUID(path);
                 if (!Tried.Remove(guid)) continue;
                 DeleteEntries(guid);
+                // Another try of the model is put on it again as any other.
+                SessionState.EraseBool(PutBackKey + "." + guid);
                 changed = true;
             }
             if (changed) Keep();
