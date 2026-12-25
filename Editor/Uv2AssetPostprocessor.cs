@@ -347,17 +347,17 @@ namespace SashaRX.MeshLab
 
         }
 
-        /// <summary>
-        /// Gives each mesh of the model its entry, once however many nodes show it: a second pass would find it welded
-        /// by the first, weld and remap it again, and report its FBX geometry as changed.
-        /// </summary>
-        internal static ReplayTotals ApplyEntries(GameObject root, Uv2DataAsset data) => ApplyEntries(MeshesOf(root), data);
-
         /// <summary>The meshes a model's nodes show, each once.</summary>
         internal static List<Mesh> MeshesOf(GameObject root) =>
             root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh)
                 .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(skinned => skinned.sharedMesh))
                 .Where(mesh => mesh != null).Distinct().ToList();
+
+        /// <summary>
+        /// Gives each mesh of the model its entry, once however many nodes show it: a second pass would find it welded
+        /// by the first, weld and remap it again, and report its FBX geometry as changed.
+        /// </summary>
+        internal static ReplayTotals ApplyEntries(GameObject root, Uv2DataAsset data) => ApplyEntries(MeshesOf(root), data);
 
         internal static ReplayTotals ApplyEntries(IEnumerable<Mesh> meshes, Uv2DataAsset data)
         {
