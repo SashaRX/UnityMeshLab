@@ -66,9 +66,10 @@ namespace SashaRX.MeshLab
                 return;
             }
             var remaps = new List<(string slot, Material material)>();
+            var named = ProjectMaterials(slots.Count);
             foreach (string slot in slots)
             {
-                var candidates = Nearest(ProjectMaterials(slot), path);
+                var candidates = Nearest(named(slot), path);
                 if (candidates.Count == 0)
                 {
                     report.Add(PrepareLevel.Warning, $"'{slot}'", Check, "the project has no material of that name: the model keeps its own");
@@ -97,11 +98,30 @@ namespace SashaRX.MeshLab
                 .Where(name => !string.IsNullOrEmpty(name));
         }
 
-        /// <summary>The paths of the project's material assets (.mat files) named exactly <paramref name="name"/>.</summary>
-        static IEnumerable<string> ProjectMaterials(string name)
-            => AssetDatabase.FindAssets($"t:Material {name}").Select(AssetDatabase.GUIDToAssetPath).Distinct(StringComparer.Ordinal)
-                .Where(p => AssetDatabase.GetMainAssetTypeAtPath(p) == typeof(Material)
-                    && string.Equals(System.IO.Path.GetFileNameWithoutExtension(p), name, StringComparison.Ordinal));
+        // The most names searched for one by one; more are looked up in one listing of the project's materials.
+        const int MostSearches = 2;
+
+        /// <summary>
+        /// What answers, for a pass that looks <paramref name="names"/> names up, the paths of the project's material assets
+        /// (.mat files) named exactly as asked. A search by name goes through the whole project however little it finds, so
+        /// more than a couple of names are taken from one listing of every material; it is the pass's own, since a material
+        /// may be made between two runs.
+        /// </summary>
+        internal static Func<string, IEnumerable<string>> ProjectMaterials(int names)
+        {
+            if (names <= MostSearches) return name => Materials(Found($"t:Material {name}").Where(path => FileName(path) == name));
+            var byName = Found("t:Material").ToLookup(FileName, StringComparer.Ordinal);
+            return name => Materials(byName[name]);
+        }
+
+        static IEnumerable<string> Found(string filter)
+            => AssetDatabase.FindAssets(filter).Select(AssetDatabase.GUIDToAssetPath).Distinct(StringComparer.Ordinal);
+
+        static string FileName(string path) => System.IO.Path.GetFileNameWithoutExtension(path);
+
+        // A model with materials of its own is found by the type too: only an asset that is a material itself is taken.
+        static IEnumerable<string> Materials(IEnumerable<string> paths)
+            => paths.Where(path => AssetDatabase.GetMainAssetTypeAtPath(path) == typeof(Material));
 
         /// <summary>The paths ordered by how many leading folders they share with <paramref name="near"/>, most first, then by path.</summary>
         internal static List<string> Nearest(IEnumerable<string> paths, string near)

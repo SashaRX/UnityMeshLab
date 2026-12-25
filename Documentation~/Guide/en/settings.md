@@ -282,7 +282,7 @@ Unity -batchmode -quit -projectPath <project> -executeMethod SashaRX.MeshLab.Pre
 - `-prepareReport`: a text file with every result.
 - `-prepareTable`: the table of the tab as a CSV file.
 
-Unity ends with the code 1 when a model was not applied (in a preview: would be stopped by an error) or a folder does not exist, else with 0. Models no recipe takes are counted and do not fail the run.
+Unity ends with the code 1 when a model was not applied (in a preview: would be stopped by an error) or a folder does not exist, else with 0. Models no recipe takes are counted and do not fail the run. A model whose preparation breaks off with an error does not stop the others: the report names it and shows what was already changed in it.
 
 To run a part of this, or to read the result as JSON, use the commands of the page [AI agents](agents.md).
 

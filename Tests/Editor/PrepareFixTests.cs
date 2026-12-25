@@ -6,6 +6,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 
 namespace SashaRX.MeshLab.Tests
@@ -19,6 +20,20 @@ namespace SashaRX.MeshLab.Tests
         {
             foreach (var o in owned) if (o) Object.DestroyImmediate(o);
             owned.Clear();
+            if (folder != null) AssetDatabase.DeleteAsset(folder);
+            folder = null;
+        }
+
+        string folder;
+
+        // A prefab asset with nothing in it but its root.
+        PrepareTarget Prefab(string name)
+        {
+            folder = "Assets/__MeshLabPrepareTests_" + System.Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
+            string path = $"{folder}/{name}.prefab";
+            PrefabUtility.SaveAsPrefabAsset(Root(name), path);
+            return PrepareTarget.ForAsset(path);
         }
 
         GameObject Root(string name)
@@ -115,6 +130,7 @@ namespace SashaRX.MeshLab.Tests
             public void Apply(PrepareContext context, PrepareReport report)
             {
                 model.applied.Add(Name);
+                context.AddComponent<BoxCollider>(context.Root);
                 report.Add(PrepareLevel.Changed, "'Seat'", "Collider", "added");
             }
         }
@@ -198,6 +214,27 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(PrepareHelp.TryGet("Collider", out _), "a step's own lines need no help");
             Assert.AreEqual("Seat_LOD0", PrepareHelp.SubjectPath("'Seat_LOD0' (mesh 'Seat')"));
             Assert.IsNull(PrepareHelp.SubjectPath("Assets/Bench.fbx"));
+        }
+
+        [TestCase("Bench/Seat", null)]
+        [TestCase("Bench/Seat", "Quad")]
+        [TestCase("Anna's Bench/Bob's Seat", null)]
+        [TestCase("Anna's Bench/Bob's Seat", "Bob's Quad'")]
+        [TestCase("Bench'", "Seat")]
+        [TestCase("", "Seat")]
+        public void ASubject_IsReadAsItWasWritten_WhateverApostrophesTheNamesHold(string path, string mesh)
+        {
+            string subject = PrepareHelp.Subject(path, mesh);
+
+            Assert.AreEqual(path, PrepareHelp.SubjectPath(subject), subject);
+            Assert.AreEqual(mesh, PrepareHelp.SubjectMeshName(subject), subject);
+        }
+
+        [Test]
+        public void ASubjectThatNamesNoNode_NamesNoMesh()
+        {
+            foreach (string subject in new[] { null, "", "Assets/Bench.fbx", "LODs", "' (mesh ')" })
+                Assert.IsNull(PrepareHelp.SubjectMeshName(subject), subject);
         }
 
         [Test]
@@ -284,6 +321,32 @@ namespace SashaRX.MeshLab.Tests
             StringAssert.StartsWith("partly applied", result.State());
             CollectionAssert.AreEqual(new[] { FixStep.StepName }, model.applied, "the Colliders step was stopped");
             StringAssert.StartsWith("not applied", result.Steps[2].Skipped);
+        }
+
+        // A prefab's run gives the same answers as a scene object's, and its file is written only when the steps were made.
+        [Test]
+        public void PrefabAsset_AnErrorTheFixDoesNotCureStopsTheRest_AndTheOneItCuresLetsThemBeSaved()
+        {
+            var model = new Model { curable = false };
+            var target = Prefab("Bench");
+            bool Collides() => AssetDatabase.LoadAssetAtPath<GameObject>(target.AssetPath).GetComponent<BoxCollider>() != null;
+
+            var refused = PrepareRunner.Apply(target, new IPrepareStep[] { new Check(model), new FileFix(model), new Change(model) });
+
+            Assert.IsFalse(refused.Applied, refused.ToString());
+            StringAssert.Contains("the model's FBX was changed, the prefab was not", refused.Refused);
+            StringAssert.Contains($"{ValidateStep.StepName} still has errors ({ModelRequirements.LightmapUvCheck})", refused.Refused);
+            CollectionAssert.AreEqual(new[] { FixStep.StepName }, model.applied, "the Colliders step was stopped");
+            Assert.AreEqual(PrepareLevel.Error, refused.Steps[0].Report.Level, "what the check found again: " + refused);
+            StringAssert.StartsWith("not applied", refused.Steps[2].Skipped);
+            Assert.IsFalse(Collides(), "the prefab's file stays as it was");
+
+            var cured = new Model();
+            var applied = PrepareRunner.Apply(target, new IPrepareStep[] { new Check(cured), new FileFix(cured), new Change(cured) });
+
+            Assert.IsTrue(applied.Applied, applied.ToString());
+            Assert.AreEqual(PrepareLevel.Unchanged, applied.Steps[0].Report.Level, "checked again on the fixed model: " + applied);
+            Assert.IsTrue(Collides(), "the steps' changes are saved");
         }
 
         [Test]

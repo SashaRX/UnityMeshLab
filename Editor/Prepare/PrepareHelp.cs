@@ -3,6 +3,7 @@
 // edges or vertices in question on the model, FindingGeometry); a check without an entry has
 // nothing to add to its message.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -80,16 +81,33 @@ namespace SashaRX.MeshLab
                 ? level.Select(line => (line, true))
                 : level.GroupBy(line => line.check).SelectMany(check => check.Select((line, i) => (line, i == check.Count() - 1))));
 
+        // What stands between a node's path and its mesh's name in a subject, and what ends it. A name may hold an
+        // apostrophe of its own, so a subject is read by these, never by counting its quotes.
+        const string MeshNamed = "' (mesh '", MeshNamedEnd = "')";
+
+        /// <summary>A line's subject: a node by its path below the root, with its <paramref name="mesh"/> where that has another name (null: none is said).</summary>
+        internal static string Subject(string path, string mesh) => mesh == null ? $"'{path}'" : $"'{path}{MeshNamed}{mesh}{MeshNamedEnd}";
+
         /// <summary>
-        /// The node a line's subject names, as a path below the root: the text in its first
+        /// The node a line's subject names, as a path below the root: the text in its
         /// quotes ('Seat_LOD0' (mesh 'Seat') → Seat_LOD0); null without quotes.
         /// </summary>
         internal static string SubjectPath(string subject)
         {
             if (string.IsNullOrEmpty(subject)) return null;
             int open = subject.IndexOf('\'');
-            int close = open < 0 ? -1 : subject.IndexOf('\'', open + 1);
+            int close = subject.LastIndexOf(MeshNamed, StringComparison.Ordinal);
+            if (close <= open) close = subject.LastIndexOf('\'');
             return close > open ? subject.Substring(open + 1, close - open - 1) : null;
+        }
+
+        /// <summary>The mesh a line's subject names beside its node ('Seat_LOD0' (mesh 'Seat') → Seat); null when it names none.</summary>
+        internal static string SubjectMeshName(string subject)
+        {
+            if (string.IsNullOrEmpty(subject) || !subject.EndsWith(MeshNamedEnd, StringComparison.Ordinal)) return null;
+            int at = subject.LastIndexOf(MeshNamed, StringComparison.Ordinal);
+            int from = at + MeshNamed.Length, to = subject.Length - MeshNamedEnd.Length;
+            return at >= 0 && to >= from ? subject.Substring(from, to - from) : null;
         }
     }
 }

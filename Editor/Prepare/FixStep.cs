@@ -51,6 +51,20 @@ namespace SashaRX.MeshLab
         All = LightmapUv | CollisionFaces,
     }
 
+    /// <summary>What there is to fix on one mesh, counted before a working copy of it is made.</summary>
+    internal readonly struct MeshFaults
+    {
+        /// <summary>A render mesh's lightmap UVs outside [0,1], and the farthest any of them lies outside.</summary>
+        internal readonly int outside;
+        internal readonly float overshoot;
+        /// <summary>A collision mesh's faces without area.</summary>
+        internal readonly int flatFaces;
+
+        internal MeshFaults(int outside, float overshoot, int flatFaces) { this.outside = outside; this.overshoot = overshoot; this.flatFaces = flatFaces; }
+
+        internal bool None => outside == 0 && flatFaces == 0;
+    }
+
     internal sealed class FixStep : ISlicedImporterStep
     {
         internal const string StepName = "Fix";
@@ -95,9 +109,11 @@ namespace SashaRX.MeshLab
             + "and faces without area are removed from collision meshes. A file in centimetres is converted to metres, the model in Unity staying as it is. It also takes out of the file what the recipe's Scene Cleanup names "
             + "(cameras and lights, empty objects…), but nothing a scene or prefab uses.";
 
-        public string SkipReason(PrepareContext context)
+        public string SkipReason(PrepareContext context) => SkipReason(context.Target.ModelPath);
+
+        /// <summary>Why the step does not act on a target made from the model at <paramref name="model"/>, or null.</summary>
+        internal static string SkipReason(string model)
         {
-            string model = context.Target.ModelPath;
             if (model == null) return "it is not made from a model: there is no file to fix";
             if (!model.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) return "only an FBX file can be fixed";
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -141,6 +157,45 @@ namespace SashaRX.MeshLab
             return (outside, overshoot);
         }
 
+        /// <summary>The meshes in the model's file that the step has a fix for, by name, each with whether it only collides.</summary>
+        internal List<(Mesh mesh, bool collision)> Meshes(string model)
+        {
+            // Validate's rule: a mesh no node renders, used by a collision node or a MeshCollider.
+            var collisionOnly = ModelValidation.CollisionOnlyMeshes(AssetDatabase.LoadAssetAtPath<GameObject>(model));
+            return AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().OrderBy(m => m.name, StringComparer.Ordinal)
+                .Select(m => (mesh: m, collision: collisionOnly.Contains(m) || MeshNaming.IsCollision(m.name)))
+                .Where(m => m.collision ? (fixes & ModelFixes.CollisionFaces) != 0
+                    : (fixes & ModelFixes.LightmapUv) != 0 && m.mesh.HasVertexAttribute(VertexAttribute.TexCoord1))
+                .ToList();
+        }
+
+        /// <summary>What there is to fix on <paramref name="mesh"/>, one of <see cref="Meshes"/>.</summary>
+        internal static MeshFaults FaultsOf(Mesh mesh, bool collision)
+        {
+            var readable = MeshAccess.Readable(mesh, out bool isCopy);
+            try
+            {
+                if (collision) return FlatFaces(readable.vertices, MeshValidation.Triangles(readable));
+                var uv = new List<Vector2>();
+                readable.GetUVs(1, uv);
+                return OutsideUnit(uv);
+            }
+            finally { if (isCopy) Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>The same count over what was read of the mesh, its lightmap UV with it: no Unity object is touched.</summary>
+        internal static MeshFaults FaultsOf(MeshReading mesh)
+            => mesh.collision ? FlatFaces(mesh.positions, mesh.triangles) : OutsideUnit(mesh.lightmapUv);
+
+        static MeshFaults FlatFaces(Vector3[] positions, int[] triangles)
+            => new MeshFaults(0, 0f, MeshValidation.DegenerateFaces(positions, triangles).faces);
+
+        static MeshFaults OutsideUnit(IReadOnlyList<Vector2> uv)
+        {
+            var (outside, overshoot) = Outside(uv);
+            return new MeshFaults(outside, overshoot, 0);
+        }
+
         IEnumerator<float> RunSteps(PrepareContext context, PrepareReport report, bool apply, bool sliced)
         {
             string model = context.Target.ModelPath;
@@ -164,26 +219,22 @@ namespace SashaRX.MeshLab
                     while (read.MoveNext()) yield return read.Current;
                 }
 
-                // Validate's rule: a mesh no node renders, used by a collision node or a MeshCollider.
-                var collisionOnly = ModelValidation.CollisionOnlyMeshes(AssetDatabase.LoadAssetAtPath<GameObject>(model));
-                var meshes = AssetDatabase.LoadAllAssetsAtPath(model).OfType<Mesh>().OrderBy(m => m.name, StringComparer.Ordinal).ToList();
+                var meshes = Meshes(model);
                 for (int m = 0; m < meshes.Count; m++)
                 {
-                    var mesh = meshes[m];
+                    var (mesh, collision) = meshes[m];
                     if (sliced && m > 0)
                     {
                         yield return 0.3f * m / meshes.Count;
                         if (mesh == null) continue;
                     }
-                    bool collision = collisionOnly.Contains(mesh) || MeshNaming.IsCollision(mesh.name);
-                    if (collision ? (fixes & ModelFixes.CollisionFaces) == 0
-                        : (fixes & ModelFixes.LightmapUv) == 0 || !mesh.HasVertexAttribute(VertexAttribute.TexCoord1)) continue;
-                    var working = MeshAccess.ReadableCopy(mesh);
-                    working.name = mesh.name;
-                    working.hideFlags = HideFlags.HideAndDontSave;
-                    copies.Add(working);
-                    if (collision) PlanFaces(model, working, reshaped, changes, report);
-                    else PlanClamp(model, mesh, working, entries, changes, report);
+                    // In a job's run they were counted on a worker before (ModelChecksAhead). Most meshes have none: only one that
+                    // has is copied, and for the clamp not before it is written.
+                    var faults = ModelChecksAhead.Faults(mesh, collision) ?? FaultsOf(mesh, collision);
+                    if (faults.None) continue;
+                    if (collision) PlanFaces(model, WorkingCopy(mesh, copies), reshaped, changes, report);
+                    else if (PlanClamp(model, mesh, faults, changes, report) && apply)
+                        entries.Add(new MeshEntry { fbxMesh = mesh, originalMesh = Clamped(WorkingCopy(mesh, copies)) });
                 }
                 bool sceneChanges = cleanup?.Changes == true;
                 if (changes.Count == 0 && !sceneChanges)
@@ -263,25 +314,36 @@ namespace SashaRX.MeshLab
             }
         }
 
-        void PlanClamp(string model, Mesh mesh, Mesh working, List<MeshEntry> entries,
-            List<(string subject, string check, string message, string mesh)> changes, PrepareReport report)
+        // A copy of the mesh to fix, in `copies`, which are destroyed when the step is over.
+        static Mesh WorkingCopy(Mesh mesh, List<Mesh> copies)
         {
-            var uv = new List<Vector2>();
-            working.GetUVs(1, uv);
-            var (outside, overshoot) = Outside(uv);
-            if (outside == 0) return;
-            string count = MeshValidation.Plural(outside, "vertex of the lightmap UV", "vertices of the lightmap UV");
-            if (overshoot > maxClamp)
+            var working = MeshAccess.ReadableCopy(mesh);
+            copies.Add(working);
+            working.name = mesh.name;
+            working.hideFlags = HideFlags.HideAndDontSave;
+            return working;
+        }
+
+        // Whether the lightmap UV can be clamped; one farther out than the recipe's limit is left, with the reason.
+        bool PlanClamp(string model, Mesh mesh, MeshFaults faults, List<(string subject, string check, string message, string mesh)> changes, PrepareReport report)
+        {
+            string count = MeshValidation.Plural(faults.outside, "vertex of the lightmap UV", "vertices of the lightmap UV");
+            if (faults.overshoot > maxClamp)
             {
                 report.Add(PrepareLevel.Unchanged, $"'{mesh.name}'", Check,
-                    $"{count} up to {F(overshoot)} outside [0,1]: too far for a clamp (at most {F(maxClamp)}), which would squash their faces on the edge; make the layout again with Make Lightmap UVs in UV2 Transfer");
-                return;
+                    $"{count} up to {F(faults.overshoot)} outside [0,1]: too far for a clamp (at most {F(maxClamp)}), which would squash their faces on the edge; make the layout again with Make Lightmap UVs in UV2 Transfer");
+                return false;
             }
-            var clamped = uv.ToArray();
-            XatlasRepack.ClampUvsToUnit(clamped, out _);
-            working.SetUVs(1, clamped);
-            entries.Add(new MeshEntry { fbxMesh = mesh, originalMesh = working });
-            changes.Add(($"'{mesh.name}'", Check, $"{count} clamped into [0,1] (up to {F(overshoot)} outside), in '{model}'", mesh.name));
+            changes.Add(($"'{mesh.name}'", Check, $"{count} clamped into [0,1] (up to {F(faults.overshoot)} outside), in '{model}'", mesh.name));
+            return true;
+        }
+
+        static Mesh Clamped(Mesh working)
+        {
+            var uv = working.uv2;
+            XatlasRepack.ClampUvsToUnit(uv, out _);
+            working.SetUVs(1, uv);
+            return working;
         }
 
         // The working copy loses its degenerate faces (MeshHygieneUtility: a triangle dropped, a
@@ -406,7 +468,8 @@ namespace SashaRX.MeshLab
                 using var scenes = FbxSceneCleanup.ReadScenesAhead(model);
                 while (scenes.MoveNext()) yield return 0.05f;
             }
-            var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene, apply, project);
+            // A plan in one call takes the files a job's run read on a worker before it.
+            var plan = FbxSceneCleanup.PlanFor(model, read.graph, scene, apply, project ?? ModelUsers.Of(model));
             if (plan.refusal != null) report.Add(PrepareLevel.Unchanged, $"'{model}'", "Scene cleanup", plan.refusal);
             foreach (var (subject, check, message) in plan.kept) report.Add(PrepareLevel.Unchanged, subject, check, message);
             take(plan);

@@ -287,6 +287,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Visibility: the end of a run is faster on a level with thousands of never seen objects, where the progress stood at its end while each was checked for lying under the ground.
 - Visibility: the first read of where the player walks is faster on large levels, as its workers no longer wait for each other.
 - Visibility: a large terrain is read in steps, so the editor stays live meanwhile.
+- Prepare: Fix looks through a model's meshes in the background and copies only those with something to mend.
+- Prepare: the Colliders step looks each surface up once for all collision meshes, and the Materials step looks the materials of many slots up at once, so both take less time in a large project.
+- Prepare: a selection of many scene objects is read faster, and the Prepare menu opens faster on one.
+- Prepare on First Import: a project with no recipe that runs on import no longer opens each imported model's importer.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -686,6 +690,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer and Reverse UV: Cut narrow junctions cuts a chart turned against the UV axes like the same chart unturned; a T of 600 triangles came out in 19 to 52 charts instead of 2.
 - UV2 Transfer: repairing the bad faces of a dense LOD no longer holds the editor, and Cancel leaves the LOD as it was.
 - UV2 Transfer: a mesh repaired for a model that was read again meanwhile no longer stays in memory; the run ends there.
+- Prepare: the editor no longer stands still while a dense model's meshes are checked; they are checked in the background, before the steps and again after the FBX was written.
+- Prepare: a Preview with Scene Cleanup on no longer holds the editor while it looks for the scenes and prefabs that use the model.
+- Prepare: the FBX that Apply has just written is read in the background before Validate checks it again.
+- Prepare: a scene object deleted while its model was being changed, or an error during its run, no longer ends the run without a result; the result says what was changed and which steps were not made.
+- Prepare: when a selected scene object was deleted before its turn, another object of the same name that took its place was prepared instead; the deleted one is now skipped, and the Console names it.
+- Prepare in batch mode: a model whose preparation ends in an error no longer stops the run. The report names it with what was already changed in it, the models after it are prepared, and Unity ends with code 1.
+- Prepare: a finding on an object or mesh with an apostrophe in its name finds it in the Scene view, and a mesh error that Fix cures is recognised there too.
+- Prepare: an error of Validate that a later step of the run may cure is shown as a warning in the step's row and in the table, as the headline counts it.
+- Project Settings: a script reload no longer leaves a copy of the settings object in memory.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 

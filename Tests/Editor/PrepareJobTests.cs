@@ -91,6 +91,24 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // Changes the model of the target named; what the user does to the scene meanwhile is the test's to say.
+        sealed class WhileItsModelChanges : IImporterStep
+        {
+            readonly Record record;
+            readonly Action<PrepareTarget> meanwhile;
+            internal WhileItsModelChanges(Record record, Action<PrepareTarget> meanwhile) { this.record = record; this.meanwhile = meanwhile; }
+            public string Name => FixStep.StepName;
+            public string Purpose => "";
+            public string SkipReason(PrepareContext context) => null;
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
+            public void Apply(PrepareContext context, PrepareReport report)
+            {
+                record.made.Add("fix " + context.Target.Name);
+                report.Add(PrepareLevel.Changed, "'Seat'", ModelRequirements.LightmapUvCheck, "clamped");
+                meanwhile(context.Target);
+            }
+        }
+
         List<(PrepareTarget target, PrepareChain chain)> Targets(Record record, string failsOn, params string[] names)
             => names.Select(name => (Target(name), new PrepareChain(null, "given", new IPrepareStep[] { new InSteps(record, failsOn), new Mark(record) }))).ToList();
 
@@ -175,6 +193,73 @@ namespace SashaRX.MeshLab.Tests
 
             CollectionAssert.AreEqual(new[] { "Table" }, results.Select(r => r.Target.Name));
             CollectionAssert.AreEqual(new[] { "fix Table", "collider Table" }, record.made);
+        }
+
+        // The model's file is written by then: the row says so, by the object's name, and the run goes on.
+        [Test]
+        public void ASceneObjectRemovedWhileItsModelIsChanged_SaysWhatStands_AndTheOthersArePrepared()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+            void Remove(PrepareTarget target) { if (target.Name == "Bench") Object.DestroyImmediate(target.SceneObject); }
+            var targets = new[] { "Bench", "Table" }.Select(name => (Target(name), new PrepareChain(null, "given",
+                new IPrepareStep[] { new ValidateStep(), new WhileItsModelChanges(record, Remove), new Mark(record) }))).ToList();
+
+            using (var run = PrepareJob.Targets(targets, true, results.Add))
+                while (run.MoveNext()) { /* each step does its work */ }
+
+            CollectionAssert.AreEqual(new[] { "fix Bench", "fix Table", "collider Table" }, record.made);
+            CollectionAssert.AreEqual(new[] { "Bench", "Table" }, results.Select(r => r.Target.Name), "the object gone keeps its name");
+            Assert.IsTrue(results[0].PartlyApplied, results[0].ToString());
+            Assert.AreEqual("the model's FBX was changed, the object was not. 'Bench' was removed from the scene while its model was being changed", results[0].Refused);
+            StringAssert.StartsWith("not applied", results[0].Steps[2].Skipped);
+            Assert.IsTrue(results[1].Applied, results[1].ToString());
+        }
+
+        [Test]
+        public void AnErrorAfterTheModelWasChanged_StillSaysWhatStands()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+            var failed = new List<string>();
+            var targets = new List<(PrepareTarget, PrepareChain)> { (Target("Bench"), new PrepareChain(null, "given",
+                new IPrepareStep[] { new WhileItsModelChanges(record, _ => { }), new Fails() })) };
+
+            using (var run = PrepareJob.Targets(targets, true, results.Add, (target, error) => failed.Add($"{target.Name}: {error.Message}")))
+                while (run.MoveNext()) { /* each step does its work */ }
+
+            CollectionAssert.AreEqual(new[] { "Bench: no such component" }, failed);
+            Assert.IsTrue(results.Single().PartlyApplied, results.Single().ToString());
+            StringAssert.Contains("stopped before its end", results.Single().Refused);
+        }
+
+        // The steps of the object itself change the scene as they go: one made before the error is not told as left out.
+        [Test]
+        public void AnErrorAfterAStepChangedTheObject_SaysThatStepWasMade()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+            var targets = new List<(PrepareTarget, PrepareChain)> { (Target("Bench"), new PrepareChain(null, "given",
+                new IPrepareStep[] { new Mark(record), new Fails() })) };
+
+            using (var run = PrepareJob.Targets(targets, true, results.Add, (_, __) => record.made.Add("failed")))
+                while (run.MoveNext()) { /* each step does its work */ }
+
+            CollectionAssert.AreEqual(new[] { "collider Bench", "failed" }, record.made);
+            var result = results.Single();
+            Assert.IsNull(result.Steps[0].Skipped, result.ToString());
+            Assert.IsTrue(result.Steps[0].Made, result.ToString());
+            StringAssert.StartsWith("not applied", result.Steps[1].Skipped);
+            Assert.AreEqual("partly applied: the run was stopped before its end; what the steps before it changed stays", result.State());
+        }
+
+        sealed class Fails : IPrepareStep
+        {
+            public string Name => ColliderStep.StepName;
+            public string Purpose => "";
+            public string SkipReason(PrepareContext context) => null;
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Collider", "added");
+            public void Apply(PrepareContext context, PrepareReport report) => throw new InvalidOperationException("no such component");
         }
 
         [Test]
