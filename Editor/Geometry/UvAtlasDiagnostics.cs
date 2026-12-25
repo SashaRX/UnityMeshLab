@@ -74,10 +74,12 @@ namespace SashaRX.MeshLab
         /// <paramref name="crossChartOnly"/> is for audits that act only on pairs from different
         /// charts: a same-chart pair is still charged to the budget, so completeness and
         /// comparisons match the whole scan whenever the budget is below <see cref="MaxConflicts"/>,
-        /// but it is never clipped or counted as an overlap.</summary>
+        /// but it is never clipped or counted as an overlap. With <paramref name="chargeSameChart"/>
+        /// off such a pair is not charged either: the budget is then for pairs of different charts
+        /// alone, and a dense chart does not use it up with its own neighbours.</summary>
         internal static Report Measure(RemeshNative.Geometry g, CancellationToken token,
             bool sameChartOnly = false, long comparisonBudget = -1, bool collectConflicts = false,
-            Vector2 coordinateOrigin=default,double coordinateScale=1, bool crossChartOnly = false)
+            Vector2 coordinateOrigin=default,double coordinateScale=1, bool crossChartOnly = false, bool chargeSameChart = true)
         {
             token.ThrowIfCancellationRequested();
             var report = new Report();
@@ -177,11 +179,11 @@ namespace SashaRX.MeshLab
                 {
                     if ((c & 255) == 0) token.ThrowIfCancellationRequested();
                     int cx = c % resX, cy = c / resX;
-                    int begin = offsets[c], end = offsets[c + 1];
+                    int begin = offsets[c], end = offsets[c + 1], other = begin;
                     for (int m = begin; m < end; ++m)
                     {
                         int i = members[m]; ref readonly var a = ref triangles[i];
-                        for (int n = m + 1; n < end; ++n)
+                        for (int n = chargeSameChart ? m + 1 : NextOfAnotherChart(ref other, m, end); n < end; ++n)
                         {
                             if ((++visits & 4095) == 0) token.ThrowIfCancellationRequested();
                             int j = members[n];
@@ -189,6 +191,7 @@ namespace SashaRX.MeshLab
                             // it, and only that visit is charged to the budget — a pair of long
                             // triangles meets in many cells, which must not count many times.
                             if (Math.Max(cells[i * 4], cells[j * 4]) != cx || Math.Max(cells[i * 4 + 1], cells[j * 4 + 1]) != cy) continue;
+                            if (!chargeSameChart && a.chart == triangles[j].chart) continue;
                             if (++report.comparisons > comparisonBudget) { report.complete = false; return; }
                             ref readonly var b = ref triangles[j];
                             if ((sameChartOnly && a.chart != b.chart) || (crossChartOnly && a.chart == b.chart)
@@ -210,6 +213,15 @@ namespace SashaRX.MeshLab
                         }
                     }
                 }
+            }
+
+            // The first member of a cell after m whose chart is not m's: the members between are of m's chart, so
+            // a cell full of one chart is walked once, not once per member.
+            int NextOfAnotherChart(ref int other, int m, int end)
+            {
+                if (other <= m) other = m + 1;
+                while (other < end && triangles[members[other]].chart == triangles[members[m]].chart) ++other;
+                return other;
             }
         }
 

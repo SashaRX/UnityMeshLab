@@ -244,7 +244,7 @@ namespace SashaRX.MeshLab
                 var size = shell.boundsMax - shell.boundsMin;
                 const double extent = GroupedShellTransfer.CollapsedUvExtent;
                 bool thin = size.x < extent || size.y < extent;
-                if (!thin && withArea.Sum(f => System.Math.Abs(ForwardUvReference.Area(uv2[triangles[f * 3]],
+                if (!thin && withArea.Sum(f => System.Math.Abs(MeshGeometry.DoubledUvArea(uv2[triangles[f * 3]],
                     uv2[triangles[f * 3 + 1]], uv2[triangles[f * 3 + 2]]))) * .5 >= extent * extent) continue;
                 ++report.shells;
                 report.faces += withArea.Count;
@@ -380,7 +380,7 @@ namespace SashaRX.MeshLab
             for (int f = 0; f < triangles.Length / 3; ++f)
             {
                 int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
-                if (ForwardUvReference.Area(uv2[a], uv2[b], uv2[c]) == 0 && MeshGeometry.HasArea(positions[a], positions[b], positions[c]))
+                if (MeshGeometry.DoubledUvArea(uv2[a], uv2[b], uv2[c]) == 0 && MeshGeometry.HasArea(positions[a], positions[b], positions[c]))
                     faces.Add(f);
             }
             return faces.Count;
@@ -463,10 +463,10 @@ namespace SashaRX.MeshLab
                 {
                     int t = f * 3;
                     if (!MeshGeometry.HasArea(positions[triangles[t]], positions[triangles[t + 1]], positions[triangles[t + 2]])
-                        || ForwardUvReference.Area(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]) == 0) continue;
+                        || MeshGeometry.DoubledUvArea(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]) == 0) continue;
                     valid.Add(f);
                     area += Vector3.Cross(positions[triangles[t + 1]] - positions[triangles[t]], positions[triangles[t + 2]] - positions[triangles[t]]).magnitude;
-                    uvArea += System.Math.Abs(Cross(uvB[f] - uvA[f], uvC[f] - uvA[f]));
+                    uvArea += System.Math.Abs(MeshGeometry.Cross(uvB[f] - uvA[f], uvC[f] - uvA[f]));
                     if (!chartFaces.TryGetValue(shellOf[f], out var list))
                     {
                         list = new List<int>();
@@ -479,8 +479,6 @@ namespace SashaRX.MeshLab
                 normals = faces.Select(FaceNormal).ToArray();
                 all = new TriangleBvh(positions, Corners(faces));
             }
-
-            static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
 
             Chart ChartFor(int shell)
             {
@@ -503,7 +501,7 @@ namespace SashaRX.MeshLab
                 foreach (int f in list)
                 {
                     int t = f * 3;
-                    int sign = System.Math.Sign(ForwardUvReference.Area(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]));
+                    int sign = System.Math.Sign(MeshGeometry.DoubledUvArea(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]));
                     for (int k = 0; k < 3; ++k)
                     {
                         Vector2 p = uv2[triangles[t + k]], q = uv2[triangles[t + (k + 1) % 3]];
@@ -632,12 +630,12 @@ namespace SashaRX.MeshLab
                 return least > 0 && most <= Uneven * least;
             }
 
-            static double UvArea(Vector2[] uv, int[] face) => System.Math.Abs(ForwardUvReference.Area(uv[face[0]], uv[face[1]], uv[face[2]]));
+            static double UvArea(Vector2[] uv, int[] face) => System.Math.Abs(MeshGeometry.DoubledUvArea(uv[face[0]], uv[face[1]], uv[face[2]]));
 
             static readonly int[][] Whole = {new[] {0, 1, 2}}, Halves = {new[] {0, 1, 2}, new[] {0, 2, 3}};
 
             static bool HaveArea(Vector2[] uv, int[][] halves)
-                => halves.Length > 0 && halves.All(h => ForwardUvReference.Area(uv[h[0]], uv[h[1]], uv[h[2]]) != 0);
+                => halves.Length > 0 && halves.All(h => MeshGeometry.DoubledUvArea(uv[h[0]], uv[h[1]], uv[h[2]]) != 0);
 
             static bool Cover(Chart chart, Vector2[] uv, int[][] halves)
                 => halves.All(h => Covers(chart, new[] {uv[h[0]], uv[h[1]], uv[h[2]]}));

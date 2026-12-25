@@ -146,6 +146,70 @@ namespace SashaRX.MeshLab.Tests
             finally {if (asyncResult.mesh) Object.DestroyImmediate(asyncResult.mesh);}
         }
 
+        /// <summary>
+        /// A model read anew while a LOD is transferred: the mesh its rescue, or the shared lightmap's fallback,
+        /// made for the old entry has no owner and is released, not given to it.
+        /// </summary>
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator AnEntryTheModelNoLongerHasTakesNoMesh([Values(false, true)] bool sharedLightmap)
+        {
+            var quad = new[] {Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up};
+            var uv = new[] {Vector2.zero, Vector2.right, Vector2.one, Vector2.up};
+            Object.DestroyImmediate(target);
+            if (sharedLightmap)
+                // The second quad with the first one's UV0: it is laid on the first, and has to go to the surface under it.
+                target = new Mesh {vertices = quad.Select(p => p + Vector3.right * 3).ToArray(), triangles = new[] {0, 1, 2, 0, 2, 3}, uv = uv};
+            else
+            {
+                // Each face of the target lies on both quads of the source, which are apart in its lightmap.
+                source.vertices = quad.Concat(quad.Select(p => p + Vector3.right)).Select(p => new Vector3(p.x * .5f, p.y)).ToArray();
+                source.uv = uv.Concat(uv).ToArray();
+                source.uv2 = uv.Select(p => new Vector2(.05f + p.x * .4f, .05f + p.y * .1f))
+                    .Concat(uv.Select(p => new Vector2(.55f + p.x * .4f, .05f + p.y * .1f))).ToArray();
+                target = new Mesh {vertices = quad, triangles = new[] {0, 1, 2, 0, 2, 3}, uv = uv};
+            }
+            var root = new GameObject("Model");
+            var group = root.AddComponent<LODGroup>();
+            var workflow = new UvTransferWorkflow {splitFacesAtDonorSeams = !sharedLightmap};
+            var canvas = new UvCanvasView();
+            const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var transfer = typeof(UvTransferWorkflow).GetMethod("TransferTargetMesh", Private);
+            MeshEntry Entry(Mesh mesh, int lod)
+            {
+                var go = new GameObject(mesh == source ? "Source" : "Target");
+                go.transform.SetParent(root.transform, false);
+                return new MeshEntry {fbxMesh = mesh, originalMesh = mesh, lodIndex = lod, renderer = go.AddComponent<MeshRenderer>()};
+            }
+            try
+            {
+                foreach (bool dropped in new[] {false, true})
+                {
+                    var context = new UvToolContext();
+                    workflow.OnActivate(context, canvas);
+                    context.LodGroup = group; context.LodsShareLod0Lightmap = sharedLightmap;
+                    var from = Entry(source, 0); from.repackedMesh = source; from.repackedAtlasWidth = from.repackedAtlasHeight = 128;
+                    var to = Entry(target, 1); to.renderer.transform.localScale = new Vector3(20, 1, 2);
+                    context.MeshEntries.Add(from); context.MeshEntries.Add(to);
+                    var task = (System.Threading.Tasks.Task)transfer.Invoke(workflow,
+                        new object[] {to, new System.Collections.Generic.List<MeshEntry> {from}, 1, true, null, null});
+                    var working = to.originalMesh;
+                    if (dropped) context.MeshEntries.Clear();
+                    while (!task.IsCompleted) yield return null;
+                    var given = to.originalMesh;
+                    foreach (var made in new[] {to.transferredMesh, given, working})
+                        if (made && made != target) Object.DestroyImmediate(made);
+                    if (!dropped) task.GetAwaiter().GetResult();
+                    Assert.AreEqual(dropped, task.IsCanceled);
+                    Assert.AreEqual(dropped, ReferenceEquals(working, given), "the working mesh is replaced only in an entry of the model");
+                }
+            }
+            finally
+            {
+                workflow.OnDeactivate(); canvas.Cleanup();
+                Object.DestroyImmediate(root);
+            }
+        }
+
         [Test]
         public void RecoveryKeepsAHealthyFacesMetricBound()
         {
@@ -231,6 +295,25 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(legacy[target.triangles[corner]], output.uv2[output.triangles[corner]], "A healthy face keeps its UVs.");
             for (int corner = 6; corner < 12; ++corner)
                 Assert.That(Vector2.Distance(source.uv2[source.triangles[corner]], output.uv2[output.triangles[corner]]), Is.LessThan(1e-5));
+        }
+
+        /// <summary>A model imported with its quads is rescued as the same model in triangles is.</summary>
+        [Test]
+        public void KeptFacesOfAModelWithQuadsAreRescued()
+        {
+            var expected = target.triangles.Select(i => target.vertices[i]).ToArray();
+            var quads = new[] {0, 1, 2, 3, 4, 5, 6, 7};
+            source.SetIndices(quads, MeshTopology.Quads, 0);
+            target.SetIndices(quads, MeshTopology.Quads, 0);
+            var report = new ReverseUvTransfer.ForwardRescueReport();
+            var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, CollapsedSecondQuad(), new int[8],
+                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+            output = result.mesh;
+            Assert.NotNull(output, report.ToString());
+            Assert.AreEqual((2, 2, 2), (report.defective, report.projected, report.rescued));
+            Assert.AreEqual(0, result.quality.degenerateFaces + result.quality.overlapPairs);
+            CollectionAssert.AreEqual(expected, output.triangles.Select(i => output.vertices[i]));
+            Assert.AreEqual((MeshTopology.Quads, MeshTopology.Quads), (source.GetTopology(0), target.GetTopology(0)));
         }
 
         /// <summary>

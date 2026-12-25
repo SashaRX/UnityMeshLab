@@ -114,7 +114,12 @@ namespace SashaRX.MeshLab
                 // With the sidecars off it is on the model as one tried in the tab: kept through a restart of the editor,
                 // named in the tab, and gone with the next import.
                 Func<IReadOnlyCollection<string>, IDisposable> trying = null;
-                if (!ModelUv2.Kept) trying = files => UvTransferTriedImports.Begin(tried = files);
+                if (!ModelUv2.Kept)
+                    trying = files =>
+                    {
+                        tried = files;
+                        return UvTransferTriedImports.Begin(files);
+                    };
                 using (var apply = context.Assets.ApplyUv2Steps(trying))
                     while (apply.MoveNext())
                         if (sliced) yield return .9f + .1f * apply.Current;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using NUnit.Framework;
@@ -47,10 +48,9 @@ namespace SashaRX.MeshLab.Tests
             if(overlay) frame=frame.Concat(Rectangle(0,0,24,2)).ToArray();
             var source=new[] {frame,Rectangle(0,0,8,8)};var snapshot=source.Select(p=>p.ToArray()).ToArray();
             var options=new ReverseUvTransfer.Options {padding=2};
-            var baseline=ReverseUvFamilyPacking.Pack(source,options,default,out int side,out float scale);
-            var output=ReverseUvFootprintPacking.Improve(source,baseline,side,scale,options,default,null,out float finalScale,out bool improved);
+            var baseline=ReverseUvFamilyPacking.Pack(source,options,default,out int side);
+            var output=ReverseUvFootprintPacking.Improve(source,baseline,side,options,default,null,out bool improved);
             Assert.IsTrue(improved,"Rectangle reservations must not consume a ring's empty interior.");
-            Assert.AreEqual(scale,finalScale);
             var outerMin=output[0].Aggregate(Vector2.Min);var outerMax=output[0].Aggregate(Vector2.Max);
             Assert.IsTrue(output[1].All(p=>p.x>outerMin.x+2 && p.y>outerMin.y+2 && p.x<outerMax.x-2 && p.y<outerMax.y-2));
             if(overlay) CollectionAssert.AreEqual(output[0].Take(6),output[0].Skip(24));
@@ -63,36 +63,14 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void FillingRefusalKeepsTheValidatedFootprintImprovement()
-        {
-            var frame=Rectangle(0,0,24,2).Concat(Rectangle(0,22,24,2)).Concat(Rectangle(0,2,2,20))
-                .Concat(Rectangle(22,2,2,20)).ToArray();
-            var source=new[] {frame,Rectangle(0,0,8,8)};
-            var options=new ReverseUvTransfer.Options {padding=2};
-            var baseline=ReverseUvFamilyPacking.Pack(source,options,default,out int side,out float scale);
-            options.fillFinalAtlas=true;
-            bool Valid(int group,Vector2[] points,int atlas)
-            {
-                var min=points.Aggregate(Vector2.Min);var max=points.Aggregate(Vector2.Max);
-                return Math.Max(max.x-min.x,max.y-min.y)<=(group==0?24:8)*scale+.001;
-            }
-            var result=ReverseUvFootprintPacking.Improve(source,baseline,side,scale,options,default,Valid,
-                out float finalScale,out bool improved);
-            Assert.IsTrue(improved,"A failed optional density increase must not discard a valid tighter packing.");
-            Assert.AreEqual(scale,finalScale);
-            var outerMin=result[0].Aggregate(Vector2.Min);var outerMax=result[0].Aggregate(Vector2.Max);
-            Assert.IsTrue(result[1].All(p=>p.x>outerMin.x+2 && p.y>outerMin.y+2 && p.x<outerMax.x-2 && p.y<outerMax.y-2));
-        }
-
-        [Test]
         public void UnrepresentablePlacementsRetainBaselineWithBoundedValidationWork()
         {
             var source=new[] {Rectangle(0,0,8,8)};
             var baseline=new[] {Rectangle(2,2,8,8)};var snapshot=baseline[0].ToArray();int audits=0;
-            var result=ReverseUvFootprintPacking.Improve(source,baseline,1024,1,
+            var result=ReverseUvFootprintPacking.Improve(source,baseline,1024,
                 new ReverseUvTransfer.Options {padding=2},default,(group,points,side)=>{++audits;return false;},
-                out float scale,out bool improved);
-            Assert.IsFalse(improved);Assert.AreEqual(1,scale);
+                out bool improved);
+            Assert.IsFalse(improved);
             Assert.LessOrEqual(audits,512,"One unrepresentable family must not audit every free cell in the atlas.");
             CollectionAssert.AreEqual(snapshot,result[0]);CollectionAssert.AreEqual(snapshot,baseline[0]);
         }
@@ -107,10 +85,10 @@ namespace SashaRX.MeshLab.Tests
             var baseline=new[] {frame.Select(p=>p+Vector2.one*2).ToArray(),Rectangle(2,32,8,8),
                 thin.Select(p=>p+new Vector2(50,2)).ToArray()};
             bool Valid(int family,Vector2[] points,int atlas)=>family!=2 || points.SequenceEqual(baseline[2]);
-            var result=ReverseUvFootprintPacking.Improve(source,baseline,64,1,new ReverseUvTransfer.Options {padding=2},
-                default,Valid,out float scale,out bool improved);
+            var result=ReverseUvFootprintPacking.Improve(source,baseline,64,new ReverseUvTransfer.Options {padding=2},
+                default,Valid,out bool improved);
             Assert.IsTrue(improved,"The complete atlas must not be rolled back when one family must retain its coordinates.");
-            Assert.AreEqual(1,scale);CollectionAssert.AreEqual(baseline[2],result[2]);
+            CollectionAssert.AreEqual(baseline[2],result[2]);
             Assert.Less(result[1].Max(p=>p.y),32);
             var corners=result.SelectMany(p=>p).ToArray();
             var scan=UvAtlasDiagnostics.Measure(new RemeshNative.Geometry {uv=corners,
@@ -237,6 +215,37 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(snapshot,source);
         }
 
+        [TestCase(1,.5f)] [TestCase(2,.5f)] [TestCase(3,.01f)] [TestCase(4,.01f)]
+        public void LooseFootprintPartsAreJoinedAsAScanOfEveryPairJoinsThem(int seed,float step)
+        {
+            // On a coarse grid many distances are equal, and which link is taken decides the footprint.
+            var random=new System.Random(seed);var points=new List<Vector2>();var parts=new List<int[]>();
+            for(int p=0;p<40;++p)
+            {
+                var origin=new Vector2(random.Next(60),random.Next(60))*step;int count=3*(1+random.Next(p==0?9:3));
+                parts.Add(Enumerable.Range(points.Count,count).ToArray());
+                for(int i=0;i<count;++i) points.Add(origin+new Vector2(random.Next(4),random.Next(4))*step);
+            }
+            parts=parts.OrderByDescending(p=>p.Length).ToList();
+            var links=ReverseUvNativeFamilyPacking.Links(points,parts,default);
+
+            var expected=new List<(int,int)>();var loose=parts.Skip(1).ToList();var joined=new HashSet<int>(parts[0]);
+            while(loose.Count>0)
+            {
+                double best=double.MaxValue;int selected=0,a=-1,b=-1;
+                for(int p=0;p<loose.Count;++p)
+                    foreach(int child in loose[p].GroupBy(i=>points[i]).Select(g=>g.First()))
+                    {
+                        double Distance(int i) {double x=(double)points[i].x-points[child].x,y=(double)points[i].y-points[child].y;return x*x+y*y;}
+                        int parent=joined.OrderBy(Distance).ThenBy(i=>i).First();
+                        if(Distance(parent)>=best) continue;
+                        best=Distance(parent);selected=p;a=parent;b=child;
+                    }
+                expected.Add((a,b));joined.UnionWith(loose[selected]);loose.RemoveAt(selected);
+            }
+            CollectionAssert.AreEqual(expected,links);
+        }
+
         [TestCase(false)] [TestCase(true)]
         public void NativeAxisAlignmentRotatesTheWholeFamilyAtConstantDensity(bool align)
         {
@@ -260,8 +269,8 @@ namespace SashaRX.MeshLab.Tests
         public void CancelledFootprintSearchDoesNotMutateTheRetainedCoordinates()
         {
             var source=new[] {Rectangle(0,0,8,2)};var before=source[0].ToArray();
-            Assert.Throws<OperationCanceledException>(()=>ReverseUvFootprintPacking.Improve(source,source,32,1,
-                new ReverseUvTransfer.Options {},new CancellationToken(true),null,out _,out _));
+            Assert.Throws<OperationCanceledException>(()=>ReverseUvFootprintPacking.Improve(source,source,32,
+                new ReverseUvTransfer.Options {},new CancellationToken(true),null,out _));
             CollectionAssert.AreEqual(before,source[0]);
         }
     }

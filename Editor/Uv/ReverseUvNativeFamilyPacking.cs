@@ -64,12 +64,8 @@ namespace SashaRX.MeshLab
                 if(result==null) UvtLog.Info(UvtLog.Category.Repack,"[ReverseUV] Axis-aligned family trial refused; retry the same whole families with 90-degree placement rotations.");
                 var orthogonal=TryPackAttempt(source,side,options,token,validate,out float orthogonalScale,out int orthogonalSide,
                     allowLargerCanvas,fixedScale,validateAtlas,false,footprints,chartSession);
-                double Cost(Vector2[][] uv,float density)
-                {
-                    var points=uv.SelectMany(p=>p).ToArray();var lo=points.Aggregate(Vector2.Min);var hi=points.Aggregate(Vector2.Max);
-                    return ((double)hi.x-lo.x)*(hi.y-lo.y)/(density*(double)density);
-                }
-                if(orthogonal!=null && (result==null || Cost(orthogonal,orthogonalScale)<Cost(result,scale)))
+                if(orthogonal!=null && (result==null
+                    || ReverseUvFinalPacking.BoundsCost(orthogonal,orthogonalScale)<ReverseUvFinalPacking.BoundsCost(result,scale)))
                 {result=orthogonal;scale=orthogonalScale;packedSide=orthogonalSide;}
             }
             return result;
@@ -113,10 +109,11 @@ namespace SashaRX.MeshLab
                 Vector2[][] header;
                 try
                 {
+                    // On copies: the strip is placed once more below, and a family is mended only where it stays.
                     header=ReverseUvFamilyPacking.Pack(fragile.Select(g=>source[g]).ToArray(),
                         new ReverseUvTransfer.Options {padding=options.padding,
                             maxAtlasSize=allowLargerCanvas?options.maxAtlasSize:side,rotateCharts=options.rotateCharts},token,
-                        out _,out _,(g,p,c)=>validate==null || validate(fragile[g],p,Math.Max(nativeCanvas,c)),initialScale:commonScale);
+                        out _,(g,p,c)=>validate==null || validate(fragile[g],(Vector2[])p.Clone(),Math.Max(nativeCanvas,c)),scale:commonScale);
                 }
                 catch(InvalidOperationException error) {return Refused($"precision strip ({fragile.Length} families): {error.Message}");}
                 // Keep precision-sensitive families near the origin, but let
@@ -137,7 +134,12 @@ namespace SashaRX.MeshLab
                     if(validate==null) return true;
                     if(id<regular.Length) return validate(regular[id],uv,canvas);
                     for(int i=0;i<fragile.Length;++i)
-                        if(!validate(fragile[i],uv.Skip(anchorStarts[i]).Take(header[i].Length).ToArray(),canvas)) return false;
+                    {
+                        // The check may mend a face that lost its width at this place: the atlas takes the mended family.
+                        var family=uv.Skip(anchorStarts[i]).Take(header[i].Length).ToArray();
+                        if(!validate(fragile[i],family,canvas)) return false;
+                        Array.Copy(family,0,uv,anchorStarts[i],family.Length);
+                    }
                     return true;
                 }
                 var completed=TryPackCore(anchored,side,options,token,ValidAnchored,out float anchoredScale,out int canvas,
@@ -406,7 +408,7 @@ namespace SashaRX.MeshLab
             {
                 token.ThrowIfCancellationRequested();
                 var a=source[f]-origin;var b=source[f+1]-origin;var c=source[f+2]-origin;
-                if(Altitude(a,b,c)>=.01) continue;
+                if(ReverseUvShellPrecision.Altitude(a,b,c)>=.01) continue;
                 if((c-a).sqrMagnitude>(b-a).sqrMagnitude) b=c;
                 if((c-(source[f+1]-origin)).sqrMagnitude>(b-a).sqrMagnitude) {a=source[f+1]-origin;b=c;}
                 Stroke(points,a,b,preserveConcavities);
@@ -423,33 +425,16 @@ namespace SashaRX.MeshLab
                 }
             var parts=Enumerable.Range(0,proxyFaces).GroupBy(connected.Find)
                 .Select(g=>g.SelectMany(f=>Enumerable.Range(f*3,3)).ToArray()).OrderByDescending(p=>p.Length).ToList();
-            var joined=new HashSet<int>(parts[0]);parts.RemoveAt(0);
-            long work=0;
             Vector2[] Conservative()
             {
                 var hull=Hull(source,.01f);
                 return Enumerable.Range(1,Math.Max(0,hull.Length-2)).SelectMany(k=>new[] {hull[0],hull[k],hull[k+1]}).ToArray();
             }
-            while(parts.Count>0)
-            {
-                token.ThrowIfCancellationRequested();
-                var tree=new NearestPoint(points,joined.Distinct().ToArray());
-                int selected=0,a=-1,b=-1;double best=double.MaxValue;
-                for(int p=0;p<parts.Count;++p)
-                    foreach(int child in parts[p].GroupBy(i=>points[i]).Select(g=>g.First()))
-                    {
-                        if((++work & 1023)==0) token.ThrowIfCancellationRequested();
-                        int parent=tree.Find(points[child],out double distance);
-                        if(distance>=best) continue;
-                        best=distance;selected=p;a=parent;b=child;
-                    }
-                if(a<0 || b<0) return Conservative();
-                // A narrow connection keeps native chart discovery together
-                // without filling a concavity with a fan from a long source edge.
-                Stroke(points,points[a],points[b],preserveConcavities);
-                foreach(int corner in parts[selected]) joined.Add(corner);
-                parts.RemoveAt(selected);
-            }
+            var links=Links(points,parts,token);
+            if(links==null) return Conservative();
+            // A narrow connection keeps native chart discovery together
+            // without filling a concavity with a fan from a long source edge.
+            foreach(var (parent,child) in links) Stroke(points,points[parent],points[child],preserveConcavities);
             // Validate the exact Float32 mask before passing it to native.
             // A discarded/rounded connector cannot define family connectivity.
             // Reserve a conservative envelope for this family only; original
@@ -470,6 +455,70 @@ namespace SashaRX.MeshLab
             }
             if(Enumerable.Range(0,points.Count/3).Select(audit.Find).Distinct().Count()!=1) return Conservative();
             return points.ToArray();
+        }
+
+        /// <summary>
+        /// The shortest links that join every part of a footprint to the first one, the nearest part first and
+        /// each as (corner of a joined part, corner of the part); null when a part has none. Equal distances
+        /// go to the part listed first, then to its corner listed first, then to the lowest corner across.
+        /// </summary>
+        internal static List<(int parent,int child)> Links(List<Vector2> points,List<int[]> parts,CancellationToken token)
+        {
+            var links=new List<(int parent,int child)>();long work=0;
+            var loose=parts.Select(corners=>new LoosePart(points,corners)).ToList();
+            var joined=loose[0];loose.RemoveAt(0);
+            while(loose.Count>0)
+            {
+                token.ThrowIfCancellationRequested();
+                // Only the part joined last can have brought another one nearer.
+                var tree=new NearestPoint(points,joined.corners);LoosePart next=null;
+                foreach(var part in loose)
+                {
+                    if(part.Gap(joined)<=part.distance)
+                        for(int c=0;c<part.corners.Length;++c)
+                        {
+                            if((++work & 1023)==0) token.ThrowIfCancellationRequested();
+                            int parent=tree.Find(points[part.corners[c]],out double distance);
+                            part.Link(parent,c,distance);
+                        }
+                    if(part.parent>=0 && (next==null || part.distance<next.distance)) next=part;
+                }
+                if(next==null) return null;
+                links.Add((next.parent,next.corners[next.child]));
+                loose.Remove(next);joined=next;
+            }
+            return links;
+        }
+
+        // A part of a footprint that no link joins yet, with its shortest link to the joined ones so far.
+        sealed class LoosePart
+        {
+            internal readonly int[] corners;
+            readonly Vector2 min,max;
+            internal double distance=double.MaxValue;
+            internal int parent=-1,child=-1;
+
+            internal LoosePart(List<Vector2> points,int[] all)
+            {
+                corners=all.GroupBy(i=>points[i]).Select(g=>g.First()).ToArray();
+                min=corners.Select(i=>points[i]).Aggregate(Vector2.Min);max=corners.Select(i=>points[i]).Aggregate(Vector2.Max);
+            }
+
+            /// <summary>The squared distance between the boxes of two parts: no corners of theirs are nearer.</summary>
+            internal double Gap(LoosePart other)
+            {
+                double x=Math.Max(0,Math.Max((double)min.x-other.max.x,(double)other.min.x-max.x));
+                double y=Math.Max(0,Math.Max((double)min.y-other.max.y,(double)other.min.y-max.y));
+                return x*x+y*y;
+            }
+
+            internal void Link(int across,int corner,double length)
+            {
+                int order=length.CompareTo(distance);
+                if(order==0) order=corner.CompareTo(child);
+                if(order==0) order=across.CompareTo(parent);
+                if(order<0) {distance=length;child=corner;parent=across;}
+            }
         }
 
         static void Stroke(List<Vector2> points,Vector2 a,Vector2 b,bool preserveConcavities=false)
@@ -532,7 +581,7 @@ namespace SashaRX.MeshLab
             // Almost collinear hull corners can fold when native output is
             // normalized and read back as Float32. Reserve a conservative box
             // for that proxy; the actual family keeps every original triangle.
-            if(hull.Length>=3 && Enumerable.Range(1,hull.Length-2).Any(k=>Altitude(hull[0],hull[k],hull[k+1])<minimumAltitude))
+            if(hull.Length>=3 && Enumerable.Range(1,hull.Length-2).Any(k=>ReverseUvShellPrecision.Altitude(hull[0],hull[k],hull[k+1])<minimumAltitude))
             {
                 var max=points.Aggregate(Vector2.Max);float width=Math.Max(minimumAltitude,max.x),height=Math.Max(minimumAltitude,max.y);
                 return new[] {Vector2.zero,new Vector2(width,0),new Vector2(width,height),new Vector2(0,height)};
@@ -548,13 +597,6 @@ namespace SashaRX.MeshLab
                 }
                 chain.Add(p);
             }
-        }
-
-        static double Altitude(Vector2 a,Vector2 b,Vector2 c)
-        {
-            double ex=(double)b.x-a.x,ey=(double)b.y-a.y,dx=(double)c.x-a.x,dy=(double)c.y-a.y;
-            double longest=Math.Sqrt(Math.Max(ex*ex+ey*ey,Math.Max(dx*dx+dy*dy,(dx-ex)*(dx-ex)+(dy-ey)*(dy-ey))));
-            return longest>0?Math.Abs(ex*dy-ey*dx)/longest:0;
         }
     }
 }

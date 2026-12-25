@@ -21,10 +21,6 @@ namespace SashaRX.MeshLab
             internal (double length,double x,double y) rescueFrame;
         }
 
-        internal static Vector2[][] PackRigid(Vector2[][] coordinates, ReverseUvTransfer.Options options,
-            CancellationToken token, out int side, out float scale)
-            => ReverseUvFamilyPacking.Pack(coordinates,options,token,out side,out scale);
-
         internal static Vector2[] Prepare(Vector3[] positions, Vector2[] uv, float density,
             bool fixedDensity, ReverseUvTransfer.Options options, CancellationToken token, out int side, bool compact = true, int[] regions = null,
             (double length,double x,double y)[] frames=null, Action<bool[]> preparedFallback=null)

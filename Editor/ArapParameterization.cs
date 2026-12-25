@@ -281,7 +281,6 @@ namespace SashaRX.MeshLab
             var csrCol = new int[nnz];
             var csrVal = new double[nnz];
             var csrDiag = new double[nFree];
-            var fillCursor = new int[nFree];
             for (int i = 0; i < n; i++)
             {
                 int fi = freeOfLocal[i];
@@ -298,7 +297,6 @@ namespace SashaRX.MeshLab
                     csrVal[baseOff + cursor] = -kv.Value; // off-diagonal sign
                     cursor++;
                 }
-                fillCursor[fi] = cursor;
             }
 
             // ── Build initial UV (centered around shell centroid) ───────────
@@ -340,40 +338,26 @@ namespace SashaRX.MeshLab
             int flipped = 0, initialCollapsed = 0;
             for (int t = 0; t < triValidCount; t++)
             {
-                int l0 = triLocal[t * 3 + 0];
-                int l1 = triLocal[t * 3 + 1];
-                int l2 = triLocal[t * 3 + 2];
-                double a = (uLocal[l1] - uLocal[l0]) * (vLocal[l2] - vLocal[l0])
-                         - (uLocal[l2] - uLocal[l0]) * (vLocal[l1] - vLocal[l0]);
+                double a = SignedArea2(triLocal, t, uLocal, vLocal);
                 if (a < 0) flipped++;
                 if (a == 0) initialCollapsed++;
             }
             initialFlipCount = flipped;
 
-            // Mirror-fix: if every triangle is CW in input UV0 (a common
+            // Mirror-fix: if every triangle that is not collapsed is CW in input UV0 (a common
             // authoring choice on symmetric models — the unwrap is mirrored)
             // the rest 2D triangles built above are CCW (x̃₂ in upper
             // half-plane), so ARAP's local rotation step would have to encode
             // a reflection it cannot represent in SO(2). Tutte fallback would
             // then discard topology entirely. Cheaper and faithful: flip uLocal
-            // around 0 (centroid) so every tri becomes CCW, and run ARAP
-            // normally. Recompute flipped — should drop to 0.
-            if (flipped == triValidCount && triValidCount > 0)
+            // around 0 (centroid) so every such tri becomes CCW, and run ARAP
+            // normally.
+            if (flipped > 0 && flipped + initialCollapsed == triValidCount)
             {
                 for (int i = 0; i < n; i++) uLocal[i] = -uLocal[i];
-                int reflipped = 0;
-                for (int t = 0; t < triValidCount; t++)
-                {
-                    int l0 = triLocal[t * 3 + 0];
-                    int l1 = triLocal[t * 3 + 1];
-                    int l2 = triLocal[t * 3 + 2];
-                    double a = (uLocal[l1] - uLocal[l0]) * (vLocal[l2] - vLocal[l0])
-                             - (uLocal[l2] - uLocal[l0]) * (vLocal[l1] - vLocal[l0]);
-                    if (a < 0) reflipped++;
-                }
                 UvtLog.Verbose(UvtLog.Category.Repack,
-                    $"[ARAP] shell verts={n} tris={triValidCount}: input UV is mirrored (all {triValidCount} tris CW) → flip-fix and continue (post-flip flipped={reflipped})");
-                flipped = reflipped;
+                    $"[ARAP] shell verts={n} tris={triValidCount}: input UV is mirrored ({flipped} tris CW, {initialCollapsed} collapsed) → flip-fix and continue");
+                flipped = 0;
             }
 
             // Fallback: collapsed or majority-flipped initial UV → Tutte embed
@@ -390,6 +374,13 @@ namespace SashaRX.MeshLab
                 }
                 if (!TutteEmbed(boundaryLoop, rowMaps, diag, n, uLocal, vLocal, token))
                     return false;
+                // The boundary loop may run against the triangles' winding, and the embedding is then the
+                // chart's mirror image. ARAP turns triangles and never mirrors them: from there it would
+                // have to unfold the chart through itself.
+                double seedArea = 0;
+                for (int t = 0; t < triValidCount; t++) seedArea += SignedArea2(triLocal, t, uLocal, vLocal);
+                if (seedArea < 0)
+                    for (int i = 0; i < n; i++) uLocal[i] = -uLocal[i];
                 // Pin must be a boundary vertex for the Tutte solution to be
                 // consistent with subsequent ARAP iterations (we pin to (0,0)
                 // but Tutte pins all boundary verts; we just keep our chosen
@@ -591,30 +582,30 @@ namespace SashaRX.MeshLab
             // tracked metric and let the caller keep the original UVs.
             int outFlipCount = 0;
             int outDegenerate = 0;
+            // The result has the surface's own lengths, not those of the input UV: its area is
+            // held against the surface's, whatever the size of the model or its texel density.
+            double outArea2 = 0, restArea2 = 0;
             for (int t = 0; t < triValidCount; t++)
             {
-                int l0 = triLocal[t * 3 + 0];
-                int l1 = triLocal[t * 3 + 1];
-                int l2 = triLocal[t * 3 + 2];
-                double a = (uLocal[l1] - uLocal[l0]) * (vLocal[l2] - vLocal[l0])
-                         - (uLocal[l2] - uLocal[l0]) * (vLocal[l1] - vLocal[l0]);
+                double a = SignedArea2(triLocal, t, uLocal, vLocal);
                 if (a < 0) outFlipCount++;
                 if (Math.Abs(a) < 1e-12) outDegenerate++;
+                outArea2 += Math.Abs(a);
+                restArea2 += (double)rest2D[t * 6 + 2] * rest2D[t * 6 + 5];
             }
-            double outBboxArea = Math.Max(0.0, newMaxU - newMinU) * Math.Max(0.0, newMaxV - newMinV);
             // initialFlipCount above is the count BEFORE mirror-fix; compare
             // against `flipped`, the post-mirror count, so the gate is
             // consistent with the layout we actually started ARAP with.
             int gateInitFlips = flipped;
             bool rejectFlips      = outFlipCount > gateInitFlips;
             bool rejectDegenerate = outDegenerate > triValidCount * 0.05;
-            bool rejectCollapse   = outBboxArea < bboxArea * 0.3;
+            bool rejectCollapse   = outArea2 < restArea2 * 0.3;
             if (rejectFlips || rejectDegenerate || rejectCollapse)
             {
                 UvtLog.Verbose(UvtLog.Category.Repack,
                     $"[ARAP] shell verts={n} tris={triValidCount}/{triCount} REJECTED: " +
                     $"outFlips={outFlipCount}/{triValidCount} (init={gateInitFlips}), " +
-                    $"outDegenerate={outDegenerate}, bboxArea={outBboxArea:G3}/{bboxArea:G3} " +
+                    $"outDegenerate={outDegenerate}, area={outArea2 * 0.5:G3}/{restArea2 * 0.5:G3} " +
                     $"→ keeping original UV0");
                 return false;
             }
@@ -662,6 +653,13 @@ namespace SashaRX.MeshLab
         // ────────────────────────────────────────────────────────────────────
         // Helpers
         // ────────────────────────────────────────────────────────────────────
+
+        /// <summary>Twice the area of triangle <paramref name="t"/> in the layout, negative where it lies mirrored.</summary>
+        static double SignedArea2(int[] triLocal, int t, double[] u, double[] v)
+        {
+            int l0 = triLocal[t * 3 + 0], l1 = triLocal[t * 3 + 1], l2 = triLocal[t * 3 + 2];
+            return (u[l1] - u[l0]) * (v[l2] - v[l0]) - (u[l2] - u[l0]) * (v[l1] - v[l0]);
+        }
 
         static double RestoreInputScale(double oldW, double oldH, double newW, double newH)
         {
@@ -897,7 +895,6 @@ namespace SashaRX.MeshLab
             var diagFree = new double[nInner];
             var rhsU = new double[nInner];
             var rhsV = new double[nInner];
-            var cursor = new int[nInner];
 
             for (int i = 0; i < n; i++)
             {
@@ -925,7 +922,6 @@ namespace SashaRX.MeshLab
                     val[baseOff + cur] = -w;
                     cur++;
                 }
-                cursor[ri] = cur;
             }
 
             var solU = new double[nInner];

@@ -31,7 +31,7 @@ namespace SashaRX.MeshLab
         }
 
         internal static Vector2[][] Pack(Vector2[][] coordinates, ReverseUvTransfer.Options options,
-            CancellationToken token, out int side, out float scale, Func<int,Vector2[],int,bool> validate=null,double initialScale=1)
+            CancellationToken token, out int side, Func<int,Vector2[],int,bool> validate=null,double scale=1)
         {
             token.ThrowIfCancellationRequested();
             if(coordinates==null || coordinates.Length==0 || coordinates.Any(points=>points==null || points.Length==0 || points.Length%3!=0
@@ -50,97 +50,50 @@ namespace SashaRX.MeshLab
                 boxes.OrderByDescending(b=>b.width*b.height).ThenBy(b=>b.id).ToArray(),
                 boxes.OrderByDescending(b=>Math.Min(b.width,b.height)).ThenByDescending(b=>Math.Max(b.width,b.height)).ThenBy(b=>b.id).ToArray()
             };
-            if(!Finite(initialScale) || initialScale<=0) throw new ArgumentException("Invalid initial family scale.");
-            double area=boxes.Sum(b=>(Math.Ceiling(b.width*initialScale)+options.padding)*(Math.Ceiling(b.height*initialScale)+options.padding));
+            if(!Finite(scale) || scale<=0) throw new ArgumentException("Invalid family scale.");
+            double area=boxes.Sum(b=>(Math.Ceiling(b.width*scale)+options.padding)*(Math.Ceiling(b.height*scale)+options.padding));
             if (!Finite(area) || Math.Sqrt(area)+options.padding*2>options.maxAtlasSize)
                 throw new InvalidOperationException("Complete reverse atlas exceeds its size limit.");
             side=Math.Max(16,Mathf.NextPowerOfTwo((int)Math.Ceiling(Math.Sqrt(area)+options.padding*2)));
             Placement[] placements;
-            while (!TryOrders(orders,side,options,initialScale,token,validate,out placements))
+            while (!TryOrders(orders,side,options,scale,token,validate,out placements))
             {
                 side*=2;
                 if (side>options.maxAtlasSize) throw new InvalidOperationException("Complete reverse atlas exceeds its size limit.");
             }
-            double chosenScale=initialScale;
-            if (options.fillFinalAtlas)
-            {
-                // Capacity is monotone; Float32 representability is not. Find
-                // the geometric capacity first, then test descending scales.
-                // Treating one rounding refusal as an upper capacity bound
-                // stranded otherwise valid families at their initial density.
-                double low=initialScale, high=initialScale*2;
-                Placement[] geometric=placements;
-                while (TryOrders(orders,side,options,high,token,null,out var larger))
-                { low=high; geometric=larger; high*=2; }
-                for (int attempt=0;attempt<14;++attempt)
-                {
-                    double trial=(low+high)*.5;
-                    if (TryOrders(orders,side,options,trial,token,null,out var candidate))
-                    { low=trial; geometric=candidate; }
-                    else high=trial;
-                }
-                if(validate==null) {chosenScale=low;placements=geometric;}
-                else
-                    for(int attempt=0;attempt<64;++attempt)
-                    {
-                        double trial=low*Math.Pow(.985,attempt);
-                        if(trial<=chosenScale) break;
-                        if(!TryOrders(orders,side,options,trial,token,validate,out var candidate)) continue;
-                        chosenScale=trial;placements=candidate;break;
-                    }
-            }
             // A square capacity search can leave an L-shaped arrangement even
             // when the same rigid families fit a much denser rectangle. Keep
             // scale and gutter fixed while testing shorter canvases in both axes.
-            double bestArea=BoundsArea(boxes,placements,chosenScale);
+            double bestArea=BoundsArea(boxes,placements,scale);
             int extent=side-options.padding*2;
             foreach(double fraction in new[] {.5,.625,.75,.875})
                 for(int axis=0;axis<2;++axis)
                 {
                     int shorter=(int)Math.Ceiling(extent*fraction);
-                    if(!TryOrders(orders,side,options,chosenScale,token,validate,out var compact,
+                    if(!TryOrders(orders,side,options,scale,token,validate,out var compact,
                         axis==0?extent:shorter,axis==0?shorter:extent)) continue;
-                    double candidateArea=BoundsArea(boxes,compact,chosenScale);
+                    double candidateArea=BoundsArea(boxes,compact,scale);
                     if(candidateArea>=bestArea) continue;
                     bestArea=candidateArea;placements=compact;
                 }
-            double minX=double.MaxValue,minY=double.MaxValue,maxX=0,maxY=0;
-            foreach (var box in boxes)
-            {
-                var placement=placements[box.id];
-                double x=placement.rectangle.x+options.padding+placement.phase.x, y=placement.rectangle.y+options.padding+placement.phase.y;
-                minX=Math.Min(minX,x); minY=Math.Min(minY,y);
-                maxX=Math.Max(maxX,x+(placement.turn?box.height:box.width)*chosenScale);
-                maxY=Math.Max(maxY,y+(placement.turn?box.width:box.height)*chosenScale);
-            }
-            double fit=options.fillFinalAtlas?Math.Max(1,(side-options.padding*2)/Math.Max(maxX-minX,maxY-minY)):1;
-            var output=Materialize(boxes,placements,chosenScale,1,options.padding,0,0,token);
-            if (fit>1)
-            {
-                var fitted=Materialize(boxes,placements,chosenScale,fit,options.padding,minX-options.padding,minY-options.padding,token);
-                bool valid=true;
+            var output=Materialize(boxes,placements,scale,options.padding,token);
+            // The check may mend a face that lost its width at its place. It did so on a copy while the
+            // place was looked for; the layout given back is the mended one.
+            if(validate!=null)
                 foreach(var box in boxes)
-                    if(!Within(fitted[box.id],side,options.padding) || (validate!=null && !validate(box.id,fitted[box.id],side)))
-                    {valid=false;break;}
-                if (valid)
-                    output=fitted;
-                else fit=1;
-            }
-            scale=(float)(chosenScale*fit);
+                    if(!validate(box.id,output[box.id],side))
+                        throw new InvalidOperationException("A reverse family does not pass the check at the place it was given.");
             return output;
         }
 
-        static Vector2[][] Materialize(Box[] boxes,Placement[] placements,double scale,double fit,
-            int padding,double minX,double minY,CancellationToken token)
+        static Vector2[][] Materialize(Box[] boxes,Placement[] placements,double scale,int padding,CancellationToken token)
         {
             var output=new Vector2[boxes.Length][];
             foreach (var box in boxes)
             {
                 token.ThrowIfCancellationRequested();
                 var p=placements[box.id];
-                output[box.id]=Coordinates(box,p.rotation,scale*fit,
-                    (p.rectangle.x+p.phase.x-minX)*fit+padding,
-                    (p.rectangle.y+p.phase.y-minY)*fit+padding);
+                output[box.id]=Coordinates(box,p.rotation,scale,p.rectangle.x+padding+p.phase.x,p.rectangle.y+padding+p.phase.y);
             }
             return output;
         }

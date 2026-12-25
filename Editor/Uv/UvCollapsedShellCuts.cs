@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -39,7 +41,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         /// <param name="halves">Per face the other half of its quad (<see cref="SubmeshTopology.OtherHalves"/>):
         /// a quad goes into one piece, unless it is folded along its diagonal so far that no piece holds both halves.</param>
-        internal static Plan Find(Vector2[] uv, int[] triangles, Vector3[] positions, int[] halves = null)
+        internal static Plan Find(Vector2[] uv, int[] triangles, Vector3[] positions, int[] halves = null, CancellationToken token = default)
         {
             int faceCount = triangles.Length / 3;
             var plan = new Plan { regions = new int[faceCount] };
@@ -50,15 +52,16 @@ namespace SashaRX.MeshLab
             int next = 0;
             foreach (var shell in shells)
             {
+                token.ThrowIfCancellationRequested();
                 int first = next;
                 if (shell.faceIndices.Count > 1 && XatlasRepack.IsCollapsed(shell, triangles, positions, uvFlat))
-                    next = Grow(shell.faceIndices, triangles, positions, sides, plan.regions, next);
+                    next = Grow(shell.faceIndices, triangles, positions, sides, plan.regions, next, token);
                 // A shell mostly collapsed that faces one way keeps its UV area: its strips are cut as any shell's.
                 else if (!(shell.faceIndices.Count > 1 && MostlyCollapsed(shell.faceIndices, uv, triangles, positions, sides)
-                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, sides, plan.regions, ref next)))
+                    && FacesMoreThanOneWay(shell.faceIndices, triangles, positions, sides, plan.regions, ref next, token)))
                 {
                     foreach (int f in shell.faceIndices) plan.regions[f] = next;
-                    next = CutStrips(shell.faceIndices, uv, triangles, positions, sides, plan, next + 1);
+                    next = CutStrips(shell.faceIndices, uv, triangles, positions, sides, plan, next + 1, token);
                 }
                 if (next - first > 1) { plan.cuts += next - first - 1; ++plan.shells; }
             }
@@ -134,9 +137,10 @@ namespace SashaRX.MeshLab
         }
 
         // Grows a shell's pieces and keeps them when there is more than one; otherwise leaves next as it was.
-        static bool FacesMoreThanOneWay(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, ref int next)
+        static bool FacesMoreThanOneWay(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, ref int next,
+            CancellationToken token)
         {
-            int grown = Grow(faces, triangles, positions, sides, regions, next);
+            int grown = Grow(faces, triangles, positions, sides, regions, next, token);
             if (grown - next < 2) return false;
             next = grown;
             return true;
@@ -144,12 +148,13 @@ namespace SashaRX.MeshLab
 
         // Grows pieces across shared edges from the largest unassigned face, each keeping the
         // faces within the angle of that face's normal; returns the next free piece id.
-        static int Grow(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, int next)
+        static int Grow(List<int> faces, int[] triangles, Vector3[] positions, Sides sides, int[] regions, int next, CancellationToken token)
         {
             var byEdge = FacesByEdge(faces, triangles);
             var assigned = new HashSet<int>();
             foreach (int seed in faces.OrderByDescending(f => FaceArea(f, triangles, positions)).ThenBy(f => f))
             {
+                token.ThrowIfCancellationRequested();
                 if (assigned.Contains(seed)) continue;
                 GrowPiece(seed, next++, triangles, sides, byEdge, assigned, regions);
             }
@@ -184,7 +189,8 @@ namespace SashaRX.MeshLab
 
         // Cuts the collapsed strips off a shell that has UV area into pieces of their own;
         // returns the next free piece id.
-        static int CutStrips(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Sides sides, Plan plan, int next)
+        static int CutStrips(List<int> faces, Vector2[] uv, int[] triangles, Vector3[] positions, Sides sides, Plan plan, int next,
+            CancellationToken token)
         {
             var collapsed = new List<int>();
             var healthy = new HashSet<int>();
@@ -194,7 +200,7 @@ namespace SashaRX.MeshLab
             {
                 if (component.TrueForAll(f => OnHealthyFaces(f, triangles, healthy))) continue;
                 int before = next;
-                next = Grow(component, triangles, positions, sides, plan.regions, next);
+                next = Grow(component, triangles, positions, sides, plan.regions, next, token);
                 ++plan.strips;
                 plan.stripPieces += next - before;
             }
@@ -273,12 +279,35 @@ namespace SashaRX.MeshLab
         /// lines or points, which no copy carries.
         /// </summary>
         internal static Mesh CopyForRepack(Mesh source)
+            => Read(source, out var uv, out var triangles, out var positions, out var halves) ? Cut(source, triangles, Find(uv, triangles, positions, halves)) : null;
+
+        /// <summary>
+        /// The same copy, with <paramref name="useAsync"/> the pieces found on a worker, where the operation's
+        /// Cancel stops it: the calling thread reads the mesh and makes the copy.
+        /// </summary>
+        internal static async Task<Mesh> CopyForRepackAsync(Mesh source, bool useAsync, CancellationToken token = default)
         {
-            if (!SubmeshTopology.OnlyFaces(source)) return null;
-            var uv = source.uv;
-            if (uv == null || uv.Length != source.vertexCount) return null;
-            var triangles = source.triangles;
-            var plan = Find(uv, triangles, source.vertices, SubmeshTopology.OtherHalves(source));
+            if (!Read(source, out var uv, out var triangles, out var positions, out var halves)) return null;
+            var plan = await ReverseUvTransfer.RunForwardCpuWork(t => Find(uv, triangles, positions, halves, t), useAsync, token);
+            return Cut(source, triangles, plan);
+        }
+
+        // What the pieces are found from; false for a mesh without a UV0, which has no shells, or with lines or points.
+        static bool Read(Mesh source, out Vector2[] uv, out int[] triangles, out Vector3[] positions, out int[] halves)
+        {
+            uv = source.uv;
+            triangles = null;
+            positions = null;
+            halves = null;
+            if (uv == null || uv.Length != source.vertexCount || !SubmeshTopology.OnlyFaces(source)) return false;
+            triangles = source.triangles;
+            positions = source.vertices;
+            halves = SubmeshTopology.OtherHalves(source);
+            return true;
+        }
+
+        static Mesh Cut(Mesh source, int[] triangles, Plan plan)
+        {
             if (plan.cuts == 0) return null;
             var tags = new Vector2[triangles.Length];
             for (int i = 0; i < tags.Length; ++i) tags[i] = new Vector2(plan.regions[i / 3], 0);

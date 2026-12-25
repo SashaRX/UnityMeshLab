@@ -18,15 +18,15 @@ namespace SashaRX.MeshLab.Tests
         {
             var input=Enumerable.Range(0,5000).Select(i=>Rectangle(1+i%19,1+i%11,new Vector2(300+i,900))).ToArray();
             var copies=input.Select(p=>p.ToArray()).ToArray();
-            var options=new ReverseUvTransfer.Options {padding=2,fillFinalAtlas=true};
-            var output=ReverseUvFamilyPacking.Pack(input,options,default,out int side,out float scale);
-            var repeated=ReverseUvFamilyPacking.Pack(input,options,default,out int again,out float againScale);
-            Assert.AreEqual(side,again);Assert.AreEqual(scale,againScale);Assert.GreaterOrEqual(scale,1);
+            var options=new ReverseUvTransfer.Options {padding=2};
+            var output=ReverseUvFamilyPacking.Pack(input,options,default,out int side);
+            var repeated=ReverseUvFamilyPacking.Pack(input,options,default,out int again);
+            Assert.AreEqual(side,again);
             for(int f=0;f<input.Length;++f)
             {
                 CollectionAssert.AreEqual(copies[f],input[f]);CollectionAssert.AreEqual(output[f],repeated[f]);
-                Assert.AreEqual((input[f][1]-input[f][0]).magnitude*scale,(output[f][1]-output[f][0]).magnitude,.001);
-                Assert.AreEqual((input[f][2]-input[f][1]).magnitude*scale,(output[f][2]-output[f][1]).magnitude,.001);
+                Assert.AreEqual((input[f][1]-input[f][0]).magnitude,(output[f][1]-output[f][0]).magnitude,.001);
+                Assert.AreEqual((input[f][2]-input[f][1]).magnitude,(output[f][2]-output[f][1]).magnitude,.001);
                 var min=output[f].Aggregate(Vector2.Min);var max=output[f].Aggregate(Vector2.Max);
                 Assert.IsTrue(min.x>=2 && min.y>=2 && max.x<=side-2 && max.y<=side-2);
             }
@@ -57,20 +57,9 @@ namespace SashaRX.MeshLab.Tests
                 float fraction=min.x-Mathf.Floor(min.x), desired=family%2==0?.25f:.75f;
                 return Math.Abs(fraction-desired)<.001 && points.All(p=>p.x<=side && p.y<=side);
             }
-            var result=ReverseUvFamilyPacking.Pack(input,new ReverseUvTransfer.Options {},default,out int side,out _,Valid);
+            var result=ReverseUvFamilyPacking.Pack(input,new ReverseUvTransfer.Options {},default,out int side,Valid);
             AssertPadding(result,2);
             for(int f=0;f<result.Length;++f) Assert.IsTrue(Valid(f,result[f],side));
-        }
-
-        [Test]
-        public void FillingKeepsTheValidPlacementWhenAdditionalFitIsRefused()
-        {
-            var input=new[] {Rectangle(2,2)};
-            bool Valid(int family,Vector2[] points,int atlas)
-                => (points.Aggregate(Vector2.Max)-points.Aggregate(Vector2.Min)).x<=5 && points.All(p=>p.x<=atlas && p.y<=atlas);
-            var output=ReverseUvFamilyPacking.Pack(input,new ReverseUvTransfer.Options {fillFinalAtlas=true},
-                default,out int side,out float scale,Valid);
-            Assert.IsTrue(Valid(0,output[0],side));Assert.Greater(scale,2);Assert.LessOrEqual(scale,2.5f);
         }
 
         [Test]
@@ -89,8 +78,25 @@ namespace SashaRX.MeshLab.Tests
                 }
                 return true;
             }
-            var output=ReverseUvFamilyPacking.Pack(input,new ReverseUvTransfer.Options {fillFinalAtlas=true},default,out int side,out _,Valid);
+            var output=ReverseUvFamilyPacking.Pack(input,new ReverseUvTransfer.Options {},default,out int side,Valid);
             Assert.IsTrue(Valid(input.Length-1,output.Last(),side));
+        }
+
+        [Test]
+        public void TheLayoutReturnedIsTheOneTheCheckMended()
+        {
+            // A face a ten-millionth of a pixel wide loses its width anywhere but at the origin; the check gives
+            // it one again on the coordinates it is handed.
+            var sliver=new[] {Vector2.zero,new Vector2(.25f,1e-7f),Vector2.right,new Vector2(.25f,1e-7f),new Vector2(.4f,1),Vector2.right};
+            var input=Enumerable.Range(0,12).Select(i=>Rectangle(3+i%5,2+i%3)).Concat(new[] {sliver}).ToArray();
+            var frames=input.Select(points=>Enumerable.Range(0,points.Length/3).Select(f=>
+                ReverseUvTransfer.TriangleFrame(points[f*3],points[f*3+1],points[f*3+2])).ToArray()).ToArray();
+            var output=ReverseUvFamilyPacking.Pack(input,new ReverseUvTransfer.Options {},default,out _,
+                (family,points,atlas)=>ReverseUvShellPrecision.Stabilize(input[family],points,frames[family],4,default));
+            for(int family=0;family<output.Length;++family)
+                for(int f=0;f<frames[family].Length;++f)
+                    Assert.IsTrue(ReverseUvShellPrecision.Fits(frames[family][f],output[family][f*3],output[family][f*3+1],
+                        output[family][f*3+2],4),$"family {family} face {f}");
         }
 
         [TestCase(2)] [TestCase(3)]
@@ -103,10 +109,10 @@ namespace SashaRX.MeshLab.Tests
                 return uv[0].y==max.y && uv[0].x==(rotation==2?max.x:min.x) && max.x<=side && max.y<=side;
             }
             var result=ReverseUvFamilyPacking.Pack(new[] {points},new ReverseUvTransfer.Options {maxAtlasSize=64},
-                default,out int side,out float scale,Valid);
+                default,out int side,Valid);
             Assert.IsTrue(Valid(0,result[0],side));
-            Assert.AreEqual(2*scale,(result[0][1]-result[0][0]).magnitude,.0001);
-            Assert.AreEqual(scale,(result[0][2]-result[0][0]).magnitude,.0001);
+            Assert.AreEqual(2,(result[0][1]-result[0][0]).magnitude,.0001);
+            Assert.AreEqual(1,(result[0][2]-result[0][0]).magnitude,.0001);
             var a=result[0][1]-result[0][0];var b=result[0][2]-result[0][0];
             Assert.Greater(a.x*b.y-a.y*b.x,0,"Rotation must preserve winding.");
         }
@@ -188,7 +194,7 @@ namespace SashaRX.MeshLab.Tests
             var input=new[] {Rectangle(2,2)};var saved=input[0].ToArray();
             using var cancellation=new CancellationTokenSource();cancellation.Cancel();
             Assert.Throws<OperationCanceledException>(()=>ReverseUvFamilyPacking.Pack(input,new ReverseUvTransfer.Options {},
-                cancellation.Token,out _,out _));CollectionAssert.AreEqual(saved,input[0]);
+                cancellation.Token,out _));CollectionAssert.AreEqual(saved,input[0]);
         }
 
         [TestCase(false)] [TestCase(true)]
@@ -219,11 +225,11 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [TestCase(false)] [TestCase(true)]
-        public void InvalidTrianglesCannotEnterTheCapacitySearch(bool nonfinite)
+        public void InvalidTrianglesCannotEnterThePacking(bool nonfinite)
         {
             var points=new[] {Vector2.zero,Vector2.right,nonfinite?new Vector2(float.NaN,1):Vector2.right*2};
             Assert.Throws<InvalidOperationException>(()=>ReverseUvFamilyPacking.Pack(new[] {points},
-                new ReverseUvTransfer.Options {fillFinalAtlas=true},default,out _,out _));
+                new ReverseUvTransfer.Options {},default,out _));
         }
 
         [Test]

@@ -5,6 +5,7 @@
 // in parameterized space, filtered by face normal to separate front/back.
 
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -13,21 +14,8 @@ namespace SashaRX.MeshLab
     {
         const float kAspectThreshold = 3f;     // length/width ratio for ribbon detection
         const float kPcaVarianceThreshold = 0.70f; // PCA first component explains >70% variance
-        const float kNormalDotThreshold = 0f;  // dot(srcNrm, tgtNrm) > 0 = same side
+        const float kNormalDotMin = float.Epsilon; // dot(srcNrm, tgtNrm) > 0 = same side
         const float kParamTriAreaEpsilon = 1e-10f;
-
-        struct ParamVertex
-        {
-            public Vector2 param;
-            public Vector2 uv2;
-        }
-
-        struct ParamTriangle
-        {
-            public int i0, i1, i2;
-            public Vector2 p0, p1, p2;
-            public Vector3 normal;
-        }
 
         /// <summary>
         /// Detect if a shell is ribbon-like based on 3D vertex positions.
@@ -110,6 +98,11 @@ namespace SashaRX.MeshLab
             Vector3 v2 = Vector3.Cross(v, Vector3.up).sqrMagnitude > 0.01f
                 ? Vector3.Cross(v, Vector3.up).normalized
                 : Vector3.Cross(v, Vector3.right).normalized;
+            // The iteration never leaves a start the shell does not spread along at all, and that one is the normal of an
+            // upright strip. The longest column of what is left is a mix of the directions it does spread along.
+            Vector3 spread = new[] { new Vector3(cxx2, cxy2, cxz2), new Vector3(cxy2, cyy2, cyz2), new Vector3(cxz2, cyz2, czz2) }
+                .OrderByDescending(column => column.sqrMagnitude).First();
+            if (spread.magnitude > 1e-10f) v2 = MeshGeometry.UnitDirection(spread);
 
             for (int iter = 0; iter < 50; iter++)
             {
@@ -253,8 +246,12 @@ namespace SashaRX.MeshLab
             Vector3 principalAxis, Vector3 secondaryAxis, Vector3 centroid)
         {
             var result = new Dictionary<int, Vector2>();
-            var srcParamVertices = new Dictionary<int, ParamVertex>();
-            var srcParamTriangles = new List<ParamTriangle>();
+            // The source faces with an area in the strip's plane: the corners of each there and its side of the strip.
+            var faces = new List<int>(sourceShell.faceIndices.Count);
+            var cornersA = new List<Vector2>(faces.Capacity);
+            var cornersB = new List<Vector2>(faces.Capacity);
+            var cornersC = new List<Vector2>(faces.Capacity);
+            var normals = new List<Vector3>(faces.Capacity);
             int degenerateParamTriangles = 0;
 
             foreach (int f in sourceShell.faceIndices)
@@ -263,108 +260,56 @@ namespace SashaRX.MeshLab
                 if (i0 >= srcVertices.Length || i1 >= srcVertices.Length || i2 >= srcVertices.Length) continue;
                 if (i0 >= srcUv2.Length || i1 >= srcUv2.Length || i2 >= srcUv2.Length) continue;
 
-                ParamVertex v0 = GetOrCreateParamVertex(i0, srcVertices, srcUv2, srcParamVertices,
-                    centroid, principalAxis, secondaryAxis);
-                ParamVertex v1 = GetOrCreateParamVertex(i1, srcVertices, srcUv2, srcParamVertices,
-                    centroid, principalAxis, secondaryAxis);
-                ParamVertex v2 = GetOrCreateParamVertex(i2, srcVertices, srcUv2, srcParamVertices,
-                    centroid, principalAxis, secondaryAxis);
-
-                float paramArea2 = SignedArea2D(v0.param, v1.param, v2.param);
-                Vector3 faceNrm = Vector3.Cross(
-                    srcVertices[i1] - srcVertices[i0],
-                    srcVertices[i2] - srcVertices[i0]).normalized;
-
-                if (Mathf.Abs(paramArea2) < kParamTriAreaEpsilon)
+                Vector2 a = GetParam(srcVertices[i0], centroid, principalAxis, secondaryAxis);
+                Vector2 b = GetParam(srcVertices[i1], centroid, principalAxis, secondaryAxis);
+                Vector2 c = GetParam(srcVertices[i2], centroid, principalAxis, secondaryAxis);
+                if (Mathf.Abs(SignedArea2D(a, b, c)) < kParamTriAreaEpsilon)
                 {
                     degenerateParamTriangles++;
                     continue;
                 }
 
-                srcParamTriangles.Add(new ParamTriangle
-                {
-                    i0 = i0,
-                    i1 = i1,
-                    i2 = i2,
-                    p0 = v0.param,
-                    p1 = v1.param,
-                    p2 = v2.param,
-                    normal = faceNrm
-                });
+                faces.Add(f);
+                cornersA.Add(a); cornersB.Add(b); cornersC.Add(c);
+                normals.Add(MeshGeometry.UnitDirection(Vector3.Cross(
+                    srcVertices[i1] - srcVertices[i0], srcVertices[i2] - srcVertices[i0])));
             }
 
-            if (srcParamTriangles.Count == 0)
+            if (faces.Count == 0)
             {
                 UvtLog.Warn("[StripParameterization] TransferNormalFiltered: all param-triangles degenerate, transfer skipped.");
                 return result;
             }
 
+            var tree = new TriangleBvh2D(cornersA.ToArray(), cornersB.ToArray(), cornersC.ToArray());
+            var faceNormals = normals.ToArray();
             foreach (int vi in targetShell.vertexIndices)
             {
                 if (vi >= tgtVertices.Length) continue;
 
                 Vector2 tParam = GetParam(tgtVertices[vi], centroid, principalAxis, secondaryAxis);
-
                 Vector3 tNrm = (tgtNormals != null && vi < tgtNormals.Length)
                     ? tgtNormals[vi] : Vector3.zero;
+                // The nearest face on the vertex's side of the strip, or the nearest of all where that side has none
+                // or the vertex has no normal.
+                var hit = tNrm == Vector3.zero
+                    ? tree.FindNearest(tParam)
+                    : tree.FindNearestNormalFiltered(tParam, tNrm, faceNormals, kNormalDotMin);
+                if (hit.faceIndex < 0) continue;
 
-                float bestDSqFiltered = float.MaxValue;
-                Vector2 bestUv2Filtered = Vector2.zero;
-                float bestDSqAny = float.MaxValue;
-                Vector2 bestUv2Any = Vector2.zero;
-
-                foreach (var tri in srcParamTriangles)
-                {
-                    float dSq = PointToTri2D(tParam, tri.p0, tri.p1, tri.p2, out float u, out float v, out float w);
-                    ParamVertex s0 = srcParamVertices[tri.i0];
-                    ParamVertex s1 = srcParamVertices[tri.i1];
-                    ParamVertex s2 = srcParamVertices[tri.i2];
-                    Vector2 uv2 = s0.uv2 * u + s1.uv2 * v + s2.uv2 * w;
-
-                    if (dSq < bestDSqAny)
-                    {
-                        bestDSqAny = dSq;
-                        bestUv2Any = uv2;
-                    }
-
-                    if (tNrm.sqrMagnitude > 1e-8f && tri.normal.sqrMagnitude > 1e-8f)
-                    {
-                        if (Vector3.Dot(tri.normal, tNrm) > kNormalDotThreshold && dSq < bestDSqFiltered)
-                        {
-                            bestDSqFiltered = dSq;
-                            bestUv2Filtered = uv2;
-                        }
-                    }
-                }
-
-                if (bestDSqAny < float.MaxValue)
-                    result[vi] = bestDSqFiltered < float.MaxValue ? bestUv2Filtered : bestUv2Any;
+                int corner = faces[hit.faceIndex] * 3;
+                result[vi] = srcUv2[srcTriangles[corner]] * hit.u + srcUv2[srcTriangles[corner + 1]] * hit.v
+                    + srcUv2[srcTriangles[corner + 2]] * hit.w;
             }
 
             if (degenerateParamTriangles > 0)
             {
                 UvtLog.Verbose(
                     $"[StripParameterization] TransferNormalFiltered: skipped {degenerateParamTriangles} degenerate param-triangles " +
-                    $"(used {srcParamTriangles.Count}).");
+                    $"(used {faces.Count}).");
             }
 
             return result;
-        }
-
-        static ParamVertex GetOrCreateParamVertex(int vi, Vector3[] srcVertices, Vector2[] srcUv2,
-            Dictionary<int, ParamVertex> srcParamVertices,
-            Vector3 centroid, Vector3 principalAxis, Vector3 secondaryAxis)
-        {
-            if (srcParamVertices.TryGetValue(vi, out ParamVertex value))
-                return value;
-
-            value = new ParamVertex
-            {
-                param = GetParam(srcVertices[vi], centroid, principalAxis, secondaryAxis),
-                uv2 = srcUv2[vi]
-            };
-            srcParamVertices[vi] = value;
-            return value;
         }
 
         static Vector2 GetParam(Vector3 pos, Vector3 centroid, Vector3 principalAxis, Vector3 secondaryAxis)
@@ -378,59 +323,6 @@ namespace SashaRX.MeshLab
         static float SignedArea2D(Vector2 a, Vector2 b, Vector2 c)
         {
             return (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-        }
-
-        static float PointToTri2D(Vector2 p, Vector2 a, Vector2 b, Vector2 c,
-            out float u, out float v, out float w)
-        {
-            Vector2 ab = b - a, ac = c - a, ap = p - a;
-            float d00 = Vector2.Dot(ab, ab), d01 = Vector2.Dot(ab, ac);
-            float d11 = Vector2.Dot(ac, ac), d20 = Vector2.Dot(ap, ab);
-            float d21 = Vector2.Dot(ap, ac);
-            float denom = d00 * d11 - d01 * d01;
-
-            if (Mathf.Abs(denom) < 1e-12f)
-            {
-                u = 1f; v = 0f; w = 0f;
-                return (p - a).sqrMagnitude;
-            }
-
-            float bV = (d11 * d20 - d01 * d21) / denom;
-            float bW = (d00 * d21 - d01 * d20) / denom;
-            float bU = 1f - bV - bW;
-
-            if (bU >= 0f && bV >= 0f && bW >= 0f)
-            {
-                u = bU; v = bV; w = bW;
-                Vector2 proj = a * u + b * v + c * w;
-                return (p - proj).sqrMagnitude;
-            }
-
-            float best = float.MaxValue;
-            u = 1f; v = 0f; w = 0f;
-
-            {
-                float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(d00, 1e-12f));
-                Vector2 q = a + ab * t;
-                float dSq = (p - q).sqrMagnitude;
-                if (dSq < best) { best = dSq; u = 1f - t; v = t; w = 0f; }
-            }
-            {
-                float t = Mathf.Clamp01(Vector2.Dot(p - a, ac) / Mathf.Max(d11, 1e-12f));
-                Vector2 q = a + ac * t;
-                float dSq = (p - q).sqrMagnitude;
-                if (dSq < best) { best = dSq; u = 1f - t; v = 0f; w = t; }
-            }
-            {
-                Vector2 bc = c - b;
-                float bcL = Vector2.Dot(bc, bc);
-                float t = Mathf.Clamp01(Vector2.Dot(p - b, bc) / Mathf.Max(bcL, 1e-12f));
-                Vector2 q = b + bc * t;
-                float dSq = (p - q).sqrMagnitude;
-                if (dSq < best) { best = dSq; u = 0f; v = 1f - t; w = t; }
-            }
-
-            return best;
         }
     }
 }
