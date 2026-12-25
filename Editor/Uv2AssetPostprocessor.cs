@@ -50,10 +50,6 @@ namespace SashaRX.MeshLab
         // were processed by an older version of this postprocessor. Each bump
         // forces a full reimport, so change it at most once per release.
         public override uint GetVersion() => 4;
-
-        void OnPostprocessAnimation(GameObject root, AnimationClip clip) => AnimationImported(assetPath, clip);
-
-        void OnPostprocessModel(GameObject root) => ModelImported(assetPath, root);
 #endif
 
         /// <summary>
@@ -228,6 +224,18 @@ namespace SashaRX.MeshLab
         /// </summary>
         static readonly Dictionary<string, HashSet<string>> animatedPaths = new Dictionary<string, HashSet<string>>(System.StringComparer.Ordinal);
 
+#if MESHLAB_SIDECAR_IMPORT
+        void OnPostprocessAnimation(GameObject root, AnimationClip clip)
+        {
+            AnimationImported(assetPath, clip);
+        }
+
+        void OnPostprocessModel(GameObject root)
+        {
+            ModelImported(assetPath, root);
+        }
+#endif
+
         /// <summary>A clip of the model at <paramref name="assetPath"/> is imported, before the model itself.</summary>
         internal static void AnimationImported(string assetPath, AnimationClip clip)
         {
@@ -295,29 +303,7 @@ namespace SashaRX.MeshLab
         static void ApplySidecar(GameObject root, string modelPath, Uv2DataAsset data, bool isManaged)
         {
             // Collision stripping only runs when explicitly requested via managedImportPaths
-            if (isManaged &&
-                data.collisionEntries != null && data.collisionEntries.Count > 0)
-            {
-                var stripped = new HashSet<Mesh>();
-                foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
-                {
-                    if (mf == null || mf.sharedMesh == null) continue;
-                    if (!IsManagedCollisionObjectName(mf.gameObject.name, data)) continue;
-                    var mesh = mf.sharedMesh;
-                    if (!stripped.Add(mesh)) continue;
-                    var pos = mesh.vertices;
-                    // Each submesh at its own topology: a model imported with Keep Quads has quads.
-                    var faces = new (int[] indices, MeshTopology topology)[mesh.subMeshCount];
-                    for (int s = 0; s < faces.Length; s++)
-                        faces[s] = (mesh.GetIndices(s), mesh.GetTopology(s));
-                    mesh.Clear();
-                    mesh.vertices = pos;
-                    mesh.subMeshCount = faces.Length;
-                    for (int s = 0; s < faces.Length; s++)
-                        mesh.SetIndices(faces[s].indices, faces[s].topology, s);
-                    mesh.RecalculateBounds();
-                }
-            }
+            if (isManaged) StripCollision(root, data);
 
             // Consume managed registration (collision stripping above may have used it).
             managedImportPaths.Remove(modelPath);
@@ -347,17 +333,41 @@ namespace SashaRX.MeshLab
 
         }
 
-        /// <summary>
-        /// Gives each mesh of the model its entry, once however many nodes show it: a second pass would find it welded
-        /// by the first, weld and remap it again, and report its FBX geometry as changed.
-        /// </summary>
-        internal static ReplayTotals ApplyEntries(GameObject root, Uv2DataAsset data) => ApplyEntries(MeshesOf(root), data);
+        static void StripCollision(GameObject root, Uv2DataAsset data)
+        {
+            if (data.collisionEntries == null || data.collisionEntries.Count == 0) return;
+            var stripped = new HashSet<Mesh>();
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf == null || mf.sharedMesh == null) continue;
+                if (!IsManagedCollisionObjectName(mf.gameObject.name, data)) continue;
+                var mesh = mf.sharedMesh;
+                if (!stripped.Add(mesh)) continue;
+                var pos = mesh.vertices;
+                // Each submesh at its own topology: a model imported with Keep Quads has quads.
+                var faces = new (int[] indices, MeshTopology topology)[mesh.subMeshCount];
+                for (int s = 0; s < faces.Length; s++)
+                    faces[s] = (mesh.GetIndices(s), mesh.GetTopology(s));
+                mesh.Clear();
+                mesh.vertices = pos;
+                mesh.subMeshCount = faces.Length;
+                for (int s = 0; s < faces.Length; s++)
+                    mesh.SetIndices(faces[s].indices, faces[s].topology, s);
+                mesh.RecalculateBounds();
+            }
+        }
 
         /// <summary>The meshes a model's nodes show, each once.</summary>
         internal static List<Mesh> MeshesOf(GameObject root) =>
             root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh)
                 .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(skinned => skinned.sharedMesh))
                 .Where(mesh => mesh != null).Distinct().ToList();
+
+        /// <summary>
+        /// Gives each mesh of the model its entry, once however many nodes show it: a second pass would find it welded
+        /// by the first, weld and remap it again, and report its FBX geometry as changed.
+        /// </summary>
+        internal static ReplayTotals ApplyEntries(GameObject root, Uv2DataAsset data) => ApplyEntries(MeshesOf(root), data);
 
         internal static ReplayTotals ApplyEntries(IEnumerable<Mesh> meshes, Uv2DataAsset data)
         {

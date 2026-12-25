@@ -63,12 +63,11 @@ namespace SashaRX.MeshLab
             if (root == null || entries == null || entries.Count == 0) return 0;
             // An asset object of no file, for this call alone: Unity keeps one that nothing destroys.
             var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
-            int put = 0;
+            int put;
             try
             {
                 data.entries = entries;
-                foreach (var mesh in Uv2AssetPostprocessor.MeshesOf(root))
-                    if (PutOn(mesh, data)) put++;
+                put = Uv2AssetPostprocessor.MeshesOf(root).Count(mesh => PutOn(mesh, data));
             }
             finally { Object.DestroyImmediate(data); }
             if (put > 0) UvtLog.Info($"[UV2] '{path}': the new UV2 is on {MeshValidation.Plural(put, "mesh", "meshes")} until the model is imported again.");
