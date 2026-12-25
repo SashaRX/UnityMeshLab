@@ -206,14 +206,31 @@ namespace SashaRX.MeshLab
                 settings.fbxFormat = UiFields.Choice("FBX Format",
                     "How every FBX that Mesh Lab writes is stored. Binary is smaller, loads faster and is what 3D programs write; ASCII is text, for a comparison in version control.",
                     settings.fbxFormat);
-                settings.sidecarMode = UiFields.Check("Sidecar UV2 Mode",
+                bool sidecars = UiFields.Check(PostprocessorDefineManager.Title,
                     "On: the lightmap UV made by UV2 Transfer is also kept in a file beside the model (<model>_uv2data.asset) and put back on every import, "
-                    + "so it outlives a new export from the 3D program. Off: a lightmap UV that is not saved into the FBX lasts until the model is imported again.",
+                    + "so it outlives a new export from the 3D program. Off: a lightmap UV that is not saved into the FBX lasts until the model is imported again.\n"
+                    + "Turning it on or off makes Unity import every model of the project again, once; it asks first.",
                     settings.sidecarMode);
-                if (!settings.sidecarMode)
-                    UiStatus.Note("Off: only what is saved into the FBX stays. Prepare's step 6 UV2 does not write the FBX, so what it makes lasts one import.");
+                // Asked once the page is drawn: the answer may start a compile.
+                if (sidecars != settings.sidecarMode) UiLater.RunOnce(sidecars ? TurnSidecarsOn : (EditorApplication.CallbackFunction)TurnSidecarsOff);
+                if (settings.sidecarMode)
+                {
+                    if (!PostprocessorDefineManager.InModelImport)
+                        UiStatus.Line(UiState.Warning, "Unity has not compiled Mesh Lab's step of the models' import yet: until it has, no model takes the UV2 of its sidecar. An error in the Console holds it up.");
+                    return;
+                }
+                UiStatus.Note("Off: only what is saved into the FBX stays. Prepare's step 6 UV2 does not write the FBX, so what it makes lasts one import.");
+                if (!PostprocessorDefineManager.InModelImport) return;
+                UiStatus.Note("Mesh Lab is still a step of the models' import. Only sidecars that keep collision at the model's origin need it.");
+                if (UiActions.Button("Take Mesh Lab out of the Import",
+                        "For when no sidecar keeps collision at the model's origin any more. Unity then compiles the scripts and imports every model of the project again, once; it asks first."))
+                    UiLater.RunOnce(TurnSidecarsOff);
             });
         }
+
+        static void TurnSidecarsOn() => PostprocessorDefineManager.Switch(true);
+
+        static void TurnSidecarsOff() => PostprocessorDefineManager.Switch(false);
 
         // ── What new work starts with ──
 

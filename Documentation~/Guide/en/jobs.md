@@ -125,7 +125,7 @@ Commit these together:
 - the file with `_uv2data` at the end of its name, if there is one. Unity reads it only where Mesh Lab is installed
 - the prefab and the textures
 - the scenes you changed: their colliders, LOD distances and light probes are in them
-- `ProjectSettings/MeshLabSettings.asset`: the recipes and the rules of the project
+- `ProjectSettings/MeshLabSettings.asset`: the recipes and the rules of the project. With Sidecar UV2 Mode on, `ProjectSettings/ProjectSettings.asset` too
 - the folder `ProjectSettings/MeshLab/ProbeAreas`: the areas of Light Probes, a file for each scene
 
 Some things are kept on your computer only, in the folder Library. Others do not get them with the project, and deleting Library deletes them:

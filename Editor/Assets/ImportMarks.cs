@@ -1,6 +1,7 @@
 // ImportMarks.cs — what the editor tells the model postprocessor (Uv2AssetPostprocessor) about the next
 // import of a model: bypass it, skip its sidecar (the FBX was overwritten), let it manage the import
-// settings, replay UV2 once from entries handed over in memory.
+// settings. A project without sidecars has no such postprocessor, and nobody takes a mark there: who gives
+// one takes it back after the import. A UV2 for one import alone is no mark (Uv2ForOneImport).
 //
 // With Parallel Import on (Project Settings ▸ Editor ▸ Asset Pipeline), Unity imports models in import
 // worker processes, each with its own domain: a static set the editor fills is empty there, and the
@@ -110,60 +111,6 @@ namespace SashaRX.MeshLab
         {
             if (AssetDatabase.IsAssetImportWorkerProcess()) return;
             DeleteFolder(Root);
-        }
-
-        /// <summary>UV2 entries handed to the postprocessor for one import (sidecar mode off), as a file a worker reads.</summary>
-        internal sealed class Entries
-        {
-            [Serializable]
-            sealed class Stored
-            {
-                public string path;
-                public List<MeshUv2Entry> entries;
-            }
-
-            readonly ImportMarks marks;
-
-            internal Entries(string kind) => marks = new ImportMarks(kind);
-
-            /// <summary>Hands <paramref name="entries"/> over for <paramref name="path"/>; none or empty takes them back.</summary>
-            internal void Set(string path, List<MeshUv2Entry> entries)
-            {
-                if (string.IsNullOrEmpty(path)) return;
-                if (entries == null || entries.Count == 0)
-                {
-                    marks.Remove(path);
-                    return;
-                }
-                Directory.CreateDirectory(marks.Folder);
-                WholeFile.WriteAllText(marks.FileOf(path), JsonUtility.ToJson(new Stored { path = path, entries = new List<MeshUv2Entry>(entries) }));
-            }
-
-            internal bool TryGetValue(string path, out List<MeshUv2Entry> entries)
-            {
-                entries = null;
-                if (string.IsNullOrEmpty(path)) return false;
-                string json = ReadText(marks.FileOf(path));
-                if (string.IsNullOrEmpty(json)) return false;
-                try
-                {
-                    var stored = JsonUtility.FromJson<Stored>(json);
-                    if (stored == null || stored.path != path) return false;
-                    entries = stored.entries;
-                    return entries != null;
-                }
-                catch (ArgumentException error)
-                {
-                    UvtLog.Warn($"[Import] The UV2 handed over for '{path}' could not be read: {error.Message}");
-                    return false;
-                }
-            }
-
-            internal bool Remove(string path) => marks.Remove(path);
-
-            internal bool ContainsKey(string path) => marks.Contains(path);
-
-            internal void Clear() => marks.Clear();
         }
     }
 }

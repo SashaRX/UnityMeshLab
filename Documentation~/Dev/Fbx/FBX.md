@@ -258,13 +258,17 @@ Read this before changing any code that writes an FBX.
 16. UV1 written means Generate Lightmap UVs off, or Unity replaces it on the next import. That holds for the whole
     model: every other mesh's generated UV1 is written too, or the save is refused. What a new UV2 turned off in the
     import settings is remembered until a write puts the UV2 into the file (`UvTransferInputPreparation.Remember`).
-17. The marks for the next import (skip the sidecar, replay it once, a raw read) are files under
-    `Library/MeshLab/ImportMarks`: with Parallel Import the postprocessor runs in another process, where a static set is
-    empty.
-18. Raising `Uv2AssetPostprocessor.GetVersion` reimports every model of every project. At most once a release. Its order
-    (10000) is after Bakery's, so the sidecar's UV2 wins.
-19. Sidecar UV2 Mode on: the sidecar is replayed on every import. Off: once, for the import of the save. UV2 stays in
-    the sidecar after an overwrite, since Bakery may unwrap the model again.
+17. The marks for the next import (skip the sidecar, a raw read) are files under `Library/MeshLab/ImportMarks`: with
+    Parallel Import the postprocessor runs in another process, where a static set is empty. Without sidecars nobody
+    takes a mark: whoever gives one takes it back.
+18. `Uv2AssetPostprocessor` is a postprocessor only with the define `MESHLAB_SIDECAR_IMPORT`, which comes with Sidecar
+    UV2 Mode (`PostprocessorDefineManager`): Unity reimports every model of a project as a class with a method for models
+    comes or goes, so installing Mesh Lab must bring none (`ModelImportStepTests`). Raising its `GetVersion` does the
+    same in every project with sidecars. At most once a release. Its name and assembly are part of what Unity compares:
+    leave them. Its order (10000) is after Bakery's, so the sidecar's UV2 wins.
+19. Sidecar UV2 Mode on: the sidecar is replayed on every import. Off: the UV2 is put on the imported meshes once, right
+    after the import, on the main thread (`Uv2ForOneImport`); it is in the editor's memory and not in Unity's import
+    cache. UV2 stays in the sidecar after an overwrite, since Bakery may unwrap the model again.
 
 **The hierarchy.**
 

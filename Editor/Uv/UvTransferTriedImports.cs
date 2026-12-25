@@ -2,6 +2,8 @@
 // Model"), gone with the next import of the file, whoever makes it. Kept as long as the import itself, through a script
 // reload and a restart of the editor, in the project's user settings: never in a file others get. What was put on each is
 // kept as long, under Library/: another try of the model imports its file anew, and puts these on again beside the new ones.
+// The UV2 is on the meshes as the editor holds them (Uv2ForOneImport), and an editor started again reads them from the
+// import, without it: what was tried is put on them again then.
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -127,6 +129,43 @@ namespace SashaRX.MeshLab
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
                 UvtLog.Verbose($"[Try UV2] '{file}' could not be removed: {error.Message}");
+            }
+        }
+
+        // ── After a restart of the editor ──
+
+        const string PutBackKey = "MeshLab.TriedUv2.PutBack";
+
+        [InitializeOnLoadMethod]
+        static void AfterReload()
+        {
+            // A reload of the scripts leaves the meshes as they are: once for each start of the editor.
+            if (AssetDatabase.IsAssetImportWorkerProcess() || SessionState.GetBool(PutBackKey, false)) return;
+            SessionState.SetBool(PutBackKey, true);
+            UiLater.Run(() => PutBackNext(PutBackSteps()));
+        }
+
+        // A model an update.
+        static void PutBackNext(IEnumerator<string> models)
+        {
+            if (models.MoveNext()) UiLater.Run(() => PutBackNext(models));
+            else models.Dispose();
+        }
+
+        /// <summary>
+        /// Puts what was tried on each model on it again, a model a step, each named. Only over meshes as their import has
+        /// them, as an editor just started holds them.
+        /// </summary>
+        internal static IEnumerator<string> PutBackSteps()
+        {
+            foreach (string guid in Tried.ToList())
+            {
+                string path = AssetDatabase.GUIDToAssetPath(guid);
+                // Imported since: it shows what its file holds.
+                if (!Holds(path)) continue;
+                try { Uv2ForOneImport.Put(path, Entries(path)); }
+                catch (Exception error) { UvtLog.Error($"[Try UV2] What was tried on '{path}' could not be put on it again: {error}"); }
+                yield return path;
             }
         }
 

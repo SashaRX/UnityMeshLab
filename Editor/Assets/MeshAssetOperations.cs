@@ -3205,25 +3205,22 @@ namespace SashaRX.MeshLab
         void StoreHierarchyExportSidecars(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> entries,
                     bool groupSucceeded, HierarchyExportBatch batch)
                 {
-                    // Store the UV2 entries so our postprocessor (order=10000) re-applies UV2
-                    // after third-party postprocessors (e.g. Bakery auto-unwrap): in the
-                    // sidecar when Sidecar UV2 Mode is on, as a one-shot replay otherwise.
+                    // Store the UV2 entries so that they are put on the meshes again after
+                    // third-party postprocessors (e.g. Bakery auto-unwrap): in the sidecar, for our
+                    // postprocessor (order=10000), when Sidecar UV2 Mode is on, else for one import.
                     var sidecarEntries = BuildSidecarEntriesForExport(entries);
                     if (batch.PersistentSidecarMode)
                     {
                         int saved = SidecarStore.SaveEntries(sourceFbxPath, sidecarEntries);
                         if (saved > 0)
                             UvtLog.Info($"[FBX Export] Saved {saved} UV2 entries to sidecar '{SidecarStore.PathFor(sourceFbxPath)}' for post-import re-application");
+                        Uv2AssetPostprocessor.managedImportPaths.Add(sourceFbxPath);
                     }
                     else
                     {
                         batch.TransientReplayEntriesByPath[sourceFbxPath] = sidecarEntries;
                         batch.ReArm(sourceFbxPath);
                     }
-
-                    Uv2AssetPostprocessor.managedImportPaths.Add(sourceFbxPath);
-                    if (!batch.PersistentSidecarMode)
-                        Uv2AssetPostprocessor.transientReplayPaths.Add(sourceFbxPath);
 
                     // Re-apply the UV2-friendly importer flags after the .meta backup was
                     // restored above: the backup predates the pre-export lock, so it carries

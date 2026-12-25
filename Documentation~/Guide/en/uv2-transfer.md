@@ -139,7 +139,7 @@ With the default way of saving you can bake once without touching the FBX:
 
 The try also turns off Generate Lightmap UVs in the model's import settings, or Unity's own UVs would take the place of the new ones. **Remove Saved UV2** puts the import settings back as they were.
 
-The next import of the model takes the tried UVs away. They are only on your computer. If you make one mesh again and try again, the other meshes keep the UVs you tried on them.
+The next import of the model takes the tried UVs away. They are only on your computer, in the open editor: save them before you build the game. If you make one mesh again and try again, the other meshes keep the UVs you tried on them.
 
 ## Go back
 

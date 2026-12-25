@@ -149,10 +149,9 @@ namespace SashaRX.MeshLab.Tests
         }
 
         // With Parallel Import on, Unity imports models in import workers, whose domains never saw the editor's
-        // static sets: the one-shot UV2 replay handed over for an import must reach the import wherever it runs.
+        // static sets: the UV2 handed over for one import is put on the model wherever Unity imported it.
         // Workers run only in an editor with a window that started with Parallel Import on: in batch mode (CI) this
-        // checks the batch in the editor's own import. Run in a window with the setting on (Unity 6000.2.6f2), every
-        // import of the test went to a worker; with the old static sets it failed there, with the marks it passes.
+        // checks the batch in the editor's own import.
         [TestCase(false)]
         [TestCase(true)]
         public void TransientReplayReachesTheImportsOfABatch(bool parallel)
@@ -186,20 +185,14 @@ namespace SashaRX.MeshLab.Tests
                     Assert.AreEqual(expected[source.path].Length, uv2.Length, source.path);
                     for (int i = 0; i < uv2.Length; i++)
                         Assert.Less(Vector2.Distance(expected[source.path][i], uv2[i]), 1e-4f, $"{source.path}: UV2 {i} replayed");
-                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayPaths.Contains(source.path), "The import took its one-shot mark.");
-                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayEntries.ContainsKey(source.path), "The import took the UV2 handed over.");
+                    Assert.IsFalse(Uv2ForOneImport.Waits(source.path), "The import took the UV2 handed over.");
                 }
                 Assert.LessOrEqual(Held(), heldBefore, "The UV2 handed over is let go of with the import.");
             }
             finally
             {
                 EditorSettings.refreshImportMode = mode;
-                foreach (var source in sources)
-                {
-                    Uv2AssetPostprocessor.managedImportPaths.Remove(source.path);
-                    Uv2AssetPostprocessor.transientReplayPaths.Remove(source.path);
-                    Uv2AssetPostprocessor.transientReplayEntries.Remove(source.path);
-                }
+                foreach (var source in sources) Uv2ForOneImport.Give(source.path, null);
             }
         }
 

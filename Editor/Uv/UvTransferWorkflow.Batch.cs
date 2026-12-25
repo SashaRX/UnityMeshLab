@@ -44,6 +44,7 @@ namespace SashaRX.MeshLab
             // The entries a refresh replaces (Apply's own does, to show the model as imported): their meshes go with the instance.
             var replaced = new List<MeshEntry>();
             bool locked = false;
+            IReadOnlyCollection<string> tried = Array.Empty<string>();
             System.Threading.Tasks.Task<bool> run = null;
             UvTransferWorkflow workflow = null;
             try
@@ -110,7 +111,11 @@ namespace SashaRX.MeshLab
                 }
                 if (sliced) yield return .9f;
                 // The new UV2 stored for the import and the model reimported, each import one step: Unity does not split it.
-                using (var apply = context.Assets.ApplyUv2Steps())
+                // With the sidecars off it is on the model as one tried in the tab: kept through a restart of the editor,
+                // named in the tab, and gone with the next import.
+                Func<IReadOnlyCollection<string>, IDisposable> trying = null;
+                if (!ModelUv2.Kept) trying = files => UvTransferTriedImports.Begin(tried = files);
+                using (var apply = context.Assets.ApplyUv2Steps(trying))
                     while (apply.MoveNext())
                         if (sliced) yield return .9f + .1f * apply.Current;
                 result.applied = ModelUv2.Has(modelPath) || !ModelUv2.Kept;
@@ -119,6 +124,8 @@ namespace SashaRX.MeshLab
             }
             finally
             {
+                // Stopped or failed before a UV2 was on the model.
+                UvTransferTriedImports.Forget(tried.Where(path => UvTransferTriedImports.Entries(path).Count == 0));
                 void Release()
                 {
                     if (locked) EditorApplication.UnlockReloadAssemblies();

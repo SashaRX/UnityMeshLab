@@ -89,6 +89,9 @@ namespace SashaRX.MeshLab
 
         static MeshLabProjectSettings s_Instance;
 
+        /// <summary>Whether this project has settings of its own: reading <see cref="Instance"/> writes the file where there is none.</summary>
+        internal static bool Exists => s_Instance != null || System.IO.File.Exists(AssetPath);
+
         public static MeshLabProjectSettings Instance
         {
             get
