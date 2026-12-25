@@ -25,7 +25,12 @@ namespace SashaRX.MeshLab
             (EditorUserSettings.GetConfigValue(Key) ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
 
         /// <summary>The model file at <paramref name="path"/> shows a UV2 tried on it, saved nowhere.</summary>
-        internal static bool Holds(string path) => Tried.Count > 0 && !string.IsNullOrEmpty(path) && Tried.Contains(AssetDatabase.AssetPathToGUID(path));
+        internal static bool Holds(string path)
+        {
+            if (Tried.Count == 0 || string.IsNullOrEmpty(path)) return false;
+            string guid = AssetDatabase.AssetPathToGUID(path);
+            return Tried.Contains(guid) && !SessionState.GetBool(FailedKey + guid, false);
+        }
 
         /// <summary>Runs <paramref name="put"/>, the import that puts the UV2 on the models at <paramref name="paths"/>.</summary>
         internal static void Try(IEnumerable<string> paths, Action put)
@@ -43,8 +48,11 @@ namespace SashaRX.MeshLab
         {
             var guids = Guids(paths);
             foreach (string guid in guids)
-                // Not on the model before: whatever a file under Library says of it is of a try long over.
-                if (Tried.Add(guid)) DeleteEntries(guid);
+            {
+                // A failed restore keeps its file for the next restart, never for merging into a fresh try.
+                if (Tried.Add(guid) || SessionState.GetBool(FailedKey + guid, false)) DeleteEntries(guid);
+                SessionState.EraseBool(FailedKey + guid);
+            }
             Keep();
             if (alongside != null) guids.UnionWith(Guids(alongside));
             trying = guids;
@@ -73,6 +81,7 @@ namespace SashaRX.MeshLab
                 DeleteEntries(guid);
                 // Another try of the model is put on it again as any other.
                 SessionState.EraseBool(PutBackKey + "." + guid);
+                SessionState.EraseBool(FailedKey + guid);
                 changed = true;
             }
             if (changed) Keep();
@@ -114,7 +123,7 @@ namespace SashaRX.MeshLab
             {
                 var stored = File.Exists(file) ? JsonUtility.FromJson<Stored>(File.ReadAllText(file)) : null;
                 var entries = stored?.entries ?? new List<MeshUv2Entry>();
-                entries.RemoveAll(entry => entry == null || string.IsNullOrEmpty(entry.meshName));
+                if (entries.Any(entry => string.IsNullOrEmpty(entry?.meshName))) return new List<MeshUv2Entry>();
                 return entries;
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentException)
@@ -136,6 +145,7 @@ namespace SashaRX.MeshLab
 
         // ── After a restart of the editor ──
 
+        const string FailedKey = "MeshLab.TriedUv2.Failed.";
         const string PutBackKey = "MeshLab.TriedUv2.PutBack";
 
         [InitializeOnLoadMethod]
@@ -149,13 +159,16 @@ namespace SashaRX.MeshLab
         // A model an update.
         static void PutBackNext(IEnumerator<string> models)
         {
-            if (models.MoveNext()) UiLater.Run(() => PutBackNext(models));
+            // A try spans frames. Its intermediate raw import must stay raw until the entries are built.
+            if (AdvanceRestore(models)) UiLater.Run(() => PutBackNext(models));
             else
             {
                 models.Dispose();
                 SessionState.SetBool(PutBackKey, true);
             }
         }
+
+        internal static bool AdvanceRestore(IEnumerator<string> models) => trying != null || models.MoveNext();
 
         // Replaying a remap twice would apply it to vertices already moved by the first pass.
         internal static void Shown(string path)
@@ -176,13 +189,16 @@ namespace SashaRX.MeshLab
                 string path = AssetDatabase.GUIDToAssetPath(guid);
                 // Imported since: it shows what its file holds.
                 if (!Holds(path)) continue;
+                bool restored = false;
                 try
                 {
-                    if (!Uv2ForOneImport.Put(path, Entries(path)))
+                    restored = Uv2ForOneImport.Put(path, Entries(path));
+                    if (!restored)
                         UvtLog.Warn($"[Try UV2] Could not restore all the lightmap UVs of '{path}'. Check the model before baking.");
                 }
                 catch (Exception error) { UvtLog.Error($"[Try UV2] What was tried on '{path}' could not be put on it again: {error}"); }
-                SessionState.SetBool(PutBackKey + "." + guid, true);
+                if (restored) SessionState.SetBool(PutBackKey + "." + guid, true);
+                else SessionState.SetBool(FailedKey + guid, true);
                 yield return path;
             }
         }

@@ -29,7 +29,7 @@ namespace SashaRX.MeshLab.Tests
         [TearDown]
         public void Cleanup()
         {
-            if (sidecarMode) PostprocessorDefineManager.SetEnabled(true);
+            if (sidecarMode != PostprocessorDefineManager.IsEnabled()) PostprocessorDefineManager.SetEnabled(sidecarMode);
             foreach (var item in owned) if (item != null && !EditorUtility.IsPersistent(item)) Object.DestroyImmediate(item);
             owned.Clear();
             AssetDatabase.DeleteAsset(Folder);
@@ -247,6 +247,92 @@ namespace SashaRX.MeshLab.Tests
                 AssertUv2(uv2, Uv2(path));
             }
             finally { UvTransferTriedImports.Forget(new[] { path }); }
+        }
+
+        [TestCase("missing")]
+        [TestCase("duplicate")]
+        [TestCase("unnamed")]
+        public void ARejectedRestoreLeavesTheOriginalMeshAndCanBeReplaced(string problem)
+        {
+            string path = Model();
+            string[] paths = { path };
+            var entries = NewUv2(path, out var expected);
+            string name = problem == "missing" ? "Missing" : "";
+            if (problem == "duplicate") name = entries[0].meshName;
+            entries.Add(new MeshUv2Entry { meshName = name, uv2 = expected });
+            var flags = Imported(path).hideFlags;
+            try
+            {
+                using (UvTransferTriedImports.Begin(paths)) UvTransferTriedImports.KeepEntries(path, entries);
+                using (var restore = UvTransferTriedImports.PutBackSteps())
+                    while (restore.MoveNext()) { }
+                CollectionAssert.IsEmpty(Uv2(path), "a valid first entry cannot commit a partial restore");
+                Assert.AreEqual(flags, Imported(path).hideFlags);
+                Assert.IsFalse(UvTransferTriedImports.Holds(path));
+                using (UvTransferTriedImports.Begin(paths))
+                {
+                    CollectionAssert.IsEmpty(UvTransferTriedImports.Entries(path));
+                    entries.RemoveAt(1);
+                    Uv2ForOneImport.Give(path, entries);
+                    AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                    UvTransferTriedImports.KeepEntries(path, entries);
+                }
+                Assert.IsTrue(UvTransferTriedImports.Holds(path));
+                AssertUv2(expected, Uv2(path));
+            }
+            finally
+            {
+                Uv2ForOneImport.Give(path, null);
+                UvTransferTriedImports.Forget(paths);
+            }
+        }
+
+        [Test]
+        public void StartupDoesNotChangeTheRawMeshDuringATry()
+        {
+            string path = Model();
+            string[] paths = { path };
+            var entries = NewUv2(path, out var expected);
+            try
+            {
+                using var restore = UvTransferTriedImports.PutBackSteps();
+                using (UvTransferTriedImports.Begin(paths))
+                {
+                    UvTransferTriedImports.KeepEntries(path, entries);
+                    Assert.IsTrue(UvTransferTriedImports.AdvanceRestore(restore));
+                    CollectionAssert.IsEmpty(Uv2(path));
+                }
+                Assert.IsTrue(UvTransferTriedImports.AdvanceRestore(restore));
+                Assert.AreEqual(path, restore.Current);
+                AssertUv2(expected, Uv2(path));
+            }
+            finally { UvTransferTriedImports.Forget(paths); }
+        }
+
+        [Test]
+        public void RetainedImportStepRefreshesOnlyFilesWithSavedUvs()
+        {
+            string path = Model(), other = Folder + "/Other.fbx";
+            Assert.IsTrue(AssetDatabase.CopyAsset(path, other));
+            byte[] before = File.ReadAllBytes(path);
+            SidecarStore.SaveEntries(path, NewUv2(path, out var expected));
+            var collision = SidecarStore.LoadOrCreate(other);
+            collision.collisionAtRoot.Add("Test_COL");
+            SidecarStore.Save(collision);
+            var models = new List<string>();
+            var sidecars = new[] { SidecarStore.PathFor(path), SidecarStore.PathFor(other) };
+            Assert.AreEqual(1, PostprocessorDefineManager.InspectSidecars(sidecars, models));
+            CollectionAssert.AreEqual(new[] { path }, models);
+            // Exercise the retained postprocessor. The default test assembly supplies its stand-in without the define.
+            foreach (bool on in new[] { true, false, true })
+            {
+                PostprocessorDefineManager.SetEnabled(on);
+                ModelReimport.ImportTogether("Sidecar test", models);
+                if (on) AssertUv2(expected, Uv2(path));
+                else CollectionAssert.IsEmpty(Uv2(path));
+                Assert.AreEqual(1, SidecarStore.Load(path).entries.Count);
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(path));
+            }
         }
 
         // Run on First Import hears of a model with no step in its import.

@@ -287,10 +287,7 @@ namespace SashaRX.MeshLab
                 return;
             }
 
-            bool persistentMode = PostprocessorDefineManager.IsEnabled();
             bool isManaged = managedImportPaths.Contains(modelPath);
-            if (!persistentMode && !isManaged)
-                return;
 
             var data = AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(Uv2DataAsset.GetSidecarPath(modelPath));
             if (data == null)
@@ -298,6 +295,7 @@ namespace SashaRX.MeshLab
                 managedImportPaths.Remove(modelPath);
                 return;
             }
+            if (!isManaged && (data.entries == null || data.entries.Count == 0 || !MeshLabProjectSettings.SidecarModeForImport())) return;
             ApplySidecar(root, modelPath, data, isManaged);
         }
 

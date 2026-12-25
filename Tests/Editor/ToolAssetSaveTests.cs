@@ -463,6 +463,23 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ARefusedSecondMeshLeavesBothImportedMeshesAlone()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var source = Source("RefusedSecond", secondMesh: true);
+            var meshes = Uv2AssetPostprocessor.MeshesOf(AssetDatabase.LoadAssetAtPath<GameObject>(source.path));
+            Assert.AreEqual(2, meshes.Count);
+            var before = meshes.Select(mesh => mesh.uv2).ToArray();
+            var first = new MeshEntry { fbxMesh = meshes[0], originalMesh = meshes[0] };
+            var changed = NewUv2(first, .5f);
+            CollectionAssert.AreNotEqual(before[0], changed);
+            Assert.IsTrue(SidecarStore.TryBuildEntry(first, first.repackedMesh, false, SidecarStore.AoUvTarget.None, out var entry));
+            var missingData = new MeshUv2Entry { meshName = meshes[1].name, uv2 = null };
+            Assert.IsFalse(Uv2ForOneImport.Put(source.path, new List<MeshUv2Entry> { entry, missingData }));
+            for (int i = 0; i < meshes.Count; i++) CollectionAssert.AreEqual(before[i], meshes[i].uv2);
+        }
+
+        [Test]
         public void TryingOneMeshLeavesItsIdenticalNeighbourAlone()
         {
             PostprocessorDefineManager.SetEnabled(false);

@@ -87,31 +87,52 @@ namespace SashaRX.MeshLab
             if (root == null || entries == null || entries.Count == 0) return false;
             // A try reads and imports the same file. An unselected mesh (including collision) can have
             // exactly the same fingerprint as the selected one. It must not take that mesh's UV2.
-            var names = byName ? new HashSet<string>(entries.Select(entry => entry.meshName), StringComparer.Ordinal) : null;
-            var received = byName ? new HashSet<string>(StringComparer.Ordinal) : null;
-            // An asset object of no file, for this call alone: Unity keeps one that nothing destroys.
-            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
+            var staged = byName ? new List<(Mesh target, Mesh copy)>() : null;
             int put = 0;
-            bool refused = false;
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
             try
             {
                 data.entries = entries;
-                foreach (var mesh in Uv2AssetPostprocessor.MeshesOf(root))
+                var meshes = Uv2AssetPostprocessor.MeshesOf(root);
+                if (byName && !SelectRequested(meshes, entries)) return false;
+                foreach (var mesh in meshes)
                 {
-                    if (byName && !names.Contains(mesh.name)) continue;
-                    if (!PutOn(mesh, data)) { refused = true; continue; }
-                    received?.Add(mesh.name);
-                    put++;
+                    if (PutOn(mesh, data, staged)) put++;
+                    else if (byName) return false;
                 }
+                // A restart has no second import to undo a partly restored model. Validate all copies first.
+                if (staged != null)
+                    foreach (var pair in staged) Commit(pair.target, pair.copy);
             }
-            finally { Object.DestroyImmediate(data); }
+            finally
+            {
+                if (staged != null)
+                    foreach (var pair in staged) Object.DestroyImmediate(pair.copy);
+                Object.DestroyImmediate(data);
+            }
             if (put > 0) UvtLog.Info($"[UV2] '{path}': the new UV2 is on {MeshValidation.Plural(put, "mesh", "meshes")} until the model is imported again.");
-            return put > 0 && (!byName || (!refused && received.Count == names.Count));
+            return put > 0;
         }
 
-        // The entry goes on a readable copy, which then takes the imported mesh's place in the same object: the scenes and
-        // prefabs keep their reference, and a model with Read/Write off takes its UV2 too.
-        static bool PutOn(Mesh mesh, Uv2DataAsset data)
+        // One entry per distinct mesh. Two nodes referencing the same mesh are already deduplicated by MeshesOf.
+        static bool SelectRequested(List<Mesh> meshes, List<MeshUv2Entry> entries)
+        {
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var entry in entries)
+                if (string.IsNullOrEmpty(entry?.meshName) || !names.Add(entry.meshName)) return false;
+            meshes.RemoveAll(mesh => !names.Contains(mesh.name));
+            return meshes.Count == names.Count && names.SetEquals(meshes.Select(mesh => mesh.name));
+        }
+
+        static void Commit(Mesh mesh, Mesh copy)
+        {
+            var flags = mesh.hideFlags;
+            EditorUtility.CopySerialized(copy, mesh);
+            mesh.hideFlags = flags | HideFlags.DontUnloadUnusedAsset;
+            EditorUtility.ClearDirty(mesh);
+        }
+
+        static bool PutOn(Mesh mesh, Uv2DataAsset data, List<(Mesh target, Mesh copy)> staged)
         {
             if (!mesh.isReadable && (mesh.blendShapeCount > 0 || mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.BlendIndices)))
             {
@@ -124,13 +145,16 @@ namespace SashaRX.MeshLab
             {
                 copy.name = mesh.name;
                 if (Uv2AssetPostprocessor.ApplyEntries(new[] { copy }, data).applied == 0) return false;
-                var flags = mesh.hideFlags;
-                EditorUtility.CopySerialized(copy, mesh);
-                mesh.hideFlags = flags | HideFlags.DontUnloadUnusedAsset;
-                EditorUtility.ClearDirty(mesh);
+                // Rebuilt files keep best-effort replay and only one temporary mesh at a time.
+                if (staged == null) Commit(mesh, copy);
+                else
+                {
+                    staged.Add((mesh, copy));
+                    copy = null; // The caller now owns it.
+                }
                 return true;
             }
-            finally { Object.DestroyImmediate(copy); }
+            finally { if (copy != null) Object.DestroyImmediate(copy); }
         }
     }
 }

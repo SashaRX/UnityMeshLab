@@ -111,26 +111,76 @@ namespace SashaRX.MeshLab
             + "To end that, select the models and use Assets > Mesh Lab > Stop Moving Collision on Import (Sidecar), then take the step out in Project Settings > Mesh Lab > Saving.";
 
         /// <summary>Turns the mode on or off for the user, who is told first what Unity does then; nothing changes on Cancel.</summary>
-        internal static void Switch(bool on)
+        internal static void Switch(bool on, Action after = null)
         {
-            if (on)
+            bool enabled = IsEnabled();
+            var models = new List<string>();
+            int placed = InModelImport ? ModelsWithPlacedCollision(models) : 0;
+            if (InModelImport && (on || placed > 0))
             {
-                if (!InModelImport && !UiDialogs.Ask(Title, QuestionOn, "Turn On", "Cancel")) return;
-                SetEnabled(true);
-                SetInModelImport(true);
+                // The postprocessor stays compiled. Its version and Unity's model hash do not change.
+                if (on == enabled)
+                {
+                    if (!on) UiDialogs.Ask(Title, StaysFor(placed), "OK");
+                    return;
+                }
+                SwitchWithStep(on, placed, models, after);
                 return;
             }
-            int placed = InModelImport ? ModelsWithPlacedCollision() : 0;
-            if (InModelImport && placed == 0 && !UiDialogs.Ask(Title, QuestionOff(IsEnabled()), IsEnabled() ? "Turn Off" : "Take Out", "Cancel")) return;
-            SetEnabled(false);
-            if (placed > 0) UiDialogs.Ask(Title, StaysFor(placed), "OK");
-            else SetInModelImport(false);
+            string offLabel = enabled ? "Turn Off" : "Take Out";
+            if ((on || InModelImport) && !UiDialogs.Ask(Title, on ? QuestionOn : QuestionOff(enabled),
+                on ? "Turn On" : offLabel, "Cancel")) return;
+            SetEnabled(on);
+            SetInModelImport(on);
+            after?.Invoke();
         }
 
-        /// <summary>How many models have sidecars that keep their collision at the root on every import, whatever the mode.</summary>
-        static int ModelsWithPlacedCollision() =>
-            AssetDatabase.FindAssets("_uv2data t:Uv2DataAsset").Select(guid => AssetDatabase.GUIDToAssetPath(guid))
-                .Count(path => AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(path)?.collisionAtRoot?.Count > 0);
+        static void SwitchWithStep(bool on, int placed, List<string> models, Action after)
+        {
+            string verb = on ? "Turn On" : "Turn Off";
+            string question = $"{verb} {Title}?\n\nMesh Lab stays in model import. Unity will reimport "
+                + MeshValidation.Plural(models.Count, "FBX", "FBX files")
+                + " with saved UVs. This ends any temporary UVs on those files. The sidecars stay.";
+            if (!UiDialogs.Ask(Title, question, verb, "Cancel")) return;
+            void Apply()
+            {
+                SetEnabled(on);
+                if (on) SetInModelImport(true);
+            }
+            void Complete()
+            {
+                after?.Invoke();
+                if (!on) UiDialogs.Ask(Title, StaysFor(placed), "OK");
+            }
+            if (models.Count == 0) { Apply(); Complete(); return; }
+            // Start can decline a busy editor. A cancellation before the indivisible import step changes nothing.
+            ModelReimport.Start(Title, models, null, outcome =>
+            {
+                if (outcome == UiJobOutcome.Done) Complete();
+                else if (IsEnabled() == on) UvtLog.Warn("[Sidecar] Check the affected models and reimport them before baking.");
+            }, path => { if (path == models[0]) Apply(); });
+        }
+
+        static int ModelsWithPlacedCollision(List<string> models = null) =>
+            InspectSidecars(AssetDatabase.FindAssets("_uv2data t:Uv2DataAsset").Select(guid => AssetDatabase.GUIDToAssetPath(guid)), models);
+
+        // Resolve the actual project path (including .FBX casing). A collision-only file never needs a UV refresh.
+        internal static int InspectSidecars(IEnumerable<string> paths, List<string> models)
+        {
+            const string suffix = "_uv2data.asset";
+            int placed = 0;
+            foreach (string path in paths)
+            {
+                var data = AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(path);
+                if (data?.collisionAtRoot?.Count > 0) placed++;
+                if (models == null || data?.entries == null || data.entries.Count == 0
+                    || !path.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) continue;
+                string fbx = path.Substring(0, path.Length - suffix.Length) + ".fbx";
+                string actual = AssetDatabase.GUIDToAssetPath(AssetDatabase.AssetPathToGUID(fbx));
+                if (!string.IsNullOrEmpty(actual) && AssetImporter.GetAtPath(actual) is ModelImporter) models.Add(actual);
+            }
+            return placed;
+        }
 
         // A project whose sidecars worked before the define existed keeps them working.
         [InitializeOnLoadMethod]
