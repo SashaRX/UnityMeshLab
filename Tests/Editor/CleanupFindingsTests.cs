@@ -18,7 +18,7 @@ namespace SashaRX.MeshLab.Tests
         string folder;
 
         static object Get(object target, string field) => target.GetType().GetField(field, Private).GetValue(target);
-        static object Call(object target, string method) => target.GetType().GetMethod(method, Private).Invoke(target, null);
+        static object Call(object target, string method, params object[] args) => target.GetType().GetMethod(method, Private).Invoke(target, args);
 
         [TearDown]
         public void TearDown()
@@ -93,6 +93,24 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ATickSetOnADeletionStaysAndALineWithoutARepairGivesNone()
+        {
+            var ticked = New("Copy");
+            var bare = New("Slat");
+            var before = new List<CleanupScene.Issue> { Finding(ticked, "Copy", "deletes it"), Finding(bare, "Slat", null) };
+            // The check gives a deletion no tick of its own.
+            var deletion = Finding(ticked, "Copy", "deletes it");
+            var newDeletion = Finding(bare, "Slat", "deletes it");
+            deletion.LeftOut = newDeletion.LeftOut = true;
+            var after = new List<CleanupScene.Issue> { deletion, newDeletion };
+
+            CleanupFindings.KeepLeftOut(before, after);
+
+            Assert.IsFalse(after[0].LeftOut, "the user ticked it");
+            Assert.IsTrue(after[1].LeftOut, "it had no tick to set before");
+        }
+
+        [Test]
         public void AFixThatMendedEverythingSaysNothing()
         {
             Assert.IsNull(CleanupTool.StayedWords(0));
@@ -121,6 +139,40 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0, CleanupTool.UnsavedMeshes(new List<MeshEntry> { clean, null }));
             Assert.AreEqual(1, CleanupTool.UnsavedMeshes(new List<MeshEntry> { clean, changed }));
         }
+
+        // A save writes the new UV2 with the mesh it was made on: a fix made meanwhile would not be in the file.
+        [Test]
+        public void MeshesWaitForNewUv2ToBeSaved()
+        {
+            var clean = Entry("Clean", lightmapUv: false);
+            var packed = Entry("Packed", lightmapUv: false);
+            packed.repackedMesh = clean.originalMesh;
+            var transferred = Entry("Transferred", lightmapUv: false);
+            transferred.transferredMesh = clean.originalMesh;
+
+            Assert.IsNull(CleanupTool.NewUv2Held(null));
+            Assert.IsNull(CleanupTool.NewUv2Held(new List<MeshEntry> { clean, null }));
+            string held = CleanupTool.NewUv2Held(new List<MeshEntry> { clean, packed });
+            StringAssert.StartsWith("The model has new UV2 that is not saved", held);
+            Assert.AreEqual(held, CleanupTool.NewUv2Held(new List<MeshEntry> { transferred }));
+
+            var tool = new CleanupTool();
+            typeof(CleanupTool).GetField("newUv2Held", Private).SetValue(tool, held);
+            var row = new UiCheck { Fixable = true, Found = 1, Run = UiCheckRun.NotChecked };
+            Assert.IsNull(Call(tool, "MeshFixKeptBy", row), "a check changes nothing");
+            row.Run = UiCheckRun.Checked;
+            Assert.AreEqual(held, Call(tool, "MeshFixKeptBy", row));
+        }
+
+        [TestCase(CleanupMaterials.Issue.Kind.DuplicateSlot, "joins the two slots", false, true)]
+        [TestCase(CleanupMaterials.Issue.Kind.DuplicateSlot, null, false, false)]
+        [TestCase(CleanupMaterials.Issue.Kind.DuplicateSlot, "joins the two slots", true, false)]
+        [TestCase(CleanupMaterials.Issue.Kind.ExtraSlot, "removes the slot", false, false)]
+        public void OnlyJoinedSlotsChangeAMesh(object kind, string repair, bool leftOut, bool joins)
+            => Assert.AreEqual(joins, CleanupTool.JoinsSlots(new List<CleanupMaterials.Issue>
+            {
+                new CleanupMaterials.Issue { kind = (CleanupMaterials.Issue.Kind)kind, repair = repair, LeftOut = leftOut },
+            }));
 
         [Test]
         public void TheWantedChannelsAreThoseOfTheModelShown()
@@ -282,9 +334,10 @@ namespace SashaRX.MeshLab.Tests
             Call(tool, "ScanMesh");
         }
 
-        static void RunJob(CleanupTool tool)
+        static void RunJob(CleanupTool tool) => RunToEnd((UiJob)Get(tool, "meshJob"));
+
+        static void RunToEnd(UiJob job)
         {
-            var job = (UiJob)Get(tool, "meshJob");
             Assert.IsNotNull(job, UiJob.BusyReason);
             var clock = System.Diagnostics.Stopwatch.StartNew();
             while (job.IsRunning && clock.ElapsedMilliseconds < 60000) { job.Advance(); System.Threading.Thread.Yield(); }
@@ -352,7 +405,92 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(withUvs.All(i => i.isHardIssue));
             StringAssert.Contains("Weld Vertices is on", withUvs.First(i => i.kind == MeshHygieneUtility.ImportSettingsIssue.Kind.WeldVertices).description,
                 "the setting has the Inspector's name");
-            Assert.IsFalse(withUvs.Any(i => i.kind == MeshHygieneUtility.ImportSettingsIssue.Kind.NotReadable), "Read/Write is no matter for the user");
+
+            importer.isReadable = true;
+            var readable = new List<MeshHygieneUtility.ImportSettingsIssue>();
+            MeshHygieneUtility.ScanImportSettings(path, readable, hasLightmapUvs: true);
+            CollectionAssert.AreEqual(readable.Select(i => i.kind), withUvs.Select(i => i.kind), "Read/Write is no matter for the user");
+        }
+
+        // The lines of Mesh Attributes are made when the meshes are read, not as they are drawn.
+        [Test]
+        public void TheLinesOfTheChannelsFollowTheMeshes()
+        {
+            var tool = OnTriangle(out var context);
+            context.MeshEntries.Add(Entry("Mapped", lightmapUv: true));
+            List<string> Lines(string list) => ((List<(GUIContent name, GUIContent words)>)Get(Get(tool, list), "lines")).Select(l => l.name.text + ": " + l.words.text).ToList();
+
+            Call(tool, "ScanMesh");
+            CollectionAssert.AreEqual(new[] { "Plain: UV0", "Mapped: UV0, UV1" }, Lines("channelLines"));
+            Assert.IsTrue((bool)Get(tool, "changesStale"));
+            Call(tool, "ListAttributeChanges");
+            CollectionAssert.AreEqual(new[] { "Plain: +UV1" }, Lines("changeLines"));
+            Assert.AreEqual("UV1 to 1 mesh", Get(tool, "allAdds"));
+            Assert.IsNull(Get(tool, "allRemoves"));
+            Assert.IsFalse((bool)Get(tool, "changesStale"));
+
+            var steps = (IEnumerator<float>)Call(tool, "FixApplyAttributes");
+            while (steps.MoveNext()) { /* a mesh a step */ }
+            CollectionAssert.AreEqual(new[] { "Plain: UV0, UV1", "Mapped: UV0, UV1" }, Lines("channelLines"));
+            Assert.IsTrue((bool)Get(tool, "changesStale"));
+            Call(tool, "ListAttributeChanges");
+            Assert.IsEmpty(Lines("changeLines"));
+            Assert.IsNull(Get(tool, "allAdds"));
+        }
+
+        [Test]
+        public void ALongListWithTicksShowsItsFirstLinesUntilAskedForAll()
+        {
+            var tool = new CleanupTool();
+            int Shown(string list, int count) => (int)typeof(CleanupTool).GetMethod("LinesShown", Private).Invoke(tool, new object[] { list, count });
+            Assert.AreEqual(7, Shown("a", 7), "one model's list is whole");
+            Assert.AreEqual(20, Shown("a", 3000));
+
+            ((HashSet<string>)Get(tool, "wholeLists")).Add("a");
+
+            Assert.AreEqual(3000, Shown("a", 3000));
+            Assert.AreEqual(20, Shown("b", 3000), "each list for itself");
+        }
+
+        // Every file of the model in one job: stopped before its import it leaves the files alone, and run it imports them all.
+        [Test]
+        public void TheFilesAreImportedAgainByOneJob()
+        {
+            folder = AssetDatabase.GUIDToAssetPath(AssetDatabase.CreateFolder("Assets", "__MeshLabCleanupImport_" + System.Guid.NewGuid().ToString("N")));
+            var paths = new[] { folder + "/One.obj", folder + "/Two.obj" };
+            foreach (string path in paths)
+            {
+                File.WriteAllText(path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.weldVertices = true;
+                importer.meshCompression = ModelImporterMeshCompression.Low;
+                importer.SaveAndReimport();
+            }
+            bool StillOn(string path)
+            {
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                Assert.AreEqual(importer.weldVertices, importer.meshCompression == ModelImporterMeshCompression.Low);
+                return importer.weldVertices;
+            }
+            string Meta(string path) => File.ReadAllText(path + ".meta");
+            var before = paths.Select(Meta).ToArray();
+            var tool = new CleanupTool();
+            tool.OnActivate(new UvToolContext(), null);
+            var fix = typeof(CleanupTool).GetMethod("ReimportWithFixedSettings", Private);
+
+            fix.Invoke(tool, new object[] { paths });
+            Assert.IsNotNull(UiJob.Current, "The click returns before the files are imported.");
+            UiJob.Current.Cancel();
+            RunToEnd(UiJob.Current);
+            Assert.IsTrue(paths.All(StillOn));
+            CollectionAssert.AreEqual(before, paths.Select(Meta).ToArray());
+
+            fix.Invoke(tool, new object[] { paths });
+            RunToEnd(UiJob.Current);
+            Assert.IsFalse(paths.Any(StillOn));
+            foreach (string path in paths) StringAssert.Contains("weldVertices: 0", Meta(path));
+            tool.OnDeactivate();
         }
     }
 }

@@ -9,7 +9,6 @@ using System.Linq;
 using System.Globalization;
 using UnityEngine;
 using UnityEngine.Rendering;
-using static SashaRX.MeshLab.FiniteValues;
 
 namespace SashaRX.MeshLab
 {
@@ -123,7 +122,8 @@ namespace SashaRX.MeshLab
 
             if (requirements.finiteValues != RequirementLevel.Off)
             {
-                var (vertices, streams) = NonFiniteVertices(mesh, positions, normals);
+                var (bad, streams) = NonFiniteVertices(mesh, positions, normals);
+                int vertices = MeshDefects.CountTrue(bad);
                 if (vertices > 0)
                     report.Add(requirements.finiteValues, subject, ModelRequirements.FiniteValuesCheck,
                         $"{Plural(vertices, "vertex", "vertices")} with NaN or infinite values ({string.Join(", ", streams)})");
@@ -234,6 +234,32 @@ namespace SashaRX.MeshLab
                 // The winding from its smallest corner, so a b c, b c a and c a b are one face.
                 var key = a < b && a < c ? (a, b, c) : b < c ? (b, c, a) : (c, a, b);
                 mask[f] = !seen.Add(key);
+            }
+            return mask;
+        }
+
+        /// <summary>
+        /// The quads that repeat an earlier one: the same four positions in the same order round,
+        /// whichever corner each starts from and so whichever diagonal Unity splits it along.
+        /// </summary>
+        internal static bool[] DuplicateQuadMask(Vector3[] positions, int[] quads)
+        {
+            var mask = new bool[quads.Length / 4];
+            var slots = MeshGeometry.WeldPositions(positions, out _);
+            var seen = new HashSet<(int, int, int, int)>();
+            for (int q = 0; q < mask.Length; ++q)
+            {
+                int start = q * 4, least = 0;
+                bool face = true;
+                for (int k = 0; k < 4 && face; ++k) face = InRange(quads[start + k], positions);
+                if (!face) continue;
+                int Corner(int k) => slots[quads[start + (k & 3)]];
+                for (int k = 0; k < 4; ++k)
+                {
+                    face &= Corner(k) != Corner(k + 1) && Corner(k) != Corner(k + 2);   // no quad: the degenerate check's
+                    if (Corner(k) < Corner(least)) least = k;
+                }
+                if (face) mask[q] = !seen.Add((Corner(least), Corner(least + 1), Corner(least + 2), Corner(least + 3)));
             }
             return mask;
         }
@@ -380,32 +406,17 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>Vertices with a non-finite value in any stream, and the streams that have one.</summary>
-        static (int vertices, List<string> streams) NonFiniteVertices(Mesh mesh, Vector3[] positions, Vector3[] normals)
+        static (bool[] bad, List<string> streams) NonFiniteVertices(Mesh mesh, Vector3[] positions, Vector3[] normals)
         {
-            var bad = new bool[positions.Length];
-            var streams = new List<string>();
-            void Mark(string stream, int count, System.Func<int, bool> finite)
+            var values = new List<Vector4>();
+            List<Vector4> Uv(int channel)
             {
-                bool any = false;
-                for (int i = 0; i < count && i < bad.Length; ++i)
-                    if (!finite(i)) { bad[i] = true; any = true; }
-                if (any) streams.Add(stream);
+                if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + channel)) return null;
+                mesh.GetUVs(channel, values);
+                return values;
             }
-            Mark("positions", positions.Length, i => Finite(positions[i]));
-            if (normals != null) Mark("normals", normals.Length, i => Finite(normals[i]));
-            if (mesh.HasVertexAttribute(VertexAttribute.Tangent))
-            {
-                var tangents = mesh.tangents;
-                Mark("tangents", tangents.Length, i => Finite(tangents[i]));
-            }
-            var uv = new List<Vector4>();
-            for (int channel = 0; channel < 8; ++channel)
-            {
-                if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + channel)) continue;
-                mesh.GetUVs(channel, uv);
-                Mark($"UV{channel}", uv.Count, i => Finite(uv[i]));
-            }
-            return (bad.Count(b => b), streams);
+            var tangents = mesh.HasVertexAttribute(VertexAttribute.Tangent) ? mesh.tangents : null;
+            return MeshDefects.NonFiniteVertices(positions, normals, tangents, Uv);
         }
 
         /// <summary>
@@ -422,19 +433,6 @@ namespace SashaRX.MeshLab
                 if (topology == MeshTopology.Triangles || topology == MeshTopology.Quads) all.AddRange(mesh.GetTriangles(sub));
             }
             return all.ToArray();
-        }
-
-        /// <summary>How many triangles <see cref="Triangles"/> gives, counted without reading them: also of a mesh whose data cannot be read.</summary>
-        internal static long TriangleCount(Mesh mesh)
-        {
-            long count = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-            {
-                var topology = mesh.GetTopology(sub);
-                if (topology == MeshTopology.Triangles) count += mesh.GetIndexCount(sub) / 3;
-                else if (topology == MeshTopology.Quads) count += mesh.GetIndexCount(sub) / 2;   // two triangles per quad
-            }
-            return count;
         }
 
         // One more face on the edge of slots a, b; its first face's own vertices are kept to draw it by.

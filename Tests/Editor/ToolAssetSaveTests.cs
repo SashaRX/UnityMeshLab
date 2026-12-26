@@ -104,6 +104,23 @@ namespace SashaRX.MeshLab.Tests
             tool.ExportFbx(true); Assert.AreEqual(0, writes);
         }
 
+        // The tab waits for the end of its save, whichever way it comes: a failure is told to it, with the previews back.
+        [Test]
+        public void AnApplyThatFailsTellsWhoStartedIt()
+        {
+            var context = new UvToolContext(); var seed = Triangle("Body");
+            context.MeshEntries.Add(new MeshEntry { originalMesh = seed, fbxMesh = seed });
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path;
+            context.Assets.BeforeWrite = () => throw new InvalidOperationException("Injected failure");
+            int previewsBack = 0; context.Assets.WriteFinished = () => previewsBack++;
+            var ended = new List<(UiJobOutcome outcome, string error)>();
+            LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("Save UV2.*Injected failure"));
+            context.Assets.ApplyUv2("Save UV2", null, (outcome, error) => ended.Add((outcome, error?.Message)));
+            CollectionAssert.AreEqual(new[] { (UiJobOutcome.Failed, "Injected failure") }, ended);
+            Assert.AreEqual(1, previewsBack);
+            Assert.IsFalse(context.Assets.Saving);
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         [Test]
         public void ModelReplacementInvalidatesOnlyUvSidecarBeforeFailingFirstImport()
@@ -132,10 +149,9 @@ namespace SashaRX.MeshLab.Tests
         }
 
         // With Parallel Import on, Unity imports models in import workers, whose domains never saw the editor's
-        // static sets: the one-shot UV2 replay handed over for an import must reach the import wherever it runs.
+        // static sets: the UV2 handed over for one import is put on the model wherever Unity imported it.
         // Workers run only in an editor with a window that started with Parallel Import on: in batch mode (CI) this
-        // checks the batch in the editor's own import. Run in a window with the setting on (Unity 6000.2.6f2), every
-        // import of the test went to a worker; with the old static sets it failed there, with the marks it passes.
+        // checks the batch in the editor's own import.
         [TestCase(false)]
         [TestCase(true)]
         public void TransientReplayReachesTheImportsOfABatch(bool parallel)
@@ -144,6 +160,8 @@ namespace SashaRX.MeshLab.Tests
             var mode = EditorSettings.refreshImportMode;
             var sources = new[] { Source("BatchA"), Source("BatchB"), Source("BatchC") };
             var expected = new Dictionary<string, Vector2[]>();
+            static int Held() => Resources.FindObjectsOfTypeAll<Uv2DataAsset>().Count(data => !EditorUtility.IsPersistent(data));
+            int heldBefore = Held();
             try
             {
                 EditorSettings.refreshImportMode = parallel ? AssetDatabase.RefreshImportMode.OutOfProcessPerQueue : AssetDatabase.RefreshImportMode.InProcess;
@@ -167,19 +185,14 @@ namespace SashaRX.MeshLab.Tests
                     Assert.AreEqual(expected[source.path].Length, uv2.Length, source.path);
                     for (int i = 0; i < uv2.Length; i++)
                         Assert.Less(Vector2.Distance(expected[source.path][i], uv2[i]), 1e-4f, $"{source.path}: UV2 {i} replayed");
-                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayPaths.Contains(source.path), "The import took its one-shot mark.");
-                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayEntries.ContainsKey(source.path), "The import took the UV2 handed over.");
+                    Assert.IsFalse(Uv2ForOneImport.Waits(source.path), "The import took the UV2 handed over.");
                 }
+                Assert.LessOrEqual(Held(), heldBefore, "The UV2 handed over is let go of with the import.");
             }
             finally
             {
                 EditorSettings.refreshImportMode = mode;
-                foreach (var source in sources)
-                {
-                    Uv2AssetPostprocessor.managedImportPaths.Remove(source.path);
-                    Uv2AssetPostprocessor.transientReplayPaths.Remove(source.path);
-                    Uv2AssetPostprocessor.transientReplayEntries.Remove(source.path);
-                }
+                foreach (var source in sources) Uv2ForOneImport.Give(source.path, null);
             }
         }
 
@@ -450,6 +463,43 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ARefusedSecondMeshLeavesBothImportedMeshesAlone()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var source = Source("RefusedSecond", secondMesh: true);
+            var meshes = Uv2AssetPostprocessor.MeshesOf(AssetDatabase.LoadAssetAtPath<GameObject>(source.path));
+            Assert.AreEqual(2, meshes.Count);
+            var before = meshes.Select(mesh => mesh.uv2).ToArray();
+            var first = new MeshEntry { fbxMesh = meshes[0], originalMesh = meshes[0] };
+            var changed = NewUv2(first, .5f);
+            CollectionAssert.AreNotEqual(before[0], changed);
+            Assert.IsTrue(SidecarStore.TryBuildEntry(first, first.repackedMesh, false, SidecarStore.AoUvTarget.None, out var entry));
+            var missingData = new MeshUv2Entry { meshName = meshes[1].name, uv2 = null };
+            Assert.IsFalse(Uv2ForOneImport.Put(source.path, new List<MeshUv2Entry> { entry, missingData }));
+            for (int i = 0; i < meshes.Count; i++) CollectionAssert.AreEqual(before[i], meshes[i].uv2);
+        }
+
+        [Test]
+        public void TryingOneMeshLeavesItsIdenticalNeighbourAlone()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var source = Source("Twins", secondMesh: true);
+            var selected = source.entry.fbxMesh;
+            var other = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single(mesh => mesh != selected);
+            Assert.IsTrue(MeshFingerprint.Compute(selected).Matches(MeshFingerprint.Compute(other)));
+            string first = selected.name, second = other.name;
+            var original = other.uv2;
+            var expected = NewUv2(source.entry, .25f);
+            Assert.IsTrue(SidecarStore.TryBuildEntry(source.entry, source.entry.repackedMesh, false,
+                SidecarStore.AoUvTarget.None, out var entry));
+            var groups = new Dictionary<string, List<MeshUv2Entry>> { [source.path] = new List<MeshUv2Entry> { entry } };
+            MeshAssetOperations.ImportPreviews(groups, Array.Empty<string>());
+            var after = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().ToDictionary(mesh => mesh.name);
+            CollectionAssert.AreEqual(expected, after[first].uv2);
+            CollectionAssert.AreEqual(original, after[second].uv2);
+        }
+
+        [Test]
         public void AnotherTryKeepsTheUv2TriedOnTheOtherMeshes()
         {
             PostprocessorDefineManager.SetEnabled(false);
@@ -470,6 +520,153 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(2, UvTransferTriedImports.Entries(source.path).Count, "a third try knows of both");
             }
             finally { UvTransferTriedImports.Forget(new[] { source.path }); }
+        }
+
+        // Save UV2 is a job over the model's files: a Cancel before the first import leaves them alone, one after it waits
+        // until every file has its new UV2, since they show none in between.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ACancelOfAnApplyWaitsOnceTheFilesAreImportedRaw(bool raw)
+        {
+            PostprocessorDefineManager.SetEnabled(true);
+            var first = Source("ApplyJobA"); var second = Source("ApplyJobB");
+            var root = new GameObject("ApplyJobModel"); owned.Add(root);
+            first.instance.transform.SetParent(root.transform); second.instance.transform.SetParent(root.transform);
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(root);
+            Assert.AreEqual(2, context.MeshEntries.Count);
+            var before = context.MeshEntries.ToDictionary(entry => entry.fbxMesh.name, entry => entry.fbxMesh.uv2);
+            var made = context.MeshEntries.ToDictionary(entry => entry.fbxMesh.name, entry => NewUv2(entry, entry.fbxMesh.name.EndsWith("A", StringComparison.Ordinal) ? 0f : .5f));
+            UiJobOutcome? ended = null;
+            var job = new UiJob("Save UV2 test").InSlices("Importing", () => context.Assets.ApplyUv2Steps()).Then((outcome, error) => ended = outcome);
+            Assert.IsTrue(job.Start(pump: false));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            // The hold begins with the raw import and is seen in the frame after it: that frame ends before the next import.
+            do job.Advance(); while (raw && job.IsRunning && !job.CancelHeld && clock.ElapsedMilliseconds < 60000);
+            Assert.AreEqual(raw, job.CancelHeld);
+            job.Cancel();
+            while (job.IsRunning && clock.ElapsedMilliseconds < 60000) job.Advance();
+            Assert.AreEqual(UiJobOutcome.Cancelled, ended);
+            foreach (var entry in context.MeshEntries)
+            {
+                string name = entry.fbxMesh.name;
+                CollectionAssert.AreEqual((raw ? made : before)[name], entry.fbxMesh.uv2, name);
+                Assert.AreEqual(raw, SidecarStore.Exists(AssetDatabase.GetAssetPath(entry.fbxMesh)), name);
+                Assert.AreEqual(!raw, entry.HasNewUv2, name);
+            }
+        }
+
+        // The meshes with the new UV2 go while it is being stored: the files were imported without the UV2 they had.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnApplyThatFailsHalfWayPutsTheUv2TheModelHadBack(bool persistent)
+        {
+            PostprocessorDefineManager.SetEnabled(persistent);
+            var source = Source("ApplyFails", secondMesh: true);
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(source.instance);
+            var expected = new Dictionary<string, Vector2[]>();
+            foreach (var entry in context.MeshEntries) expected[entry.fbxMesh.name] = NewUv2(entry, .5f * expected.Count);
+            try
+            {
+                UvTransferTriedImports.Try(persistent ? Array.Empty<string>() : new[] { source.path }, context.Assets.ApplyUv2Public);
+                foreach (var entry in context.MeshEntries) NewUv2(entry, .25f);
+                using (UvTransferTriedImports.Begin(persistent ? Array.Empty<string>() : new[] { source.path }))
+                using (var apply = context.Assets.ApplyUv2Steps())
+                    Assert.Throws<InvalidOperationException>(() =>
+                    {
+                        while (apply.MoveNext())
+                            // Past the raw import, one mesh stored.
+                            if (apply.Current > .4f)
+                                foreach (var entry in context.MeshEntries) Object.DestroyImmediate(entry.repackedMesh);
+                    });
+                Assert.AreEqual(2, context.MeshEntries.Count);
+                foreach (var entry in context.MeshEntries)
+                    CollectionAssert.AreEqual(expected[entry.fbxMesh.name], entry.fbxMesh.uv2, entry.fbxMesh.name);
+            }
+            finally { UvTransferTriedImports.Forget(new[] { source.path }); }
+        }
+
+        // What a run of UV2 works from is the file's own mesh: the saved UV2 is not on it, and is back with the next import.
+        [Test]
+        public void TheInputOfARunIsReadWithoutTheSavedUv2()
+        {
+            PostprocessorDefineManager.SetEnabled(true);
+            var source = Source("RunInput");
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(source.instance);
+            Vector2[] Imported() => AssetDatabase.LoadAssetAtPath<Mesh>(source.path).uv2;
+            var ofTheFile = Imported();
+            var saved = NewUv2(context.MeshEntries.Single(), .4f);
+            context.Assets.ApplyUv2Public();
+            CollectionAssert.AreEqual(saved, Imported());
+            try
+            {
+                UvTransferInputPreparation.Reimport(context.MeshEntries, new List<string> { source.path });
+                CollectionAssert.AreEquivalent(ofTheFile, Imported());
+                AssetDatabase.ImportAsset(source.path, ImportAssetOptions.ForceUpdate);
+                CollectionAssert.AreEquivalent(saved, Imported());
+            }
+            finally { UvTransferInputPreparation.Keep(new[] { source.path }); }
+        }
+
+        // Two files, one of them saved: the scene shows the files' meshes after it, and Try UV2 finds the other's entry by
+        // its imported mesh, which a working copy left on the renderer would take the place of.
+        [Test]
+        public void AFileLeftOutOfASaveStillTakesItsUv2()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var first = Source("PartialFirst"); var second = Source("PartialSecond");
+            var root = new GameObject("PartialModel"); owned.Add(root);
+            first.instance.transform.SetParent(root.transform); second.instance.transform.SetParent(root.transform);
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(root);
+            Assert.AreEqual(2, context.MeshEntries.Count);
+            MeshEntry Of(string path) => context.MeshEntries.Single(entry => AssetDatabase.GetAssetPath(entry.fbxMesh) == path);
+            var expected = new Dictionary<string, Vector2[]>();
+            foreach (var entry in context.MeshEntries)
+            {
+                expected[AssetDatabase.GetAssetPath(entry.fbxMesh)] = NewUv2(entry, .5f * expected.Count);
+                entry.originalMesh = Object.Instantiate(entry.fbxMesh); owned.Add(entry.originalMesh);
+            }
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path == first.path ? path : null;
+            try
+            {
+                context.Assets.ExportFbxPublic(true);
+                // By Unity's own equality: an import can bring a mesh back as another C# object of the same asset.
+                foreach (var entry in context.MeshEntries) Assert.IsTrue(entry.fbxMesh == entry.meshFilter.sharedMesh, entry.meshFilter.name);
+                Assert.IsNotNull(Of(second.path).repackedMesh, "The other file's work is still there.");
+                context.Assets.ApplyUv2Public();
+                CollectionAssert.AreEqual(expected[second.path], Of(second.path).fbxMesh.uv2);
+            }
+            finally { UvTransferTriedImports.Forget(new[] { first.path, second.path }); }
+        }
+
+        // A run whose lightmap UV comes out as the file has it: only an import without the sidecar tells, in the write itself.
+        // That file is saved as it is, and the save of the other one finishes for both.
+        [Test]
+        public void AFileThatHoldsItsResultAlreadyIsNoUnsavedWork()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var same = Source("SameResult"); var changed = Source("NewResult");
+            var root = new GameObject("TwoFiles"); owned.Add(root);
+            same.instance.transform.SetParent(root.transform); changed.instance.transform.SetParent(root.transform);
+            var context = new UvToolContext();
+            context.RefreshStandaloneHierarchy(root);
+            MeshEntry Of(string path) => context.MeshEntries.Single(entry => AssetDatabase.GetAssetPath(entry.fbxMesh) == path);
+            var again = Object.Instantiate(Of(same.path).fbxMesh); owned.Add(again);
+            Of(same.path).repackedMesh = again;
+            var expected = NewUv2(Of(changed.path), .3f);
+            var before = File.ReadAllBytes(same.path);
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path;
+            context.Assets.ExportFbxPublic(true);
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(same.path), "Nothing to write into it.");
+            CollectionAssert.AreEqual(expected, Of(changed.path).fbxMesh.uv2);
+            foreach (var entry in context.MeshEntries)
+            {
+                Assert.IsNull(entry.repackedMesh, entry.fbxMesh.name + ": the model is read again, no work left over.");
+                Assert.AreSame(entry.fbxMesh, entry.meshFilter.sharedMesh);
+            }
         }
 
         // A new lightmap UV of the entry's triangle, as a run leaves it.

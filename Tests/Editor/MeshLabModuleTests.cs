@@ -324,6 +324,28 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void OnlyTheMeshesNothingShowsAreTakenAway()
+        {
+            var filtered = new GameObject("Filter");
+            var skinned = new GameObject("Skinned");
+            var meshes = new[] { new Mesh(), new Mesh(), new Mesh(), new Mesh() };
+            filtered.AddComponent<MeshFilter>().sharedMesh = meshes[0];
+            skinned.AddComponent<SkinnedMeshRenderer>().sharedMesh = meshes[1];
+            try
+            {
+                LodGroupUtility.DestroyUnshown(meshes);
+                CollectionAssert.AreEqual(new[] { true, true, false, false }, Array.ConvertAll(meshes, mesh => mesh != null));
+                LodGroupUtility.DestroyUnshown(Array.Empty<Mesh>());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(filtered); UnityEngine.Object.DestroyImmediate(skinned);
+                foreach (var mesh in meshes)
+                    if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
         public void GeneratedLodCleanupPreservesAMeshSharedOutsideTheGeneratedObjects()
         {
             var root = new GameObject("Body");

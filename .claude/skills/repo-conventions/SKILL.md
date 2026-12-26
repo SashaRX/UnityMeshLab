@@ -15,10 +15,10 @@ The identity and the fixed facts of this repository. The rules for writing code 
 | Display name | `Mesh Lab` |
 | Package ID | `com.sasharx.unitymeshlab` |
 | Namespace | `SashaRX.MeshLab` (tests: `SashaRX.MeshLab.Tests`) |
-| Unity minimum version | `6000.0` (Unity 6); CI runs `6000.2.6f2` |
+| Unity minimum version | `6000.0` (Unity 6), `unityRelease` `0f1`; CI runs `6000.2.6f2` |
 | Default branch | `main` |
 
-The package ID, the namespace and the asmdef names have been final since 1.0.0: projects and sidecar assets refer to them.
+The package ID and the asmdef names have been final since 1.0.0: projects and sidecar assets refer to them. The namespace was `SashaRX.UnityMeshLab` until the Asset Store asked for one without "Unity"; it is final too, and `Tools~/store_package.py` stops at a namespace with that word.
 
 ## Assemblies
 
@@ -43,7 +43,7 @@ In `.github/workflows/`:
 
 - `meta-check.yml`, *Unity Package Checks*: `.meta` files, `package.json`, undeclared identifiers (`Tools~/check_undeclared_identifiers.py`), tool and library boundaries (`Tools~/check_tool_dependencies.py`), nothing new on the main thread (`Tools~/check_main_thread.py`), the guide against the interface and its two languages against each other (`Tools~/check_guide.py`), the C# compile without a licence (`Tools~/compile_check.py`), the tests of the Python and Node tools.
 - `test.yml`, *Unity Tests*: every EditMode test on self-hosted runners with an activated Unity, in four shards (`Tools~/editmode_shards.py`). How it is set up: `Documentation~/Dev/Tests/EDITMODE_CI.md`.
-- `sonar-static-analysis.yml`, *SonarQube*: `main` into the project on the self-hosted server with its quality gate, a pull request into a throwaway project. Any new finding on a line the pull request changes reds the check, except for the advisory rules (`ADVISORY_RULES` in `Tools~/sonar-pr-check.mjs`). Rules that are off are listed with their reasons in the workflow's Analyse step. Without the `SONAR_TOKEN` secret the scan is skipped with a notice.
+- `sonar-static-analysis.yml`, *SonarQube*: `main` into the project on the self-hosted server with its quality gate, a pull request into a throwaway project. Any new finding on a line the pull request changes reds the check, except for the advisory rules (`ADVISORY_RULES` in `Tools~/sonar-pr-check.mjs`), which the analysis of `main` leaves out altogether. Rules that are off are listed with their reasons in the workflow's Analyse step. Without the `SONAR_TOKEN` secret the scan is skipped with a notice.
 - `sonar-autofix.yml`: fixes the findings of a pull request with a model and pushes them to its branch; called by the scan, or by hand with a pull request number.
 - `sonar-backlog-report.yml`: a read-only report of the open findings, started by hand. `Tools~/sonar-mcp.sh` is the read-only MCP server for the same data.
 - `build-native.yml`: builds and tests `Native~/` on Windows, Linux and macOS; on a push it commits the binaries to `Plugins/`.
@@ -58,6 +58,7 @@ The Sonar runbook is `docs/sonar-autofix.md` of SashaRX/Space; here the tools ar
 - A pull request does not touch `version`: the workflow bumps the patch after the merge.
 - A change a user notices gets a line under `## [Unreleased]` in `CHANGELOG.md`.
 - A release sets its version by hand: `_checklists/package-release.md`.
+- A public member marked `[Obsolete]` stays until 2.0, where all of them go at once: none is removed in a 1.x version.
 
 ## Where documents go
 

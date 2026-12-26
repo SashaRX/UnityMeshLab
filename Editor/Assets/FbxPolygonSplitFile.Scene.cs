@@ -28,6 +28,8 @@ namespace SashaRX.MeshLab
         public bool hidden;
         /// <summary>A skin is bound to it (a cluster's link), a bind pose holds it, or it is a skeleton node.</summary>
         public bool bound;
+        /// <summary>An animation curve moves it or changes its attribute: the curve goes with it when it is left out.</summary>
+        public bool animated;
         /// <summary>The models whose objects (constraints, look-at targets, attributes) name this one.</summary>
         public readonly List<long> users = new List<long>();
         /// <summary>Another kind of object names it that is no model's (a character, a selection set).</summary>
@@ -70,6 +72,10 @@ namespace SashaRX.MeshLab
         /// <summary>The SHA-256 of the bytes the scene was read from: a write takes the model's place only over these bytes
         /// (a save that keeps the length and the write time is still another file).</summary>
         public byte[] contentHash;
+        /// <summary>The file's unit in centimetres: 1 for centimetres, 100 for metres.</summary>
+        public double unit;
+        /// <summary>Why the file's lengths cannot be converted to metres (FbxUnits); null when they can.</summary>
+        public string unitsRefusal;
 
         public FbxSceneNode Node(long id) => byId.TryGetValue(id, out var node) ? node : null;
 
@@ -147,6 +153,8 @@ namespace SashaRX.MeshLab
             var graph = ReadScene(roots);
             graph.source = source;
             graph.contentHash = Sha256(file, 0, file.Length);
+            graph.unit = UnitOf(roots);
+            graph.unitsRefusal = UnitsRefusal(file, roots);
             return graph;
         }
 
@@ -231,8 +239,17 @@ namespace SashaRX.MeshLab
                     model.geometry = true;
                 }
             }
+            // The curve nodes that hold a curve: exporters also write some without, for objects that never move.
+            var curved = new HashSet<long>(connections.Where(c => c.kind == "OP" && records.TryGetValue(c.child, out var curve) && curve.name == CurveRecord)
+                .Select(c => c.parent));
             foreach (var (kind, child, parent, _) in connections)
             {
+                if (kind == "OP" && curved.Contains(child))
+                {
+                    var target = graph.Node(parent);
+                    if (target == null && owner.TryGetValue(parent, out long ownerId)) target = graph.Node(ownerId);
+                    if (target != null) target.animated = true;
+                }
                 if (!(graph.Node(child) is FbxSceneNode node)) continue;
                 if (kind == "OO" && parent == 0) { node.parent = 0; continue; }
                 if (kind == "OO" && graph.Node(parent) is FbxSceneNode up)

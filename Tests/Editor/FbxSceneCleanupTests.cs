@@ -53,6 +53,33 @@ namespace SashaRX.MeshLab.Tests
             => graph.nodes.Where(n => plan.edit.models.Contains(n.id)).Select(n => n.name).OrderBy(n => n, StringComparer.Ordinal).ToArray();
 
         [Test]
+        public void TheProjectIsAskedOnlyAboutWhatMayGo()
+        {
+            var graph = new FbxSceneGraph();
+            var root = Add(graph, 1, "Bench", "Null", attribute: "Null");
+            Add(graph, 2, "Seat", "Mesh", root, geometry: true);
+            Assert.IsFalse(FbxSceneCleanup.AsksOfNodes(graph, FbxSceneFaults.All), "a dummy that holds a mesh stays whoever uses it");
+            Add(graph, 3, "Cam", "Camera", root, attribute: "Camera");
+            Assert.IsTrue(FbxSceneCleanup.AsksOfNodes(graph, FbxSceneFaults.All));
+            Assert.IsFalse(FbxSceneCleanup.AsksOfNodes(graph, FbxSceneFaults.HiddenObjects));
+        }
+
+        [Test]
+        public void WhatAnAnimationMoves_StaysAsLongAsTheAnimationDoes()
+        {
+            var graph = Scene(out var nodes);
+            graph.animationStacks = 1;
+            graph.animationCurves = 9;
+            nodes["Marker"].animated = nodes["GroupCam"].animated = true;
+            var defaults = PrepareRecipe.DefaultCleanup;
+            var plan = FbxSceneCleanup.Plan(graph, defaults, "m.fbx");
+            CollectionAssert.AreEqual(new[] { "Cam", "Lamp" }, Removed(graph, plan), "Group holds the camera that moves");
+            StringAssert.Contains("an animation that stays in the file moves it", plan.kept.Single(k => k.subject == "'Marker'").message);
+            CollectionAssert.AreEqual(new[] { "Cam", "Group", "GroupCam", "Lamp", "Marker" }, Removed(graph, FbxSceneCleanup.Plan(graph, defaults | FbxSceneFaults.Animation, "m.fbx")));
+            CollectionAssert.AreEqual(new[] { "Cam", "Lamp" }, Removed(graph, FbxSceneCleanup.Plan(graph, defaults | FbxSceneFaults.Animation, "m.fbx", animationKeep: "a controller uses its clips")));
+        }
+
+        [Test]
         public void TakesOutCamerasLightsHiddenObjectsAndEmptyDummies()
         {
             var graph = Scene(out _);
@@ -243,6 +270,42 @@ namespace SashaRX.MeshLab.Tests
             }
             finally { Directory.Delete(folder, true); }
         }
+
+        [Test]
+        public void AMapPutBesideTheModelAfterItsSceneWasReadIsFound()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "meshlab-map-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                var image = new byte[] { 1, 2, 3, 4 };
+                string model = Path.Combine(folder, "model.fbx"), map = Path.Combine(folder, "wood.png");
+                using var sha = SHA256.Create();
+                var kept = Scene(out _);
+                kept.animationStacks = 2;
+                (kept.unit, kept.unitsRefusal) = (100d, "a camera");
+                kept.embedded.Add(new FbxSceneMedium { id = 5, name = "wood.png", contentLength = image.Length, contentHash = sha.ComputeHash(image) });
+                Assert.AreSame(kept, FbxSceneCleanup.WithMapsNow(kept, model), "no map then, none now");
+
+                File.WriteAllBytes(map, image);
+                var found = FbxSceneCleanup.WithMapsNow(kept, model);
+                Assert.AreEqual(kept.unit, found.unit, "the file's unit goes with it");
+                Assert.AreEqual(kept.unitsRefusal, found.unitsRefusal);
+                Assert.AreEqual(map, found.embedded.Single().mapFile);
+                Assert.AreEqual(5, found.embedded.Single().id);
+                Assert.IsNull(kept.embedded.Single().mapFile, "the graph another run may be reading is left as it is");
+                CollectionAssert.AreEqual(kept.nodes, found.nodes);
+                Assert.AreSame(found.nodes[2], found.Node(found.nodes[2].id));
+                Assert.AreEqual(2, found.animationStacks);
+                Assert.AreSame(found, FbxSceneCleanup.WithMapsNow(found, model), "the map as it was compared is not compared again");
+
+                File.WriteAllBytes(map, new byte[] { 9, 9 });
+                Assert.IsNull(FbxSceneCleanup.WithMapsNow(found, model).embedded.Single().mapFile, "another image under its name");
+                File.Delete(map);
+                Assert.IsNull(FbxSceneCleanup.WithMapsNow(found, model).embedded.Single().mapFile);
+            }
+            finally { Directory.Delete(folder, true); }
+        }
     }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -389,6 +452,19 @@ namespace SashaRX.MeshLab.Tests
                 mediaKeep: m => FbxSceneCleanup.MapFound(m, Path.Combine(folder, "elsewhere")) ? null : "its only copy");
             Assert.IsEmpty(plan.edit.media);
             Assert.IsFalse(plan.edit.Changes);
+        }
+
+        [Test]
+        public void TheKeptSceneOfAnUnchangedFileFindsTheMapPutBesideItSince()
+        {
+            string source = WriteSource(folder), map = Path.Combine(folder, "wood.png");
+            var image = File.ReadAllBytes(map);
+            File.Delete(map);
+            Assert.IsNull(ModelFileReads.Scene(source).embedded.Single().mapFile);
+            File.WriteAllBytes(map, image);
+            var found = ModelFileReads.Scene(source);
+            Assert.AreEqual(map, found.embedded.Single().mapFile);
+            Assert.AreSame(found, ModelFileReads.Scene(source), "kept with what was found");
         }
 
         [Test]
@@ -627,6 +703,27 @@ namespace SashaRX.MeshLab.Tests
             var held = AssetDatabase.LoadAssetAtPath<GameObject>(prefab).GetComponentsInChildren<Transform>(true).Single(t => t.name == "Cam");
             Assert.AreEqual(Vector3.up, held.localPosition - AssetDatabase.LoadAssetAtPath<GameObject>(model).GetComponentsInChildren<Transform>(true).Single(t => t.name == "Cam").localPosition,
                 "the prefab's override still finds its object");
+        }
+
+        [Test]
+        public void APlanReadsTheProjectOnceAndNotAtAllAfterAWorkerDid()
+        {
+            string model = ImportedModel(withMap: true);
+            SaveAPrefabMovingCam(model, project + "/Holder.prefab");
+            var graph = FbxSceneCleanup.Read(AssetFilePath.Physical(model));
+            int before = FileIdRebind.ReferenceIndex.Listings;
+            var plan = FbxSceneCleanup.PlanFor(model, graph, FbxSceneFaults.All);
+            Assert.AreEqual(1, FileIdRebind.ReferenceIndex.Listings - before, "one reading for every object, image and take");
+            StringAssert.Contains("Holder.prefab", plan.kept.Single(k => k.subject == "'Cam'").message);
+
+            FileIdRebind.ProjectFiles ahead = null;
+            using (var read = FbxSceneCleanup.ReadProject(model, graph, FbxSceneFaults.All, files => ahead = files))
+                while (read.MoveNext()) System.Threading.Thread.Yield();
+            Assert.IsNotNull(ahead);
+            before = FileIdRebind.ReferenceIndex.Listings;
+            var again = FbxSceneCleanup.PlanFor(model, graph, FbxSceneFaults.All, project: ahead);
+            Assert.AreEqual(0, FileIdRebind.ReferenceIndex.Listings - before);
+            Assert.AreEqual(Lines(plan), Lines(again));
         }
 
         [Test]

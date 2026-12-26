@@ -22,6 +22,8 @@ namespace SashaRX.MeshLab
         // The entries a run over one mesh may change; null: the run changes every entry.
         HashSet<MeshEntry> pipelineScope;
         Vector2 meshPartsScroll;
+        // Measured when the list is drawn; until then a height that fills most windows.
+        float meshPartsViewHeight = 300f;
 
         bool InPipelineScope(MeshEntry e) => pipelineScope == null || pipelineScope.Contains(e);
 
@@ -79,14 +81,34 @@ namespace SashaRX.MeshLab
             }
         }
 
-        /// <summary>Why a mesh, its entries in <paramref name="part"/>, cannot be redone now, or null.</summary>
-        string RedoBlockedBy(List<MeshEntry> part)
+        /// <summary>
+        /// The rows the list draws, one under the other: All meshes (part -1), every mesh of <paramref name="parts"/> by its
+        /// index, and under an open one its LODs, each with its entry.
+        /// </summary>
+        internal static List<(int part, MeshEntry lod)> MeshPartRows(List<(string key, List<MeshEntry> entries)> parts, HashSet<string> open)
         {
-            if (RunBlockedBy != null) return RunBlockedBy;
+            var rows = new List<(int part, MeshEntry lod)>(parts.Count + 1) { (-1, null) };
+            for (int i = 0; i < parts.Count; i++)
+            {
+                rows.Add((i, null));
+                if (parts[i].entries.Count < 2 || !open.Contains(parts[i].key)) continue;
+                foreach (var e in parts[i].entries.OrderBy(e => e.lodIndex)) rows.Add((i, e));
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// Why a mesh, its entries in <paramref name="part"/>, cannot be redone now, or null. <paramref name="run"/> and
+        /// <paramref name="nothing"/> are RunBlockedBy and NothingToMake, the same for every row: the second goes through the
+        /// model's meshes, so the list reads both once.
+        /// </summary>
+        string RedoBlockedBy(List<MeshEntry> part, string run, string nothing)
+        {
+            if (run != null) return run;
             if (!part.Any(e => e.include)) return "The mesh is not ticked. Tick it first.";
             if (!part.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))
                 return "Its LOD" + ctx.SourceLodIndex + " is not ticked, and the layout is made from it. Open the row and tick it.";
-            return NothingToMake;
+            return nothing;
         }
 
         const string AtlasPerMeshPanelTooltip =
@@ -98,8 +120,9 @@ namespace SashaRX.MeshLab
         const string MeshTickTooltip = "Ticked: a run works on this mesh, with its LODs. Not ticked: it keeps the UV2 it has. "
             + "A dash: only some of its LODs are ticked, and a click ticks them all.";
 
-        // The right column beside the canvas: the model's meshes, read once per layout event.
+        // The right column beside the canvas: the model's meshes and the rows of their list, read once per layout event.
         List<(string key, List<MeshEntry> entries)> panelParts;
+        List<(int part, MeshEntry lod)> panelRows;
 
         bool IUvToolMeshPanel.HasMeshPanel
         {
@@ -109,6 +132,7 @@ namespace SashaRX.MeshLab
                 if (Event.current == null || Event.current.type == EventType.Layout || panelParts == null)
                 {
                     panelParts = MeshParts(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
+                    panelRows = MeshPartRows(panelParts, openParts);
                 }
                 return panelParts.Count > 1;
             }
@@ -161,20 +185,31 @@ namespace SashaRX.MeshLab
                 EditorGUILayout.Space(UiTheme.RowGap);
 
                 bool windowFocused = EditorWindow.focusedWindow is UvToolHub;
-                meshPartsScroll = EditorGUILayout.BeginScrollView(meshPartsScroll, GUILayout.ExpandWidth(true));
-                using (var scope = new EditorGUILayout.HorizontalScope())
+                string run = RunBlockedBy, nothing = run == null ? NothingToMake : null;
+                // Only the rows in view are drawn: a building has hundreds of meshes.
+                UiList.Rows(ref meshPartsScroll, ref meshPartsViewHeight, panelRows, row =>
                 {
-                    if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = 0;
-                    if (meshPartFocus == 0) UiList.Focus(scope.rect, windowFocused);
-                    GUILayout.Space(2f * UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
-                    if (UiActions.Pick(string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey), "All meshes", "See every mesh together."))
-                        ShowMeshAtlas(null);
-                    RevealMeshPart(0);
-                }
-                for (int i = 0; i < parts.Count; i++) DrawMeshPartRow(parts[i].key, parts[i].entries, i + 1, windowFocused);
-                EditorGUILayout.EndScrollView();
+                    if (row.part < 0) DrawAllMeshesRow(windowFocused);
+                    else if (row.lod == null)
+                    {
+                        var (key, entries) = parts[row.part];
+                        DrawMeshPartRow(key, entries, row.part + 1, windowFocused, RedoBlockedBy(entries, run, nothing));
+                    }
+                    else
+                        using (new EditorGUI.DisabledScope(SettingsHeld)) DrawTickRow(row.lod, UiTheme.CheckWidth + UiTheme.TreeIndent);
+                });
                 MeshPartKeysRead(parts);
             }
+        }
+
+        void DrawAllMeshesRow(bool windowFocused)
+        {
+            using var scope = UiList.Row();
+            if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = 0;
+            if (meshPartFocus == 0) UiList.Focus(scope.rect, windowFocused);
+            GUILayout.Space(2f * UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
+            if (UiActions.Pick(string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey), "All meshes", "See every mesh together."))
+                ShowMeshAtlas(null);
         }
 
         // A LOD of every mesh ticked or unticked at once, as a row of chips; none for a model without LODs.
@@ -200,8 +235,8 @@ namespace SashaRX.MeshLab
         const string MeshPartKeys = "UvTransfer.Meshes";
         // The meshes whose rows are open, their LODs under them.
         readonly HashSet<string> openParts = new HashSet<string>();
-        // The row the keys focus: 0 is All meshes, 1.. the meshes in the list's order; -1: none yet. A row to scroll into view.
-        int meshPartFocus = -1, meshPartReveal = -1;
+        // The row the keys focus: 0 is All meshes, 1.. the meshes in the list's order; -1: none yet.
+        int meshPartFocus = -1;
 
         // Up / Down move the focused row and show that mesh alone (All: every mesh), as a click on its name; Space ticks the mesh.
         void MeshPartKeysRead(List<(string key, List<MeshEntry> entries)> parts)
@@ -216,7 +251,7 @@ namespace SashaRX.MeshLab
             if (UiKeys.Moves(key))
             {
                 if (meshPartFocus == before) return;
-                meshPartReveal = meshPartFocus;
+                UiKeys.Reveal(ref meshPartsScroll, meshPartsViewHeight, panelRows.IndexOf((meshPartFocus - 1, null)));
                 if (meshPartFocus == 0) ShowMeshAtlas(null);
                 else
                 {
@@ -234,15 +269,6 @@ namespace SashaRX.MeshLab
             UiKeys.Use(MeshPartKeys);
         }
 
-        // The row a key focused is scrolled into view on the next repaint. Call inside the row's scope, after its controls.
-        void RevealMeshPart(int row)
-        {
-            if (row != meshPartReveal || Event.current.type != EventType.Repaint) return;
-            GUI.ScrollTo(GUILayoutUtility.GetLastRect());
-            meshPartReveal = -1;
-            RequestRepaint?.Invoke();
-        }
-
         void ShowMeshAtlas(string key)
         {
             ctx.IsolatedMeshGroupKey = key;
@@ -253,9 +279,9 @@ namespace SashaRX.MeshLab
 
         // A row: the arrow that opens its LODs, the tick, ↻ (one mesh again), then the mesh's colour and name, which a
         // click picks. ↻ stands before the name so a narrow column clips the name, never the button.
-        void DrawMeshPartRow(string key, List<MeshEntry> part, int row, bool windowFocused)
+        void DrawMeshPartRow(string key, List<MeshEntry> part, int row, bool windowFocused, string redoBlockedBy)
         {
-            using (var scope = new EditorGUILayout.HorizontalScope())
+            using (var scope = UiList.Row())
             {
                 if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = row;
                 if (meshPartFocus == row) UiList.Focus(scope.rect, windowFocused);
@@ -281,7 +307,7 @@ namespace SashaRX.MeshLab
                 if (UiActions.Row("↻", ctx.RepackPerMesh
                             ? RedoWords(key) + ": make its lightmap UVs again, with its LODs and the settings at the left. The other meshes keep theirs."
                             : RedoWords(key) + ". It shares one layout with the other meshes, so it asks whether to make them all again.",
-                        UiTheme.RowIconButtonWidth, UiRole.Neutral, RedoBlockedBy(part)))
+                        UiTheme.RowIconButtonWidth, UiRole.Neutral, redoBlockedBy))
                     RedoMesh(key);
 
                 Rect swatch = GUILayoutUtility.GetRect(UiTheme.SwatchSize, UiTheme.RowButtonHeight, GUILayout.Width(UiTheme.SwatchSize));
@@ -295,11 +321,7 @@ namespace SashaRX.MeshLab
                     if (UiActions.Pick(picked, key, key + " (" + PartLods(part) + "): click to see it alone, again for all meshes. "
                             + "Up / Down: the mesh above or below; Space ticks it."))
                         ShowMeshAtlas(picked ? null : key);
-                RevealMeshPart(row);
             }
-            if (part.Count < 2 || !openParts.Contains(key)) return;
-            using (new EditorGUI.DisabledScope(SettingsHeld))
-                foreach (var e in part.OrderBy(e => e.lodIndex)) DrawTickRow(e, UiTheme.CheckWidth + UiTheme.TreeIndent);
         }
 
         static string RedoWords(string key) => "Redo '" + key + "'";

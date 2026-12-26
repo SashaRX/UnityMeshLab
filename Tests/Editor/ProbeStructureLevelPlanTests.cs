@@ -56,6 +56,8 @@ namespace SashaRX.MeshLab.Tests
             var originalActive = SceneManager.GetActiveScene();
             string preferenceKey = MeshLabWindowPreferences.Key("LightProbes");
             string preferences = EditorPrefs.HasKey(preferenceKey) ? EditorPrefs.GetString(preferenceKey) : null;
+            // Areas an older version kept under Library/ go into the project first: they are among the bytes put back at the end.
+            ProbeAreaSet.Load(scenePath);
             string areaPath = ProbeDraft.PathFor(ProbeAreaSet.Folder, scenePath);
             byte[] areaBytes = File.Exists(areaPath) ? File.ReadAllBytes(areaPath) : null;
             string sceneHash = HashFile(scenePath);

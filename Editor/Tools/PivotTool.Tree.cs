@@ -786,9 +786,7 @@ namespace SashaRX.MeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (JobBlockedBy != null) return JobBlockedBy;
             if (ReadingBlockedBy != null) return ReadingBlockedBy;
-            if (EditBlockedBy is string editBlock) return editBlock;
-            draft.Steps(out string refusal);
-            return refusal;
+            return EditBlockedBy;
 #else
             return NoExporter;
 #endif
@@ -962,13 +960,17 @@ namespace SashaRX.MeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             // A rename opened meanwhile would lose what is typed in it: the tree is read anew after the write.
             if (target == null || draft == null || renaming >= 0 || HierarchyBlockedBy() != null) return false;
-            var steps = draft.Steps(out _);
+            var steps = draft.Steps(out string refusal);
+            if (refusal != null)
+            {
+                Say(Place.Tree, UiState.Error, refusal);
+                return false;
+            }
             if (steps == null || steps.Count == 0) return false;
             string stepsKey = StepsKey(steps);
             var submittedDraft = draft;
             string modelPath = target.fbxPath, file = System.IO.Path.GetFileName(modelPath);
-            var expected = target.nodes.Select(n => FbxNodeRename.HierarchyStamp(n.parent < 0 ? "." :
-                CollisionHierarchyAnalyzer.RelativePath(target.nodes[0].model, n.model), n.model)).ToList();
+            var expected = FbxNodeRename.HierarchyStamps(target.nodes.Select(n => n.model).ToList());
             FbxNodeRename.Outcome outcome = null;
             var job = FbxNodeRename.Stages(new UiJob("reStruct"), modelPath,
                 $"Applying {MeshValidation.Plural(steps.Count, "hierarchy step", "hierarchy steps")} in {file}",

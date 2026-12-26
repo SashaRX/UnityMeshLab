@@ -1,4 +1,4 @@
-// Program.cs — TriangleRays on the plugin (Embree) against TriangleRays on TriangleBvh (C#), on the same triangles and the same
+// Program.cs — TriangleRays on the plugin against TriangleRays on TriangleBvh (C#), on the same triangles and the same
 // queries: build time, occlusion (Visibility's lines, wall tests), closest hit (Light Probes, Remesh & Bake, Vertex AO on the
 // CPU), nearest point (transfer, Collision's measures). One thread and every thread. Answers compared query by query.
 // Run: see README.md.
@@ -116,7 +116,7 @@ static class Program
         TriangleRays.UseNative = true;
         if (!TriangleRays.NativeAvailable) { Console.WriteLine("meshlab-rays not found: put the built library beside the program."); return; }
         Console.WriteLine($"{threads} threads\n");
-        Console.WriteLine("| Scene | Query | C# 1 thr | Embree 1 thr | × | C# all | Embree all | × | Answers |");
+        Console.WriteLine("| Scene | Query | C# 1 thr | plugin 1 thr | × | C# all | plugin all | × | Answers |");
         Console.WriteLine("|---|---|---:|---:|---:|---:|---:|---:|---|");
         foreach (var (name, props) in new[] { ("level 0.4M", 900), ("level 1.2M", 3300) })
         {

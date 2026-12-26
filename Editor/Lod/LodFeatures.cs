@@ -75,10 +75,12 @@ namespace SashaRX.MeshLab
         internal readonly int[] workSource;
         /// <summary>Each reduction vertex's normal: the average of the source normals merged into it; null without normals.</summary>
         internal readonly Vector3[] workNormals;
-        /// <summary>The submesh each of the reduction's vertices belongs to.</summary>
+        /// <summary>The submesh each of the reduction's vertices belongs to: the first of its material (<see cref="LodSurface.materialOf"/>).</summary>
         internal readonly int[] workSubmesh;
         /// <summary>Every submesh's triangles over the reduction's vertices, submesh after submesh.</summary>
         internal readonly uint[] workIndices;
+        /// <summary>Per triangle of <see cref="workIndices"/>, whether it and the next one are the halves of a quad.</summary>
+        internal readonly bool[] firstHalf;
         /// <summary>The welded position of each reduction vertex.</summary>
         internal readonly int[] workSlot;
         internal readonly int slotCount;
@@ -94,6 +96,7 @@ namespace SashaRX.MeshLab
             this.surface = surface;
             this.settings = settings;
             var weld = MeshGeometry.WeldPositions(surface.positions, out slotCount);
+            firstHalf = new bool[surface.TriangleCount];
             BuildWorkVertices(weld, out workSource, out workSubmesh, out workIndices, out workNormals);
             workSlot = new int[workSource.Length];
             for (int w = 0; w < workSource.Length; w++) workSlot[w] = weld[workSource[w]];
@@ -157,7 +160,7 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// The reduction's vertices: per submesh, the source vertices at each welded point,
+        /// The reduction's vertices: per material, the source vertices at each welded point,
         /// those that differ only in what is not kept made one (a union of every compatible
         /// pair, the smallest source index standing for the set).
         /// </summary>
@@ -177,9 +180,10 @@ namespace SashaRX.MeshLab
             int at = 0;
             for (int sub = 0; sub < s.submeshes.Length; sub++)
             {
+                if (s.materialOf[sub] != sub) continue;
                 atSlot.Clear();
                 for (int i = 0; i < local.Length; i++) { local[i] = -1; counted[i] = false; }
-                foreach (int vertex in s.submeshes[sub])
+                foreach (int vertex in OfMaterial(sub))
                 {
                     if (!atSlot.TryGetValue(weld[vertex], out var group))
                     {
@@ -189,7 +193,7 @@ namespace SashaRX.MeshLab
                     if (!group.Contains(vertex)) group.Add(vertex);
                 }
                 foreach (var group in atSlot.Values) MergeCompatible(group, merged, clusters, normalCos);
-                foreach (int vertex in s.submeshes[sub])
+                foreach (int vertex in OfMaterial(sub))
                 {
                     int root = merged.Find(vertex);
                     if (local[root] < 0)
@@ -209,6 +213,20 @@ namespace SashaRX.MeshLab
                 // The next submesh makes its own vertices: every set of this one is taken apart.
                 foreach (var group in atSlot.Values)
                     foreach (int vertex in group) merged.Detach(vertex);
+            }
+
+            // Every submesh of the material, one after another, the halves of its quads noted at their triangles.
+            IEnumerable<int> OfMaterial(int first)
+            {
+                int face = at / 3;
+                for (int sub = first; sub < s.submeshes.Length; sub++)
+                {
+                    if (s.materialOf[sub] != first) continue;
+                    var triangles = s.submeshes[sub];
+                    if (s.quads[sub]) for (int t = 0; t < triangles.Length / 3; t += 2) firstHalf[face + t] = true;
+                    face += triangles.Length / 3;
+                    foreach (int vertex in triangles) yield return vertex;
+                }
             }
             source = sources.ToArray();
             submesh = owners.ToArray();
@@ -266,8 +284,16 @@ namespace SashaRX.MeshLab
                 var b = p[workSource[workIndices[t * 3 + 1]]];
                 var c = p[workSource[workIndices[t * 3 + 2]]];
                 var n = Vector3.Cross(b - a, c - a);
-                float length = n.magnitude;
-                normals[t] = length > 1e-12f ? n / length : Vector3.zero;
+                normals[t] = n;
+            }
+            // A quad that is not flat faces one way, the mean of its halves: what is hard is the edge between two
+            // quads, not between the halves that happen to meet at it.
+            for (int t = 0; t + 1 < normals.Length; t++)
+                if (firstHalf[t]) normals[t] = normals[t + 1] = normals[t] + normals[t + 1];
+            for (int t = 0; t < normals.Length; t++)
+            {
+                float length = normals[t].magnitude;
+                normals[t] = length > 1e-12f ? normals[t] / length : Vector3.zero;
             }
             return normals;
         }
@@ -305,9 +331,13 @@ namespace SashaRX.MeshLab
             int f = faces.first, g = faces.second;
             if (workSubmesh[workIndices[f * 3]] != workSubmesh[workIndices[g * 3]]) kind |= Edges.Material;
             Vector3 n = faceNormals[f], m = faceNormals[g];
-            if (n != Vector3.zero && m != Vector3.zero && Vector3.Dot(n, m) < creaseCos) kind |= Edges.Crease;
+            // The diagonal of a quad that is not flat is no hard edge, however far it is bent.
+            if (!Halves(f, g) && n != Vector3.zero && m != Vector3.zero && Vector3.Dot(n, m) < creaseCos) kind |= Edges.Crease;
             return kind | Seams(f, g);
         }
+
+        /// <summary>Whether two triangles are the halves of one quad.</summary>
+        bool Halves(int f, int g) => f < g ? g == f + 1 && firstHalf[f] : f == g + 1 && firstHalf[g];
 
         /// <summary>The attribute seams along the edge two faces share: compared at both of its ends.</summary>
         Edges Seams(int f, int g)

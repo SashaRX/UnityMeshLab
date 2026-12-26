@@ -572,6 +572,25 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void Apply_TakesTheCollisionOutOfTheLodGroup_LeavingNoEmptyEntry()
+        {
+            var root = Root("Crate");
+            var body = Node(root, "Body_LOD0", Box("Body_LOD0", 2)).GetComponent<MeshRenderer>();
+            var far = Node(root, "Body_LOD1", Box("Body_LOD1", 2)).GetComponent<MeshRenderer>();
+            var main = Node(root, "Body_LOD0_COL", Box("Body_LOD0_COL", 2)).GetComponent<MeshRenderer>();
+            var other = Node(root, "Cap_LOD0_COL", Box("Cap_LOD0_COL", 1)).GetComponent<MeshRenderer>();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(0.5f, new Renderer[] { body, main, other }), new LOD(0.1f, new Renderer[] { far }) });
+
+            Apply(root, new ColliderStep());
+
+            var levels = group.GetLODs();
+            CollectionAssert.AreEqual(new Renderer[] { body }, levels[0].renderers, "the main one's node is gone, the other's renderer");
+            CollectionAssert.AreEqual(new Renderer[] { far }, levels[1].renderers);
+            Assert.AreEqual(0.5f, levels[0].screenRelativeTransitionHeight, 1e-4f);
+        }
+
+        [Test]
         public void Preview_ChangesNothing()
         {
             var root = Root("Bench");

@@ -12,17 +12,19 @@ namespace SashaRX.MeshLab
     /// other lost static flags on split). Scan finds the candidates; the two operations
     /// take the candidates the user kept, do the geometry with every vertex attribute
     /// (positions, normals, tangents, colours, bone weights, all eight UV channels at
-    /// their stored width), keep the renderer settings and static flags, record Undo for
+    /// their stored width), keep the renderer settings, layer, tag and static flags, record Undo for
     /// everything they touch, rewrite the LODGroup in place and record prefab-instance
     /// modifications. Names follow <see cref="MeshNaming"/>.
     /// </summary>
     internal static class MeshSplitMerge
     {
-        /// <summary>A renderer whose mesh has several submeshes: one child per material after the split.</summary>
+        /// <summary>A renderer whose mesh has several parts (<see cref="SubmeshTopology.MaterialParts"/>): one child per material after the split.</summary>
         public sealed class SplitCandidate
         {
             public MeshEntry entry;
             public bool include = true;
+            /// <summary>The names of the objects the split makes, one per material; a part without faces makes none.</summary>
+            internal List<string> parts;
         }
 
         /// <summary>Single-material renderers of one LOD level sharing a material: one mesh after the merge.</summary>
@@ -50,9 +52,11 @@ namespace SashaRX.MeshLab
                 {
                     var mesh = e.originalMesh ?? e.fbxMesh;
                     if (mesh == null || e.renderer == null) continue;
-                    if (mesh.subMeshCount > 1) report.split.Add(new SplitCandidate { entry = e });
-                    var mats = e.renderer.sharedMaterials;
-                    if (mesh.subMeshCount == 1 && mats.Length == 1 && mats[0] != null)
+                    // The object's own materials, also while a preview shows its own on it.
+                    var mats = PreviewMaterials.Original(e.renderer, forAssetWrite: true);
+                    int parts = SubmeshTopology.MaterialParts(mesh, mats).Count;
+                    if (parts > 1) report.split.Add(new SplitCandidate { entry = e, parts = PartNames(ctx, e, mesh, mats) });
+                    if (parts == 1 && mats.Length == mesh.subMeshCount && mats[0] != null)
                     {
                         var key = (li, mats[0].GetInstanceID());
                         if (!mergeMap.TryGetValue(key, out var group))
@@ -75,90 +79,261 @@ namespace SashaRX.MeshLab
             public void Dispose() { foreach (var mesh in meshes) if (mesh != null) Object.DestroyImmediate(mesh); }
         }
 
+        // The meshes made for a split or a merge until they are put on the model; what is left of them goes with the scope: a
+        // run stopped before that leaves nothing behind.
+        sealed class BuiltMeshes : System.IDisposable
+        {
+            readonly HashSet<Mesh> meshes = new HashSet<Mesh>();
+
+            public Mesh Add(Mesh mesh)
+            {
+                // Nothing in the scene holds it between two frames: without this Unity unloads it with the unused assets.
+                mesh.hideFlags = HideFlags.HideAndDontSave;
+                meshes.Add(mesh);
+                return mesh;
+            }
+
+            /// <summary>The mesh is the scene's from here on.</summary>
+            public Mesh Take(Mesh mesh)
+            {
+                meshes.Remove(mesh);
+                mesh.hideFlags = HideFlags.None;
+                return mesh;
+            }
+
+            public void Dispose()
+            {
+                foreach (var mesh in meshes) if (mesh != null) Object.DestroyImmediate(mesh);
+                meshes.Clear();
+            }
+        }
+
+        // The mesh an entry had when a part was built of it, to tell at the end whether it is still that one.
+        readonly struct Input
+        {
+            public readonly MeshEntry entry;
+            readonly Mesh mesh, shown;
+            readonly int changes;
+
+            public Input(MeshEntry entry, Mesh mesh)
+            {
+                shown = entry.meshFilter ? entry.meshFilter.sharedMesh : null;
+                this.entry = entry;
+                this.mesh = mesh;
+                changes = EditorUtility.GetDirtyCount(mesh);
+            }
+
+            public bool Stands => entry.renderer != null && mesh != null && (entry.originalMesh ?? entry.fbxMesh) == mesh
+                && EditorUtility.GetDirtyCount(mesh) == changes && PreviewMeshSwaps.StillShows(entry, shown);
+        }
+
+        const string ReadAgain = "the model was read again while it ran, so nothing was changed. Run it again.";
+
         /// <summary>
-        /// Replaces every included candidate by one child per submesh, named
-        /// <c>{base}_{material}{lodSuffix}</c> (the LOD suffix stays last so the group
-        /// key still pairs them), with the source renderer's settings and static flags,
-        /// slotted into the LODGroup where the source was. In a model without a LODGroup shown alone
-        /// or from its own object, the source object stays as the container of its parts and the
-        /// context shows it again, so the parts stay the model the tab works on.
+        /// Replaces every included candidate by one child per part under one material, named
+        /// <c>{base}_{material}{lodSuffix}</c> (<see cref="PartName"/>; the LOD suffix stays last so the
+        /// group key still pairs them), with the source renderer's settings and the source's layer, tag and static
+        /// flags, slotted into the LODGroup where the source was. A source that is the model's own object
+        /// (the LODGroup's, or in a model without one the mesh shown alone or the shown root) stays as the
+        /// container of its parts and the context shows it again, so the parts stay the model the tab
+        /// works on.
         /// Returns how many were split.
         /// </summary>
         public static int SplitByMaterial(UvToolContext ctx, IEnumerable<SplitCandidate> candidates, string undoLabel)
         {
+            int split = 0;
+            UiJob.RunToEnd(SplitSteps(ctx, candidates, undoLabel, null, count => split = count));
+            return split;
+        }
+
+        // The names of the objects the split makes, one per material; a part without faces makes none.
+        static List<string> PartNames(UvToolContext ctx, MeshEntry entry, Mesh mesh, Material[] materials)
+            => SubmeshTopology.MaterialParts(mesh, materials).Where(piece => !NoFaces(mesh, piece))
+                .Select(piece => PartName(ctx, entry, piece[0], SlotOf(materials, piece[0]))).ToList();
+
+        static bool NoFaces(Mesh mesh, List<int> submeshes) => submeshes.TrueForAll(s => MeshFaces.TriangleCount(mesh, s) == 0);
+
+        static Material SlotOf(Material[] materials, int submesh) => submesh < materials.Length ? materials[submesh] : null;
+
+        // A mesh taken apart: a mesh per part under one material with faces.
+        sealed class BuiltSplit
+        {
+            public Input Source { get; }
+            public string Name { get; }
+            public int SubMeshCount { get; }
+            public List<(Mesh mesh, List<int> submeshes)> Parts { get; } = new List<(Mesh, List<int>)>();
+            /// <summary>What each part holds, for its record: read in the steps, where the meshes are made.</summary>
+            public Dictionary<Mesh, string> Contents { get; } = new Dictionary<Mesh, string>();
+
+            public BuiltSplit(MeshEntry entry, Mesh mesh)
+            {
+                Source = new Input(entry, mesh);
+                Name = entry.renderer.name;
+                SubMeshCount = mesh.subMeshCount;
+            }
+
+            /// <summary>Whether each part is still of one material: its quads and its triangles are two submeshes and take two slots.</summary>
+            public bool KeepsParts(Material[] materials)
+                => Parts.TrueForAll(part => part.submeshes.TrueForAll(s => SlotOf(materials, s) == SlotOf(materials, part.submeshes[0])));
+        }
+
+        /// <summary>
+        /// <see cref="SplitByMaterial"/> in steps for a job: the meshes of the parts are made a part a step, with nothing of the
+        /// scene changed, and the last step puts them all in place in one Undo step and gives <paramref name="done"/> how many
+        /// were split. Disposed before, it leaves the scene as it was. <paramref name="stands"/>, when given, is asked before
+        /// that step: false, and nothing is changed.
+        /// </summary>
+        public static IEnumerator<float> SplitSteps(UvToolContext ctx, IEnumerable<SplitCandidate> candidates, string undoLabel,
+            System.Func<bool> stands, System.Action<int> done)
+        {
+            var taken = candidates.Where(c => c != null && c.include && c.entry != null).Select(c => c.entry).ToList();
+            var splits = new List<BuiltSplit>();
+            using var built = new BuiltMeshes();
             RestorePreviews();
-            using var _undo = MeshHygieneUtility.BeginUndoGroup(undoLabel);
+            for (int i = 0; i < taken.Count; i++)
+            {
+                yield return i / (taken.Count + 1f);
+                var e = taken[i];
+                var mesh = e.originalMesh ?? e.fbxMesh;
+                if (mesh == null || e.renderer == null || e.meshFilter == null) continue;
+                // A preview turned on since the last step holds the slots with its own materials.
+                var pieces = SubmeshTopology.MaterialParts(mesh, PreviewMaterials.Original(e.renderer, forAssetWrite: true));
+                if (pieces.Count <= 1) continue;
+                var split = new BuiltSplit(e, mesh);
+                UiJob.Doing(split.Name);
+                // A mesh imported without Read/Write is read through a copy; the importer is not touched.
+                var readable = MeshAccess.Readable(mesh, out bool isCopy);
+                using var copy = new ReadableCopies(isCopy ? readable : null);
+                bool keepsContent = MeshSplitRecords.KeepsContent(e);
+                var vertices = new SourceVertices(readable);
+                yield return i / (taken.Count + 1f);
+                // The faces are read a part a step, and a mesh changed since its vertices were read has none that fit them.
+                for (int p = 0; p < pieces.Count && split.Source.Stands; p++)
+                {
+                    if (NoFaces(readable, pieces[p])) continue;
+                    var part = built.Add(vertices.Extract(readable, pieces[p]));
+                    split.Parts.Add((part, pieces[p]));
+                    if (keepsContent) split.Contents[part] = MeshMergeRecords.Content(part);
+                    yield return (i + (p + 1f) / pieces.Count) / (taken.Count + 1f);
+                }
+                if (split.Source.Stands) splits.Add(split);
+                else WarnChanged(split);
+            }
+            yield return taken.Count / (taken.Count + 1f);
+            UiJob.Doing("the parts put in place");
+            if (stands != null && !stands())
+            {
+                UvtLog.Warn("[Split] " + ReadAgain);
+                yield break;
+            }
+            // A preview turned on meanwhile holds the slots with its own materials.
+            RestorePreviews();
+            int count = 0;
+            MeshHygieneUtility.AsOneUndoStep(undoLabel, () => count = PutSplits(ctx, splits, built, undoLabel));
+            done(count);
+        }
+
+        static void WarnChanged(BuiltSplit split)
+            => UvtLog.Warn($"[Split] '{split.Name}' was changed while the split ran and stays as it is. Run it again.");
+
+        static int PutSplits(UvToolContext ctx, List<BuiltSplit> splits, BuiltMeshes built, string undoLabel)
+        {
             int split = 0;
             GameObject shownContainer = null;
-            foreach (var sc in candidates)
+            foreach (var one in splits)
             {
-                if (sc == null || !sc.include) continue;
-                var e = sc.entry;
-                var srcMesh = e?.originalMesh ?? e?.fbxMesh;
-                if (srcMesh == null || e.renderer == null || e.meshFilter == null) continue;
-                // A mesh imported without Read/Write is read through a copy; the importer is not touched.
-                srcMesh = MeshAccess.Readable(srcMesh, out bool srcIsCopy);
-                using var _srcCopy = new ReadableCopies(srcIsCopy ? srcMesh : null);
-                int subCount = srcMesh.subMeshCount;
-                if (subCount <= 1) continue;
-
-                var mats = e.renderer.sharedMaterials;
-                if (mats.Length != subCount)
-                    UvtLog.Warn($"Split '{e.renderer.name}': material count ({mats.Length}) != submesh count ({subCount}) — " +
-                                (mats.Length < subCount ? "some submeshes will have no material." : "extra material slots will be dropped."));
-                string baseName = MeshNaming.SplitLodSuffix(e.renderer.name, out string lodSuffix);
-                var source = e.renderer.transform;
-                var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
-                var container = StandaloneContainer(ctx, source);
-                var created = new List<Renderer>();
-                var parts = new List<(Mesh mesh, int submesh, Material material)>();
-                for (int s = 0; s < subCount; s++)
+                if (!one.Source.Stands || !one.KeepsParts(one.Source.entry.renderer.sharedMaterials))
                 {
-                    var tris = srcMesh.GetTriangles(s);
-                    if (tris.Length == 0) continue;
-                    string matName = s < mats.Length && mats[s] != null ? mats[s].name : $"mat{s}";
-                    if (s < mats.Length && mats[s] == null)
-                        UvtLog.Warn($"Split '{e.renderer.name}': material slot [{s}] is null — child '{baseName}_mat{s}{lodSuffix}' will have no material.");
-                    string childName = $"{baseName}_{matName}{lodSuffix}";
-                    var mesh = ExtractSubmesh(srcMesh, tris);
-                    mesh.name = childName;
-
-                    var go = new GameObject(childName);
-                    Undo.RegisterCreatedObjectUndo(go, undoLabel);
-                    PlacePart(go.transform, source, container);
-                    GameObjectUtility.SetStaticEditorFlags(go, staticFlags);
-                    go.AddComponent<MeshFilter>().sharedMesh = mesh;
-                    var mr = go.AddComponent<MeshRenderer>();
-                    mr.sharedMaterial = s < mats.Length ? mats[s] : null;
-                    RendererSettings.Copy(e.renderer, mr, includeMaterials: false);
-                    created.Add(mr);
-                    parts.Add((mesh, s, mr.sharedMaterial));
-                }
-                if (created.Count == 0)
-                {
-                    UvtLog.Warn($"Split '{e.renderer.name}': every submesh is empty; nothing to split, the object stays.");
+                    WarnChanged(one);
                     continue;
                 }
-                // Read before the source goes: the node of its FBX that the save takes apart.
-                foreach (var record in MeshSplitRecords.ForSplit(e, parts, container != null)) MeshSplitRecords.Add(record);
-                ReplaceInLodGroup(ctx.LodGroup, e.renderer, created, undoLabel);
-                UvtLog.Info($"Split {e.renderer.name}: {subCount} submeshes → {created.Count} objects");
-                if (container != null) { RemoveRendering(source.gameObject); shownContainer = source.gameObject; }
-                else RemoveSource(e.renderer.gameObject);
+                if (one.Parts.Count == 0)
+                {
+                    UvtLog.Warn($"Split '{one.Name}': every submesh is empty; nothing to split, the object stays.");
+                    continue;
+                }
+                var container = PutSplit(ctx, one, built, undoLabel);
+                if (container != null) shownContainer = container;
                 split++;
             }
             UvtLog.Info($"Split {split} multi-material mesh(es).");
-            if (split > 0 && shownContainer != null) ctx.RefreshStandaloneHierarchy(shownContainer);
+            if (split > 0 && shownContainer != null && ctx.LodGroup == null) ctx.RefreshStandaloneHierarchy(shownContainer);
             else if (split > 0) ctx.RefreshShown();
             return split;
+        }
+
+        /// <summary>
+        /// The name of the part of <paramref name="entry"/> that holds the submesh <paramref name="submesh"/> with
+        /// <paramref name="material"/>: <c>{base}_{material}{lodSuffix}</c>. The LODGroup's own object is named for the whole
+        /// model; its parts are objects of its level and take the level's suffix.
+        /// </summary>
+        internal static string PartName(UvToolContext ctx, MeshEntry entry, int submesh, Material material)
+        {
+            var source = entry.renderer;
+            string part = $"{MeshNaming.SplitLodSuffix(source.name, out string lodSuffix)}_{(material != null ? material.name : $"mat{submesh}")}";
+            bool wholeModel = lodSuffix.Length == 0 && ctx.LodGroup != null && ctx.LodGroup.transform == source.transform;
+            return wholeModel ? MeshNaming.LodName(part, entry.lodIndex) : part + lodSuffix;
+        }
+
+        // The parts in the place of the source; the object that stays to hold them, null when they stand beside it.
+        static GameObject PutSplit(UvToolContext ctx, BuiltSplit split, BuiltMeshes built, string undoLabel)
+        {
+            var e = split.Source.entry;
+            var mats = e.renderer.sharedMaterials;
+            if (mats.Length != split.SubMeshCount)
+                UvtLog.Warn($"Split '{split.Name}': material count ({mats.Length}) != submesh count ({split.SubMeshCount}) — " +
+                            (mats.Length < split.SubMeshCount ? "some submeshes will have no material." : "extra material slots will be dropped."));
+            var source = e.renderer.transform;
+            var staticFlags = GameObjectUtility.GetStaticEditorFlags(e.renderer.gameObject);
+            var container = PartsContainer(ctx, source);
+            var created = new List<Renderer>();
+            var parts = new List<(Mesh mesh, List<int> submeshes, Material material)>();
+            foreach (var (partMesh, submeshes) in split.Parts)
+            {
+                int s = submeshes[0];
+                var material = SlotOf(mats, s);
+                string childName = PartName(ctx, e, s, material);
+                if (s < mats.Length && material == null)
+                    UvtLog.Warn($"Split '{split.Name}': material slot [{s}] is null — child '{childName}' will have no material.");
+                var mesh = built.Take(partMesh);
+                mesh.name = childName;
+                Undo.RegisterCreatedObjectUndo(mesh, undoLabel);
+
+                var go = new GameObject(childName);
+                Undo.RegisterCreatedObjectUndo(go, undoLabel);
+                PlacePart(go.transform, source, container);
+                GameObjectUtility.SetStaticEditorFlags(go, staticFlags);
+                go.layer = source.gameObject.layer;
+                // An object that stays keeps its tag for itself: a search by tag finds one object.
+                if (container == null) go.tag = source.gameObject.tag;
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.sharedMaterials = Enumerable.Repeat(material, submeshes.Count).ToArray();
+                RendererSettings.Copy(e.renderer, mr, includeMaterials: false);
+                created.Add(mr);
+                parts.Add((mesh, submeshes, material));
+            }
+            // Read before the source goes: the node of its FBX that the save takes apart.
+            foreach (var record in MeshSplitRecords.ForSplit(e, parts, container != null, split.Contents)) MeshSplitRecords.Add(record);
+            ReplaceInLodGroup(ctx.LodGroup, e.renderer, created, undoLabel);
+            UvtLog.Info($"Split {split.Name}: {split.Parts.Count} materials → {created.Count} objects");
+            if (container == null)
+            {
+                RemoveSource(e.renderer.gameObject);
+                return null;
+            }
+            RemoveRendering(source.gameObject);
+            return source.gameObject;
         }
 
         /// <summary>
         /// Merges every included group into its first renderer: the other renderers'
         /// geometry is brought into the first one's local space with every attribute,
         /// the first object keeps its components, references and static flags and is
-        /// renamed <c>{base}_LOD{n}</c> (in a model without a LODGroup it keeps its name), the
-        /// others leave the LODGroup and are destroyed.
+        /// renamed <c>{base}_LOD{n}</c> (<see cref="MergedNames"/>: the LODGroup's own object and one in a
+        /// model without a LODGroup keep their name), the others leave the LODGroup and are
+        /// destroyed. An object that has another material by now than the group's is left out, with a
+        /// warning.
         /// When the objects are nodes of the first one's FBX, the merge is a scene edit of the
         /// first node's mesh with a <see cref="MeshMergeRecords"/> entry: Overwrite FBX writes
         /// the merged geometry into that node and removes the other nodes from the file.
@@ -166,88 +341,131 @@ namespace SashaRX.MeshLab
         /// </summary>
         public static int MergeSameMaterial(UvToolContext ctx, IEnumerable<MergeGroup> groups, string undoLabel)
         {
-            RestorePreviews();
-            using var _undo = MeshHygieneUtility.BeginUndoGroup(undoLabel);
             int merged = 0;
-            foreach (var group in groups)
-            {
-                if (group == null || !group.include || group.entries.Count < 2) continue;
-                var first = group.entries[0];
-                if (first.renderer == null || first.meshFilter == null) continue;
-                var firstMesh = first.originalMesh ?? first.fbxMesh;
-                if (firstMesh == null) continue;
-                // Read before anything is destroyed: which nodes of the first object's FBX the merge takes in.
-                var record = FileRecord(group);
-                // The save copies the file's polygons only for a merge of the file's own meshes.
-                bool fromFile = record != null && group.entries.TrueForAll(e => e?.renderer == null || MeshMergeRecords.FileInputUntouched(e));
-                var parts = new List<(Mesh mesh, Matrix4x4 toFirst)>();
-                var destroy = new List<GameObject>();
-                var absorbedEdits = new List<(Mesh edit, MeshFilter filter)>();
-                using var copies = new ReadableCopies(null);
-                Matrix4x4 worldToFirst = first.renderer.transform.worldToLocalMatrix;
-                foreach (var e in group.entries)
-                {
-                    var mesh = e.originalMesh ?? e.fbxMesh;
-                    if (mesh == null || e.renderer == null) continue;
-                    // A mesh imported without Read/Write is read through a copy; the importer is not touched.
-                    mesh = MeshAccess.Readable(mesh, out bool isCopy);
-                    if (isCopy) copies.Add(mesh);
-                    parts.Add((mesh, worldToFirst * e.renderer.transform.localToWorldMatrix));
-                    if (e != first) destroy.Add(e.renderer.gameObject);
-                    if (e.sceneEditMesh != null && !EditorUtility.IsPersistent(e.sceneEditMesh)) absorbedEdits.Add((e.sceneEditMesh, e.meshFilter));
-                }
-                if (parts.Count < 2) continue;
+            UiJob.RunToEnd(MergeSteps(ctx, groups, undoLabel, null, count => merged = count));
+            return merged;
+        }
 
-                // In a LODGroup the kept object is named for its LOD; a model without one keeps its name.
-                string name = ctx.LodGroup != null ? MeshNaming.LodName(MeshNaming.StripLod(first.renderer.name), group.lodIndex) : first.renderer.name;
-                var mergedMesh = Combine(parts, name);
-                Undo.RegisterCreatedObjectUndo(mergedMesh, undoLabel);
-                Undo.RecordObject(first.meshFilter, undoLabel);
-                Undo.RecordObject(first.renderer, undoLabel);
-                Undo.RecordObject(first.renderer.gameObject, undoLabel);
-                first.meshFilter.sharedMesh = mergedMesh;
-                first.renderer.sharedMaterials = new[] { group.material };
-                first.renderer.gameObject.name = name;
-                // Refresh restores the context before rebuilding entries. The merge is
-                // the new scene baseline, so restoration must keep it alive; a scene edit it
-                // absorbed is no longer this entry's (its link stays for the Undo that brings it back).
-                // From an FBX, the merged mesh is the first renderer's scene edit of its imported
-                // mesh, which the FBX save writes as that node's geometry, and the record tells the
-                // save which nodes the merge removed; otherwise it stands on its own.
-                if (record != null)
+        // A group's merged mesh, with what it was made of.
+        sealed class BuiltMerge
+        {
+            public MergeGroup Group { get; }
+            public string Name { get; }
+            public MeshEntry First => Group.entries[0];
+            public List<(Input input, Matrix4x4 toFirst)> Parts { get; } = new List<(Input, Matrix4x4)>();
+            public Mesh Mesh { get; set; }
+            /// <summary>What the FBX save needs, read while the merged objects are all there; null when the merge is no file's.</summary>
+            public MeshMergeRecords.Record Record { get; set; }
+
+            public BuiltMerge(MergeGroup group)
+            {
+                Group = group;
+                Name = $"'{group.material.name}' in LOD{group.lodIndex}";
+            }
+
+            /// <summary>Whether every object is still where it was, with the mesh and the material it had.</summary>
+            public bool Stands
+            {
+                get
                 {
-                    first.originalMesh = first.sceneEditMesh = mergedMesh;
-                    record.merged = mergedMesh;
-                    record.made = fromFile ? MeshMergeRecords.Content(mergedMesh) : "";
-                    SceneEditRegistry.Register(first.meshFilter, first.fbxMesh, mergedMesh);
-                    MeshMergeRecords.Add(record);
+                    if (First.renderer == null || First.meshFilter == null) return false;
+                    var worldToFirst = First.renderer.transform.worldToLocalMatrix;
+                    return Parts.TrueForAll(part => part.input.Stands && HasOnly(part.input.entry, Group.material)
+                        && part.toFirst.Equals(worldToFirst * part.input.entry.renderer.transform.localToWorldMatrix));
                 }
-                else
+            }
+        }
+
+        // A preview turned on while a merge makes its meshes holds the slots with a material of its own.
+        static bool HasOnly(MeshEntry entry, Material material)
+        {
+            var mesh = entry.originalMesh ?? entry.fbxMesh;
+            var materials = PreviewMaterials.Original(entry.renderer, forAssetWrite: true);
+            return mesh != null && materials.Length == mesh.subMeshCount && System.Array.TrueForAll(materials, own => own == material);
+        }
+
+        /// <summary>
+        /// <see cref="MergeSameMaterial"/> in steps for a job: a group's merged mesh a step, with nothing of the scene changed,
+        /// and the last step puts them all in place, as in <see cref="SplitSteps"/>.
+        /// </summary>
+        public static IEnumerator<float> MergeSteps(UvToolContext ctx, IEnumerable<MergeGroup> groups, string undoLabel,
+            System.Func<bool> stands, System.Action<int> done)
+        {
+            var taken = groups.Where(g => g != null && g.include && g.material != null).ToList();
+            var merges = new List<BuiltMerge>();
+            using var built = new BuiltMeshes();
+            RestorePreviews();
+            for (int i = 0; i < taken.Count; i++)
+            {
+                yield return i / (taken.Count + 1f);
+                if (taken[i].material == null) continue;
+                UiJob.Doing(taken[i].material.name);
+                var merge = BuildMerge(taken[i], built);
+                if (merge != null) merges.Add(merge);
+            }
+            yield return taken.Count / (taken.Count + 1f);
+            UiJob.Doing("the merged meshes put in place");
+            if (stands != null && !stands())
+            {
+                UvtLog.Warn("[Merge] " + ReadAgain);
+                yield break;
+            }
+            // A preview turned on meanwhile holds the slots with its own materials.
+            RestorePreviews();
+            int count = 0;
+            MeshHygieneUtility.AsOneUndoStep(undoLabel, () => count = PutMerges(ctx, merges, built, undoLabel));
+            done(count);
+        }
+
+        // Null when there are no two objects of the group to merge.
+        static BuiltMerge BuildMerge(MergeGroup offered, BuiltMeshes built)
+        {
+            var merge = new BuiltMerge(WithItsMaterial(offered));
+            var entries = merge.Group.entries;
+            if (entries.Count < 2) return null;
+            var first = merge.First;
+            if (first?.renderer == null || first.meshFilter == null || (first.originalMesh ?? first.fbxMesh) == null) return null;
+
+            var meshes = new List<(Mesh mesh, Matrix4x4 toFirst)>();
+            using var copies = new ReadableCopies(null);
+            var worldToFirst = first.renderer.transform.worldToLocalMatrix;
+            foreach (var e in entries)
+            {
+                var mesh = e?.originalMesh ?? e?.fbxMesh;
+                if (mesh == null || e.renderer == null) continue;
+                var toFirst = worldToFirst * e.renderer.transform.localToWorldMatrix;
+                merge.Parts.Add((new Input(e, mesh), toFirst));
+                // A mesh imported without Read/Write is read through a copy; the importer is not touched.
+                var readable = MeshAccess.Readable(mesh, out bool isCopy);
+                if (isCopy) copies.Add(readable);
+                meshes.Add((readable, toFirst));
+            }
+            if (meshes.Count < 2) return null;
+            merge.Mesh = built.Add(Combine(meshes, first.renderer.name));
+            // Read before anything is destroyed: which nodes of the first object's FBX the merge takes in.
+            merge.Record = FileRecord(merge.Group);
+            if (merge.Record != null)
+            {
+                // The save copies the file's polygons only for a merge of the file's own meshes.
+                bool fromFile = entries.TrueForAll(e => e?.renderer == null || MeshMergeRecords.FileInputUntouched(e));
+                merge.Record.made = fromFile ? MeshMergeRecords.Content(merge.Mesh) : "";
+            }
+            return merge;
+        }
+
+        static int PutMerges(UvToolContext ctx, List<BuiltMerge> merges, BuiltMeshes built, string undoLabel)
+        {
+            int merged = 0;
+            var users = new MeshUsers();
+            foreach (var merge in merges)
+            {
+                if (!merge.Stands)
                 {
-                    first.fbxMesh = first.originalMesh = mergedMesh;
-                    first.sceneEditMesh = null;
+                    UvtLog.Warn($"[Merge] An object of {merge.Name} was changed while the merge ran, so the group stays as it is. Run it again.");
+                    continue;
                 }
-                RemoveFromLodGroup(ctx.LodGroup, destroy, undoLabel);
-                foreach (var go in destroy)
-                {
-                    if (go == null) continue;
-                    UvtLog.Info($"Merged: {go.name}");
-                    // A node with children or other components stays as their container.
-                    RemoveSource(go);
-                }
-                // The scene edits the merge absorbed go through Undo with it: the merged state keeps
-                // no copy of them, and the Undo of the merge brings them back onto their renderers.
-                // One that another renderer still shows (a duplicate) stays.
-                foreach (var (edit, filter) in absorbedEdits)
-                    if (edit != null && !LodGroupUtility.IsMeshReferenced(edit, filter)) Undo.DestroyObjectImmediate(edit);
-                if (PrefabUtility.IsPartOfPrefabInstance(first.renderer))
-                {
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(first.renderer);
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(first.meshFilter);
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(first.renderer.gameObject);
-                }
+                PutMerge(ctx, merge, built.Take(merge.Mesh), users, undoLabel);
                 merged++;
-                UvtLog.Info($"Created merged object: {name} ({mergedMesh.vertexCount} verts)");
             }
             UvtLog.Info($"Merged {merged} group(s).");
             if (merged > 0 && ctx.LodGroup == null) ctx.RefreshShown();
@@ -261,6 +479,94 @@ namespace SashaRX.MeshLab
                         UvtLog.Warn($"[Merge] LOD{li} has no renderers after merge.");
             }
             return merged;
+        }
+
+        /// <summary>
+        /// What the merge of <paramref name="group"/> calls the object it keeps and that object's mesh. In a LODGroup both
+        /// are named for their LOD, but the LODGroup's own object keeps its name, which is the whole model's; without a
+        /// LODGroup the object keeps its name and gives it to the mesh.
+        /// </summary>
+        internal static (string objectName, string meshName) MergedNames(UvToolContext ctx, MergeGroup group)
+        {
+            var kept = group.entries[0].renderer;
+            if (ctx.LodGroup == null) return (kept.name, kept.name);
+            string ofItsLod = MeshNaming.LodName(MeshNaming.StripLod(kept.name), group.lodIndex);
+            return (kept.transform == ctx.LodGroup.transform ? kept.name : ofItsLod, ofItsLod);
+        }
+
+        static void PutMerge(UvToolContext ctx, BuiltMerge merge, Mesh mergedMesh, MeshUsers users, string undoLabel)
+        {
+            var first = merge.First;
+            var destroy = new List<GameObject>();
+            var absorbedEdits = new List<(Mesh edit, MeshFilter filter)>();
+            foreach (var (input, _) in merge.Parts)
+            {
+                var e = input.entry;
+                if (e != first) destroy.Add(e.renderer.gameObject);
+                if (e.sceneEditMesh != null && !EditorUtility.IsPersistent(e.sceneEditMesh)) absorbedEdits.Add((e.sceneEditMesh, e.meshFilter));
+            }
+
+            var (objectName, meshName) = MergedNames(ctx, merge.Group);
+            mergedMesh.name = meshName;
+            Undo.RegisterCreatedObjectUndo(mergedMesh, undoLabel);
+            Undo.RecordObject(first.meshFilter, undoLabel);
+            Undo.RecordObject(first.renderer, undoLabel);
+            Undo.RecordObject(first.renderer.gameObject, undoLabel);
+            users.Moved(first.meshFilter, first.meshFilter.sharedMesh, mergedMesh);
+            first.meshFilter.sharedMesh = mergedMesh;
+            first.renderer.sharedMaterials = Enumerable.Repeat(merge.Group.material, mergedMesh.subMeshCount).ToArray();
+            first.renderer.gameObject.name = objectName;
+            // Refresh restores the context before rebuilding entries. The merge is
+            // the new scene baseline, so restoration must keep it alive; a scene edit it
+            // absorbed is no longer this entry's (its link stays for the Undo that brings it back).
+            // From an FBX, the merged mesh is the first renderer's scene edit of its imported
+            // mesh, which the FBX save writes as that node's geometry, and the record tells the
+            // save which nodes the merge removed; otherwise it stands on its own.
+            if (merge.Record != null)
+            {
+                first.originalMesh = first.sceneEditMesh = mergedMesh;
+                merge.Record.merged = mergedMesh;
+                SceneEditRegistry.Register(first.meshFilter, first.fbxMesh, mergedMesh);
+                MeshMergeRecords.Add(merge.Record);
+            }
+            else
+            {
+                first.fbxMesh = first.originalMesh = mergedMesh;
+                first.sceneEditMesh = null;
+            }
+            RemoveFromLodGroup(ctx.LodGroup, destroy, undoLabel);
+            foreach (var go in destroy)
+            {
+                if (go == null) continue;
+                UvtLog.Info($"Merged: {go.name}");
+                // A node with children or other components stays as their container.
+                RemoveSource(go);
+            }
+            // The scene edits the merge absorbed go through Undo with it: the merged state keeps
+            // no copy of them, and the Undo of the merge brings them back onto their renderers.
+            // One that another renderer still shows (a duplicate) stays.
+            foreach (var (edit, filter) in absorbedEdits)
+                if (edit != null && !users.Shows(edit, filter)) Undo.DestroyObjectImmediate(edit);
+            if (PrefabUtility.IsPartOfPrefabInstance(first.renderer))
+            {
+                PrefabUtility.RecordPrefabInstancePropertyModifications(first.renderer);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(first.meshFilter);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(first.renderer.gameObject);
+            }
+            UvtLog.Info($"Created merged object: {objectName} ({mergedMesh.vertexCount} verts)");
+        }
+
+        // The group without the objects that were given another material since the scan (a replacement, the Inspector): the
+        // merged object takes the group's one material, which would put the old one back on them.
+        static MergeGroup WithItsMaterial(MergeGroup group)
+        {
+            var same = new MergeGroup { lodIndex = group.lodIndex, material = group.material };
+            foreach (var e in group.entries)
+            {
+                if (e?.renderer == null || HasOnly(e, group.material)) same.entries.Add(e);
+                else UvtLog.Warn($"[Merge] '{e.renderer.name}' is left out: its material is not '{group.material.name}' any more.");
+            }
+            return same;
         }
 
         /// <summary>
@@ -331,82 +637,107 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// The triangles <paramref name="tris"/> of <paramref name="source"/> as a mesh
+        /// The faces of <paramref name="submeshes"/> of <paramref name="source"/> as a mesh
         /// of their own: vertices compacted, every attribute the source has copied
         /// (normals, tangents, colours, bone weights, all eight UV channels at their
-        /// stored width), one submesh. Readable source required.
+        /// stored width), a submesh for each at its own topology. Readable source required.
         /// </summary>
-        public static Mesh ExtractSubmesh(Mesh source, int[] tris)
+        public static Mesh ExtractSubmeshes(Mesh source, IReadOnlyList<int> submeshes)
+            => source == null || submeshes.All(s => source.GetIndexCount(s) == 0) ? null : new SourceVertices(source).Extract(source, submeshes);
+
+        // The vertices of a mesh that is taken apart, read once for all its parts: Unity hands out a whole copy of an
+        // attribute with every read.
+        sealed class SourceVertices
         {
-            if (source == null || tris == null || tris.Length == 0) return null;
-            var remap = new Dictionary<int, int>();
-            var used = new List<int>();
-            foreach (int v in tris) if (!remap.ContainsKey(v)) { remap[v] = used.Count; used.Add(v); }
-            int n = used.Count;
-            var mesh = new Mesh { name = source.name, indexFormat = n > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
-            var positions = source.vertices;
-            var pos = new Vector3[n];
-            for (int i = 0; i < n; i++) pos[i] = positions[used[i]];
-            mesh.SetVertices(pos);
-            var normals = source.normals;
-            if (normals != null && normals.Length == positions.Length) { var a = new Vector3[n]; for (int i = 0; i < n; i++) { a[i] = normals[used[i]]; } mesh.normals = a; }
-            var tangents = source.tangents;
-            if (tangents != null && tangents.Length == positions.Length) { var a = new Vector4[n]; for (int i = 0; i < n; i++) { a[i] = tangents[used[i]]; } mesh.tangents = a; }
-            var colors = source.colors;
-            if (colors != null && colors.Length == positions.Length) { var a = new Color[n]; for (int i = 0; i < n; i++) { a[i] = colors[used[i]]; } mesh.colors = a; }
-            var weights = source.boneWeights;
-            if (weights != null && weights.Length == positions.Length) { var a = new BoneWeight[n]; for (int i = 0; i < n; i++) { a[i] = weights[used[i]]; } mesh.boneWeights = a; }
-            var uv = new List<Vector4>();
-            for (int ch = 0; ch < 8; ch++)
+            readonly string name;
+            readonly Vector3[] positions, normals;
+            readonly Vector4[] tangents;
+            readonly Color[] colors;
+            readonly BoneWeight[] weights;
+            readonly List<(int channel, int width, Vector4[] values)> uvs = new List<(int, int, Vector4[])>();
+
+            public SourceVertices(Mesh source)
             {
-                uv.Clear(); source.GetUVs(ch, uv);
-                if (uv.Count != positions.Length) continue;
-                int dim = source.HasVertexAttribute(UvAttribute(ch)) ? source.GetVertexAttributeDimension(UvAttribute(ch)) : 2;
-                var a = new List<Vector4>(n);
-                for (int i = 0; i < n; i++) a.Add(uv[used[i]]);
-                if (dim <= 2) mesh.SetUVs(ch, a.Select(v => (Vector2)v).ToList());
-                else if (dim == 3) mesh.SetUVs(ch, a.Select(v => (Vector3)v).ToList());
-                else mesh.SetUVs(ch, a);
+                name = source.name;
+                positions = source.vertices;
+                normals = source.normals;
+                tangents = source.tangents;
+                colors = source.colors;
+                weights = source.boneWeights;
+                var uv = new List<Vector4>();
+                for (int ch = 0; ch < 8; ch++)
+                {
+                    if (!source.HasVertexAttribute(UvAttribute(ch))) continue;
+                    source.GetUVs(ch, uv);
+                    uvs.Add((ch, source.GetVertexAttributeDimension(UvAttribute(ch)), uv.ToArray()));
+                }
             }
-            var newTris = new int[tris.Length];
-            for (int i = 0; i < tris.Length; i++) newTris[i] = remap[tris[i]];
-            mesh.SetTriangles(newTris, 0);
-            mesh.RecalculateBounds();
-            return mesh;
+
+            public Mesh Extract(Mesh source, IReadOnlyList<int> submeshes)
+            {
+                var faces = submeshes.Select(s => source.GetIndices(s)).ToList();
+                var remap = new Dictionary<int, int>();
+                var used = new List<int>();
+                foreach (int v in faces.SelectMany(f => f)) if (remap.TryAdd(v, used.Count)) used.Add(v);
+                var mesh = new Mesh { name = name, indexFormat = used.Count > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
+                mesh.SetVertices(Of(positions, used));
+                if (normals.Length == positions.Length) mesh.normals = Of(normals, used);
+                if (tangents.Length == positions.Length) mesh.tangents = Of(tangents, used);
+                if (colors.Length == positions.Length) mesh.colors = Of(colors, used);
+                if (weights.Length == positions.Length) mesh.boneWeights = Of(weights, used);
+                foreach (var (channel, width, values) in uvs)
+                {
+                    var own = Of(values, used);
+                    if (width <= 2) mesh.SetUVs(channel, System.Array.ConvertAll(own, v => (Vector2)v));
+                    else if (width == 3) mesh.SetUVs(channel, System.Array.ConvertAll(own, v => (Vector3)v));
+                    else mesh.SetUVs(channel, own);
+                }
+                mesh.subMeshCount = faces.Count;
+                for (int s = 0; s < faces.Count; s++)
+                    mesh.SetIndices(System.Array.ConvertAll(faces[s], v => remap[v]), source.GetTopology(submeshes[s]), s);
+                mesh.RecalculateBounds();
+                return mesh;
+            }
+
+            static T[] Of<T>(T[] values, List<int> vertices)
+            {
+                var own = new T[vertices.Count];
+                for (int i = 0; i < own.Length; i++) own[i] = values[vertices[i]];
+                return own;
+            }
         }
 
         // Every part's vertices and directions carried into the first part's space
         // (normals by the inverse transpose; a mirroring matrix flips the part's winding
         // and tangent handedness); attributes a part lacks are filled with neutral values
-        // so the channel survives.
+        // so the channel survives. Quads stay quads: parts of quads and parts of triangles
+        // make one submesh of each, as a Keep Quads import has them.
         internal static Mesh Combine(List<(Mesh mesh, Matrix4x4 toFirst)> parts, string name)
         {
             bool hasNormals = false, hasTangents = false, hasColors = false;
             var hasUv = new bool[8]; var uvDim = new int[8];
             int totalVerts = 0;
-            var probe = new List<Vector4>();
             foreach (var (mesh, _) in parts)
             {
                 totalVerts += mesh.vertexCount;
-                hasNormals |= mesh.normals != null && mesh.normals.Length == mesh.vertexCount;
-                hasTangents |= mesh.tangents != null && mesh.tangents.Length == mesh.vertexCount;
-                hasColors |= mesh.colors != null && mesh.colors.Length == mesh.vertexCount;
+                hasNormals |= mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Normal);
+                hasTangents |= mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent);
+                hasColors |= mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color);
                 for (int ch = 0; ch < 8; ch++)
                 {
-                    probe.Clear(); mesh.GetUVs(ch, probe);
-                    if (probe.Count != mesh.vertexCount) continue;
+                    if (!mesh.HasVertexAttribute(UvAttribute(ch))) continue;
                     hasUv[ch] = true;
-                    int dim = mesh.HasVertexAttribute(UvAttribute(ch)) ? mesh.GetVertexAttributeDimension(UvAttribute(ch)) : 2;
-                    uvDim[ch] = Mathf.Max(uvDim[ch], dim);
+                    uvDim[ch] = Mathf.Max(uvDim[ch], mesh.GetVertexAttributeDimension(UvAttribute(ch)));
                 }
             }
+            var probe = new List<Vector4>();
             var pos = new List<Vector3>(totalVerts);
             var normals = hasNormals ? new List<Vector3>(totalVerts) : null;
             var tangents = hasTangents ? new List<Vector4>(totalVerts) : null;
             var colors = hasColors ? new List<Color>(totalVerts) : null;
             var uvs = new List<Vector4>[8];
             for (int ch = 0; ch < 8; ch++) uvs[ch] = hasUv[ch] ? new List<Vector4>(totalVerts) : null;
-            var tris = new List<int>();
+            var faces = new List<(MeshTopology topology, List<int> indices)>();
             foreach (var (mesh, toFirst) in parts)
             {
                 int offset = pos.Count, count = mesh.vertexCount;
@@ -444,11 +775,18 @@ namespace SashaRX.MeshLab
                     bool own = probe.Count == count;
                     for (int i = 0; i < count; i++) uvs[ch].Add(own ? probe[i] : Vector4.zero);
                 }
-                var t3 = mesh.triangles;
-                if (mirrored)
-                    for (int i = 0; i + 2 < t3.Length; i += 3) { tris.Add(t3[i] + offset); tris.Add(t3[i + 2] + offset); tris.Add(t3[i + 1] + offset); }
-                else
-                    for (int i = 0; i < t3.Length; i++) tris.Add(t3[i] + offset);
+                for (int s = 0; s < mesh.subMeshCount; s++)
+                {
+                    var topology = mesh.GetTopology(s);
+                    if (!MeshFaces.Is(topology) || mesh.GetIndexCount(s) == 0) continue;
+                    int at = faces.FindIndex(f => f.topology == topology);
+                    if (at < 0) { at = faces.Count; faces.Add((topology, new List<int>())); }
+                    int corners = topology == MeshTopology.Quads ? 4 : 3;
+                    var own = mesh.GetIndices(s);
+                    // Mirrored, the corners after the first in reverse: a c b, a d c b.
+                    for (int i = 0; i + corners <= own.Length; i += corners)
+                        for (int k = 0; k < corners; k++) faces[at].indices.Add(own[i + (mirrored ? (corners - k) % corners : k)] + offset);
+                }
             }
             var merged = new Mesh { name = name, indexFormat = pos.Count > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : UnityEngine.Rendering.IndexFormat.UInt16 };
             merged.SetVertices(pos);
@@ -462,7 +800,8 @@ namespace SashaRX.MeshLab
                 else if (uvDim[ch] == 3) merged.SetUVs(ch, uvs[ch].Select(v => (Vector3)v).ToList());
                 else merged.SetUVs(ch, uvs[ch]);
             }
-            merged.SetTriangles(tris, 0);
+            merged.subMeshCount = Mathf.Max(1, faces.Count);
+            for (int s = 0; s < faces.Count; s++) merged.SetIndices(faces[s].indices.ToArray(), faces[s].topology, s);
             merged.RecalculateBounds();
             return merged;
         }
@@ -487,12 +826,14 @@ namespace SashaRX.MeshLab
             UvtLog.Info($"'{source.name}': the node stays as a container for its children / other components.");
         }
 
-        // The node that holds a split's parts in a model without a LODGroup: the source itself when it
-        // is the mesh shown alone or the shown model's own object, so the parts stay inside what the
-        // context shows; null when they go beside the source (a LODGroup, or a mesh under the shown root).
-        internal static Transform StandaloneContainer(UvToolContext ctx, Transform source)
+        // The node that holds a split's parts: the source itself when it is the LODGroup's own object, the mesh
+        // shown alone or the shown model's own object, so the parts stay inside the model; null when they go
+        // beside the source (a mesh under any of these).
+        static Transform PartsContainer(UvToolContext ctx, Transform source)
         {
-            if (ctx == null || ctx.LodGroup != null || !ctx.StandaloneMesh || source == null) return null;
+            if (ctx == null || source == null) return null;
+            if (ctx.LodGroup != null) return ctx.LodGroup.transform == source ? source : null;
+            if (!ctx.StandaloneMesh) return null;
             bool shownRoot = ctx.StandaloneRoot != null && ctx.StandaloneRoot.transform == source;
             return ctx.StandaloneRoot == null || shownRoot ? source : null;
         }
@@ -544,14 +885,20 @@ namespace SashaRX.MeshLab
 
         // Every reference to an adopted part in the loaded scenes (the copied components, the moved
         // children, the nodes' own renderers, any other object) goes to the node. Transforms are left
-        // alone: their references are the hierarchy, which the parts leave by being destroyed.
-        static void RemapAdopted(Dictionary<Object, Object> map, string undoLabel)
+        // alone: their references are the hierarchy, which the parts leave by being destroyed. referrers: who refers to
+        // the parts, read before; null: every component is asked here.
+        static void RemapAdopted(Dictionary<Object, Object> map, string undoLabel, SceneReferrers referrers)
         {
             if (map.Count == 0) return;
-            foreach (var root in CollisionConsumers.LoadedSceneRoots())
-                foreach (var component in root.GetComponentsInChildren<Component>(true))
-                    if (component != null && !(component is Transform) && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
+            // The nodes took the parts' components a moment ago, with what they referred to.
+            if (referrers != null)
+                foreach (var node in map.Values.OfType<GameObject>()) referrers.Add(node);
+            foreach (var component in referrers?.Of(map.Keys) ?? SceneComponents())
+                if (component != null && !(component is Transform) && !map.ContainsKey(component.gameObject)) Remap(component, map, undoLabel);
         }
+
+        static IEnumerable<Component> SceneComponents()
+            => CollisionConsumers.LoadedSceneRoots().SelectMany(root => root.GetComponentsInChildren<Component>(true));
 
         // The part's layer, tag and static flags (Split copies the node's onto the parts; the user
         // may have changed them since) go to the node: a collider keeps the layer it collides on.
@@ -615,11 +962,13 @@ namespace SashaRX.MeshLab
         // A component's references to the part's objects point at the node's instead.
         static void Remap(Component component, Dictionary<Object, Object> map, string undoLabel)
         {
-            var serialized = new SerializedObject(component);
-            var property = serialized.GetIterator();
-            bool changed = false;
-            while (property.Next(true))
+            if (SceneReferrers.RefersToNone(component, map.Keys)) return;
+            using var serialized = new SerializedObject(component);
+            using var property = serialized.GetIterator();
+            bool changed = false, enter = true;
+            while (property.Next(enter))
             {
+                enter = !SerializedReferences.NoneIn(property);
                 if (property.propertyType != SerializedPropertyType.ObjectReference || property.objectReferenceValue == null) continue;
                 if (!map.TryGetValue(property.objectReferenceValue, out var to)) continue;
                 property.objectReferenceValue = to;
@@ -630,23 +979,48 @@ namespace SashaRX.MeshLab
             serialized.ApplyModifiedProperties();
         }
 
-        internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath)
+        // The entries that show a part of a split written into the file, each with its record.
+        static IEnumerable<(MeshEntry entry, MeshRenderer part, MeshSplitRecords.Record record)> WrittenParts(UvToolContext ctx, string fbxPath)
+        {
+            foreach (var entry in ctx.MeshEntries.ToList())
+            {
+                var record = MeshSplitRecords.Find(entry?.fbxMesh ?? entry?.originalMesh, fbxPath);
+                if (record != null && !record.Refused && entry.renderer is MeshRenderer part && part != null) yield return (entry, part, record);
+            }
+        }
+
+        /// <summary>
+        /// The objects <see cref="AdoptWrittenSplits"/> will take out of the scene for these files, each with its components:
+        /// what <see cref="SceneReferrers.Read"/> asks the scenes for before it.
+        /// </summary>
+        internal static IEnumerable<Object> PartsToAdopt(UvToolContext ctx, IEnumerable<string> fbxPaths)
+        {
+            if (ctx?.MeshEntries == null) yield break;
+            foreach (string fbxPath in fbxPaths)
+                foreach (var (_, part, record) in WrittenParts(ctx, fbxPath))
+                {
+                    if (ImportedCounterpart(part, record.name, fbxPath) == null) continue;
+                    yield return part.gameObject;
+                    foreach (var component in part.GetComponents<Component>())
+                        if (component != null) yield return component;
+                }
+        }
+
+        internal static int AdoptWrittenSplits(UvToolContext ctx, string fbxPath, SceneReferrers referrers = null)
         {
             if (ctx?.MeshEntries == null || string.IsNullOrEmpty(fbxPath)) return 0;
             const string undoLabel = "Adopt Written Split";
             var fileMeshes = AssetDatabase.LoadAllAssetsAtPath(fbxPath).OfType<Mesh>().ToList();
             var map = new Dictionary<Object, Object>();
             int adopted = 0;
-            foreach (var entry in ctx.MeshEntries.ToList())
+            foreach (var (entry, part, record) in WrittenParts(ctx, fbxPath))
             {
-                var record = MeshSplitRecords.Find(entry?.fbxMesh ?? entry?.originalMesh, fbxPath);
-                if (record == null || record.Refused || !(entry.renderer is MeshRenderer part) || part == null) continue;
                 var imported = ImportedCounterpart(part, record.name, fbxPath);
                 if (imported != null)
                 {
                     ReplaceInLodGroup(ctx.LodGroup, part, new List<Renderer> { imported }, undoLabel);
                     // The imported node takes what the part had: its materials and renderer settings.
-                    var materials = PreviewMaterials.Original(part, forAssetWrite: true);
+                    var materials = OnSubmeshesOf(imported.GetComponent<MeshFilter>().sharedMesh, record.part, PreviewMaterials.Original(part, forAssetWrite: true));
                     Undo.RecordObject(imported, undoLabel);
                     RendererSettings.Copy(part, imported, includeMaterials: false);
                     if (!materials.SequenceEqual(imported.sharedMaterials)) imported.sharedMaterials = materials;
@@ -660,16 +1034,34 @@ namespace SashaRX.MeshLab
                 if (named.Count != 1 || filter == null) continue;
                 if (filter.sharedMesh != named[0])
                 {
+                    var own = part.sharedMaterials;
+                    var fitted = OnSubmeshesOf(named[0], record.part, own);
                     Undo.RecordObject(filter, undoLabel);
                     filter.sharedMesh = named[0];
+                    if (fitted.Length != own.Length)
+                    {
+                        Undo.RecordObject(part, undoLabel);
+                        part.sharedMaterials = fitted;
+                    }
                 }
                 adopted++;
             }
-            RemapAdopted(map, undoLabel);
+            RemapAdopted(map, undoLabel, referrers);
             // The parts go only now: until every reference is remapped, one may still point at them.
             foreach (var part in map.Keys.OfType<GameObject>().ToList()) Undo.DestroyObjectImmediate(part);
             if (adopted > 0) UvtLog.Info($"[Split] {adopted} part(s) show the nodes written into '{System.IO.Path.GetFileName(fbxPath)}'.");
             return adopted;
+        }
+
+        // A part's materials on the mesh the file gave back for it. The file has one slot for the part's quads and
+        // triangles, and an edit since the split can bring them back as one submesh, where a material too many draws it
+        // twice, or as two, where one too few leaves the second out.
+        static Material[] OnSubmeshesOf(Mesh written, Mesh part, Material[] materials)
+        {
+            if (written.subMeshCount == part.subMeshCount || materials.Length == 0) return materials;
+            int last = Mathf.Clamp(part.subMeshCount, 1, materials.Length) - 1;
+            return Enumerable.Range(0, written.subMeshCount).Select(s => materials[Mathf.Min(s, last)])
+                .Concat(materials.Skip(part.subMeshCount)).ToArray();
         }
 
         // The one renderer of the model's instance named <paramref name="name"/> next to the part,

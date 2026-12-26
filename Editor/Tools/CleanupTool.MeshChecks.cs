@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using UnityEngine;
 using UnityEditor;
 
@@ -76,7 +77,7 @@ namespace SashaRX.MeshLab
         void DrawMeshCheckRow(MeshCheck check)
         {
             var row = MeshRow(check);
-            var press = UiCheckRow.Draw(row, UiJob.BusyReason);
+            var press = UiCheckRow.Draw(row, UiJob.BusyReason ?? MeshFixKeptBy(row));
             DrawMeshLines(check);
             if (press == UiCheckPress.None) return;
             // After this event: the row's data changes between two GUI events, never between the
@@ -103,6 +104,13 @@ namespace SashaRX.MeshLab
         void DrawMeshCheckNotes()
         {
             if (meshReport == null) return;
+            if (StateOf(MeshCheck.Weld) != CheckState.NotChecked)
+            {
+                var blocked = meshReport.weldCandidates.Where(w => w.hasBlendShapes).ToList();
+                if (blocked.Count > 0)
+                    UiStatus.Message(UiState.Warning, $"{MeshNames(blocked.Select(w => w.entry))} stay as they are: a mesh with blend shapes would lose them "
+                        + "in a weld. Weld it in the DCC and reimport.");
+            }
             if (StateOf(MeshCheck.Degenerate) != CheckState.NotChecked)
             {
                 string note = KeptFacesNote(meshReport.degenerateEntries, "degenerate triangle(s)");
@@ -227,13 +235,13 @@ namespace SashaRX.MeshLab
         }
 
         // Whether the row holds something this tool fixes: zero colours stay (they may be full
-        // occlusion), and faces of a skinned or blend-shape mesh are the DCC's to remove.
+        // occlusion), and faces of a skinned or blend-shape mesh are the DCC's to remove, as its seams are to weld.
         bool CanFix(MeshCheck check)
         {
             if (meshReport == null) return false;
             return check switch
             {
-                MeshCheck.Weld => meshReport.weldCandidates.Count > 0,
+                MeshCheck.Weld => meshReport.weldCandidates.Any(w => !w.hasBlendShapes),
                 MeshCheck.EmptyChannels => meshReport.emptyUvEntries.Any(e => e.channels.Count > 0),
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Any(d => !d.keepsFaces),
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Any(d => !d.keepsFaces),
@@ -261,6 +269,9 @@ namespace SashaRX.MeshLab
             _ => Array.Empty<MeshCheck>(),
         };
 
+        // With the row itself: out of date until it is read again after the fix.
+        static IEnumerable<MeshCheck> RowTouches(MeshCheck fix) => Touches(fix).Append(fix);
+
         static readonly MeshCheck[] FaceFixTouches = new[]
         {
             MeshCheck.Weld, MeshCheck.Degenerate, MeshCheck.Duplicates, MeshCheck.Unused,
@@ -275,15 +286,16 @@ namespace SashaRX.MeshLab
         void AfterMeshEdit(params MeshCheck[] touched)
         {
             if (meshReport == null) return;
-            MarkStale(touched, null);
+            MarkStale(touched);
             if (meshReport.lods.Count > 0) CollectMeshStats();
             RebuildShownShapes();
         }
 
-        void MarkStale(IEnumerable<MeshCheck> checks, MeshCheck? except)
+        void MarkStale(IEnumerable<MeshCheck> checks)
         {
+            if (meshReport == null) return;
             foreach (var c in checks)
-                if (c != except && meshReport.states[(int)c] == CheckState.Checked)
+                if (meshReport.states[(int)c] == CheckState.Checked)
                     meshReport.states[(int)c] = CheckState.Stale;
         }
 
@@ -291,24 +303,15 @@ namespace SashaRX.MeshLab
 
         // Check (the button's label then): the row is read again and nothing changes. Fix: an
         // out-of-date row is read again first, then what this tool can fix is fixed, and the
-        // row alone is read once more. The button runs it as a job (StartMeshRow); this runs
-        // it to the end at once.
+        // row alone is read once more; the other rows the fix may have changed are out of date.
+        // The button runs it as a job (StartMeshRow); this runs it to the end at once.
         internal void RunMeshRow(MeshCheck check, bool fix)
         {
             if (ctx == null) return;
-            RunToEnd(MeshRowSteps(check, fix));
+            UiJob.RunToEnd(MeshRowSteps(check, fix));
         }
 
-        // A job's slices run at once, for the callers that wait for the result.
-        static void RunToEnd(IEnumerator<float> steps)
-        {
-            while (steps.MoveNext())
-            {
-                // Each MoveNext does a step's work; the progress it yields has no reader here.
-            }
-        }
-
-        // The button's run: the meshes read one a frame, the fix in one call, never a frozen editor.
+        // The button's run: the meshes read and fixed one a frame, never a frozen editor.
         void StartMeshRow(MeshCheck check, bool fix)
         {
             if (ctx == null) return;
@@ -349,24 +352,32 @@ namespace SashaRX.MeshLab
             if (!job.Start()) meshJob = null;
         }
 
+        // Where the bar stands in a fix once the row was read again before it, and when it is read again after it.
+        const float CheckedFirst = .3f, CheckedAgain = .7f;
+
         IEnumerator<float> MeshRowSteps(MeshCheck check, bool fix)
         {
             bool stale = StateOf(check) != CheckState.Checked;
             if (!fix || stale)
             {
                 using (var read = CheckRowSteps(check))
-                    while (read.MoveNext()) yield return fix ? read.Current * .5f : read.Current;
+                    while (read.MoveNext()) yield return fix ? read.Current * CheckedFirst : read.Current;
             }
             if (fix && CanFix(check))
             {
-                // Out of date before the first mesh changes: a fix stopped half way leaves no row saying "checked".
-                MarkStale(Touches(check).Append(check), null);
+                var report = meshReport;
+                float from = stale ? CheckedFirst : 0f;
+                // The files are written one by one: out of date before the first, so that a fix stopped halfway leaves no row
+                // saying "checked". A fix of meshes marks its rows when it puts them in place.
+                if (check == MeshCheck.FbxFile) MarkStale(RowTouches(check));
                 using (var fixing = FixRow(check))
-                    while (fixing.MoveNext()) yield return .5f * (fix && !stale ? 0f : 1f);
-                MarkStale(Touches(check), check);
+                    while (meshReport == report && fixing.MoveNext()) yield return from + fixing.Current * (CheckedAgain - from);
+                // Another scan or another model took over: these rows are gone.
+                if (meshReport != report) yield break;
                 using (var read = CheckRowSteps(check))
-                    while (read.MoveNext()) yield return .5f + read.Current * .5f;
-                if (meshReport.lods.Count > 0) CollectMeshStats();
+                    while (read.MoveNext()) yield return CheckedAgain + read.Current * (1f - CheckedAgain);
+                if (meshReport != report) yield break;
+                if (report.lods.Count > 0) CollectMeshStats();
             }
 
             UvtLog.Info($"[Cleanup] {RowName(check)}: {(HasIssues(check) ? StatusText(check) : "OK")}.");
@@ -426,54 +437,24 @@ namespace SashaRX.MeshLab
                     yield return e;
         }
 
-        // The checks (one, or all for null) on every mesh of the context, through a readable
-        // copy where the mesh is not readable: a mesh a step, yielding the share read.
+        // The checks (one, or all for null) on every mesh of the context, yielding the share read.
         IEnumerator<float> ReadMeshSteps(MeshCheck? only)
         {
-            // The FBX row reads no mesh: what the last mesh read could not read stays said.
-            if (only != MeshCheck.FbxFile) meshReport.unreadMeshes.Clear();
-            var tmpUv = new List<Vector2>();
+            // A row that reads no vertex says nothing of the meshes the last read could not read: they stay named.
+            if (only == null || ReadsVertices(only.Value)) meshReport.unreadMeshes.Clear();
             var entries = CheckedEntries().ToList();
             // The FBX row reads the model's files, a file a step; the other rows its meshes.
             var meshes = only == MeshCheck.FbxFile ? new List<MeshEntry>() : entries;
-            var files = only == null || only == MeshCheck.FbxFile ? ModelFiles(entries) : new List<string>();
-            int total = Math.Max(1, meshes.Count + files.Count), done = 0;
-            foreach (var entry in meshes)
+            var files = only == null || only == MeshCheck.FbxFile ? ModelFiles(entries) : new List<IGrouping<string, string>>();
+            int total = Math.Max(1, meshes.Count + files.Count), done = meshes.Count;
+            using (var read = CheckMeshesSteps(meshes, only, total))
+                while (read.MoveNext()) yield return read.Current;
+            foreach (var file in files)
             {
-                // The rows that may keep a mesh's faces ask its FBX whether it deforms: read on a worker.
-                if (only == null || only == MeshCheck.EmptySubmeshes || only == MeshCheck.Degenerate || only == MeshCheck.Duplicates)
-                    using (var deformers = UvTransferWorkflow.ReadDeformersSteps(entry.fbxMesh, done / (float)total))
-                        while (deformers.MoveNext()) yield return deformers.Current;
-                ReadMesh(entry, only, tmpUv);
-                yield return ++done / (float)total;
-            }
-            foreach (string file in files)
-            {
-                using (var read = ReadFbxFile(file, entries, done / (float)total))
+                using (var read = ReadFbxFile(file.Key, file, done / (float)total))
                     while (read.MoveNext()) yield return read.Current;
                 yield return ++done / (float)total;
             }
-        }
-
-        void ReadMesh(MeshEntry e, MeshCheck? only, List<Vector2> tmpUv)
-        {
-            var mesh = e.originalMesh ?? e.fbxMesh;
-            if (mesh == null) return;
-            CheckMeshShape(e, mesh, only);
-            if (only.HasValue && ReadsNoVertices(only.Value)) return;
-            // An unreadable mesh is checked through a readable copy: skipped, it was
-            // reported as "No mesh issues found" without any check having read it.
-            Mesh readable;
-            bool isCopy;
-            try { readable = MeshAccess.Readable(mesh, out isCopy); }
-            catch (Exception error)
-            {
-                meshReport.unreadMeshes.Add(mesh.name);
-                UvtLog.Warn($"[Cleanup] '{mesh.name}' could not be read and is not checked: {error.Message}");
-                return;
-            }
-            try { CheckMeshData(e, readable, mesh.blendShapeCount > 0, tmpUv, only, mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.BlendWeight)); }
-            finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
         }
 
         // The per-LOD vertex / triangle summary and the attribute list: counts and attribute
@@ -484,7 +465,7 @@ namespace SashaRX.MeshLab
             meshReport.attributes.Clear();
             for (int li = 0; li < ctx.LodCount; li++)
             {
-                var lodInfo = new LodInfo { lodIndex = li, meshes = new List<MeshStats>() };
+                var lodInfo = new LodInfo { lodIndex = li, meshes = new MeshLinesList() };
                 foreach (var e in ctx.ForLod(li))
                 {
                     var mesh = e.originalMesh ?? e.fbxMesh;
@@ -494,7 +475,7 @@ namespace SashaRX.MeshLab
                     int tris = MeshHygieneUtility.GetTriangleCount(mesh);
                     lodInfo.totalVerts += verts;
                     lodInfo.totalTris += tris;
-                    lodInfo.meshes.Add(new MeshStats { name = mesh.name, verts = verts, tris = tris });
+                    lodInfo.meshes.Add($"{mesh.name}: {UiNumber.Count(verts)} v, {UiNumber.Count(tris)} t");
 
                     // HasVertexAttribute works even without isReadable.
                     var attrInfo = new MeshAttributeInfo
@@ -526,6 +507,7 @@ namespace SashaRX.MeshLab
                 }
             }
             WantWhatTheModelHas();
+            ListChannels();
         }
 
         // ── Highlight in the 3D and UV previews ──
@@ -537,8 +519,22 @@ namespace SashaRX.MeshLab
             public FindingShape shape;
         }
 
+        // So many vertices and indices are read and worked out within the event that asks for them; what goes over it a
+        // worker works out, and it is drawn when it is there.
+        const int ShapedAtOnce = 20000;
+
         MeshCheck? shownCheck;
+        // The meshes of the shown row, in its order, each with the objects that draw it.
+        readonly Dictionary<Mesh, List<MeshEntry>> shownMeshes = new Dictionary<Mesh, List<MeshEntry>>();
+        // Those worked out so far: the ones the previews showed since the row was shown or a mesh was changed.
+        readonly HashSet<Mesh> shapedMeshes = new HashSet<Mesh>();
+        readonly Dictionary<Mesh, PreviewWork<FindingShape>> shapesAtWork = new Dictionary<Mesh, PreviewWork<FindingShape>>();
         readonly List<ShownShape> shownShapes = new List<ShownShape>();
+        readonly CleanupShapeMeshes shapeMeshes = new CleanupShapeMeshes();
+        bool shapesAsked;
+
+        // What the previews show of the row was looked at, and none of it has a place on its mesh.
+        bool NothingToDraw => shownShapes.Count == 0 && shapesAtWork.Count == 0 && (shownMeshes.Count == 0 || shapedMeshes.Count > 0);
 
         void SetShownCheck(MeshCheck? check)
         {
@@ -552,20 +548,32 @@ namespace SashaRX.MeshLab
         {
             SetShownCheck(check);
             var isolated = IsolatedGroupKey();
-            if (shownShapes.Count > 0 && !shownShapes.Any(shown => Previewed(shown.entry, isolated)))
-                TurnPreviewsTo(shownShapes[0].entry);
+            var entries = shownMeshes.Values.SelectMany(objects => objects).ToList();
+            if (entries.Count == 0 || entries.Exists(e => Previewed(e, isolated))) return;
+            TurnPreviewsTo(entries[0]);
+            BuildShownShapes();
         }
 
         void ClearShownCheck()
         {
             shownCheck = null;
+            DropShownShapes();
+        }
+
+        void DropShownShapes()
+        {
+            foreach (var work in shapesAtWork.Values) work.Dispose();
+            shapesAtWork.Clear();
+            shapedMeshes.Clear();
+            shownMeshes.Clear();
             shownShapes.Clear();
+            shapeMeshes.Dispose();
         }
 
         // The shown row's problems, read again from the meshes as they are now.
         void RebuildShownShapes()
         {
-            shownShapes.Clear();
+            DropShownShapes();
             if (shownCheck == null) return;
             if (meshReport == null || StateOf(shownCheck.Value) == CheckState.NotChecked || !HasIssues(shownCheck.Value))
             {
@@ -576,66 +584,92 @@ namespace SashaRX.MeshLab
             var check = shownCheck.Value;
             IEnumerable<MeshEntry> entries = check switch
             {
-                MeshCheck.Weld => meshReport.weldCandidates,
+                MeshCheck.Weld => meshReport.weldCandidates.Select(w => w.entry),
                 MeshCheck.Degenerate => meshReport.degenerateEntries.Select(d => d.entry),
                 MeshCheck.Duplicates => meshReport.duplicateEntries.Select(d => d.entry),
                 MeshCheck.Unused => meshReport.unusedVertEntries.Select(u => u.entry),
-                _ when IsDefectCheck(check) => Defects(check).Select(d => d.entry),
+                _ when IsDefectCheck(check) => Defects(check).Where(d => d.detail != NotRead).Select(d => d.entry),
                 _ => Enumerable.Empty<MeshEntry>(),
             };
             foreach (var e in entries.Distinct())
             {
                 var mesh = e.originalMesh ?? e.fbxMesh;
                 if (mesh == null) continue;
-                Mesh readable;
-                bool isCopy;
-                try { readable = MeshAccess.Readable(mesh, out isCopy); }
-                catch (Exception) { continue; }
-                try
+                if (!shownMeshes.TryGetValue(mesh, out var objects))
                 {
-                    var shape = BuildShape(check, readable);
-                    if (shape != null && !shape.IsEmpty)
-                        shownShapes.Add(new ShownShape { entry = e, mesh = mesh, shape = shape });
+                    objects = new List<MeshEntry>();
+                    shownMeshes.Add(mesh, objects);
                 }
-                finally { if (isCopy) UnityEngine.Object.DestroyImmediate(readable); }
+                objects.Add(e);
+            }
+            BuildShownShapes();
+        }
+
+        // The shown row's meshes that the previews show now and that were not looked at yet. The other levels and groups wait
+        // until the previews turn to them: on the root of a level a row may have a thousand meshes.
+        List<Mesh> MeshesToShape()
+        {
+            string isolated = IsolatedGroupKey();
+            return shownMeshes.Where(shown => shown.Key != null && !shapedMeshes.Contains(shown.Key) && !shapesAtWork.ContainsKey(shown.Key)
+                && shown.Value.Exists(e => Previewed(e, isolated))).Select(shown => shown.Key).ToList();
+        }
+
+        void BuildShownShapes()
+        {
+            if (shownCheck == null || ctx == null) return;
+            var check = shownCheck.Value;
+            int atOnce = 0;
+            foreach (var mesh in MeshesToShape())
+            {
+                int size = mesh.vertexCount + Enumerable.Range(0, mesh.subMeshCount).Sum(s => (int)mesh.GetIndexCount(s));
+                if (atOnce + size <= ShapedAtOnce)
+                {
+                    atOnce += size;
+                    KeepShape(mesh, ReadShape(check, mesh)(CancellationToken.None));
+                    continue;
+                }
+                var work = new PreviewWork<FindingShape>("Cleanup, Show");
+                shapesAtWork.Add(mesh, work);
+                work.Enqueue(() => ReadShape(check, mesh), shape => KeepShape(mesh, shape));
             }
         }
 
-        static FindingShape BuildShape(MeshCheck check, Mesh mesh)
+        // One mesh's problems in two parts: the mesh is read here, and what is handed back touches no Unity object.
+        static Func<CancellationToken, FindingShape> ReadShape(MeshCheck check, Mesh mesh)
         {
-            switch (check)
+            if (mesh == null) return _ => null;
+            try
             {
-                case MeshCheck.Degenerate:
-                    return FindingGeometry.Build("Degenerate faces", mesh, null);
-                case MeshCheck.Unused:
-                    return FindingGeometry.Build("Unused vertices", mesh, null);
-                case MeshCheck.Duplicates:
-                {
-                    var positions = mesh.vertices;
-                    var shape = new FindingShape { positions = positions };
-                    for (int s = 0; s < mesh.subMeshCount; s++)
-                    {
-                        if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                        var tris = mesh.GetTriangles(s);
-                        var copies = MeshValidation.DuplicateFaceMask(positions, tris);
-                        for (int f = 0; f < copies.Length; f++)
-                        {
-                            if (!copies[f]) continue;
-                            int a = tris[f * 3], b = tris[f * 3 + 1], c = tris[f * 3 + 2];
-                            shape.triangles.Add(a); shape.triangles.Add(b); shape.triangles.Add(c);
-                        }
-                    }
-                    return shape;
-                }
-                case MeshCheck.Weld:
-                {
-                    var shape = new FindingShape { positions = mesh.vertices };
-                    shape.points.AddRange(Uv0Analyzer.WeldVertices(mesh, WeldSettings.Mode));
-                    return shape;
-                }
-                default:
-                    return IsDefectCheck(check) ? BuildDefectShape(check, mesh) : null;
+                var arrays = MeshArrays.Of(mesh, check);
+                return _ => ShapeOf(check, arrays);
             }
+            catch (Exception error)
+            {
+                UvtLog.Warn($"[Cleanup] '{mesh.name}' could not be read, and its problems are not drawn: {error.Message}");
+                return _ => null;
+            }
+        }
+
+        void KeepShape(Mesh mesh, FindingShape shape)
+        {
+            shapesAtWork.Remove(mesh);
+            shapedMeshes.Add(mesh);
+            if (shape != null && !shape.IsEmpty)
+                foreach (var e in shownMeshes[mesh]) shownShapes.Add(new ShownShape { entry = e, mesh = mesh, shape = shape });
+            requestRepaint?.Invoke();
+        }
+
+        // The previews may have turned to another level or group since: what is missing there is worked out after this event,
+        // which only draws.
+        void AskForMissingShapes()
+        {
+            if (shapesAsked || MeshesToShape().Count == 0) return;
+            shapesAsked = true;
+            Later(() =>
+            {
+                shapesAsked = false;
+                BuildShownShapes();
+            });
         }
 
         // The mesh group the previews isolate, as they filter their meshes (UvToolHub,
@@ -657,30 +691,14 @@ namespace SashaRX.MeshLab
 
         public void OnDraw3D(MeshViewport3D view)
         {
-            if (shownShapes.Count == 0 || ctx == null || meshReport == null) return;
+            if (shownCheck == null || ctx == null || meshReport == null) return;
+            AskForMissingShapes();
             var isolated = IsolatedGroupKey();
-            var lines = new List<Vector3>();
-            var points = new List<Vector3>();
             foreach (var shown in shownShapes)
             {
-                var e = shown.entry;
-                if (!Previewed(e, isolated)) continue;
-                var p = shown.shape.positions;
-                lines.Clear(); points.Clear();
-                for (int t = 0; t + 2 < shown.shape.triangles.Count; t += 3)
-                {
-                    Vector3 a = p[shown.shape.triangles[t]], b = p[shown.shape.triangles[t + 1]], c = p[shown.shape.triangles[t + 2]];
-                    lines.Add(a); lines.Add(b); lines.Add(b); lines.Add(c); lines.Add(c); lines.Add(a);
-                }
-                for (int i = 0; i + 1 < shown.shape.edges.Count; i += 2)
-                {
-                    lines.Add(p[shown.shape.edges[i]]); lines.Add(p[shown.shape.edges[i + 1]]);
-                }
-                foreach (int i in shown.shape.points) points.Add(p[i]);
-
-                var matrix = ctx.PreviewMatrix(e.renderer ? e.renderer.transform : null);
-                if (lines.Count > 0) view.DrawLines(lines, matrix, CleanupPalette.ProblemLine, 2f);
-                if (points.Count > 0) view.DrawPoints(points, matrix, CleanupPalette.ProblemPoint, 7f);
+                if (!Previewed(shown.entry, isolated)) continue;
+                var renderer = shown.entry.renderer;
+                shapeMeshes.Draw(view, shown.shape, ctx.PreviewMatrix(renderer ? renderer.transform : null));
             }
         }
 
@@ -706,42 +724,17 @@ namespace SashaRX.MeshLab
         // result, has other vertices and is left alone).
         void DrawShownShapesUv(UvCanvasView view, float cx, float cy, float sz)
         {
-            if (shownShapes.Count == 0 || ctx == null || meshReport == null) return;
+            if (shownCheck == null || ctx == null || meshReport == null) return;
+            AskForMissingShapes();
             var isolated = IsolatedGroupKey();
+            shapeMeshes.Ready = requestRepaint;
+            shapeMeshes.ShowLayout((ctx.PreviewCacheVersion, ctx.PreviewUvChannel, view.CurrentPreviewMode));
             foreach (var shown in shownShapes)
             {
-                var e = shown.entry;
-                if (!Previewed(e, isolated)) continue;
                 // Only the very mesh the shape was read from: another one (a repack or transfer
                 // result) can have as many vertices in another order.
-                if (!TryGetShownUvs(view, shown, out var uv)) continue;
-
-                Vector3 P(int i) => new Vector3(cx + uv[i].x * sz, cy + (1f - uv[i].y) * sz, 0f);
-
-                GL.Begin(GL.LINES);
-                GL.Color(CleanupPalette.ProblemLine);
-                var tris = shown.shape.triangles;
-                for (int t = 0; t + 2 < tris.Count; t += 3)
-                {
-                    GL.Vertex(P(tris[t])); GL.Vertex(P(tris[t + 1]));
-                    GL.Vertex(P(tris[t + 1])); GL.Vertex(P(tris[t + 2]));
-                    GL.Vertex(P(tris[t + 2])); GL.Vertex(P(tris[t]));
-                }
-                var edges = shown.shape.edges;
-                for (int i = 0; i + 1 < edges.Count; i += 2) { GL.Vertex(P(edges[i])); GL.Vertex(P(edges[i + 1])); }
-                GL.End();
-
-                if (shown.shape.points.Count == 0) continue;
-                float r = Mathf.Max(2.5f, sz * 0.003f);
-                GL.Begin(GL.QUADS);
-                GL.Color(CleanupPalette.ProblemPoint);
-                foreach (int i in shown.shape.points)
-                {
-                    var c = P(i);
-                    GL.Vertex3(c.x - r, c.y - r, 0); GL.Vertex3(c.x + r, c.y - r, 0);
-                    GL.Vertex3(c.x + r, c.y + r, 0); GL.Vertex3(c.x - r, c.y + r, 0);
-                }
-                GL.End();
+                if (Previewed(shown.entry, isolated) && TryGetShownUvs(view, shown, out var uv))
+                    shapeMeshes.DrawUv(view.GlMat, shown.shape, uv, cx, cy, sz);
             }
         }
     }

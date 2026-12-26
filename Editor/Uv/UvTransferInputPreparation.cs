@@ -43,14 +43,14 @@ namespace SashaRX.MeshLab
         internal sealed class Batch : IDisposable
         {
             readonly List<Binding> bindings;
-            readonly List<string> bypassed = new List<string>();
+            readonly List<string> marked = new List<string>();
             readonly HashSet<string> reached = new HashSet<string>(StringComparer.Ordinal);
 
             internal Batch(List<MeshEntry> entries, List<string> paths)
             {
                 bindings = Bindings(entries, paths);
                 foreach (string path in paths)
-                    if (Uv2AssetPostprocessor.bypassPaths.Add(path)) bypassed.Add(path);
+                    if (Uv2AssetPostprocessor.uvInputPaths.Add(path)) marked.Add(path);
             }
 
             /// <summary>The model's import settings set and written; its import follows in the same step.</summary>
@@ -85,8 +85,8 @@ namespace SashaRX.MeshLab
 
             public void Dispose()
             {
-                foreach (string path in bypassed) Uv2AssetPostprocessor.bypassPaths.Remove(path);
-                bypassed.Clear();
+                foreach (string path in marked) Uv2AssetPostprocessor.uvInputPaths.Remove(path);
+                marked.Clear();
             }
         }
 
@@ -231,12 +231,12 @@ namespace SashaRX.MeshLab
 
             // Old sidecar topology/UV replay must not replace the fresh file input.
             // Keep the guard until the editing scope has drained its deferred imports.
-            var bypassed = new List<string>();
+            var marked = new List<string>();
             try
             {
                 foreach (string path in paths)
                 {
-                    if (Uv2AssetPostprocessor.bypassPaths.Add(path)) bypassed.Add(path);
+                    if (Uv2AssetPostprocessor.uvInputPaths.Add(path)) marked.Add(path);
                 }
                 using (new AssetDatabase.AssetEditingScope())
                 {
@@ -249,7 +249,7 @@ namespace SashaRX.MeshLab
             }
             finally
             {
-                foreach (string path in bypassed) Uv2AssetPostprocessor.bypassPaths.Remove(path);
+                foreach (string path in marked) Uv2AssetPostprocessor.uvInputPaths.Remove(path);
             }
             Rebind(bindings);
         }
@@ -292,8 +292,7 @@ namespace SashaRX.MeshLab
             {
                 Undo.RecordObject(entry.meshFilter, "Prepare UV transfer input");
                 entry.meshFilter.sharedMesh = imported;
-                if (PrefabUtility.IsPartOfPrefabInstance(entry.meshFilter))
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(entry.meshFilter);
+                MeshHygieneUtility.RecordOverride(entry.meshFilter);
             }
         }
     }

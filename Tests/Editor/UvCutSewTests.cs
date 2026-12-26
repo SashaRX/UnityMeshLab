@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -140,6 +142,33 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, plan.misfit);
         }
 
+        // Three strips side by side, on a texture at densities .1, .3 and .2, the third of more faces than the
+        // others: the second is three times as dense as the first until it is laid against the third.
+        [TestCase(0, 1, 2)] [TestCase(0, 2, 1)] [TestCase(1, 0, 2)] [TestCase(1, 2, 0)] [TestCase(2, 0, 1)] [TestCase(2, 1, 0)]
+        public void WhichPiecesFitDoesNotHangOnTheOrderOfTheVertices(int first, int second, int third)
+        {
+            float[] density = { .1f, .3f, .2f };
+            int[] columns = { 1, 1, 3 };
+            var positions = new List<Vector3>();
+            var uv = new List<Vector2>();
+            var triangles = new List<int>();
+            foreach (int strip in new[] { first, second, third })
+                for (int column = 0, start = positions.Count; column <= columns[strip]; ++column)
+                {
+                    for (int row = 0; row < 2; ++row)
+                    {
+                        positions.Add(new Vector3(strip + column / (float)columns[strip], 0, row));
+                        uv.Add(new Vector2(column / (float)columns[strip], row) * density[strip]);
+                    }
+                    int v = start + column * 2;
+                    if (column > 0)
+                        triangles.AddRange(new[] { v - 2, v - 1, v + 1, v - 2, v + 1, v });
+                }
+            var plan = UvMirrorUnfold.Find(positions.ToArray(), uv.ToArray(), triangles.ToArray(), (a, b) => true, Cut);
+            Assert.AreEqual(3, plan.shells);
+            Assert.AreEqual((2, 0, 0), (plan.joined, plan.misfit, plan.overlapping), "joined, misfit, overlapping");
+        }
+
         [Test]
         public void PiecesWhoseSharedEdgesFitNoOneMoveStayApart()
         {
@@ -158,6 +187,72 @@ namespace SashaRX.MeshLab.Tests
             var plan = UvMirrorUnfold.Find(positions, uv, triangles, (a, b) => true, Cut);
             Assert.AreEqual(0, plan.joined);
             Assert.AreEqual(1, plan.misfit);
+        }
+
+        [UnityTest]
+        public IEnumerator PiecesMatchedOnAWorkerAreSewnAsInTheCall()
+        {
+            // Two rows of pieces; every other one of the second row runs the other way along u.
+            Wall(6, out var positions, out var uv, out var triangles);
+            var mesh = new Mesh
+            {
+                vertices = positions.Concat(positions.Select(p => new Vector3(p.x, 0, p.z + 1))).ToArray(),
+                uv = uv.Concat(uv.Select((p, v) => new Vector2(v / 4 % 2 == 0 ? p.x : 1 - p.x, p.y + 3))).ToArray(),
+                triangles = triangles.Concat(triangles.Select(v => v + positions.Length)).ToArray(),
+            };
+            UvMirrorUnfold.Unfolded expected = null, actual = null;
+            try
+            {
+                expected = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, Cut | UvMirrorUnfold.Joins.Mirrored, true, false).GetAwaiter().GetResult();
+                Assert.NotNull(expected);
+                Assert.AreEqual(7 * 3, expected.mesh.vertexCount, "two rows of six pieces, one island");
+                var task = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, Cut | UvMirrorUnfold.Joins.Mirrored, true, true);
+                while (!task.IsCompleted)
+                    yield return null;
+                actual = task.GetAwaiter().GetResult();
+                CollectionAssert.AreEqual(expected.uv, actual.uv);
+                CollectionAssert.AreEqual(expected.mesh.triangles, actual.mesh.triangles);
+                CollectionAssert.AreEqual(expected.mesh.vertices, actual.mesh.vertices);
+                Assert.AreEqual((expected.standsIn, (bool)expected.kept), (actual.standsIn, (bool)actual.kept));
+            }
+            finally
+            {
+                foreach (var made in new[] { expected, actual })
+                    if (made != null)
+                    {
+                        Object.DestroyImmediate(made.mesh);
+                        Object.DestroyImmediate(made.kept);
+                    }
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
+        public void PiecesOfAModelWithQuadsAreSewnAndTheLightmapGoesBackToItsQuads()
+        {
+            Wall(3, out var positions, out var uv, out _);
+            var mesh = new Mesh { vertices = positions, uv = uv };
+            mesh.SetIndices(Enumerable.Range(0, 3).SelectMany(p => new[] { 0, 3, 2, 1 }.Select(k => p * 4 + k)).ToArray(), MeshTopology.Quads, 0);
+            var sewn = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, Cut, false, false).GetAwaiter().GetResult();
+            Mesh taken = null;
+            try
+            {
+                Assert.NotNull(sewn);
+                Assert.IsTrue(sewn.standsIn);
+                Assert.AreEqual((MeshTopology.Quads, 8), (sewn.mesh.GetTopology(0), sewn.mesh.vertexCount));
+                sewn.mesh.uv2 = sewn.uv;
+                taken = UvMirrorUnfold.TakeLightmap(mesh, sewn.mesh);
+                Assert.AreEqual((MeshTopology.Quads, 12), (taken.GetTopology(0), taken.vertexCount));
+                CollectionAssert.AreEqual(mesh.triangles.Select(v => positions[v]), taken.triangles.Select(v => taken.vertices[v]));
+                CollectionAssert.AreEqual(mesh.triangles.Select(v => uv[v]), taken.triangles.Select(v => taken.uv[v]), "UV0 is the model's.");
+                CollectionAssert.AreEqual(sewn.mesh.triangles.Select(v => sewn.uv[v]), taken.triangles.Select(v => taken.uv2[v]));
+            }
+            finally
+            {
+                Object.DestroyImmediate(taken);
+                Object.DestroyImmediate(sewn?.mesh);
+                Object.DestroyImmediate(mesh);
+            }
         }
 
         [Test]

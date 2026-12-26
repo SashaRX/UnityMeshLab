@@ -17,6 +17,7 @@ namespace SashaRX.MeshLab
     {
         const string UnsavedWords = "the new lightmap UVs";
         const string NoTextureUv = "no texture UV (UV0)";
+        const string NoFaces = "no faces, only lines or points";
         const int NamedMeshes = 3;
 
         /// <summary>Where the lightmap UV the model shows comes from.</summary>
@@ -293,11 +294,13 @@ namespace SashaRX.MeshLab
             else meshProblems[entry] = why;
         }
 
-        // A stage that stopped on an error: its row and the line under the run button say the error's own words.
-        void FailStage(int n, Exception error)
+        // A stage that ended on an exception. An error: its row and the line under the run button say the error's own words.
+        // A cancellation is no fault of the stage: it has not run.
+        void StageStopped(int n, Exception error)
         {
-            stageOutcome[n] = StageStatus.Failed;
-            stageProblems[n] = error?.Message;
+            bool cancelled = error is OperationCanceledException;
+            stageOutcome[n] = cancelled ? StageStatus.Idle : StageStatus.Failed;
+            stageProblems[n] = cancelled ? null : error?.Message;
         }
 
         // A run ended on an error: said under the run button, unless a stage already says it.
@@ -418,17 +421,28 @@ namespace SashaRX.MeshLab
                 runProblem = UnstoredWords(unstored, writesAny, TicksInMeshList);
                 return;
             }
-            applying = true;
+            // Held from the click: by the write itself another tab may be the one shown, and hear of it in place of this one.
+            applying = heldAtWrite = true;
             var paths = SidecarStore.FbxPaths(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)));
-            try
-            {
-                if (SavesToSidecar) ApplyUv2ToFbx();
-                else UvTransferTriedImports.Try(paths, ApplyUv2ToFbx);
-            }
-            finally { applying = false; }
-            if (!HoldsResult) return;
-            UvTransferTriedImports.Forget(paths);
-            runProblem = title + " wrote nothing. The Console says why.";
+            Func<IReadOnlyCollection<string>, IDisposable> trying = null;
+            if (!SavesToSidecar) trying = files => UvTransferTriedImports.Begin(paths, files);
+            ctx.Assets.ApplyUv2(title, trying, (outcome, error) => Applied(title, paths, outcome, error));
+        }
+
+        // The save or the try is over, whichever way.
+        void Applied(string title, List<string> paths, UiJobOutcome outcome, Exception error)
+        {
+            // Of a write the hub tells the tab shown, by now another one.
+            if (heldAtWrite && !HoldsResult) AfterAssetWrite();
+            applying = heldAtWrite = false;
+            RequestRepaint?.Invoke();
+            // Cancelled before the model was touched: the new UV2 is there to be saved as before.
+            if (!HoldsResult || outcome == UiJobOutcome.Cancelled) return;
+            // What an earlier try put on a model is on it still.
+            UvTransferTriedImports.Forget(paths.Where(path => UvTransferTriedImports.Entries(path).Count == 0));
+            runProblem = outcome == UiJobOutcome.Failed
+                ? title + " failed: " + error?.Message
+                : title + " wrote nothing. The Console says why.";
         }
 
         /// <summary>
@@ -451,7 +465,7 @@ namespace SashaRX.MeshLab
             EditorGUILayout.Space(UiTheme.RowGap);
             if (!UiActions.Button("Try UV2 on the Model",
                     "Reimport the model with the new lightmap UVs, to bake a test. They last until the model is imported again, on this "
-                    + "computer only: no file of the project holds them. Save UV2 into FBX still keeps them after it.\n"
+                    + "computer only: no file of the project holds them. Save them before you build the game. Save UV2 into FBX still keeps them after it.\n"
                     + "The model's import settings change with it: Generate Lightmap UVs is turned off, since Unity's own UVs would take the new ones' place. "
                     + "Remove Saved UV2 puts it back.",
                     UiRole.Neutral, Busy ?? (HoldsResult ? null : "There is no new UV2 to try. Make the lightmap UVs first.")))

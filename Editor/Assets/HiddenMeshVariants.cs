@@ -49,14 +49,17 @@ namespace SashaRX.MeshLab
             public int notInPrefab, inPackage;
             // Renderers another component needs: left in the variant, turned off.
             public int turnedOff;
+            // Undo steps the swaps make: one a prefab, more where the user worked in the editor meanwhile.
+            public int undoSteps;
             public readonly List<string> paths = new List<string>();
             public readonly List<string> problems = new List<string>();
 
-            /// <summary>Instances swapped to one variant that lost <paramref name="removed"/> renderers, <paramref name="turnedOff"/> of them only turned off.</summary>
-            public void Swapped(int swapped, int removed, int turnedOff)
+            /// <summary>An instance swapped to a variant that lost <paramref name="removed"/> renderers, <paramref name="turnedOff"/> of them only turned off; <paramref name="undoStep"/>: the first of an Undo step.</summary>
+            public void Swapped(int removed, int turnedOff, bool undoStep)
             {
-                instances += swapped;
-                renderers += swapped * Math.Max(0, removed - turnedOff);
+                instances++;
+                renderers += Math.Max(0, removed - turnedOff);
+                if (undoStep) undoSteps++;
             }
 
             public string Words()
@@ -67,7 +70,7 @@ namespace SashaRX.MeshLab
                 {
                     string made = saved > 0 ? $"Saved {saved} prefab variant(s)" : "Saved no new variant";
                     if (reused > 0) made += $", used {reused} saved before";
-                    words.Add($"{made}: {renderers} hidden mesh(es) gone from {instances} object(s) of the open scenes. Save the scene to keep it so; Undo puts the old prefabs back there.");
+                    words.Add($"{made}: {renderers} hidden mesh(es) gone from {instances} object(s) of the open scenes. Save the scene to keep it so; Undo puts the old prefabs back there{(undoSteps > 1 ? $", in {undoSteps} steps" : "")}.");
                 }
                 if (turnedOff > 0) words.Add($"{turnedOff} renderer(s) another component needs stay in their variants, turned off.");
                 string left = LeftWords();
@@ -124,7 +127,8 @@ namespace SashaRX.MeshLab
                 Sort(hidden[i], perInstance, plan.report);
                 if ((i & 31) == 31) yield return (float)i / hidden.Count;
             }
-            plan.items = Items(perInstance);
+            using (var join = ItemsSteps(perInstance, plan.items))
+                while (join.MoveNext()) yield return 1f;
             foreach (var item in plan.items.Where(item => !InAssets(item)))
                 plan.report.inPackage += item.remove.Count * item.instances.Count;
             plan.items.RemoveAll(item => !InAssets(item));
@@ -150,8 +154,9 @@ namespace SashaRX.MeshLab
         static bool InAssets(Item item) => item.sourcePath.StartsWith("Assets/", StringComparison.Ordinal);
 
         /// <summary>
-        /// The plan's variants saved and their instances swapped, a prefab a step. Each value yielded is the progress, 0 to 1.
-        /// Main thread.
+        /// The plan's variants saved and their instances swapped, a prefab a step and then each of its instances: a level may
+        /// hold hundreds of one. Stopped between two, the report counts what was swapped. Each value yielded is the
+        /// progress, 0 to 1. Main thread.
         /// </summary>
         internal static IEnumerator<float> Save(Plan plan)
         {
@@ -161,16 +166,33 @@ namespace SashaRX.MeshLab
             {
                 // A step of its own for each variant: a prefab's save is one call Unity cannot split.
                 yield return (float)i / items.Count;
-                try
-                {
-                    Make(items[i], report);
-                }
+                var item = items[i];
+                GameObject variant;
+                int turnedOff;
+                try { variant = Make(item, report, out turnedOff); }
                 catch (Exception e)
                 {
-                    report.problems.Add($"'{items[i].sourcePath}': {e.Message}");
-                    UvtLog.Error($"[Visibility] No variant of '{items[i].sourcePath}' without its hidden meshes: {e.Message}");
+                    Failed(report, item, e);
+                    continue;
+                }
+                using var swap = VariantExportPipeline.UseVariantSteps(item.instances, variant, undoStep => report.Swapped(item.remove.Count, turnedOff, undoStep));
+                while (true)
+                {
+                    try { if (!swap.MoveNext()) break; }
+                    catch (Exception e)
+                    {
+                        Failed(report, item, e);
+                        break;
+                    }
+                    yield return (i + swap.Current) / items.Count;
                 }
             }
+        }
+
+        static void Failed(Report report, Item item, Exception e)
+        {
+            report.problems.Add($"'{item.sourcePath}': {e.Message}");
+            UvtLog.Error($"[Visibility] No variant of '{item.sourcePath}' without its hidden meshes: {e.Message}");
         }
 
         /// <summary>
@@ -197,13 +219,16 @@ namespace SashaRX.MeshLab
             own.Add(inAsset);
         }
 
-        /// <summary>The instances joined where they are of one prefab and hide the same renderers of it: a variant each.</summary>
-        internal static List<Item> Items(Dictionary<GameObject, HashSet<Renderer>> perInstance)
+        // The instances joined where they are of one prefab and hide the same renderers of it, a variant each, into items: an
+        // instance a step.
+        static IEnumerator<float> ItemsSteps(Dictionary<GameObject, HashSet<Renderer>> perInstance, List<Item> items)
         {
-            var items = new List<Item>();
             var byKey = new Dictionary<string, Item>();
+            int seen = 0;
             foreach (var pair in perInstance)
             {
+                if (seen > 0) yield return (float)seen / perInstance.Count;
+                seen++;
                 var root = pair.Key;
                 if (root == null) continue;
                 var source = PrefabUtility.GetCorrespondingObjectFromSource(root);
@@ -219,20 +244,19 @@ namespace SashaRX.MeshLab
                 }
                 item.instances.Add(root);
             }
-            return items;
         }
 
         // An asset object's id inside its file.
         static string Identity(UnityEngine.Object inAsset) =>
             AssetDatabase.TryGetGUIDAndLocalFileIdentifier(inAsset, out string _, out long id) ? id.ToString() : inAsset.GetInstanceID().ToString();
 
-        // One item: its variant found or saved, its instances swapped.
-        static void Make(Item item, Report report)
+        // One item's variant, found or saved, with how many of its renderers it keeps turned off.
+        static GameObject Make(Item item, Report report, out int turnedOff)
         {
             if (!InAssets(item))
                 throw new InvalidOperationException("the prefab is in a package, where no variant can be saved beside it.");
             // A variant used again may hold some of these renderers turned off, as the one saved here may: counted either way.
-            string path = PathFor(item, out var variant, out int turnedOff);
+            string path = PathFor(item, out var variant, out turnedOff);
             if (variant != null) report.reused++;
             else
             {
@@ -242,7 +266,7 @@ namespace SashaRX.MeshLab
             }
             report.turnedOff += turnedOff;
             report.paths.Add(path);
-            report.Swapped(VariantExportPipeline.UseVariant(item.instances, variant), item.remove.Count, turnedOff);
+            return variant;
         }
 
         /// <summary>
@@ -387,7 +411,7 @@ namespace SashaRX.MeshLab
                 if (kept[i])
                     relisted.Add(new LOD(keptHeights[relisted.Count], remaining[i]) { fadeTransitionWidth = lods[i].fadeTransitionWidth });
             group.SetLODs(relisted.ToArray());
-            if (PrefabUtility.IsPartOfPrefabInstance(group)) PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            MeshHygieneUtility.RecordOverride(group);
         }
 
         // False when the renderer could not be removed (a component that needs it) and was turned off instead.
@@ -401,7 +425,7 @@ namespace SashaRX.MeshLab
             if (renderer != null)
             {
                 renderer.enabled = false;
-                if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+                MeshHygieneUtility.RecordOverride(renderer);
                 return false;
             }
             // Its filter goes with it, unless a component beside it needs one: Unity would refuse and log an error.

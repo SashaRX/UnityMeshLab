@@ -56,6 +56,30 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AModelImportedWithItsQuadsIsUnfoldedAndKeepsThem()
+        {
+            Top(out var positions, out var uv, out _);
+            var mesh = new Mesh { vertices = positions, uv = uv };
+            mesh.SetIndices(new[] { 0, 3, 2, 1, 4, 7, 6, 5 }, MeshTopology.Quads, 0);
+            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, UvMirrorUnfold.Joins.Mirrored, false, false).GetAwaiter().GetResult();
+            try
+            {
+                Assert.NotNull(unfolded);
+                Assert.AreEqual(MeshTopology.Quads, unfolded.mesh.GetTopology(0));
+                Assert.AreEqual(6, unfolded.mesh.vertexCount, "the mirror line's vertices are one");
+                Assert.IsFalse(unfolded.standsIn);
+                var size = new Vector2(unfolded.uv.Max(p => p.x) - unfolded.uv.Min(p => p.x), unfolded.uv.Max(p => p.y) - unfolded.uv.Min(p => p.y));
+                AssertNear(new Vector2(2, 1), size);
+                CollectionAssert.AreEqual(mesh.triangles.Select(v => positions[v]), unfolded.mesh.triangles.Select(v => unfolded.mesh.vertices[v]));
+            }
+            finally
+            {
+                Object.DestroyImmediate(unfolded?.mesh);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [Test]
         public void HalvesOfTheSameHandAreLeftAsTheyAre()
         {
             // A cut, not a mirror: the right quad continues the left one in UV0.

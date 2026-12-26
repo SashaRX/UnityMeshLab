@@ -77,69 +77,48 @@ namespace SashaRX.MeshLab
             if (shells == null || tris == null || positions == null)
                 return new AnalysisResult(0, 0, 0, new List<ShellSplitInfo>());
 
-            int triCount = tris.Length / 3;
-            int posLen = positions.Length;
             float cosThreshold = Mathf.Cos(angleThresholdDeg * Mathf.Deg2Rad);
 
             // Precompute face normals once across the whole mesh.
-            var faceNormals = new Vector3[triCount];
-            for (int f = 0; f < triCount; f++)
-            {
-                int t = f * 3;
-                if ((uint)(t + 2) >= (uint)tris.Length) continue;
-                int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
-                if ((uint)i0 >= (uint)posLen || (uint)i1 >= (uint)posLen || (uint)i2 >= (uint)posLen) continue;
-                Vector3 cross = Vector3.Cross(positions[i1] - positions[i0], positions[i2] - positions[i0]);
-                faceNormals[f] = cross.sqrMagnitude > 1e-12f ? cross.normalized : Vector3.up;
-            }
+            var faceNormals = MeshGeometry.FaceNormals(positions, tris);
 
             int totalAnalyzed = 0;
             int withHardEdges = 0;
             int splittableCount = 0;
             var splittable = new List<ShellSplitInfo>();
-            var edgeFaces = new Dictionary<long, List<int>>(64, PackedKeyComparer.Instance);
-            var faceIdx = new Dictionary<int, int>(64);
 
             foreach (var shell in shells)
             {
                 if (shell?.faceIndices == null || shell.faceIndices.Count < 2) continue;
                 totalAnalyzed++;
 
-                // Build edge → faces map for this shell only.
-                edgeFaces.Clear();
-                foreach (int f in shell.faceIndices)
-                {
-                    int t = f * 3;
-                    if ((uint)(t + 2) >= (uint)tris.Length) continue;
-                    int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
-                    AddEdge(edgeFaces, i0, i1, f);
-                    AddEdge(edgeFaces, i1, i2, f);
-                    AddEdge(edgeFaces, i2, i0, f);
-                }
-
+                // Edge → faces of this shell only, each by its place in the shell's list. Of the shell's own size: one map
+                // cleared for every shell is wiped at the size of the largest before it.
                 int nf = shell.faceIndices.Count;
-                faceIdx.Clear();
-                for (int i = 0; i < nf; i++) faceIdx[shell.faceIndices[i]] = i;
+                var edgeFaces = new Dictionary<long, List<int>>(nf * 3 / 2 + 1, PackedKeyComparer.Instance);
+                for (int i = 0; i < nf; i++)
+                {
+                    int t = shell.faceIndices[i] * 3;
+                    AddEdge(edgeFaces, tris[t], tris[t + 1], i);
+                    AddEdge(edgeFaces, tris[t + 1], tris[t + 2], i);
+                    AddEdge(edgeFaces, tris[t + 2], tris[t], i);
+                }
 
                 var components = new DisjointSet(nf);
 
                 int hardCount = 0;
-                foreach (var kv in edgeFaces)
+                foreach (var fs in edgeFaces.Values)
                 {
-                    var fs = kv.Value;
-                    if (fs.Count < 2) continue;
-                    int f0 = fs[0];
+                    Vector3 first = faceNormals[shell.faceIndices[fs[0]]];
                     for (int j = 1; j < fs.Count; j++)
                     {
-                        int fj = fs[j];
-                        float dot = Vector3.Dot(faceNormals[f0], faceNormals[fj]);
-                        if (dot < cosThreshold)
-                        {
+                        Vector3 other = faceNormals[shell.faceIndices[fs[j]]];
+                        // A face without area has no direction to turn from: the surface goes on over it.
+                        bool flat = first == Vector3.zero || other == Vector3.zero;
+                        if (!flat && Vector3.Dot(first, other) < cosThreshold)
                             hardCount++;
-                            continue;
-                        }
-                        if (faceIdx.TryGetValue(f0, out int a) && faceIdx.TryGetValue(fj, out int b))
-                            components.Union(a, b);
+                        else
+                            components.Union(fs[0], fs[j]);
                     }
                 }
                 if (hardCount > 0) withHardEdges++;

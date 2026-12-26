@@ -109,7 +109,7 @@ namespace SashaRX.MeshLab.Tests
             });
             var progress = new VisibilityProgress();
 
-            // The recent blockers are the tree walk's (managed or Burst): Embree answers each line in one occlusion query of its
+            // The recent blockers are the tree walk's (managed or Burst): the plugin answers each line in one occlusion query of its
             // own and keeps none, so the run is pinned off the plugin.
             bool native = TriangleRays.UseNative;
             VisibilityResult result;
@@ -119,7 +119,7 @@ namespace SashaRX.MeshLab.Tests
                 result = VisibilityAnalysis.Run(scene, new VisibilitySettings(), progress, CancellationToken.None)[0];
             }
             finally { TriangleRays.UseNative = native; }
-            Assert.IsFalse(progress.embreeOn, "the run took the tree walk");
+            Assert.IsFalse(progress.nativeOn, "the run took the tree walk");
 
             Assert.AreEqual(VisibilityState.Hidden, result.state);
             Assert.AreEqual(progress.rays, progress.hiddenRays);

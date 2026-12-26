@@ -21,25 +21,28 @@ namespace SashaRX.MeshLab
             internal IReadOnlyList<(T node, string path)> Entries => entries;
 
             internal HierarchyPaths(T root, Func<T, string> nameOf, Func<T, IEnumerable<T>> childrenOf)
+                : this(root, node => childrenOf(node).Select(child => (child, nameOf(child)))) { }
+
+            /// <summary>As above, each child with the name its path takes.</summary>
+            internal HierarchyPaths(T root, Func<T, IEnumerable<(T node, string name)>> childrenOf)
             {
                 Root = root;
-                Visit(root, ".", nameOf, childrenOf);
+                Visit(root, ".", childrenOf);
             }
 
             internal T Find(string path) => path != null && byPath.TryGetValue(path, out var node) ? node : null;
 
-            void Visit(T node, string path, Func<T, string> nameOf, Func<T, IEnumerable<T>> childrenOf)
+            void Visit(T node, string path, Func<T, IEnumerable<(T node, string name)>> childrenOf)
             {
                 byPath.Add(path, node);
                 entries.Add((node, path));
                 var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (var child in childrenOf(node))
+                foreach (var (child, name) in childrenOf(node))
                 {
-                    string name = nameOf(child);
                     seen.TryGetValue(name, out int ordinal);
                     seen[name] = ordinal + 1;
                     string part = CollisionHierarchyAnalyzer.PathPart(name, ordinal);
-                    Visit(child, path == "." ? part : string.Join("/", path, part), nameOf, childrenOf);
+                    Visit(child, path == "." ? part : string.Join("/", path, part), childrenOf);
                 }
             }
         }
@@ -72,6 +75,18 @@ namespace SashaRX.MeshLab
                 for (var node = this; node != null; node = node.parent) yield return node;
             }
         }
+
+        /// <summary>The imported model's nodes with the paths CollisionHierarchyAnalyzer.RelativePath gives them, for a pass over
+        /// all of them: that call goes over a node's earlier siblings at each level, which grows with their number squared.</summary>
+        internal static HierarchyPaths<Transform> IndexModel(Transform root) => IndexModel(root, t => t.name, _ => true);
+
+        // The same as the change leaves it: the nodes by their new names, without the ones that leave.
+        static HierarchyPaths<Transform> IndexModel(Transform root, Func<Transform, string> nameOf, Func<Transform, bool> stays)
+            => new HierarchyPaths<Transform>(root, nameOf, t => t.Cast<Transform>().Where(stays));
+
+        // The path of each node of the model, by the node.
+        static Dictionary<Transform, string> PathsOf(HierarchyPaths<Transform> model)
+            => model.Entries.ToDictionary(e => e.node, e => e.path, SameNode.Instance);
 
         internal static HierarchyPaths<HierarchyNode> IndexHierarchy(HierarchyNode root)
             => new HierarchyPaths<HierarchyNode>(root, n => n.name, n => n.children);
@@ -136,6 +151,15 @@ namespace SashaRX.MeshLab
             var p = node.localPosition; var r = node.localRotation; var sc = node.localScale;
             return FormattableString.Invariant(
                 $"{path}|{p.x:R},{p.y:R},{p.z:R}|{r.x:R},{r.y:R},{r.z:R},{r.w:R}|{sc.x:R},{sc.y:R},{sc.z:R}|{node.childCount}|{(mesh != null ? mesh.vertexCount : -1)}");
+        }
+
+        /// <summary>Every node of the model as the draft read it (<see cref="HierarchyStamp"/>), the root first. The paths come from
+        /// one walk of the model as it stands now; a node that left the model since has none.</summary>
+        internal static List<string> HierarchyStamps(IReadOnlyList<Transform> nodes)
+        {
+            bool stands = nodes.Count > 0 && nodes[0] != null;
+            var pathOf = stands ? PathsOf(IndexModel(nodes[0])) : new Dictionary<Transform, string>(SameNode.Instance);
+            return nodes.Select(n => HierarchyStamp(n != null && pathOf.TryGetValue(n, out string path) ? path : null, n)).ToList();
         }
 
         static string HierarchyReferenceRefusal(Plan plan, HashSet<Transform> removed, HashSet<Transform> placed,
@@ -292,30 +316,49 @@ namespace SashaRX.MeshLab
         }
 
         // Unity imports the second and later of same-named siblings as "<name> 1", "<name> 2", … (seen on 6000.0), and
-        // the draft, the paths and the objects' IDs all go by those names. The written file takes them, so a node keeps
-        // the name and the place it is seen under, whatever the edits do to its namesakes. A name Unity would give that
-        // another sibling already holds is refused: the import's own naming is not known for it.
-        static void NameAsUnityImports(FbxNode node)
+        // the draft, the paths and the objects' IDs all go by those names. Each child with the name in the file and the one
+        // the import gives it; free is false where another sibling already holds that one, and the import's own naming is
+        // then not known.
+        static List<(FbxNode node, string name, string imported, bool free)> ChildrenAsImported(FbxNode node)
         {
-            var children = FbxHierarchyChildren(node).ToList();
-            var taken = new HashSet<string>(children.Select(c => c.GetName()), StringComparer.Ordinal);
+            var children = FbxHierarchyChildren(node).Select(c => (node: c, name: c.GetName())).ToList();
+            var taken = new HashSet<string>(children.Select(c => c.name), StringComparer.Ordinal);
             var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var child in children)
+            var named = new List<(FbxNode, string, string, bool)>(children.Count);
+            foreach (var (child, name) in children)
             {
-                string name = child.GetName();
                 seen.TryGetValue(name, out int earlier);
                 seen[name] = earlier + 1;
-                if (earlier > 0)
-                {
-                    string imported = name + " " + earlier;
-                    if (!taken.Add(imported))
-                        throw new FbxStructureRefusalException(
-                            $"'{node.GetName()}' has several children named '{name}' and one named '{imported}' in the FBX; rename one in the source first");
-                    child.SetName(imported);
-                }
-                NameAsUnityImports(child);
+                string imported = earlier == 0 ? name : name + " " + earlier;
+                named.Add((child, name, imported, earlier == 0 || taken.Add(imported)));
+            }
+            return named;
+        }
+
+        // The written file takes the names its nodes are imported under, so a node keeps the name and the place it is seen
+        // under, whatever the edits do to its namesakes. Refused where those are not known. With only, just the children
+        // that have one of these names, in the file or as imported: the others are left as they are, known or not.
+        static void NameChildrenAsImported(FbxNode node, HashSet<string> only = null)
+        {
+            foreach (var (child, name, imported, free) in ChildrenAsImported(node))
+            {
+                if (only != null && !only.Contains(name) && !only.Contains(imported)) continue;
+                if (!free)
+                    throw new FbxStructureRefusalException(
+                        $"'{node.GetName()}' has several children named '{name}' and one named '{imported}' in the FBX; rename one in the source first");
+                if (imported != name) child.SetName(imported);
             }
         }
+
+        static void NameAsUnityImports(FbxNode node)
+        {
+            NameChildrenAsImported(node);
+            foreach (var child in FbxHierarchyChildren(node)) NameAsUnityImports(child);
+        }
+
+        // The file's nodes by the paths the import shows them at, the file as it is.
+        static HierarchyPaths<FbxNode> IndexAsImported(FbxNode root)
+            => new HierarchyPaths<FbxNode>(root, node => ChildrenAsImported(node).Select(c => (c.node, c.free ? c.imported : c.name)));
 
         static HierarchyPaths<FbxNode> IndexFbxHierarchy(FbxNode root)
             => new HierarchyPaths<FbxNode>(root, n => n.GetName(), FbxHierarchyChildren);

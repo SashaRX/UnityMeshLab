@@ -54,7 +54,8 @@ namespace SashaRX.MeshLab
         readonly float extent;
         int runs;
 
-        internal int Runs => runs;
+        /// <summary>The runs so far; runs of one reducer may go side by side.</summary>
+        internal int Runs => Volatile.Read(ref runs);
         internal LodSurface Surface => features.surface;
 
         internal LodReducer(LodFeatures features)
@@ -127,7 +128,7 @@ namespace SashaRX.MeshLab
                 flags, (uint)flags.Length,
                 ratio, pass.error, options,
                 output, out uint count, out float error);
-            runs++;
+            Interlocked.Increment(ref runs);
             if (status != 0) throw new InvalidOperationException($"meshoptimizer refused the reduction (status {status}).");
             Array.Resize(ref output, (int)count);
             return new Outcome { indices = output, triangles = (int)count / 3, error = error };
@@ -143,7 +144,7 @@ namespace SashaRX.MeshLab
                 moved, (uint)features.workSource.Length, indices, (uint)indices.Length,
                 bent, weights, (uint)(weights?.Length ?? 0), flags,
                 ratio, error, options, out uint count, out float result);
-            runs++;
+            Interlocked.Increment(ref runs);
             if (status != 0) throw new InvalidOperationException($"meshoptimizer refused the reduction (status {status}).");
             Array.Resize(ref indices, (int)count);
             var outcome = new Outcome { indices = indices, triangles = (int)count / 3, error = result,
@@ -229,6 +230,19 @@ namespace SashaRX.MeshLab
             var positions = new Vector3[vertexSource.Length];
             for (int v = 0; v < positions.Length; v++) positions[v] = source.positions[vertexSource[v]];
             return positions;
+        }
+
+        /// <summary>Submesh s takes the faces of s + <paramref name="count"/> behind its own, and those submeshes go.</summary>
+        internal void JoinSubmeshes(int count)
+        {
+            var joined = new int[count][];
+            for (int s = 0; s < count; s++)
+            {
+                var list = new List<int>(submeshes[s]);
+                for (int other = s + count; other < submeshes.Length; other += count) list.AddRange(submeshes[other]);
+                joined[s] = list.ToArray();
+            }
+            submeshes = joined;
         }
 
         /// <summary>Every list of the level's submeshes as one list.</summary>

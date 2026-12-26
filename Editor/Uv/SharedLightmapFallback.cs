@@ -51,6 +51,13 @@ namespace SashaRX.MeshLab
             /// <summary>The farthest LOD0 surface a placed face took its UV2 from, in model units.</summary>
             public float farthest;
 
+            /// <summary>Adds what placing one face came to, a face of <paramref name="triangles"/> triangles.</summary>
+            internal void Take(Report face, int triangles)
+            {
+                placed += face.placed * triangles; atPoint += face.atPoint * triangles; shrunk += face.shrunk * triangles;
+                facingAway += face.facingAway * triangles; farthest = Mathf.Max(farthest, face.farthest);
+            }
+
             public override string ToString()
             {
                 string text;
@@ -80,18 +87,73 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// The target with the faces of its collapsed shells placed on the LOD0 surface,
         /// and each new vertex's source shell (the source's UV0 shell, as the transfer
-        /// records it); default when no face was placed.
+        /// records it); default when no face was placed, or when the target has a submesh of
+        /// lines or points, which the placed copy would lose.
         /// </summary>
         internal static (Mesh mesh, int[] sources) Apply(Mesh source, Mesh target, Vector2[] uv2, int[] vertexSources, Report report)
+            => SubmeshTopology.OnlyFaces(target)
+                ? Find(new Lod0(source), target.vertices, target.triangles, SubmeshTopology.OtherHalves(target), uv2, vertexSources, report)
+                    ?.ToMesh(target) ?? default
+                : default;
+
+        /// <summary>
+        /// A LOD0 mesh as the targets search it. The mesh is read here, on the main thread; the surface is made of its arrays
+        /// where it is first asked for, and parts of it as they are needed, on any thread but one at a time.
+        /// </summary>
+        internal sealed class Lod0
         {
-            var positions = target.vertices; var triangles = target.triangles;
-            if (uv2 == null || uv2.Length != positions.Length || vertexSources == null || vertexSources.Length != positions.Length) return default;
+            readonly Vector3[] positions;
+            readonly int[] triangles;
+            readonly Vector2[] uv2, uv0;
+            Surface surface;
+
+            internal Lod0(Mesh mesh) { positions = mesh.vertices; triangles = mesh.triangles; uv2 = mesh.uv2; uv0 = mesh.uv; }
+
+            internal int Faces => triangles.Length / 3;
+
+            /// <summary>Null for a mesh without a UV2.</summary>
+            internal Surface Searched()
+                => uv2.Length != positions.Length ? null : surface ??= new Surface(positions, triangles, uv2, uv0);
+        }
+
+        /// <summary>The corners of a target with some of its faces placed on the LOD0 surface.</summary>
+        internal sealed class Placement
+        {
+            readonly Vector2[] cornerUv;
+            readonly int[] cornerSources;
+
+            /// <summary>What <see cref="CollapsedFaceCount(int[], Vector3[], Vector2[])"/> says of the target before.</summary>
+            internal readonly int collapsedBefore;
+
+            internal Placement(Vector2[] cornerUv, int[] cornerSources, int collapsedBefore)
+            { this.cornerUv = cornerUv; this.cornerSources = cornerSources; this.collapsedBefore = collapsedBefore; }
+
+            /// <summary>The target as a mesh with these corners, and each of its vertices' source shell. On the main thread.</summary>
+            internal (Mesh mesh, int[] sources) ToMesh(Mesh target)
+            {
+                var sources = new List<int>();
+                var unit = new[] {Vector3.right, Vector3.up, Vector3.forward};
+                var identity = Enumerable.Range(0, cornerUv.Length).Select(i => unit[i % 3]).ToArray();
+                var mesh = ReverseUvRefinedMesh.Copy(target, Enumerable.Range(0, cornerUv.Length / 3).ToArray(), identity, cornerUv,
+                    (vertex, corner) => sources.Add(cornerSources[corner]));
+                return (mesh, sources.ToArray());
+            }
+        }
+
+        /// <summary>
+        /// The faces that need the LOD0 surface under them, and the UV2 it gives them; null when no face was placed. Over the
+        /// arrays of both meshes: it touches no Unity object, so it may run on a worker. <paramref name="halves"/> are the
+        /// target's quads (<see cref="SubmeshTopology.OtherHalves"/>), null when it has none.
+        /// </summary>
+        internal static Placement Find(Lod0 source, Vector3[] positions, int[] triangles, int[] halves, Vector2[] uv2, int[] vertexSources,
+            Report report)
+        {
+            if (uv2 == null || uv2.Length != positions.Length || vertexSources == null || vertexSources.Length != positions.Length) return null;
             var faces = CollapsedShellFaces(triangles, positions, uv2, report);
 
-            var sourcePositions = source.vertices; var sourceTriangles = source.triangles; var sourceUv2 = source.uv2;
-            if (sourceUv2.Length != sourcePositions.Length) return default;
-            var surface = new Surface(sourcePositions, sourceTriangles, sourceUv2, source.uv);
-            if (surface.faces.Length == 0) { report.withoutSurface = faces.Count; return default; }
+            var surface = source.Searched();
+            if (surface == null) return null;
+            if (surface.faces.Length == 0) { report.withoutSurface = faces.Count; return null; }
             var across = FacesAcrossCharts(triangles, positions, uv2, surface).Except(faces).ToList();
             report.across = across.Count;
             if (across.Count > 0) { faces.AddRange(across); faces.Sort(); }
@@ -103,37 +165,60 @@ namespace SashaRX.MeshLab
             if (squashed.Count > 0) { faces.AddRange(squashed); faces.Sort(); }
             var farAway = new HashSet<int>(FacesFarFromTheirSurface(triangles, positions, uv2, surface).Except(faces));
             if (farAway.Count > 0) { faces.AddRange(farAway); faces.Sort(); }
-            if (faces.Count == 0) return default;
+            if (faces.Count == 0) return null;
 
             var cornerUv = triangles.Select(v => uv2[v]).ToArray();
             var cornerSources = triangles.Select(v => vertexSources[v]).ToArray();
+            var found = new HashSet<int>(faces);
+            var placedWhole = new HashSet<int>();
             foreach (int f in faces)
             {
+                if (placedWhole.Contains(f)) continue;
+                if (halves != null && halves[f] >= 0 && PlaceQuad(System.Math.Min(f, halves[f]))) { placedWhole.Add(halves[f]); continue; }
                 var corners = new[] {positions[triangles[f * 3]], positions[triangles[f * 3 + 1]], positions[triangles[f * 3 + 2]]};
                 bool far = farAway.Contains(f);
-                int atPoint = report.atPoint, without = report.withoutSurface;
-                if (!surface.Place(corners, report, out var placedUv, out int shell))
+                var own = new Report();
+                if (!surface.Place(corners, own, out var placedUv, out int shell))
                 {
                     // A face found only for lying far away had a layout: it is not counted as lost.
-                    if (far) report.withoutSurface = without;
+                    if (!far) ++report.withoutSurface;
                     continue;
                 }
-                if (far && report.atPoint > atPoint)
+                if (far && own.atPoint > 0)
                 {
                     // It has an area where it lies; one point of the right surface is not better.
-                    --report.atPoint; --report.placed; ++report.farAwayKept;
+                    ++report.farAwayKept;
                     continue;
                 }
+                report.Take(own, 1);
                 if (far) ++report.farAway;
                 for (int k = 0; k < 3; ++k) { cornerUv[f * 3 + k] = placedUv[k]; cornerSources[f * 3 + k] = shell; }
             }
-            if (report.placed == 0) return default;
-            var sources = new List<int>();
-            var unit = new[] {Vector3.right, Vector3.up, Vector3.forward};
-            var identity = Enumerable.Range(0, triangles.Length).Select(i => unit[i % 3]).ToArray();
-            var mesh = ReverseUvRefinedMesh.Copy(target, Enumerable.Range(0, triangles.Length / 3).ToArray(), identity, cornerUv,
-                (vertex, corner) => sources.Add(cornerSources[corner]));
-            return (mesh, sources.ToArray());
+            if (report.placed == 0) return null;
+            return new Placement(cornerUv, cornerSources, CollapsedFaceCount(triangles, positions, uv2));
+
+            // A quad with a face to place is placed whole, as one face on one chart: its halves placed one by one part
+            // along its diagonal. A half alone goes by itself where the quad finds no area, or only part of its own, and
+            // the other half has a layout of its own to lose (one next to nothing of the quad has none).
+            bool PlaceQuad(int first)
+            {
+                int start = first * 3;
+                var slots = new[] {start, start + 1, start + 2, start + 5}; // the halves are a b c and a c d
+                int count = (found.Contains(first) ? 1 : 0) + (found.Contains(first + 1) ? 1 : 0);
+                int far = (farAway.Contains(first) ? 1 : 0) + (farAway.Contains(first + 1) ? 1 : 0);
+                var corners = System.Array.ConvertAll(slots, slot => positions[triangles[slot]]);
+                var (one, other) = MeshGeometry.HalvesWithSay(corners[0], corners[1], corners[2], corners[3]);
+                bool loses = one && !found.Contains(first) || other && !found.Contains(first + 1);
+                var whole = new Report();
+                if (!surface.PlaceQuad(corners, whole, out var placedUv, out int shell)) return false;
+                if (loses && whole.shrunk > 0 || whole.atPoint > 0 && (loses || far > 0)) return false;
+                for (int k = 0; k < 4; ++k) cornerUv[slots[k]] = placedUv[k];
+                cornerUv[start + 3] = placedUv[0]; cornerUv[start + 4] = placedUv[2];
+                for (int c = start; c < start + 6; ++c) cornerSources[c] = shell;
+                report.Take(whole, count);
+                report.farAway += far;
+                return true;
+            }
         }
 
         /// <summary>The squared UV2 distance within which a point counts as on a chart: far below a texel.</summary>
@@ -159,7 +244,7 @@ namespace SashaRX.MeshLab
                 var size = shell.boundsMax - shell.boundsMin;
                 const double extent = GroupedShellTransfer.CollapsedUvExtent;
                 bool thin = size.x < extent || size.y < extent;
-                if (!thin && withArea.Sum(f => System.Math.Abs(ForwardUvReference.Area(uv2[triangles[f * 3]],
+                if (!thin && withArea.Sum(f => System.Math.Abs(MeshGeometry.DoubledUvArea(uv2[triangles[f * 3]],
                     uv2[triangles[f * 3 + 1]], uv2[triangles[f * 3 + 2]]))) * .5 >= extent * extent) continue;
                 ++report.shells;
                 report.faces += withArea.Count;
@@ -285,15 +370,17 @@ namespace SashaRX.MeshLab
         /// The count the log gives before and after the fallback: a shell thinner than the
         /// extent still has UV2 area, so a measure of faces without it alone misses them.
         /// </summary>
-        internal static int CollapsedFaceCount(Mesh mesh, Vector2[] uv2)
+        internal static int CollapsedFaceCount(Mesh mesh, Vector2[] uv2) => CollapsedFaceCount(mesh.triangles, mesh.vertices, uv2);
+
+        /// <summary>The same count over the mesh's arrays, on any thread.</summary>
+        internal static int CollapsedFaceCount(int[] triangles, Vector3[] positions, Vector2[] uv2)
         {
-            if (uv2 == null || uv2.Length != mesh.vertexCount) return 0;
-            var triangles = mesh.triangles; var positions = mesh.vertices;
+            if (uv2 == null || uv2.Length != positions.Length) return 0;
             var faces = new HashSet<int>(CollapsedShellFaces(triangles, positions, uv2, new Report()));
             for (int f = 0; f < triangles.Length / 3; ++f)
             {
                 int a = triangles[f * 3], b = triangles[f * 3 + 1], c = triangles[f * 3 + 2];
-                if (ForwardUvReference.Area(uv2[a], uv2[b], uv2[c]) == 0 && MeshGeometry.HasArea(positions[a], positions[b], positions[c]))
+                if (MeshGeometry.DoubledUvArea(uv2[a], uv2[b], uv2[c]) == 0 && MeshGeometry.HasArea(positions[a], positions[b], positions[c]))
                     faces.Add(f);
             }
             return faces.Count;
@@ -376,10 +463,10 @@ namespace SashaRX.MeshLab
                 {
                     int t = f * 3;
                     if (!MeshGeometry.HasArea(positions[triangles[t]], positions[triangles[t + 1]], positions[triangles[t + 2]])
-                        || ForwardUvReference.Area(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]) == 0) continue;
+                        || MeshGeometry.DoubledUvArea(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]) == 0) continue;
                     valid.Add(f);
                     area += Vector3.Cross(positions[triangles[t + 1]] - positions[triangles[t]], positions[triangles[t + 2]] - positions[triangles[t]]).magnitude;
-                    uvArea += System.Math.Abs(Cross(uvB[f] - uvA[f], uvC[f] - uvA[f]));
+                    uvArea += System.Math.Abs(MeshGeometry.Cross(uvB[f] - uvA[f], uvC[f] - uvA[f]));
                     if (!chartFaces.TryGetValue(shellOf[f], out var list))
                     {
                         list = new List<int>();
@@ -392,8 +479,6 @@ namespace SashaRX.MeshLab
                 normals = faces.Select(FaceNormal).ToArray();
                 all = new TriangleBvh(positions, Corners(faces));
             }
-
-            static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
 
             Chart ChartFor(int shell)
             {
@@ -416,7 +501,7 @@ namespace SashaRX.MeshLab
                 foreach (int f in list)
                 {
                     int t = f * 3;
-                    int sign = System.Math.Sign(ForwardUvReference.Area(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]));
+                    int sign = System.Math.Sign(MeshGeometry.DoubledUvArea(uv2[triangles[t]], uv2[triangles[t + 1]], uv2[triangles[t + 2]]));
                     for (int k = 0; k < 3; ++k)
                     {
                         Vector2 p = uv2[triangles[t + k]], q = uv2[triangles[t + (k + 1) % 3]];
@@ -452,8 +537,12 @@ namespace SashaRX.MeshLab
             internal bool Place(Vector3[] corners, Report report, out Vector2[] uv, out int shell, bool anyFacing = false)
             {
                 uv = null; shell = -1;
-                var normal = Normal(corners[0], corners[1], corners[2]);
-                var center = (corners[0] + corners[1] + corners[2]) / 3f;
+                // The triangles that lie on the chart: of a quad, its halves with a say. Where that is one of them, the
+                // quad goes where that triangle would.
+                var halves = corners.Length == 4 ? HalvesOf(corners) : Whole;
+                var face = halves.Length == 1 ? System.Array.ConvertAll(halves[0], k => corners[k]) : corners;
+                var normal = face.Length == 4 ? Normal(face[0], face[1], face[2], face[3]) : Normal(face[0], face[1], face[2]);
+                var center = face.Length == 4 ? (face[0] + face[1] + face[2] + face[3]) / 4f : (face[0] + face[1] + face[2]) / 3f;
                 float facing = Facing;
                 var hit = all.FindNearestNormalFiltered(center, normal, normals, facing);
                 if (hit.triangleIndex < 0)
@@ -470,23 +559,23 @@ namespace SashaRX.MeshLab
                 if (hit.triangleIndex < 0) { ++report.withoutSurface; return false; }
                 int under = faces[hit.triangleIndex];
                 var chart = ChartFor(shellOf[under]);
-                var projected = new Vector2[3];
-                for (int k = 0; k < 3; ++k)
+                var projected = new Vector2[corners.Length];
+                for (int k = 0; k < projected.Length; ++k)
                 {
                     var nearest = chart.bvh.FindNearestNormalFiltered(corners[k], normal, chart.normals, facing);
                     if (nearest.triangleIndex < 0) nearest = chart.bvh.FindNearest(corners[k]);
                     projected[k] = Uv(chart.faces[nearest.triangleIndex], nearest.barycentric);
                 }
-                bool hasArea = projected.All(Finite) && ForwardUvReference.Area(projected[0], projected[1], projected[2]) != 0;
-                if (!hasArea || !Covers(chart, projected))
+                bool hasArea = projected.All(Finite) && HaveArea(projected, halves);
+                if (!hasArea || !Cover(chart, projected, halves))
                 {
                     var point = Uv(under, hit.barycentric);
                     if (!Finite(point)) { ++report.withoutSurface; return false; }
-                    var smaller = hasArea ? Shrunk(chart, projected, point) : null;
+                    var smaller = hasArea ? Shrunk(chart, projected, halves, point) : null;
                     if (smaller != null) { projected = smaller; ++report.shrunk; }
                     else
                     {
-                        projected = new[] {point, point, point};
+                        projected = projected.Select(_ => point).ToArray();
                         ++report.atPoint;
                     }
                 }
@@ -498,18 +587,71 @@ namespace SashaRX.MeshLab
             }
 
             /// <summary>
+            /// <see cref="Place"/> for the four corners of a quad as one face, on one chart: no seam parts its halves.
+            /// False also when it would give one half a point or a sliver, or make both smaller to fit the chart, while
+            /// that half alone finds an area many times as large: that light is worth the seam.
+            /// </summary>
+            internal bool PlaceQuad(Vector3[] corners, Report report, out Vector2[] uv, out int shell, bool anyFacing = false)
+            {
+                if (!Place(corners, report, out uv, out shell, anyFacing)) return false;
+                var halves = HalvesOf(corners);
+                if (halves.Length < 2 || report.shrunk == 0 && Even(corners, uv)) return true;
+                // A face is made smaller in steps of a quarter of its area: any step a half does without counts.
+                double limit = report.shrunk > 0 ? 2 : Uneven;
+                foreach (var half in halves)
+                {
+                    var alone = new Report();
+                    if (Place(System.Array.ConvertAll(half, k => corners[k]), alone, out var own, out _, anyFacing) && alone.atPoint == 0
+                        && UvArea(own, Whole[0]) > limit * UvArea(uv, half)) return false;
+                }
+                return true;
+            }
+
+            /// <summary>How many times less UV2 per area one half of a quad may get than the other, or than it finds alone.</summary>
+            const double Uneven = 4;
+
+            // The halves of a quad that count (MeshGeometry.HalvesWithSay).
+            static int[][] HalvesOf(Vector3[] corners)
+            {
+                var (first, second) = MeshGeometry.HalvesWithSay(corners[0], corners[1], corners[2], corners[3]);
+                return first && second ? Halves : first ? new[] {Halves[0]} : second ? new[] {Halves[1]} : new int[0][];
+            }
+
+            // Whether both halves of a placed quad got about the same UV2 for their area.
+            static bool Even(Vector3[] corners, Vector2[] uv)
+            {
+                double least = double.MaxValue, most = 0;
+                foreach (var half in Halves)
+                {
+                    Vector3 a = corners[half[0]], b = corners[half[1]], c = corners[half[2]];
+                    double density = UvArea(uv, half) / Vector3.Cross(b - a, c - a).magnitude;
+                    least = System.Math.Min(least, density); most = System.Math.Max(most, density);
+                }
+                return least > 0 && most <= Uneven * least;
+            }
+
+            static double UvArea(Vector2[] uv, int[] face) => System.Math.Abs(MeshGeometry.DoubledUvArea(uv[face[0]], uv[face[1]], uv[face[2]]));
+
+            static readonly int[][] Whole = {new[] {0, 1, 2}}, Halves = {new[] {0, 1, 2}, new[] {0, 2, 3}};
+
+            static bool HaveArea(Vector2[] uv, int[][] halves)
+                => halves.Length > 0 && halves.All(h => MeshGeometry.DoubledUvArea(uv[h[0]], uv[h[1]], uv[h[2]]) != 0);
+
+            static bool Cover(Chart chart, Vector2[] uv, int[][] halves)
+                => halves.All(h => Covers(chart, new[] {uv[h[0]], uv[h[1]], uv[h[2]]}));
+
+            /// <summary>
             /// A face that does not lie on its chart whole, made smaller about the point under its
             /// centre: half, a quarter, down to a 32nd, the first that lies on the chart. It keeps
             /// an area and a shape on its own surface, inside the place the whole face would take,
             /// so it meets no other face's. Null when none fits (the point is on the chart's border).
             /// </summary>
-            static Vector2[] Shrunk(Chart chart, Vector2[] projected, Vector2 point)
+            static Vector2[] Shrunk(Chart chart, Vector2[] projected, int[][] halves, Vector2 point)
             {
                 for (float scale = .5f; scale >= 1f / 32f; scale *= .5f)
                 {
-                    var smaller = new Vector2[3];
-                    for (int k = 0; k < 3; ++k) smaller[k] = point + (projected[k] - point) * scale;
-                    if (ForwardUvReference.Area(smaller[0], smaller[1], smaller[2]) != 0 && Covers(chart, smaller)) return smaller;
+                    var smaller = System.Array.ConvertAll(projected, p => point + (p - point) * scale);
+                    if (HaveArea(smaller, halves) && Cover(chart, smaller, halves)) return smaller;
                 }
                 return null;
             }
@@ -579,9 +721,13 @@ namespace SashaRX.MeshLab
 
 
             /// <summary>The unit normal of a face; zero when its float cross product underflows.</summary>
-            static Vector3 Normal(Vector3 a, Vector3 b, Vector3 c)
+            static Vector3 Normal(Vector3 a, Vector3 b, Vector3 c) => Direction(Vector3.Cross(b - a, c - a));
+
+            // Of a quad a b c d: between its halves', by their areas.
+            static Vector3 Normal(Vector3 a, Vector3 b, Vector3 c, Vector3 d) => Direction(Vector3.Cross(c - a, d - b));
+
+            static Vector3 Direction(Vector3 cross)
             {
-                var cross = Vector3.Cross(b - a, c - a);
                 float length = cross.magnitude;
                 return length > 0 ? cross / length : Vector3.zero;
             }

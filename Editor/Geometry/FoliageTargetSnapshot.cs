@@ -83,10 +83,10 @@ namespace SashaRX.MeshLab
                     token.ThrowIfCancellationRequested();
                     topology[s] = original.GetTopology(s);
                     indices[s] = original.GetIndices(s);
-                    selectedSubmeshes[s] = topology[s] == MeshTopology.Triangles && SelectsSubmesh(s, materials, settings);
+                    selectedSubmeshes[s] = MeshFaces.Is(topology[s]) && SelectsSubmesh(s, materials, settings);
                     if (selectedSubmeshes[s])
                     {
-                        selectedCount = checked(selectedCount + indices[s].Length);
+                        selectedCount = checked(selectedCount + 3 * (int)MeshFaces.TriangleCount(original, s));
                     }
                 }
                 selectedIndices = new int[selectedCount];
@@ -184,8 +184,9 @@ namespace SashaRX.MeshLab
                 }
                 if (use)
                 {
-                    Array.Copy(indices[s], 0, selectedIndices, cursor, indices[s].Length);
-                    cursor += indices[s].Length;
+                    var triangles = MeshFaces.Triangles(indices[s], topology[s]);
+                    Array.Copy(triangles, 0, selectedIndices, cursor, triangles.Length);
+                    cursor += triangles.Length;
                 }
             }
         }
@@ -428,12 +429,7 @@ namespace SashaRX.MeshLab
                     continue;
                 }
 
-                if (mesh.GetTopology(s) != MeshTopology.Triangles)
-                {
-                    continue;
-                }
-
-                var t = mesh.GetIndices(s);
+                var t = MeshFaces.Triangles(mesh, s);
                 if (!ValidUvTriangles(uv, t)) { return false; }
                 area |= t.Length > 0;
             }

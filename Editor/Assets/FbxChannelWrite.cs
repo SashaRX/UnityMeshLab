@@ -48,6 +48,37 @@ namespace SashaRX.MeshLab
         /// <summary>Whether <paramref name="assetPath"/> is one of the temporary copies a write imports and deletes.</summary>
         internal static bool IsTemporary(string assetPath) => FbxTempFolder.Contains(assetPath);
 
+        /// <summary>
+        /// Moves the FBX file at <paramref name="file"/>, written outside the project, into the temporary folder and imports it
+        /// there once with the settings of <paramref name="sourceFbxPath"/>, its sidecar left out. Answers its asset path, which the
+        /// caller gives to <see cref="DropTrial"/>. One import: a step of its own.
+        /// </summary>
+        internal static string ImportTrial(string file, string sourceFbxPath, FbxTempImport.Needs needs)
+        {
+            FbxTempFolder.MakeOnDisk();
+            string tempPath = FbxTempFolder.NewPath("trial");
+            Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
+            try
+            {
+                File.Move(file, Path.GetFullPath(tempPath));
+                FbxTempImport.Import(tempPath, sourceFbxPath, needs);
+                return tempPath;
+            }
+            catch
+            {
+                DropTrial(tempPath);
+                throw;
+            }
+        }
+
+        /// <summary>Deletes a copy <see cref="ImportTrial"/> imported; nothing for null.</summary>
+        internal static void DropTrial(string tempPath)
+        {
+            if (tempPath == null) return;
+            Uv2AssetPostprocessor.bypassPaths.Remove(tempPath);
+            FbxTempFolder.Drop(tempPath);
+        }
+
         /// <summary>True when every bit of <paramref name="intent"/> is a channel this path writes.</summary>
         internal static bool Handles(FbxExportIntent intent) => intent != FbxExportIntent.None && (intent & ~Supported) == 0;
 
@@ -184,8 +215,7 @@ namespace SashaRX.MeshLab
             WeldWriteReport weld = null)
         {
             var run = new WriteRun();
-            using (var steps = WriteSteps(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, structure, shadingSelection, validationOnly, weld, run, sliced: false))
-                while (steps.MoveNext()) { }
+            UiJob.RunToEnd(WriteSteps(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, structure, shadingSelection, validationOnly, weld, run, sliced: false));
             return run.outcome;
         }
 
@@ -308,8 +338,11 @@ namespace SashaRX.MeshLab
             // A variant had UVs to write until they were found to be the file's own: it is asked for all the same.
             if (donors.Count == 0 && !hasStructure && !isVariant)
             {
-                LogNothingToWrite(sourceFbxPath, entries, intent);
-                run.outcome = FbxWriteOutcome.NotWritten;
+                // The meshes carry edits, and the baseline finds every one of them in the file: it is saved already.
+                bool upToDate = !validationOnly;
+                if (upToDate) UvtLog.Info($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': nothing changed; file left as is.");
+                else LogNothingToWrite(sourceFbxPath, entries, intent);
+                run.outcome = upToDate ? FbxWriteOutcome.Unchanged : FbxWriteOutcome.NotWritten;
                 run.over = true;
                 yield break;
             }
@@ -438,6 +471,7 @@ namespace SashaRX.MeshLab
                 editableUvSets = EditableUvSets(intent, swapUv, generatedUv1 && !bakeUv1),
                 uv1Regenerated = generatedUv1 && !bakeUv1,
                 writeColors = (intent & FbxExportIntent.VertexColors) != 0,
+                keepsQuads = importer != null && importer.keepQuads,
                 existingRemaps = MaterialRemaps(importer),
                 fbxPath = targetFbxPath,
                 sourceFbxPath = sourceFbxPath,
@@ -717,7 +751,22 @@ namespace SashaRX.MeshLab
             // The renamed nodes' objects have new IDs: the LOD slots and the scenes and prefabs using the model follow.
             if (!importFailed && nodeRenames != null)
             {
-                if (sliced) yield return 0.97f;
+                if (sliced)
+                {
+                    yield return 0.97f;
+                    using var rebind = nodeRenames.RebindAhead(0.97f);
+                    while (true)
+                    {
+                        // Work made ready early: without it the rebind below does all of it itself.
+                        try { if (!rebind.MoveNext()) break; }
+                        catch (Exception ex) when (!(ex is OutOfMemoryException))
+                        {
+                            UvtLog.Verbose($"[FBX Rename] '{targetFbxPath}': the files using it are rebound without the work done ahead: {ex}");
+                            break;
+                        }
+                        yield return rebind.Current;
+                    }
+                }
                 var warnings = new List<string>();
                 try { nodeRenames.AfterImport(sceneRoot, warnings); }
                 catch (Exception ex) when (!(ex is OutOfMemoryException))
@@ -1147,11 +1196,6 @@ namespace SashaRX.MeshLab
                 throw new InvalidOperationException($"'{name}' is instanced in the FBX. Capture every source-model node using this mesh with compatible foliage edits; excluded or unidentifiable instances cannot be changed. Nothing was written.");
         }
 
-        static void Drain(IEnumerator<float> steps)
-        {
-            using (steps) while (steps.MoveNext()) { }
-        }
-
         // The donors into donors, one mesh a step (a step's answer: the share of the meshes read), so a save in steps
         // reads a model of many meshes while the editor draws.
         static IEnumerator<float> CaptureDonorsSteps(IList<MeshEntry> entries, Capture capture, ICollection<string> skip, List<Donor> donors)
@@ -1413,7 +1457,7 @@ namespace SashaRX.MeshLab
         internal static bool MayWriteChannels(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent, ICollection<string> skip = null)
         {
             bool may = true;
-            Drain(MayWriteChannelsSteps(sourceFbxPath, entries as IList<MeshEntry> ?? entries.ToList(), intent, m => may = m, skip));
+            UiJob.RunToEnd(MayWriteChannelsSteps(sourceFbxPath, entries as IList<MeshEntry> ?? entries.ToList(), intent, m => may = m, skip));
             return may;
         }
 
@@ -1928,7 +1972,7 @@ namespace SashaRX.MeshLab
         {
             Dictionary<string, Tagged> tagged = null;
             HashSet<string> names = null;
-            Drain(ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, false, (t, n) => { tagged = t; names = n; }));
+            UiJob.RunToEnd(ImportTaggedSteps(sourceFbxPath, swapUv, uncompressed, false, (t, n) => { tagged = t; names = n; }));
             importedNames = names;
             return tagged;
         }

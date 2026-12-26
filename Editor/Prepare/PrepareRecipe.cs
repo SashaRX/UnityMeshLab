@@ -63,6 +63,12 @@ namespace SashaRX.MeshLab
 
         internal const FbxSceneFaults DefaultCleanup = FbxSceneFaults.CamerasAndLights | FbxSceneFaults.EmptyDummies | FbxSceneFaults.EmbeddedMedia;
 
+        /// <summary>
+        /// Whether the Fix step converts a file in centimetres (or another unit) to metres, the model in Unity staying as it is
+        /// (FbxUnits).
+        /// </summary>
+        public bool fixUnits = true;
+
         public bool preset = true;
 
         /// <summary>The model importer preset the Preset step applies; none skips the step.</summary>
@@ -174,7 +180,7 @@ namespace SashaRX.MeshLab
             return new List<IPrepareStep>
             {
                 validate ? new ValidateStep(requirements) : (IPrepareStep)new SkippedStep(new ValidateStep(), off),
-                fix ? new FixStep(fixLightmapClamp, scene: fixScene) : (IPrepareStep)new SkippedStep(new FixStep(), off),
+                fix ? new FixStep(fixLightmapClamp, scene: fixScene, metres: fixUnits) : (IPrepareStep)new SkippedStep(new FixStep(), off),
                 preset ? new PresetStep(importerPreset, presetLodScreenPercentages) : (IPrepareStep)new SkippedStep(new PresetStep(null), off),
                 materials ? new MaterialStep() : (IPrepareStep)new SkippedStep(new MaterialStep(), off),
                 lods ? new LodStep(lodCount) : (IPrepareStep)new SkippedStep(new LodStep(), off),

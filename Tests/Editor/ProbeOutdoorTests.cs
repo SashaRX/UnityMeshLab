@@ -1407,6 +1407,38 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, together.Count, "nothing between them: the worse place's probe stands for both");
         }
 
+        // Places none of which is heavy: eight lit by one probe through a wall get one probe among them; four, whose light
+        // together is little, and eight with a light of a probe each get none.
+        [Test]
+        public void ManyPlacesLitALittleByOneProbeGetOneProbe()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var air = ProbeAirField.Build(Build(Ground(out _), settings: settings), null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            void Place(float x, float z, Vector3 probe)
+            {
+                var place = new ProbeReceiver { position = new Vector3(x, 1.4f, z), zone = "Market" };
+                quality.Problems.Add((place, true, .2f, 3));
+                quality.Behind[place] = new List<(Vector3, float)> { (probe, .2f) };
+            }
+            for (int i = 0; i < 8; i++)
+                Place(16f + i * .5f, 20f, new Vector3(18f, 1f, 26f));
+            for (int i = 0; i < 4; i++)
+                Place(26f + i * .5f, 20f, new Vector3(27f, 1f, 26f));
+            for (int i = 0; i < 8; i++)
+                Place(16f + i * .5f, 32f, new Vector3(16f + i, 1f, 38f));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.LeakGroups(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone);
+
+            Assert.AreEqual(1, added);
+            Assert.AreEqual(1, candidates.Count);
+            Assert.That(candidates[0].position.x, Is.InRange(16f, 19.5f), "among the places of the one probe");
+            Assert.AreEqual(20f, candidates[0].position.z, .01f);
+            var off = new ProbeStructurePlacementSettings { GroupLeak = 0f };
+            Assert.AreEqual(0, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, off, new List<ProbeCandidate>(), ProbeRun.OutdoorZone));
+        }
+
         // A shore: the water's surface, one-sided, over the low probe of a place that stands over it. The probe goes up over the
         // water, still under the place; a later round leaves the places inside alone and puts no probe where one stands.
         [Test]

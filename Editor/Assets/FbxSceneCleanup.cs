@@ -7,6 +7,7 @@
 // polygons and values and the objects that stay keep their places, and so their IDs in Unity
 // (an object's ID comes from its place in the hierarchy). An object goes with everything under
 // it, and only when all of that goes too; it stays, and the report says why, when:
+// - an animation that stays in the file moves it or changes its camera or light (its curves would go with it);
 // - a skin is bound to it or a bind pose holds it (a bone), or another object of the file uses it;
 // - a scene or a prefab saved as text refers to it, overrides it or adds to it (FileIdRebind),
 //   a file saved as binary uses the model (it cannot be read), or an open scene is unsaved;
@@ -26,6 +27,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -69,6 +71,9 @@ namespace SashaRX.MeshLab
         /// <summary>The scene the plan was made of and what it was asked to take out: the write plans again from them.</summary>
         public FbxSceneGraph graph;
         public FbxSceneFaults faults;
+        /// <summary>The project's files that use the model, as the plan read them; the write brings them up to date and asks
+        /// them again. Null when nothing in the scene asks about them.</summary>
+        internal FileIdRebind.ProjectFiles project;
         public bool Changes => refusal == null && edit.Changes;
     }
 
@@ -103,13 +108,15 @@ namespace SashaRX.MeshLab
             Func<FbxSceneMedium, string> mediaKeep = null)
         {
             var plan = new FbxScenePlan();
+            // What moves in an animation goes only together with the animation.
+            bool keepAnimation = (faults & FbxSceneFaults.Animation) == 0 || graph.animationStacks == 0 || animationKeep != null;
             var blocked = new Dictionary<long, string>();
             var asked = new HashSet<long>();
             HashSet<long> going;
             while (true)
             {
                 going = new HashSet<long>(graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None
-                    && !n.bound && !n.usedElsewhere && !blocked.ContainsKey(n.id)).Select(n => n.id));
+                    && !(keepAnimation && n.animated) && !n.bound && !n.usedElsewhere && !blocked.ContainsKey(n.id)).Select(n => n.id));
                 // An object goes only with everything under it, and only when every object that uses it goes too.
                 bool changed = true;
                 while (changed)
@@ -160,14 +167,7 @@ namespace SashaRX.MeshLab
                         "removed" + (under > 0 ? $" with the {MeshValidation.Plural(under, "object", "objects")} under it" : "") + $", from '{model}'"));
                     continue;
                 }
-                string why = blocked.TryGetValue(node.id, out string reason) ? reason
-                    : node.bound ? "a skin is bound to it, or a bind pose holds it"
-                    : node.usedElsewhere ? "another object of the file uses it"
-                    : node.users.Any(u => u != node.id && !going.Contains(u)) ? "an object that stays uses it (a constraint, a look-at target)"
-                    // A dummy holding what stays is no empty dummy: nothing to say.
-                    : fault == FbxSceneFaults.EmptyDummies ? null
-                    : fault == FbxSceneFaults.HiddenObjects ? "objects that are shown are under it: hide them too, or show it"
-                    : "objects that stay are under it";
+                string why = blocked.TryGetValue(node.id, out string reason) ? reason : WhyItStays(node, fault, going, keepAnimation);
                 if (why != null) plan.kept.Add((subject, CheckOf(fault), "left in the file: " + why));
             }
 
@@ -198,49 +198,153 @@ namespace SashaRX.MeshLab
             return plan;
         }
 
+        // Why an object that a check would take out stays; null when there is nothing to say.
+        static string WhyItStays(FbxSceneNode node, FbxSceneFaults fault, HashSet<long> going, bool keepAnimation)
+        {
+            if (keepAnimation && node.animated) return "an animation that stays in the file moves it";
+            if (node.bound) return "a skin is bound to it, or a bind pose holds it";
+            if (node.usedElsewhere) return "another object of the file uses it";
+            if (node.users.Any(u => u != node.id && !going.Contains(u))) return "an object that stays uses it (a constraint, a look-at target)";
+            // A dummy holding what stays is no empty dummy.
+            if (fault == FbxSceneFaults.EmptyDummies) return null;
+            return fault == FbxSceneFaults.HiddenObjects ? "objects that are shown are under it: hide them too, or show it" : "objects that stay are under it";
+        }
+
         /// <summary>The scene of the FBX at <paramref name="fullPath"/>; null for an ASCII FBX. Pure: safe on a worker.</summary>
         internal static FbxSceneGraph Read(string fullPath)
         {
             if (!FbxPolygonSplitFile.IsBinaryFbx(fullPath)) return null;
-            var graph = FbxPolygonSplitFile.ReadScene(fullPath);
-            // The embedded images' copies on disk compared here, off the main thread.
+            return WithMapsNow(FbxPolygonSplitFile.ReadScene(fullPath), fullPath);
+        }
+
+        /// <summary>
+        /// The scene with the embedded images' files as they stand on disk now. One kept from an earlier read of the same FBX
+        /// holds what was found then, and a map put beside the model since, as the report asks for, changes no byte of the FBX.
+        /// An image whose file was found and has not changed is not compared again. The same graph where the answers are the same,
+        /// else another one with the same objects: another run may be reading the first. Pure: safe on a worker.
+        /// </summary>
+        internal static FbxSceneGraph WithMapsNow(FbxSceneGraph graph, string fullPath)
+        {
+            if (graph == null) return null;
             string folder = Path.GetDirectoryName(fullPath);
-            foreach (var medium in graph.embedded)
+            var media = graph.embedded.Select(m => MapStands(m) ? m : Compared(m, folder)).ToList();
+            if (media.SequenceEqual(graph.embedded)) return graph;
+            var now = new FbxSceneGraph
             {
-                // Stamped before the compare: a change while it reads shows as a changed stamp.
-                var stamp = MapStamps(medium, folder);
-                medium.mapFile = MapFile(medium, folder);
-                if (medium.mapFile != null && stamp.TryGetValue(medium.mapFile, out var before)) medium.mapStamp = before;
-                else medium.mapFile = null;
-            }
-            return graph;
+                animationStacks = graph.animationStacks, animationCurves = graph.animationCurves,
+                source = graph.source, contentHash = graph.contentHash, unit = graph.unit, unitsRefusal = graph.unitsRefusal,
+            };
+            foreach (var node in graph.nodes) now.Add(node);
+            now.embedded.AddRange(media);
+            return now;
+        }
+
+        // The medium with the file that holds its image, looked for anew; itself where none was found before and none is now.
+        static FbxSceneMedium Compared(FbxSceneMedium medium, string folder)
+        {
+            // Stamped before the compare: a change while it reads shows as a changed stamp.
+            var stamps = MapStamps(medium, folder);
+            string file = MapFile(medium, folder);
+            var stamp = default((long, long));
+            if (file != null && !stamps.TryGetValue(file, out stamp)) file = null;
+            if (file == null && medium.mapFile == null) return medium;
+            return new FbxSceneMedium
+            {
+                id = medium.id, name = medium.name, filename = medium.filename, relative = medium.relative,
+                contentLength = medium.contentLength, contentHash = medium.contentHash, mapFile = file, mapStamp = stamp,
+            };
+        }
+
+        // Whether the file found for the medium's image is there as it was when it was compared.
+        static bool MapStands(FbxSceneMedium medium)
+        {
+            try { return medium.mapFile != null && FbxPolygonSplitFile.SourceFingerprint(medium.mapFile) == medium.mapStamp; }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { return false; }
         }
 
         /// <summary>
         /// The cleanup of the model at <paramref name="assetPath"/>, whose scene is <paramref name="graph"/> (null: the file
         /// is ASCII), with what Unity and the project hold of it (references, the importer, open scenes). Main thread.
         /// <paramref name="saveFirst"/> (an Apply) saves the project's changed assets first, so what an unsaved asset now
-        /// refers to is read from its file too; a preview saves nothing and may miss such a use.
+        /// refers to is read from its file too; a preview saves nothing and may miss such a use. <paramref name="project"/>:
+        /// the project's files as <see cref="ReadProject"/> read them ahead; without it they are read in this call.
         /// </summary>
-        internal static FbxScenePlan PlanFor(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults, bool saveFirst = false)
+        internal static FbxScenePlan PlanFor(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults, bool saveFirst = false,
+            FileIdRebind.ProjectFiles project = null)
         {
             if (graph != null && saveFirst) AssetDatabase.SaveAssets();
             if (graph == null)
                 return new FbxScenePlan { refusal = $"'{assetPath}' is an ASCII FBX: its scene is cleaned only in a binary one" };
+            // Every check below asks this one reading; one made ahead has not seen what was saved just now.
+            bool readAhead = project != null;
+            if (!readAhead && AskedOf(assetPath, graph, faults) is string guid)
+                project = FileIdRebind.ProjectFiles.Read(guid, null, CancellationToken.None);
+            using var held = project != null ? FileIdRebind.Use(project) : null;
+            if (readAhead && saveFirst) project.Refresh();
+            var unsaved = new Lazy<string>(() => UnsavedSceneUsing(assetPath));
+            var binary = new Lazy<List<string>>(() => FileIdRebind.BinaryDependents(assetPath));
             var package = UnityEditor.PackageManager.PackageInfo.FindForAssetPath(assetPath);
             string full = AssetFilePath.Physical(assetPath);
             string refusal = FbxGeometryCleanup.ReadOnlyReason(assetPath, package?.source,
                 File.Exists(full) && (File.GetAttributes(full) & FileAttributes.ReadOnly) != 0);
-            var plan = Plan(graph, faults, assetPath, UnityKeep(assetPath, graph, faults),
+            var plan = Plan(graph, faults, assetPath, UnityKeep(assetPath, graph, faults, unsaved, binary),
                 !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false),
-                (faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0 ? AnimationKeep(assetPath) : null,
-                medium => MediaKeep(assetPath, medium));
+                (faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0 ? AnimationKeep(assetPath, unsaved, binary) : null,
+                MediaKeep(assetPath, graph, unsaved, binary));
             if (refusal != null && plan.edit.Changes) plan.refusal = refusal;
             plan.source = graph.source;
             plan.sourceHash = graph.contentHash;
             plan.graph = graph;
             plan.faults = faults;
+            plan.project = project;
             return plan;
+        }
+
+        // The model's GUID when the scene holds something that may go by the file alone, so that the plan asks what the
+        // project holds of it; null when there is nothing to ask.
+        static string AskedOf(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults)
+        {
+            bool asks = graph != null && ((faults & FbxSceneFaults.Animation) != 0 && graph.animationStacks > 0
+                || (faults & FbxSceneFaults.EmbeddedMedia) != 0 && graph.embedded.Count > 0
+                || AsksOfNodes(graph, faults));
+            string guid = asks ? AssetDatabase.AssetPathToGUID(assetPath) : null;
+            return string.IsNullOrEmpty(guid) ? null : guid;
+        }
+
+        // Whether the plan comes to ask about an object: one that something staying in the file holds or uses does not go anyway.
+        internal static bool AsksOfNodes(FbxSceneGraph graph, FbxSceneFaults faults)
+        {
+            if (!graph.nodes.Exists(n => FaultOf(n, faults) != FbxSceneFaults.None)) return false;
+            bool asked = false;
+            Plan(graph, faults, null, _ => { asked = true; return null; });
+            return asked;
+        }
+
+        // How long one main-thread step reads what binary files depend on.
+        const double ReadStepSeconds = 0.008;
+
+        /// <summary>
+        /// The project's files that use the model at <paramref name="assetPath"/> read on a worker, and what the binary ones
+        /// among them depend on in short steps, for the <see cref="PlanFor"/> that follows: it then reads no file of the
+        /// project itself. Hands them to <paramref name="take"/>; not called when the scene holds nothing the checks would
+        /// take out. Main thread, inside a job's sliced step.
+        /// </summary>
+        internal static IEnumerator<float> ReadProject(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults,
+            Action<FileIdRebind.ProjectFiles> take)
+        {
+            string guid = AskedOf(assetPath, graph, faults);
+            if (guid == null) yield break;
+            FileIdRebind.ProjectFiles project = null;
+            using (var wait = UiJob.Wait("Reading the files that use the model", token =>
+                {
+                    var read = FileIdRebind.ProjectFiles.Read(guid, null, token);
+                    read.WorkOutNames(token);
+                    return read;
+                }, r => project = r, 0f))
+                while (wait.MoveNext()) yield return wait.Current;
+            using (var names = FileIdRebind.ReadBinaryNames(project, ReadStepSeconds, true))
+                while (names.MoveNext()) yield return names.Current;
+            take(project);
         }
 
         /// <summary>
@@ -284,25 +388,23 @@ namespace SashaRX.MeshLab
         static bool Collapsed(string assetPath, FbxSceneGraph graph)
             => !((AssetImporter.GetAtPath(assetPath) as ModelImporter)?.preserveHierarchy ?? false) && graph.nodes.Count(n => n.parent == 0) == 1;
 
-        // Why an object of the model must stay: what the project or the editor holds of it or under it.
-        static Func<FbxSceneNode, string> UnityKeep(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults)
+        // Why an object of the model must stay: what the project or the editor holds of it or under it. unsaved and binary
+        // (the open scene with unsaved changes that uses the model, the binary files that do) are asked once for one plan.
+        static Func<FbxSceneNode, string> UnityKeep(string assetPath, FbxSceneGraph graph, FbxSceneFaults faults,
+            Lazy<string> unsaved, Lazy<List<string>> binary)
         {
             var root = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
             if (root == null) return _ => "the model is not imported, so what refers to its objects cannot be read";
             string guid = AssetDatabase.AssetPathToGUID(assetPath);
             bool collapsed = Collapsed(assetPath, graph);
-            List<string> binary = null;
-            bool? anyReference = null;
-            string unsaved = null;
-            bool unsavedRead = false, sidecarRead = false;
+            Dictionary<long, List<string>> users = null;
+            bool sidecarRead = false;
             Uv2DataAsset sidecar = null;
             return node =>
             {
-                if (!unsavedRead) { unsaved = UnsavedSceneUsing(assetPath); unsavedRead = true; }
-                if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and holds the model or shows one of its meshes or materials: save it first";
-                binary ??= FileIdRebind.BinaryDependents(assetPath);
-                if (binary.Count > 0)
-                    return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and what they refer to cannot be read";
+                if (unsaved.Value != null) return $"the open scene '{unsaved.Value}' has unsaved changes and holds the model or shows one of its meshes or materials: save it first";
+                if (binary.Value.Count > 0)
+                    return $"{binary.Value.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Value.Take(3))}), and what they refer to cannot be read";
                 if (!sidecarRead) { sidecar = SidecarStore.Load(assetPath); sidecarRead = true; }
                 if (sidecar != null)
                 {
@@ -312,16 +414,22 @@ namespace SashaRX.MeshLab
                         .Where(m => m != null).Select(m => m.name), StringComparer.Ordinal);
                     if (SidecarStore.KeptFor(sidecar, meshes) is string kept) return kept;
                 }
-                // One look over the project for every object a check would take out; only when one is used, a look per object.
-                anyReference ??= FileIdRebind.References(guid, graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None)
-                    .SelectMany(n => Ids(Transforms(root, graph.PathOf(n), collapsed), guid))).Count > 0;
-                if (anyReference == false) return null;
-                var ids = Ids(Transforms(root, graph.PathOf(node), collapsed), guid).ToList();
-                if (ids.Count == 0) return null;
-                var files = FileIdRebind.References(guid, ids);
+                // One look over the files that use the model, for every object a check would take out.
+                users ??= UsersOf(guid, graph.nodes.Where(n => FaultOf(n, faults) != FbxSceneFaults.None).ToList(), n => n.id,
+                    n => Ids(Transforms(root, graph.PathOf(n), collapsed), guid));
+                var files = users[node.id];
                 return files.Count == 0 ? null
                     : $"{files.Count} scene/prefab file(s) refer to it or to what is under it, override it or add to it ({string.Join(", ", files.Take(3))})";
             };
+        }
+
+        // The files that use one of the objects of each item, by the item's key, looked for in one pass over the files.
+        static Dictionary<TKey, List<string>> UsersOf<T, TKey>(string guid, List<T> items, Func<T, TKey> keyOf, Func<T, IEnumerable<long>> idsOf)
+        {
+            var files = FileIdRebind.References(guid, items.Select(i => (IEnumerable<long>)idsOf(i).ToList()).ToList());
+            var users = new Dictionary<TKey, List<string>>();
+            for (int i = 0; i < items.Count; i++) users[keyOf(items[i])] = files[i];
+            return users;
         }
 
         // An open scene (or the prefab being edited) with unsaved changes that uses the model: an instance of it or of an
@@ -538,41 +646,55 @@ namespace SashaRX.MeshLab
 
         // Why an embedded image must stay: no file holds its bytes (Read compared them; the file unchanged since),
         // or the project refers to the texture Unity made of it inside the model (the map's file has another ID).
-        static string MediaKeep(string assetPath, FbxSceneMedium medium)
+        static Func<FbxSceneMedium, string> MediaKeep(string assetPath, FbxSceneGraph graph, Lazy<string> unsaved, Lazy<List<string>> binary)
         {
-            bool found;
-            try { found = medium.mapFile != null && FbxPolygonSplitFile.SourceFingerprint(medium.mapFile) == medium.mapStamp; }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException) { found = false; }
-            if (!found)
+            // The model's textures and the files that use them looked for once for all the images.
+            var users = new Lazy<Dictionary<FbxSceneMedium, List<string>>>(() => TextureUsers(assetPath, graph.embedded));
+            return medium => MapKeep(medium) ?? TextureKeep(users, medium, unsaved, binary);
+        }
+
+        // Why the image's file cannot stand for it.
+        static string MapKeep(FbxSceneMedium medium)
+        {
+            if (!MapStands(medium))
                 return "no file with its image stands where the FBX names it or beside the model (or it changed since it was compared), so this is its only copy: put the map in the project first";
             // A file outside Assets/ (or the project's Packages/), or one Unity has not imported, is no texture the model can take.
-            if (ImportedAssetPath(medium.mapFile) == null)
-                return $"its image's file '{medium.mapFile}' is no asset Unity has imported (outside Assets/ or not imported yet), so this is its only copy Unity reads: put the map under Assets/ first";
+            return ImportedAssetPath(medium.mapFile) != null ? null
+                : $"its image's file '{medium.mapFile}' is no asset Unity has imported (outside Assets/ or not imported yet), so this is its only copy Unity reads: put the map under Assets/ first";
+        }
+
+        // Who uses, or may use, the texture Unity made of the image inside the model.
+        static string TextureKeep(Lazy<Dictionary<FbxSceneMedium, List<string>>> users, FbxSceneMedium medium, Lazy<string> unsaved, Lazy<List<string>> binary)
+        {
             // An unsaved scene may use the texture Unity made of it: no file says so yet.
-            string unsaved = UnsavedSceneUsing(assetPath);
-            if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and uses the model, maybe its texture: save it first";
-            var binary = FileIdRebind.BinaryDependents(assetPath);
-            if (binary.Count > 0)
-                return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and whether they use its texture cannot be read";
-            string stem = Path.GetFileNameWithoutExtension(medium.name);
-            var ids = new List<long>();
-            foreach (var texture in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<Texture>())
-                if (string.Equals(texture.name, stem, StringComparison.OrdinalIgnoreCase)
-                    && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(texture, out _, out long id)) ids.Add(id);
-            if (ids.Count == 0) return null;
-            var files = FileIdRebind.References(AssetDatabase.AssetPathToGUID(assetPath), ids);
+            if (unsaved.Value != null) return $"the open scene '{unsaved.Value}' has unsaved changes and uses the model, maybe its texture: save it first";
+            if (binary.Value.Count > 0)
+                return $"{binary.Value.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Value.Take(3))}), and whether they use its texture cannot be read";
+            var files = users.Value[medium];
             return files.Count == 0 ? null
                 : $"{files.Count} file(s) use the texture the model holds of it ({string.Join(", ", files.Take(3))}), which would be lost";
         }
 
-        static string AnimationKeep(string assetPath)
+        // The files that use a texture of the model named as each embedded image.
+        static Dictionary<FbxSceneMedium, List<string>> TextureUsers(string assetPath, List<FbxSceneMedium> embedded)
         {
-            string unsaved = UnsavedSceneUsing(assetPath) ?? UnsavedSceneUsingClips(assetPath);
-            if (unsaved != null) return $"the open scene '{unsaved}' has unsaved changes and holds the model or plays its clips: save it first";
+            var textures = new List<(string name, long id)>();
+            foreach (var texture in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<Texture>())
+                if (AssetDatabase.TryGetGUIDAndLocalFileIdentifier(texture, out _, out long id)) textures.Add((texture.name, id));
+            return UsersOf(AssetDatabase.AssetPathToGUID(assetPath), embedded, m => m, m =>
+            {
+                string stem = Path.GetFileNameWithoutExtension(m.name);
+                return textures.Where(t => string.Equals(t.name, stem, StringComparison.OrdinalIgnoreCase)).Select(t => t.id);
+            });
+        }
+
+        static string AnimationKeep(string assetPath, Lazy<string> unsaved, Lazy<List<string>> binary)
+        {
+            string scene = unsaved.Value ?? UnsavedSceneUsingClips(assetPath);
+            if (scene != null) return $"the open scene '{scene}' has unsaved changes and holds the model or plays its clips: save it first";
             // What a file saved as binary refers to cannot be read: its use of the clips is not known.
-            var binary = FileIdRebind.BinaryDependents(assetPath);
-            if (binary.Count > 0)
-                return $"{binary.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Take(3))}), and whether they use its clips cannot be read";
+            if (binary.Value.Count > 0)
+                return $"{binary.Value.Count} file(s) saved as binary use the model ({string.Join(", ", binary.Value.Take(3))}), and whether they use its clips cannot be read";
             var ids = new List<long>();
             foreach (var clip in AssetDatabase.LoadAllAssetsAtPath(assetPath).OfType<AnimationClip>())
                 if (!clip.name.StartsWith("__preview__", StringComparison.Ordinal)
@@ -621,7 +743,13 @@ namespace SashaRX.MeshLab
                 (List<(string path, (long, long) stamp)> read, string changed) verified = default;
                 if (sliced)
                 {
-                    using var wait = UiJob.Wait("Checking the FBX", _ => Verify(full, plan), r => verified = r, .9f);
+                    // The files that use the model are brought up to date beside it, so that the check after it finds them read.
+                    using var wait = UiJob.Wait("Checking the FBX", token =>
+                    {
+                        plan.project?.Refresh(token);
+                        plan.project?.WorkOutNames(token);
+                        return Verify(full, plan);
+                    }, r => verified = r, .9f);
                     while (wait.MoveNext()) yield return wait.Current;
                 }
                 else verified = Verify(full, plan);
@@ -670,8 +798,9 @@ namespace SashaRX.MeshLab
         {
             // A plan made without its scene (by hand): the open scenes alone can be looked at again.
             if (plan.graph == null) return ChangedSinceThePlan(assetPath, plan.edit);
-            var fresh = PlanFor(assetPath, plan.graph, plan.faults);
-            return Narrowed(plan, fresh);
+            using var held = plan.project != null ? FileIdRebind.Use(plan.project) : null;
+            plan.project?.Refresh();
+            return Narrowed(plan, PlanFor(assetPath, plan.graph, plan.faults, project: plan.project));
         }
 
         /// <summary>

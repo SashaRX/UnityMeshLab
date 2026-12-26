@@ -61,14 +61,17 @@ namespace SashaRX.MeshLab
 
         public static EdgeReport Analyze(Mesh mesh,
             out Dictionary<long, EdgeInfo> edges, float hardEdgeAngleDeg = 1f)
+            => Analyze(mesh.vertices, mesh.uv, mesh.triangles, SubmeshTopology.FirstHalves(mesh), out edges, hardEdgeAngleDeg);
+
+        /// <summary>
+        /// The same over the mesh's arrays: no Unity object is touched, so a worker may run it. <paramref name="firstHalves"/>
+        /// tells the quads (<see cref="SubmeshTopology.FirstHalves(Mesh)"/>), null for a mesh with none.
+        /// </summary>
+        internal static EdgeReport Analyze(Vector3[] verts, Vector2[] uv0, int[] tris, bool[] firstHalves,
+            out Dictionary<long, EdgeInfo> edges, float hardEdgeAngleDeg = 1f)
         {
-            var verts   = mesh.vertices;
-            var normals = mesh.normals;
-            var uv0     = mesh.uv;
-            var tris    = mesh.triangles;
             int vertCount = verts.Length;
             int triCount  = tris.Length / 3;
-            bool hasNormals = normals != null && normals.Length == vertCount;
             bool hasUv0     = uv0 != null && uv0.Length == vertCount;
 
             float hardEdgeCos = Mathf.Cos(hardEdgeAngleDeg * Mathf.Deg2Rad);
@@ -77,15 +80,17 @@ namespace SashaRX.MeshLab
             int[] posGroup = BuildPositionGroups(verts, vertCount);
 
             // ── 2. Build edge → face adjacency ──
-            // EdgeKey = sorted pair of position group IDs
+            // EdgeKey = sorted pair of position group IDs. The diagonal Unity splits a quad
+            // along (corner 0 to corner 2, in both halves) is no edge of the model.
             edges = new Dictionary<long, EdgeInfo>(PackedKeyComparer.Instance);
 
             for (int f = 0; f < triCount; f++)
             {
                 int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                AddEdgeFace(edges, posGroup, i0, i1, f);
+                bool first = firstHalves != null && firstHalves[f], second = firstHalves != null && f > 0 && firstHalves[f - 1];
+                if (!second) AddEdgeFace(edges, posGroup, i0, i1, f);
                 AddEdgeFace(edges, posGroup, i1, i2, f);
-                AddEdgeFace(edges, posGroup, i2, i0, f);
+                if (!first) AddEdgeFace(edges, posGroup, i2, i0, f);
             }
 
             // ── 3. Compute face normals for hard edge detection ──
@@ -252,15 +257,15 @@ namespace SashaRX.MeshLab
             const float POS_EPS = 1e-6f;
             float cellSize = POS_EPS * 100f;
 
-            // Hash → list of vertex indices in that cell
-            var cells = new Dictionary<long, List<int>>();
+            // Cell → list of vertex indices in it
+            var cells = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int i = 0; i < vertCount; i++)
             {
-                long h = SpatialHash3D(verts[i], cellSize);
-                if (!cells.TryGetValue(h, out var list))
+                var cell = Vector3Int.FloorToInt(verts[i] / cellSize);
+                if (!cells.TryGetValue(cell, out var list))
                 {
                     list = new List<int>();
-                    cells[h] = list;
+                    cells[cell] = list;
                 }
                 list.Add(i);
             }
@@ -361,25 +366,17 @@ namespace SashaRX.MeshLab
             {
                 for (int b = a + 1; b < edgeVerts.Count; b++)
                 {
+                    // The same two vertices: the surface goes on over the edge, nothing is split.
+                    if (edgeVerts[a] == edgeVerts[b]) continue;
                     bool sameA = Vec2Close(uv0[edgeVerts[a].vA], uv0[edgeVerts[b].vA], UV_EPS);
                     bool sameB = Vec2Close(uv0[edgeVerts[a].vB], uv0[edgeVerts[b].vB], UV_EPS);
 
                     if (sameA && sameB)
-                        hasFoldover = true;  // same UV on both endpoints → foldover
+                        hasFoldover = true;  // split, with the same UV on both endpoints → foldover
                     else
                         hasSeam = true;      // UV differs → seam
                 }
             }
-        }
-
-        // ─── Spatial hash ───
-
-        static long SpatialHash3D(Vector3 v, float cellSize)
-        {
-            long x = (long)Mathf.FloorToInt(v.x / cellSize);
-            long y = (long)Mathf.FloorToInt(v.y / cellSize);
-            long z = (long)Mathf.FloorToInt(v.z / cellSize);
-            return x * 73856093L ^ y * 19349663L ^ z * 83492791L;
         }
 
         // ─── Comparisons ───

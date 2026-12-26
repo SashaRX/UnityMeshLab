@@ -231,6 +231,41 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void APrefabsBackupStandsApartFromThoseOfAModel()
+        {
+            Write("Assets/Crate.prefab", "before");
+            FileBackup kept;
+            using (kept = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project))
+            {
+                Assert.IsNull(FileBackup.Current, "another write's files do not go into it");
+                Write("Assets/Crate.prefab", "after");
+            }
+            Assert.AreEqual("before", File.ReadAllText(Copy(kept, "Assets/Crate.prefab")));
+            StringAssert.StartsWith(Path.GetFullPath(Path.Combine(project, FileBackup.PrefabFolderName)), Path.GetFullPath(kept.Folder));
+            Assert.IsFalse(Directory.Exists(Path.Combine(project, FileBackup.FolderName)), "it takes the place of no FBX's backup");
+
+            var refused = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project);
+            refused.Discard();
+            Assert.IsFalse(Directory.Exists(refused.Folder), "nothing was saved: nothing to put back");
+        }
+
+        [Test]
+        public void ACopiedMetaIsNoCopyOfItsPrefab()
+        {
+            Write("Assets/Crate.prefab", "before");
+            Write("Assets/Crate.prefab.meta", "guid");
+            using (var copied = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project))
+                Assert.IsTrue(copied.HasCopyOf("Assets/Crate.prefab"));
+            using (File.Open(Path.Combine(project, "Assets/Crate.prefab"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var held = FileBackup.OfPrefab("Fix Scene", "Assets/Crate.prefab", project);
+                Assert.IsTrue(held.Any, "its .meta is kept");
+                Assert.IsFalse(held.HasCopyOf("Assets/Crate.prefab"), "another program holds the prefab");
+                held.Discard();
+            }
+        }
+
+        [Test]
         public void ACarriedBackupIsNotTakenByAnotherModelsWrite()
         {
             Write("Assets/Level.unity", "scene");

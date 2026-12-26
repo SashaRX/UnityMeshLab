@@ -2,6 +2,7 @@
 // its mesh in the FBX: the node sits at the root's placement afterwards and its surface stays
 // where it was; the path lookup and the surface comparison the check after the bake uses.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -162,6 +163,83 @@ namespace SashaRX.MeshLab.Tests
             for (int i = 0; i < expected.Length; i++) Assert.Less(Vector3.Distance(expected[i], actual[i]), 1e-4f, message);
         }
 
+        // The rebuild reads the source as the file holds it. The import that ends it, whatever came of the write, is the
+        // model's last one: it has the placement again.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AFailedRebuildLeavesTheCollisionOfTheSourceAtTheRoot(bool overwrite)
+        {
+            string fbxPath = ExportOffsetBench();
+            bool sidecarMode = PostprocessorDefineManager.IsEnabled();
+            string directory = Path.Combine(Path.GetTempPath(), "MeshLab-placement-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(true);
+                Assert.IsTrue(CollisionRootPlacement.PlaceInSidecar(fbxPath));
+                var importer = (ModelImporter)AssetImporter.GetAtPath(fbxPath);
+                importer.isReadable = false;
+                importer.SaveAndReimport();
+                File.Copy(fbxPath, Path.Combine(directory, "Backup.bak"));
+                File.Copy(fbxPath + ".meta", Path.Combine(directory, "Backup.meta.bak"));
+                var operations = new UvToolContext { StandaloneMesh = true }.Assets;
+                operations.HierarchyWriter = (_, __) => throw new IOException("injected exporter failure");
+                var seat = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat").sharedMesh;
+                LogAssert.Expect(LogType.Error, new Regex("Export failed"));
+                Assert.IsFalse(operations.ExportHierarchyGroupPrepared(fbxPath, new List<(MeshEntry, Mesh)> { (new MeshEntry { originalMesh = seat, fbxMesh = seat }, seat) },
+                    overwrite, new MeshAssetOperations.HierarchyExportBatch(), fbxPath, directory, Path.GetFullPath(fbxPath), "Backup"));
+
+                var source = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+                Assert.IsNull(LodHierarchy.OffsetFromRoot(source.transform.root, source.transform));
+            }
+            finally
+            {
+                PostprocessorDefineManager.SetEnabled(sidecarMode);
+                Directory.Delete(directory, true);
+            }
+        }
+
+        [Test]
+        public void CollisionOnlyImportsLeaveThePreviewForTheFinalImport()
+        {
+            string path = ExportOffsetBench();
+            var bytes = File.ReadAllBytes(path);
+            MeshFilter Collision() => AssetDatabase.LoadAssetAtPath<GameObject>(path)
+                .GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            bool mode = PostprocessorDefineManager.IsEnabled();
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(false);
+                UvTransferInputPreparation.Reimport(new List<MeshEntry>(), new List<string> { path });
+                var before = WorldVertices(Collision());
+                var seat = AssetDatabase.LoadAssetAtPath<GameObject>(path).GetComponentsInChildren<MeshFilter>(true)
+                    .Single(f => f.name == "Seat").sharedMesh;
+                var uv2 = Enumerable.Repeat(new Vector2(.25f, .75f), seat.vertexCount).ToArray();
+                var entry = new MeshUv2Entry { meshName = seat.name, uv2 = uv2, targetUvChannel = 1 };
+                SidecarStore.SetCollisionAtRoot(path, new[] { "Seat_COL[0]" });
+                var request = Uv2ForOneImport.Give(path, new List<MeshUv2Entry> { entry });
+                FbxExport.ReimportWithoutSidecars(path, () => AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate));
+                Assert.IsTrue(Uv2ForOneImport.Waits(path), "raw import");
+                Assert.IsFalse(Uv2AssetPostprocessor.bypassPaths.Contains(path));
+                UvTransferInputPreparation.Reimport(new List<MeshEntry>(), new List<string> { path });
+                Assert.IsTrue(Uv2ForOneImport.Waits(path), "UV input import");
+                Assert.IsFalse(Uv2AssetPostprocessor.uvInputPaths.Contains(path));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                Assert.IsFalse(Uv2ForOneImport.Waits(path), "ordinary import");
+                Assert.IsTrue(request.applied);
+                var placed = Collision();
+                Assert.IsNull(LodHierarchy.OffsetFromRoot(placed.transform.root, placed.transform));
+                AssertNear(before, WorldVertices(placed), "collision surface");
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(path));
+            }
+            finally
+            {
+                Uv2ForOneImport.Give(path, null);
+                UvTransferInputPreparation.PutBack(path);
+                PostprocessorDefineManager.SetEnabled(mode);
+            }
+        }
+
         [Test]
         public void PlaceInSidecar_PutsTheNodeAtTheRootOnImportAndLeavesTheFbxAsItIs()
         {
@@ -193,6 +271,13 @@ namespace SashaRX.MeshLab.Tests
                 AssertNear(copyWorld, WorldVertices(copyCol), "the unpacked copy's collision stays where it was in the world");
                 Assert.IsFalse(CollisionRootPlacement.PlaceInSidecar(fbxPath), "nothing is left to place");
 
+                // The import a UV2 run reads its input from may be the last one: it skips the UV2, not the placement.
+                UvTransferInputPreparation.Reimport(new List<MeshEntry>(), new List<string> { fbxPath });
+                var input = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+                Assert.IsNull(LodHierarchy.OffsetFromRoot(input.transform.root, input.transform), "the input of a UV2 run keeps the node at the root's placement");
+                Assert.IsFalse(Uv2AssetPostprocessor.uvInputPaths.Contains(fbxPath), "the mark is for that import alone");
+                UvTransferInputPreparation.PutBack(fbxPath);
+
                 Assert.IsTrue(CollisionRootPlacement.ClearSidecar(fbxPath));
                 CollectionAssert.IsEmpty(SidecarStore.CollisionAtRoot(fbxPath));
                 var back = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
@@ -200,6 +285,85 @@ namespace SashaRX.MeshLab.Tests
                 AssertNear(copyWorld, WorldVertices(copyCol), "and the copy's collision still where it was");
             }
             finally { PostprocessorDefineManager.SetEnabled(sidecarMode); }
+        }
+
+        // The model with a copy in the scene that does not follow it, and where the copy's collision stands.
+        (MeshFilter col, Vector3[] world) UnpackedCopy(string fbxPath)
+        {
+            var copy = Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath)); owned.Add(copy);
+            copy.transform.position = new Vector3(3, 0, -2);
+            var col = copy.GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            return (col, WorldVertices(col));
+        }
+
+        static IEnumerator JobOver()
+        {
+            for (int frame = 0; frame < 5000 && UiJob.Current != null; frame++) yield return null;
+            Assert.IsNull(UiJob.Current, "the job is over");
+        }
+
+        static bool AtRoot(string fbxPath)
+        {
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            var col = model.GetComponentsInChildren<MeshFilter>(true).Single(f => f.name == "Seat_COL");
+            return LodHierarchy.OffsetFromRoot(model.transform, col.transform) == null;
+        }
+
+        [UnityTest]
+        public IEnumerator StartPlaceAndStartClear_GoOverEveryModelAndKeepTheirCopiesInPlace()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            bool sidecarMode = PostprocessorDefineManager.IsEnabled();
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(true);
+                string[] paths = { ExportOffsetBench(), ExportOffsetBench() };
+                var copies = paths.Select(UnpackedCopy).ToList();
+
+                // What the first model's turn changes (its import, its copy set back) must not stop the second's.
+                Assert.IsTrue(CollisionRootPlacement.StartPlace(paths));
+                Assert.IsFalse(CollisionRootPlacement.StartPlace(paths), "one job at a time");
+                yield return JobOver();
+                foreach (string path in paths) Assert.IsTrue(AtRoot(path), path);
+                foreach (var (col, world) in copies) AssertNear(world, WorldVertices(col), "placed on import: the copy's collision stays where it was");
+
+                Assert.IsTrue(CollisionRootPlacement.StartClear(paths));
+                yield return JobOver();
+                foreach (string path in paths) Assert.IsFalse(AtRoot(path), path);
+                foreach (var (col, world) in copies) AssertNear(world, WorldVertices(col), "put back: the copy's collision stays where it was");
+            }
+            finally { PostprocessorDefineManager.SetEnabled(sidecarMode); }
+        }
+
+        [UnityTest]
+        public IEnumerator StartBake_WritesEveryModelAndStopsAtOneWhoseSceneChangedMeanwhile()
+        {
+            Assume.That(UiJob.BusyReason, Is.Null);
+            var answer = FbxOverwritePrompt.Answer;
+            try
+            {
+                FbxOverwritePrompt.Answer = choice => choice.All();
+                string[] paths = { ExportOffsetBench(), ExportOffsetBench() };
+                var copies = paths.Select(UnpackedCopy).ToList();
+                Assert.IsTrue(FbxCollisionPlacement.StartBake(paths));
+                yield return JobOver();
+                foreach (string path in paths) Assert.IsTrue(AtRoot(path), path);
+                foreach (var (col, world) in copies) AssertNear(world, WorldVertices(col), "baked: the copy's collision stays where it was");
+
+                string moved = ExportOffsetBench();
+                var (copy, _) = UnpackedCopy(moved);
+                var bytes = File.ReadAllBytes(moved);
+                LogAssert.Expect(LogType.Warning, new Regex("was not written: something in an open scene or the project changed meanwhile"));
+                Assert.IsTrue(FbxCollisionPlacement.StartBake(new[] { moved }));
+                // What uses the collision is being read: the user moves the copy. (Unity tells of it some frames later.)
+                for (int frame = 0; frame < 5000 && UiJob.Current != null && UvProgress.Current.fraction <= 0f; frame++) yield return null;
+                Assert.IsNotNull(UiJob.Current, "the job is still at work");
+                Undo.RecordObject(copy.transform.parent, "Move");
+                copy.transform.parent.position += Vector3.right;
+                yield return JobOver();
+                CollectionAssert.AreEqual(bytes, File.ReadAllBytes(moved), "the file is as it was");
+            }
+            finally { FbxOverwritePrompt.Answer = answer; }
         }
 #endif
     }

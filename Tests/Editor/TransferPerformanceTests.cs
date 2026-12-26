@@ -433,14 +433,14 @@ namespace SashaRX.MeshLab.Tests
                 :Rectangle(0,0,3+id%5,2+id%7)).ToArray();
             var original=source.Select(p=>p.ToArray()).ToArray();
             var options=new ReverseUvTransfer.Options {padding=2,rotateCharts=rotate};
-            var baseline=ReverseUvFamilyPacking.Pack(source,options,default,out int side,out float scale);
+            var baseline=ReverseUvFamilyPacking.Pack(source,options,default,out int side);
             var before=baseline.Select(p=>p.ToArray()).ToArray();
             Vector2[][] Run(bool indexed,out ReverseUvFootprintPacking.Diagnostics diagnostics,
-                out System.Collections.Generic.List<(int group,int canvas,Vector2[] points)> trace,out float density,out bool improved)
+                out System.Collections.Generic.List<(int group,int canvas,Vector2[] points)> trace,out bool improved)
             {
                 var calls=new System.Collections.Generic.List<(int,int,Vector2[])>();
                 diagnostics=new ReverseUvFootprintPacking.Diagnostics();
-                options.indexFootprintSearch=indexed;options.fillFinalAtlas=true;options.cacheCollisionRows=collisionRows;
+                options.indexFootprintSearch=indexed;options.cacheCollisionRows=collisionRows;
                 options.nativeFootprintSearch=indexed && native;options.footprintSearchApi=library?.api;
                 options.reuseOccupancySnapshots=collisionRows;
                 bool Valid(int group,Vector2[] points,int canvas)
@@ -450,14 +450,13 @@ namespace SashaRX.MeshLab.Tests
                     return group==0?points.SequenceEqual(before[0])
                         :points.Min(p=>p.x)%1!=0 || (int)points.Min(p=>p.y)%3!=0;
                 }
-                var result=ReverseUvFootprintPacking.Improve(source,baseline,side,scale,options,default,Valid,
-                    out density,out improved,diagnostics,testNative:false);
+                var result=ReverseUvFootprintPacking.Improve(source,baseline,side,options,default,Valid,out improved,diagnostics);
                 trace=calls;return result;
             }
-            var reference=Run(false,out var slow,out var slowTrace,out float slowDensity,out bool slowImproved);
-            var indexed=Run(true,out var fast,out var fastTrace,out float fastDensity,out bool fastImproved);
+            var reference=Run(false,out var slow,out var slowTrace,out bool slowImproved);
+            var indexed=Run(true,out var fast,out var fastTrace,out bool fastImproved);
             Assert.Greater(slowTrace.Count,20);
-            Assert.AreEqual(slowDensity,fastDensity);Assert.AreEqual(slowImproved,fastImproved);
+            Assert.AreEqual(slowImproved,fastImproved);
             Assert.AreEqual(slow.tighteningWork,fast.tighteningWork);Assert.AreEqual(slow.repackingWork,fast.repackingWork);
             Assert.AreEqual(slow.validations,fast.validations);Assert.AreEqual(slow.completedOrders,fast.completedOrders);
             Assert.AreEqual(slow.retainedFamilies,fast.retainedFamilies);CollectionAssert.AreEqual(slow.refusedOrders,fast.refusedOrders);
@@ -534,11 +533,11 @@ namespace SashaRX.MeshLab.Tests
         {
             var source=new[] {Rectangle(0,0,20,8),Rectangle(0,0,8,8)};
             var options=new ReverseUvTransfer.Options {padding=2,indexFootprintSearch=indexed,performance=new TransferPerformanceProfile()};
-            var baseline=ReverseUvFamilyPacking.Pack(source,options,default,out int side,out float scale);
+            var baseline=ReverseUvFamilyPacking.Pack(source,options,default,out int side);
             using var cancellation=new CancellationTokenSource();
             int audits=0;
-            Assert.Throws<OperationCanceledException>(()=>ReverseUvFootprintPacking.Improve(source,baseline,side,scale,options,
-                cancellation.Token,(group,points,canvas)=>{if(++audits==5) cancellation.Cancel();return false;},out _,out _));
+            Assert.Throws<OperationCanceledException>(()=>ReverseUvFootprintPacking.Improve(source,baseline,side,options,
+                cancellation.Token,(group,points,canvas)=>{if(++audits==5) {cancellation.Cancel();} return false;},out _));
             Assert.GreaterOrEqual(audits,5);Assert.LessOrEqual(audits,64);
             Assert.AreEqual(1,options.performance.samples.Count(s=>s.stage=="Footprint candidate search"));
             Assert.AreEqual(1,options.performance.samples.Count(s=>s.stage=="Footprint placement audits"));

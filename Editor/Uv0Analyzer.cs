@@ -73,16 +73,28 @@ namespace SashaRX.MeshLab
         //  Analyze: detect issues without modifying mesh
         // ═══════════════════════════════════════════════════════════
 
-        public static Uv0Report Analyze(Mesh mesh)
-        {
-            var report = new Uv0Report { meshName = mesh.name };
+        public static Uv0Report Analyze(Mesh mesh) => Analyzing(mesh)();
 
+        /// <summary>
+        /// <see cref="Analyze"/> in two halves: the mesh is read here, on the main thread, and the returned work makes the
+        /// report of what was read. It touches no Unity object, so it may run on a worker.
+        /// </summary>
+        internal static Func<Uv0Report> Analyzing(Mesh mesh)
+        {
+            string name = mesh.name;
             var verts = mesh.vertices;
             var normals = mesh.normals;
             var uv0 = mesh.uv;
             var tris = mesh.triangles;
+            var channels = uv0 == null || uv0.Length == 0 ? null : new WeldChannels(mesh);
+            return () => Analyze(name, verts, normals, uv0, tris, channels);
+        }
 
-            int vertCount = mesh.vertexCount;
+        static Uv0Report Analyze(string meshName, Vector3[] verts, Vector3[] normals, Vector2[] uv0, int[] tris, WeldChannels channels)
+        {
+            var report = new Uv0Report { meshName = meshName };
+
+            int vertCount = verts.Length;
             int faceCount = tris.Length / 3;
 
             report.totalVertices = vertCount;
@@ -90,14 +102,14 @@ namespace SashaRX.MeshLab
 
             if (uv0 == null || uv0.Length == 0)
             {
-                UvtLog.Warn($"[UV0Analyze] '{mesh.name}': no UV0");
+                UvtLog.Warn($"[UV0Analyze] '{meshName}': no UV0");
                 return report;
             }
 
             bool hasNormals = normals != null && normals.Length == vertCount;
 
             // ── 1. False seams ──
-            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh));
+            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, channels);
             report.falseSeamPairs = weldMap.Count;
 
             // Count unique vertices that would be removed
@@ -167,34 +179,30 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// The vertices a Weld in this mode would merge into others; strict, the false seams
-        /// <see cref="Analyze"/> counts.
+        /// The vertices a Weld in this mode would merge, each with the vertex it goes into; strict, the false seams
+        /// <see cref="Analyze"/> counts. In two parts: the mesh is read here, and the search handed back touches no
+        /// Unity object, so a worker may run it. It finds none on a mesh that cannot be read.
         /// </summary>
-        internal static int WeldPairs(Mesh mesh, WeldMode mode)
+        internal static Func<Dictionary<int, int>> ReadWeldMap(Mesh mesh, WeldMode mode)
         {
-            if (mesh == null || !mesh.isReadable) return 0;
+            if (mesh == null || !mesh.isReadable) return () => new Dictionary<int, int>();
             var verts = mesh.vertices;
             var normals = mesh.normals;
             var uv0 = mesh.uv ?? Array.Empty<Vector2>();
-            if (uv0.Length == 0 && mode == WeldMode.Strict) return 0;
+            if (uv0.Length == 0 && mode == WeldMode.Strict) return () => new Dictionary<int, int>();
             bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
-            return BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh), mode).Count;
+            var channels = new WeldChannels(mesh);
+            return () => BuildWeldMap(verts, uv0, normals, hasNormals, channels, mode);
         }
 
         /// <summary>
-        /// The vertices a Weld in this mode would join, the kept one and the merged ones alike;
-        /// empty when there are none. Cleanup draws them on the model.
+        /// The vertices a Weld would join by <see cref="ReadWeldMap"/>'s map, the kept one and the merged ones alike.
+        /// Cleanup draws them on the model.
         /// </summary>
-        internal static HashSet<int> WeldVertices(Mesh mesh, WeldMode mode)
+        internal static HashSet<int> WeldVertices(Dictionary<int, int> weldMap)
         {
             var result = new HashSet<int>();
-            if (mesh == null || !mesh.isReadable) return result;
-            var verts = mesh.vertices;
-            var normals = mesh.normals;
-            var uv0 = mesh.uv ?? Array.Empty<Vector2>();
-            if (uv0.Length == 0 && mode == WeldMode.Strict) return result;
-            bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
-            foreach (var kv in BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh), mode))
+            foreach (var kv in weldMap)
             {
                 result.Add(kv.Key);
                 result.Add(kv.Value);
@@ -207,7 +215,13 @@ namespace SashaRX.MeshLab
         /// (duplicate position+UV0+normal). Used by LOD Setup's problem preview.
         /// Returns null if no false seams found or mesh has no UV0.
         /// </summary>
-        internal static HashSet<int> GetFalseSeamVertices(Mesh mesh)
+        internal static HashSet<int> GetFalseSeamVertices(Mesh mesh) => ReadFalseSeams(mesh)?.Invoke();
+
+        /// <summary>
+        /// <see cref="GetFalseSeamVertices"/> in two parts: the mesh is read here, and the search handed back touches
+        /// no Unity object, so a worker may run it. Null when the mesh cannot be read or has no UV0.
+        /// </summary>
+        internal static Func<HashSet<int>> ReadFalseSeams(Mesh mesh)
         {
             if (mesh == null || !mesh.isReadable) return null;
             var verts = mesh.vertices;
@@ -215,7 +229,12 @@ namespace SashaRX.MeshLab
             var uv0 = mesh.uv;
             if (uv0 == null || uv0.Length == 0) return null;
             bool hasNormals = normals != null && normals.Length == mesh.vertexCount;
-            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, new WeldChannels(mesh));
+            var channels = new WeldChannels(mesh);
+            return () => FalseSeams(BuildWeldMap(verts, uv0, normals, hasNormals, channels));
+        }
+
+        static HashSet<int> FalseSeams(Dictionary<int, int> weldMap)
+        {
             if (weldMap.Count == 0) return null;
             // Both keys (source) and values (target) are seam vertices
             var result = new HashSet<int>();
@@ -330,7 +349,10 @@ namespace SashaRX.MeshLab
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static bool WeldInPlace(Mesh mesh) => WeldInPlace(mesh, WeldMode.Strict);
 
-        internal static bool WeldInPlace(Mesh mesh, WeldMode mode)
+        internal static bool WeldInPlace(Mesh mesh, WeldMode mode) => WeldInPlace(mesh, mode, null);
+
+        /// <summary>The weld by a map <see cref="ReadWeldMap"/> found on this mesh, or on one it is a copy of; null: found here.</summary>
+        internal static bool WeldInPlace(Mesh mesh, WeldMode mode, Dictionary<int, int> weldMap)
         {
             var verts = mesh.vertices;
             var normals = mesh.normals;
@@ -348,7 +370,7 @@ namespace SashaRX.MeshLab
 
             bool hasNormals = normals != null && normals.Length == vertCount;
             var channels = new WeldChannels(mesh);
-            var weldMap = BuildWeldMap(verts, uv0, normals, hasNormals, channels, mode);
+            weldMap ??= BuildWeldMap(verts, uv0, normals, hasNormals, channels, mode);
             if (weldMap.Count == 0) return false;
 
             // Remap index buffer
@@ -468,10 +490,10 @@ namespace SashaRX.MeshLab
             float srcDiag = (srcMax - srcMin).magnitude;
             float srcCellSize = Mathf.Max(srcDiag / Mathf.Max(Mathf.Pow(sVertCount, 0.333f), 1f), 1e-5f);
 
-            var srcGrid = new Dictionary<long, List<int>>();
+            var srcGrid = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int s = 0; s < sVertCount; s++)
             {
-                long key = SpatialKey(sVerts[s], srcCellSize);
+                var key = Vector3Int.FloorToInt(sVerts[s] / srcCellSize);
                 if (!srcGrid.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
@@ -486,9 +508,7 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < tVertCount; i++)
             {
                 Vector3 tp = tVerts[i];
-                int cx = Mathf.FloorToInt(tp.x / srcCellSize);
-                int cy = Mathf.FloorToInt(tp.y / srcCellSize);
-                int cz = Mathf.FloorToInt(tp.z / srcCellSize);
+                var cell = Vector3Int.FloorToInt(tp / srcCellSize);
 
                 float bestDist = float.MaxValue;
                 int bestSrc = -1;
@@ -497,10 +517,7 @@ namespace SashaRX.MeshLab
                 for (int dy = -1; dy <= 1; dy++)
                 for (int dz = -1; dz <= 1; dz++)
                 {
-                    long nKey = (long)(cx + dx) * 73856093L ^
-                                (long)(cy + dy) * 19349663L ^
-                                (long)(cz + dz) * 83492791L;
-                    if (!srcGrid.TryGetValue(nKey, out var bucket)) continue;
+                    if (!srcGrid.TryGetValue(cell + new Vector3Int(dx, dy, dz), out var bucket)) continue;
                     for (int bi = 0; bi < bucket.Count; bi++)
                     {
                         int s = bucket[bi];
@@ -532,10 +549,10 @@ namespace SashaRX.MeshLab
             //   Foldover (same UV0): weld unconditionally — genuinely duplicate verts
             //   Seam (different UV0): weld only if same source shell
             float cellSize = POS_EPS * 100f;
-            var cells = new Dictionary<long, List<int>>();
+            var cells = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int i = 0; i < tVertCount; i++)
             {
-                long key = SpatialKey(tVerts[i], cellSize);
+                var key = Vector3Int.FloorToInt(tVerts[i] / cellSize);
                 if (!cells.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
@@ -715,49 +732,63 @@ namespace SashaRX.MeshLab
         public static Mesh UvEdgeWeld(Mesh mesh, float uvThreshold = 0.002f, bool relativeToEdges = true)
         {
             if (mesh == null) return null;
+            var source = ReadEdgeWeld(mesh);
+            var welded = source == null ? null : WeldEdges(source, uvThreshold, relativeToEdges);
+            return welded == null ? mesh : welded.ToMesh();
+        }
 
-            var verts   = mesh.vertices;
-            var uv0List = new List<Vector2>();
-            mesh.GetUVs(0, uv0List);
-            if (uv0List.Count != verts.Length) return mesh;
-            var uv0 = uv0List.ToArray();
+        /// <summary>
+        /// What <see cref="WeldEdges"/> takes of a mesh, read on the main thread. Null for a mesh the weld leaves as it is
+        /// without a look at its edges: no UV0, no triangles, or a submesh of lines or points.
+        /// </summary>
+        internal static EdgeWeldSource ReadEdgeWeld(Mesh mesh)
+        {
+            var source = new EdgeWeldSource(mesh);
+            if (source.uv0 == null || !CanWeld(source.topology, mesh, "UvEdgeWeld")) return null;
+            return source.topology.Triangles.Length / 3 == 0 ? null : source;
+        }
 
+        /// <summary>
+        /// The weld of <see cref="UvEdgeWeld"/> over what was read of a mesh: it touches no Unity object, so it may run on a
+        /// worker. Null when the mesh stays as it is.
+        /// </summary>
+        internal static EdgeWelded WeldEdges(EdgeWeldSource source, float uvThreshold = 0.002f, bool relativeToEdges = true)
+        {
+            var verts = source.verts;
+            var uv0 = source.uv0;
             int vertCount = verts.Length;
 
-            var tangents = mesh.tangents;
-            bool hasTangents = tangents != null && tangents.Length == vertCount;
+            var tangents = source.tangents;
+            bool hasTangents = tangents != null;
 
             // All submesh triangles in one array; Apply restores each submesh's topology.
-            var topology = SubmeshTopology.Capture(mesh);
-            if (!CanWeld(topology, mesh, "UvEdgeWeld")) return mesh;
-            int[] tris = topology.Triangles;
+            int[] tris = source.topology.Triangles;
             int triCount = tris.Length / 3;
-            if (triCount == 0) return mesh;
 
             // ── 1. Build position groups ──
             // Vertices at same 3D position → same group ID.
-            // SpatialKey uses XOR hash which can have collisions, so we must verify
-            // actual position distance within each hash bucket to avoid merging
+            // A cell may hold two positions farther apart than posEps, so we must verify
+            // actual position distance within each cell to avoid merging
             // vertices at different positions (which causes geometric stretching).
             const float posEps = 1e-5f;
             int[] posGroup = new int[vertCount];
             int nextGroup = 0;
 
-            // Hash buckets: SpatialKey → list of vertex indices
-            var hashBuckets = new Dictionary<long, List<int>>();
+            // Buckets: cell → list of vertex indices
+            var buckets = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
             for (int i = 0; i < vertCount; i++)
             {
-                long h = SpatialKey(verts[i], posEps);
-                if (!hashBuckets.TryGetValue(h, out var bucket))
+                var cell = Vector3Int.FloorToInt(verts[i] / posEps);
+                if (!buckets.TryGetValue(cell, out var bucket))
                 {
                     bucket = new List<int>();
-                    hashBuckets[h] = bucket;
+                    buckets[cell] = bucket;
                 }
                 bucket.Add(i);
             }
 
             // Within each bucket, split into sub-groups by actual position distance
-            foreach (var bucket in hashBuckets.Values)
+            foreach (var bucket in buckets.Values)
             {
                 // Track which sub-group each bucket member belongs to
                 // subGroupLeaders[k] = first vertex index of sub-group k
@@ -816,9 +847,9 @@ namespace SashaRX.MeshLab
             try
             {
                 var uvShells = UvShellExtractor.Extract(uv0, tris);
-                if (uvShells != null && uvShells.Count >= 2)
+                shellCountForLog = uvShells.Count;
+                if (uvShells.Count >= 2)
                 {
-                    shellCountForLog = uvShells.Count;
                     for (int i = 0; i < vertCount; i++) vertShell[i] = -1;
                     for (int si = 0; si < uvShells.Count; si++)
                     {
@@ -836,7 +867,7 @@ namespace SashaRX.MeshLab
                         });
                     if (blocked > 0)
                     {
-                        UvtLog.Verbose($"[UV0Fix] UvEdgeWeld '{mesh.name}': "
+                        UvtLog.Verbose($"[UV0Fix] UvEdgeWeld '{source.name}': "
                             + $"{blocked} instance-pair shell pair(s) flagged "
                             + $"(of {uvShells.Count} shells); cross-pair welds blocked");
                     }
@@ -844,7 +875,7 @@ namespace SashaRX.MeshLab
             }
             catch (Exception ex)
             {
-                UvtLog.Warn($"[UV0Fix] UvEdgeWeld '{mesh.name}': instance-pair "
+                UvtLog.Warn($"[UV0Fix] UvEdgeWeld '{source.name}': instance-pair "
                     + $"detection failed ({ex.Message}); falling back to "
                     + $"unconditional weld (legacy behaviour)");
                 instanceShells = null;
@@ -929,7 +960,7 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            if (weldCount == 0) return mesh;
+            if (weldCount == 0) return null;
 
             // ── 3a. A weld never takes a face away: a triangle whose distinct corners now share one vertex would leave
             // the mesh with fewer faces than its file, which no channel save can carry. Such a mesh is left unwelded.
@@ -942,15 +973,14 @@ namespace SashaRX.MeshLab
             }
             if (collapsed > 0)
             {
-                UvtLog.Warn($"[UV0Fix] UvEdgeWeld '{mesh.name}': the weld would join corners of {collapsed} triangle(s) and drop their faces; " +
+                UvtLog.Warn($"[UV0Fix] UvEdgeWeld '{source.name}': the weld would join corners of {collapsed} triangle(s) and drop their faces; " +
                     "the mesh is left unwelded so its faces stay those of its file.");
-                return mesh;
+                return null;
             }
 
             // ── 3b. VALIDATE: ensure merged vertices are actually co-located ──
-            // SpatialKey uses XOR hash which can have collisions — two vertices at
-            // DIFFERENT positions could end up in the same position group, causing
-            // incorrect merges that produce geometric stretching.
+            // Two vertices at DIFFERENT positions in the same position group would be
+            // merged incorrectly, which produces geometric stretching.
             {
                 int badMerges = 0;
                 int undone = 0;
@@ -969,14 +999,14 @@ namespace SashaRX.MeshLab
                 }
                 if (badMerges > 0)
                 {
-                    UvtLog.Warn($"[UV0Fix] UvEdgeWeld '{mesh.name}': detected {badMerges} bad merges " +
+                    UvtLog.Warn($"[UV0Fix] UvEdgeWeld '{source.name}': detected {badMerges} bad merges " +
                                 $"(vertices at different positions merged due to hash collision), " +
                                 $"undone {undone} merges to prevent stretching");
                     // Recount actual welds after undo
                     int actualWelds = 0;
                     for (int i = 0; i < vertCount; i++)
                         if (welds.Find(i) != i) actualWelds++;
-                    if (actualWelds == 0) return mesh;
+                    if (actualWelds == 0) return null;
                 }
             }
 
@@ -1000,29 +1030,19 @@ namespace SashaRX.MeshLab
                 newTris[i] = compactMap[newTris[i]];
 
             // Copy attributes
-            var normals = mesh.normals;
-            bool hasNormals = normals != null && normals.Length == vertCount;
-            var uv1List = new List<Vector2>();
-            mesh.GetUVs(1, uv1List);
-            bool hasUv1 = uv1List.Count == vertCount;
-            Vector2[] uv1 = hasUv1 ? uv1List.ToArray() : null;
-            var colors = mesh.colors;
-            bool hasColors = colors != null && colors.Length == vertCount;
-            var boneWeights = mesh.boneWeights;
-            bool hasBW = boneWeights != null && boneWeights.Length == vertCount;
+            var normals = source.normals;
+            bool hasNormals = normals != null;
+            var uv1 = source.uv1;
+            bool hasUv1 = uv1 != null;
+            var colors = source.colors;
+            bool hasColors = colors != null;
+            var boneWeights = source.boneWeights;
+            bool hasBW = boneWeights != null;
 
-            // Read UV channels 2-7 for interpolation during weld
-            const int UV_INTERP_START = 2;
-            const int UV_INTERP_END = 8;
-            var extraUvData = new List<Vector4>[UV_INTERP_END];
-            bool[] hasExtraUv = new bool[UV_INTERP_END];
-            for (int ch = UV_INTERP_START; ch < UV_INTERP_END; ch++)
-            {
-                var uvList = new List<Vector4>();
-                mesh.GetUVs(ch, uvList);
-                hasExtraUv[ch] = uvList.Count == vertCount;
-                extraUvData[ch] = hasExtraUv[ch] ? uvList : null;
-            }
+            // UV channels 2-7 are interpolated during the weld
+            const int UV_INTERP_START = EdgeWeldSource.FirstExtraUv;
+            const int UV_INTERP_END = EdgeWeldSource.UvChannels;
+            var extraUvData = source.extraUvs;
 
             // Build Union-Find group membership for UV2+ interpolation.
             // groupMembers[root] = list of all original vertex indices in that group.
@@ -1047,7 +1067,7 @@ namespace SashaRX.MeshLab
             BoneWeight[] newBW    = hasBW       ? new BoneWeight[newVertCount] : null;
             var newExtraUv = new List<Vector4>[UV_INTERP_END];
             for (int ch = UV_INTERP_START; ch < UV_INTERP_END; ch++)
-                if (hasExtraUv[ch]) newExtraUv[ch] = new List<Vector4>(new Vector4[newVertCount]);
+                if (extraUvData[ch] != null) newExtraUv[ch] = new List<Vector4>(new Vector4[newVertCount]);
 
             // Track which compact slots have been written (for averaging)
             var slotWritten = new bool[newVertCount];
@@ -1072,8 +1092,8 @@ namespace SashaRX.MeshLab
                     var members = groupMembers[root];
                     for (int ch = UV_INTERP_START; ch < UV_INTERP_END; ch++)
                     {
-                        if (!hasExtraUv[ch]) continue;
                         var srcUv = extraUvData[ch];
+                        if (srcUv == null) continue;
                         Vector4 sum = Vector4.zero;
                         int count = 0;
                         for (int m = 0; m < members.Count; m++)
@@ -1089,41 +1109,28 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            // A welded mesh keeps the source's 32-bit indices when it still needs them.
-            var result = new Mesh { indexFormat = newVertCount > 65535 ? UnityEngine.Rendering.IndexFormat.UInt32 : mesh.indexFormat };
-            result.name = mesh.name;
-            result.vertices = newVerts;
-            result.uv = newUv0;
-            if (hasNormals)  result.normals  = newNormals;
-            if (hasTangents) result.tangents = newTangents;
-            if (hasUv1) result.SetUVs(1, newUv1);
-            if (hasColors) result.colors = newColors;
-            if (hasBW) result.boneWeights = newBW;
-            for (int ch = UV_INTERP_START; ch < UV_INTERP_END; ch++)
-                if (hasExtraUv[ch]) result.SetUVs(ch, newExtraUv[ch]);
-
-            topology.Apply(result, newTris);
-
-            if (mesh.bindposes != null && mesh.bindposes.Length > 0)
-                result.bindposes = mesh.bindposes;
-
-            result.RecalculateBounds();
-
-            int shellsBefore = UvShellExtractor.Extract(uv0, tris).Count;
-            int shellsAfter  = UvShellExtractor.Extract(newUv0, newTris).Count;
+            // The shells are gone through once more for this line alone, so only where the log shows it.
+            int shellsAfter = UvtLog.Current >= UvtLog.Level.Verbose ? UvShellExtractor.Extract(newUv0, newTris).Count : 0;
             int removed = vertCount - newVertCount;
-            UvtLog.Verbose($"[UV0Fix] UvEdgeWeld '{mesh.name}': " +
+            UvtLog.Verbose($"[UV0Fix] UvEdgeWeld '{source.name}': " +
                       $"welded {weldCount} pairs, removed {removed} verts " +
                       $"({vertCount} → {newVertCount}), " +
-                      $"shells {shellsBefore} → {shellsAfter}");
+                      $"shells {shellCountForLog} → {shellsAfter}");
 
             // After the merge, run TBN sanity. UvEdgeWeld writes through Union-Find
             // groups so different merged vertices may have had opposing tangent.w —
             // this is exactly the case the user asked us to surface as an error.
-            TangentValidator.ValidateAfterWeld(mesh, result, "UvEdgeWeld");
-            ValidateUnionFindTangentHandedness(mesh, welds, "UvEdgeWeld");
+            if (hasTangents)
+            {
+                TangentValidator.ValidateTangentsW(newTangents, source.name, "UvEdgeWeld");
+                ValidateUnionFindTangentHandedness(tangents, source.name, welds, "UvEdgeWeld");
+            }
 
-            return result;
+            return new EdgeWelded(source, newVerts, newTris)
+            {
+                uv0 = newUv0, normals = newNormals, tangents = newTangents, uv1 = newUv1,
+                colors = newColors, boneWeights = newBW, extraUvs = newExtraUv,
+            };
         }
 
         // ═══════════════════════════════════════════════════════════
@@ -1132,12 +1139,8 @@ namespace SashaRX.MeshLab
         //  resulting normal-mapped lighting will flip on one side, so
         //  warn loudly when the input mesh had tangents.
         // ═══════════════════════════════════════════════════════════
-        static void ValidateUnionFindTangentHandedness(Mesh sourceMesh, DisjointSet welds, string operation)
+        static void ValidateUnionFindTangentHandedness(Vector4[] srcTan, string meshName, DisjointSet welds, string operation)
         {
-            if (sourceMesh == null || welds == null) return;
-            var srcTan = sourceMesh.tangents;
-            if (srcTan == null || srcTan.Length != welds.Count) return;
-
             var rootSign = new Dictionary<int, int>();
             int conflictVerts = 0;
             int firstConflictRoot = -1;
@@ -1161,7 +1164,7 @@ namespace SashaRX.MeshLab
             }
 
             if (conflictVerts > 0)
-                UvtLog.Warn($"[TBN] {operation} '{sourceMesh.name}': merged {conflictVerts} vertices with opposing tangent.w handedness " +
+                UvtLog.Warn($"[TBN] {operation} '{meshName}': merged {conflictVerts} vertices with opposing tangent.w handedness " +
                             $"(first conflict at root vertex {firstConflictRoot}) — normal map shading may flip across the merged seam");
         }
 
@@ -1201,7 +1204,8 @@ namespace SashaRX.MeshLab
         // ═══════════════════════════════════════════════════════════
         //  Build weld map: duplicate vertex → keep vertex
         //  Groups vertices by quantized position, then checks
-        //  UV0 + normal within epsilon.
+        //  UV0 + normal within epsilon. Two that no submesh has both
+        //  of stay apart: Unity gives each submesh vertices of its own.
         // ═══════════════════════════════════════════════════════════
 
         static Dictionary<int, int> BuildWeldMap(
@@ -1213,11 +1217,11 @@ namespace SashaRX.MeshLab
 
             // Spatial hash: quantize position to grid cells
             float cellSize = POS_EPS * 100f; // generous cell to catch all candidates
-            var cells = new Dictionary<long, List<int>>();
+            var cells = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
 
             for (int i = 0; i < vertCount; i++)
             {
-                long key = SpatialKey(verts[i], cellSize);
+                var key = Vector3Int.FloorToInt(verts[i] / cellSize);
                 if (!cells.TryGetValue(key, out var list))
                 {
                     list = new List<int>();
@@ -1250,6 +1254,7 @@ namespace SashaRX.MeshLab
 
                         // vj is duplicate of vi — map vj → vi (keep lower index)
                         weldMap[vj] = vi;
+                        channels.Joined(vi, vj);
                     }
                 }
             }
@@ -1278,10 +1283,18 @@ namespace SashaRX.MeshLab
             readonly Vector4[] tangents;
             readonly Color[] colors;
             readonly BoneWeight[] boneWeights;
+            // The submeshes each vertex is drawn by, a bit each (one bit for every 64th); null for a mesh of one.
+            readonly ulong[] submeshes;
 
             internal WeldChannels(Mesh mesh)
             {
                 int count = mesh.vertexCount;
+                if (mesh.subMeshCount > 1)
+                {
+                    submeshes = new ulong[count];
+                    for (int s = 0; s < mesh.subMeshCount; s++)
+                        foreach (int v in mesh.GetIndices(s)) submeshes[v] |= 1UL << (s & 63);
+                }
                 for (int ch = 0; ch < 8; ch++)
                 {
                     var attribute = UnityEngine.Rendering.VertexAttribute.TexCoord0 + ch;
@@ -1305,10 +1318,17 @@ namespace SashaRX.MeshLab
             // By position, UVs and the tangents that follow them do not keep vertices apart.
             internal bool Same(int a, int b, WeldMode mode)
             {
+                if (submeshes != null && (submeshes[a] & submeshes[b]) == 0) return false;
                 if (mode == WeldMode.Strict && !SameUvs(a, b)) return false;
                 if (colors != null && !Vec4Equal(colors[a], colors[b], NORMAL_EPS)) return false;
                 if (boneWeights != null && !boneWeights[a].Equals(boneWeights[b])) return false;
                 return true;
+            }
+
+            // The kept vertex is drawn by the submeshes of both.
+            internal void Joined(int kept, int merged)
+            {
+                if (submeshes != null) submeshes[kept] |= submeshes[merged];
             }
 
             bool SameUvs(int a, int b)
@@ -1381,15 +1401,6 @@ namespace SashaRX.MeshLab
             float smallerArea = Mathf.Min(aArea, bArea);
             const float kInstanceOverlapFrac = 0.5f;
             return smallerArea > 0f && interArea / smallerArea >= kInstanceOverlapFrac;
-        }
-
-        static long SpatialKey(Vector3 v, float cellSize)
-        {
-            long x = (long)Mathf.FloorToInt(v.x / cellSize);
-            long y = (long)Mathf.FloorToInt(v.y / cellSize);
-            long z = (long)Mathf.FloorToInt(v.z / cellSize);
-            // Simple hash combine
-            return x * 73856093L ^ y * 19349663L ^ z * 83492791L;
         }
 
         static bool VecEqual(Vector3 a, Vector3 b, float eps)

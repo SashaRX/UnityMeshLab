@@ -28,7 +28,7 @@ The tabs of the group **Level** work on the open scenes, not on the selected obj
 
 Over the tab stands the fold **Target**: the selected object, the prefab it is a copy of, and the FBX under them. A change on the object stays with this copy, a change of the prefab reaches every copy, a change of the FBX reaches everything that uses the file. A click on a row shows the file or the object in Unity. In [reStruct](restruct.md) a click on a Model row also chooses the FBX to work on.
 
-Where a tab can write to more than one of them, a setting beside its button asks which. On a prefab it warns: "Changes Crate.prefab at once. No Undo."
+Where a tab can write to more than one of them, a setting beside its button asks which. On a prefab it warns: "Changes Crate.prefab at once. No Undo. The file as it was is kept."
 
 ## The rows at the top
 

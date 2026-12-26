@@ -132,8 +132,10 @@ namespace SashaRX.MeshLab
                 // Serialize and audit before publishing any mesh: a failed validation cannot
                 // leave a partly updated LOD chain. The audit's report goes to disk only at the
                 // Verbose log level, and a failed write is logged, never a reason to withhold the result.
-                var json = ReverseUvAudit.Provenance(result.report);
-                var audit = ReverseUvAudit.Measure(result, levels);
+                (string[] json, ReverseUvAudit.Audit audit) Audited() => (ReverseUvAudit.Provenance(result.report),
+                    ReverseUvAudit.Measure(result, levels, prepared.outputs, cancellation.Token));
+                var (json, audit) = useAsync ? await Task.Run(Audited, cancellation.Token) : Audited();
+                cancellation.Token.ThrowIfCancellationRequested();
                 string auditPath = null;
                 if (UvtLog.Current >= UvtLog.Level.Verbose)
                 {

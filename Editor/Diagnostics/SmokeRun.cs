@@ -52,9 +52,6 @@ namespace SashaRX.MeshLab
 
         static Run running;
 
-        /// <summary>Whether a run is going on.</summary>
-        internal static bool Running => running != null;
-
         [MenuItem(Menu + "Run the List", validate = true)]
         static bool CanRunList() => DebugUi.Enabled && running == null && UiJob.BusyReason == null;
 
@@ -614,8 +611,7 @@ namespace SashaRX.MeshLab
                 foreach (var entry in entries)
                 {
                     var mesh = Counted(entry);
-                    if (!mesh) continue;
-                    for (int sub = 0; sub < mesh.subMeshCount; sub++) tris += mesh.GetIndexCount(sub) / 3;
+                    if (mesh) tris += MeshFaces.TriangleCount(mesh);
                 }
                 return tris;
             }

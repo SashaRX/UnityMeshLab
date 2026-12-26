@@ -97,6 +97,28 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AModelChangedWhileAnotherTabWasShownIsNotChecked()
+        {
+            var context = Context();
+            var tool = new PrefabBuilderTool();
+            FieldInfo Field(string name) => typeof(PrefabBuilderTool).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic);
+            tool.OnActivate(context, null);
+            Field("buildIssues").SetValue(tool, All(context));
+            Field("faultsChecked").SetValue(tool, true);
+
+            tool.OnDeactivate();
+            tool.OnActivate(context, null);
+            Assert.IsNotNull(Field("buildIssues").GetValue(tool), "nothing changed: the results are kept");
+
+            tool.OnDeactivate();
+            context.ClearAllCaches();
+            tool.OnActivate(context, null);
+            Assert.IsNull(Field("buildIssues").GetValue(tool), "another model, or this one repaired, was never checked");
+            Assert.IsFalse((bool)Field("faultsChecked").GetValue(tool));
+            tool.OnDeactivate();
+        }
+
+        [Test]
         public void AnObjectShownAtTwoLevelsIsSaidOnce()
         {
             var context = Context();

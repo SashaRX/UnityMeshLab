@@ -236,9 +236,7 @@ namespace SashaRX.MeshLab
                 return;
             }
             ClearSourcePreview();
-            using var build = SourcePreviewSteps();
-            bool more = true;
-            while (more) more = build.MoveNext();
+            UiJob.RunToEnd(SourcePreviewSteps());
         }
 
         void QueueSourcePreview(bool queued)
@@ -342,7 +340,7 @@ namespace SashaRX.MeshLab
                 entries.Add(new MeshEntry { originalMesh = mesh, fbxMesh = mesh, previewTexture = SourcePreviewTexture(renderer) });
                 read.Add(renderer);
                 vertices += mesh.vertexCount;
-                triangles += TriangleCount(mesh);
+                triangles += (int)MeshFaces.TriangleCount(mesh);
                 return null;
             }
             catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException) {
@@ -392,13 +390,6 @@ namespace SashaRX.MeshLab
             return null;
         }
 
-        static int TriangleCount(Mesh mesh)
-        {
-            int count = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                if (mesh.GetTopology(sub) == MeshTopology.Triangles) count += (int)mesh.GetIndexCount(sub) / 3;
-            return count;
-        }
         // Hub context (LODGroup selection, Undo) does not feed this tool: the source
         // snapshot is captured when the remesh stage runs, so a running bake must not be cancelled here.
         public override void OnRefresh() { InvalidateSourcePreview(); }

@@ -134,7 +134,7 @@ namespace SashaRX.MeshLab
             foreach (var (node, mesh, collider) in Meshes(root))
             {
                 if (collider || mesh == null || MeshNaming.IsCollision(node.name) || MeshNaming.IsCollision(mesh.name)) continue;
-                yield return (node.name, (int)MeshValidation.TriangleCount(mesh));
+                yield return (node.name, (int)MeshFaces.TriangleCount(mesh));
             }
         }
 

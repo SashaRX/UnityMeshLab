@@ -1,7 +1,7 @@
 // CollisionMeshTool.Settings.cs — what the tab keeps of the user's choices, and their Undo.
 //
-// The settings (the method, One Surface's and Convex Pieces' values) are the project's, kept in its editor
-// preferences; the plan (a method per part) is the model's, kept in its sidecar with the collision it made, and
+// The settings (Convex Pieces' values, and whether a model is cut so) are the project's, kept in its editor
+// preferences; the plan (a method per part, or One Surface with its values) is the model's, kept in its sidecar with the collision it made, and
 // beside that under Library/ (CollisionMeshToolPlans) from the moment it is changed. Every change of either is one
 // step of Unity's Undo, through a hidden object that holds it as text (CollisionMeshToolState).
 
@@ -18,9 +18,8 @@ namespace SashaRX.MeshLab
         [Serializable]
         sealed class KeptSettings
         {
+            // Per Part or Convex Pieces; One Surface is the model's own (CollisionPlan.OneSurface).
             public int mode;
-            public int simplifyTriangles;
-            public float simplifyMaxError, simplifyFeatureAngle;
             public int convexPreset, convexEngine, openMeshes;
             public float convexConcavity;
             public int convexMaxHulls, convexResolution, convexMaxVertsPerHull, convexMaxRecursionDepth;
@@ -50,8 +49,7 @@ namespace SashaRX.MeshLab
 
         KeptSettings SettingsNow() => new KeptSettings
         {
-            mode = (int)mode,
-            simplifyTriangles = simplifyTriangles, simplifyMaxError = simplifyMaxError, simplifyFeatureAngle = simplifyFeatureAngle,
+            mode = (int)otherWay,
             convexPreset = convexPreset, convexEngine = (int)convexEngine, openMeshes = (int)openMeshes, convexConcavity = convexConcavity,
             convexMaxHulls = convexMaxHulls, convexResolution = convexResolution, convexMaxVertsPerHull = convexMaxVertsPerHull,
             convexMaxRecursionDepth = convexMaxRecursionDepth, convexShrinkWrap = convexShrinkWrap, convexFillMode = convexFillMode,
@@ -66,10 +64,11 @@ namespace SashaRX.MeshLab
         // Written by another version, or by hand: every value is held to what its control allows.
         void Take(KeptSettings from)
         {
-            mode = MeshLabWindowPreferences.ValidEnum((CollisionMode)from.mode, CollisionMode.Parts);
-            simplifyTriangles = Mathf.Clamp(from.simplifyTriangles, 16, 4096);
-            simplifyMaxError = MeshLabWindowPreferences.Clamp(from.simplifyMaxError, .0005f, .05f, CollisionSimplifier.BudgetMaxError);
-            simplifyFeatureAngle = MeshLabWindowPreferences.Clamp(from.simplifyFeatureAngle, 5f, 90f, CollisionSimplifier.DefaultFeatureAngle);
+            otherWay = MeshLabWindowPreferences.ValidEnum((CollisionMode)from.mode, CollisionMode.Parts);
+            // Until 1.2.633 One Surface was the project's way, for every model opened after.
+            if (otherWay == CollisionMode.Simplified) otherWay = CollisionMode.Parts;
+            mode = otherWay;
+            TakeSurface();
             convexPreset = Mathf.Clamp(from.convexPreset, 0, ConvexPresets.Length - 1);
             var usual = ConvexPresets[convexPreset]();
             convexEngine = MeshLabWindowPreferences.ValidEnum((CollisionMeshBuilder.ConvexEngine)from.convexEngine, usual.engine);
@@ -98,6 +97,28 @@ namespace SashaRX.MeshLab
             convexProjectionThickness = MeshLabWindowPreferences.Clamp(from.convexProjectionThickness, .01f, 1f, usual.projectionThicknessRatio);
             keepExistingOf.Clear();
             if (from.keepExistingOf != null) keepExistingOf.AddRange(from.keepExistingOf);
+        }
+
+        // How a model is made whose plan does not say One Surface: Per Part, or Convex Pieces.
+        CollisionMode otherWay = CollisionMode.Parts;
+
+        CollisionPlan.OneSurface SurfaceNow() => mode == CollisionMode.Simplified ? CollisionPlan.OneSurface.Of(SimplifiedSettings()) : new CollisionPlan.OneSurface();
+
+        // The way of the shown model, from its plan: One Surface by its values, or the way of the others. Read from a file:
+        // every value is held to what its control allows.
+        void TakeSurface()
+        {
+            if (!CollisionPlan.IsSurface(plan))
+            {
+                if (mode == CollisionMode.Simplified) mode = otherWay;
+                return;
+            }
+            var own = plan.surface;
+            mode = CollisionMode.Simplified;
+            simplifyTriangles = Mathf.Clamp(own.triangles, 16, 4096);
+            simplifyMaxError = MeshLabWindowPreferences.Clamp(own.maxError, .0005f, .05f, CollisionSimplifier.BudgetMaxError);
+            simplifyFeatureAngle = MeshLabWindowPreferences.Clamp(own.featureAngle, 5f, 90f, CollisionSimplifier.DefaultFeatureAngle);
+            simplifyOpenMeshes = MeshLabWindowPreferences.ValidEnum(own.openMeshes, CollisionMeshBuilder.OpenMeshes.CloseHoles);
         }
 
         bool preferencesRead;
@@ -143,12 +164,16 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// The settings were changed by a control (or by <paramref name="edit"/>, made here): one step of Undo named
-        /// <paramref name="what"/>, written down, and the result held against them.
+        /// <paramref name="what"/>, written down, and the result held against them. One Surface and its values go into the
+        /// shown model's plan, the rest is the project's.
         /// </summary>
         internal void EditSettings(string what, Action edit = null)
         {
             if (settingsState == null) WatchSettings();
             edit?.Invoke();
+            if (mode != CollisionMode.Simplified) otherWay = mode;
+            var surface = SurfaceNow();
+            if (!surface.Is(plan.surface ??= new CollisionPlan.OneSurface())) EditPlan(what, () => plan.surface = surface);
             string now = JsonUtility.ToJson(SettingsNow());
             if (now == settingsState.json) return;
             // The object still holds what the settings were: that is what an Undo gives back.
@@ -224,6 +249,7 @@ namespace SashaRX.MeshLab
                 if (JsonUtility.ToJson(plan) == pair.Value.json) continue;
                 took = true;
                 plan = JsonUtility.FromJson<CollisionPlan.Model>(pair.Value.json);
+                TakeSurface();
                 // A row for a piece that was never found stands and goes with the plan.
                 partRowsStale = true;
                 PlanChanged();

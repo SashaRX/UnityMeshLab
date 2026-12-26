@@ -63,8 +63,6 @@ namespace SashaRX.MeshLab
 
         [SerializeField] List<Record> records = new List<Record>();
 
-        internal static int Count => instance.records.Count;
-
         /// <summary>Records <paramref name="record"/> for its merged mesh, replacing an earlier record of that mesh.</summary>
         internal static void Add(Record record)
         {

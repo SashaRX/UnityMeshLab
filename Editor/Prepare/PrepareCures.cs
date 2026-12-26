@@ -1,9 +1,9 @@
 // PrepareCures.cs — which of Validate's errors a step of the run may cure. Apply waits with such an
 // error until the step has changed the model and it was checked again; every other error stops Apply
-// before a file is touched, since nothing the run does would take it away (a file in centimetres, a
-// scaled node, a LOD with too many triangles).
+// before a file is touched, since nothing the run does would take it away (a scaled node, a file
+// in centimetres that Fix does not convert, a LOD with too many triangles).
 //
-// Fix says exactly what it fixes: its plan names the check and the mesh, or the object its Scene Cleanup
+// Fix says exactly what it fixes: its plan names the check and the mesh (or the file whose units it converts), or the object its Scene Cleanup
 // takes out of the file, which takes that object's own errors with it. Preset and UV2 say no more than
 // that they change the model's import, so for them it is a list of checks an import setting or a lightmap
 // UV made anew can satisfy. LOD, Collision and Materials act only where there is nothing yet and cure none.
@@ -55,12 +55,17 @@ namespace SashaRX.MeshLab
             }
         }
 
-        /// <summary>Whether a planned change is the fix of an error: the same check on the same mesh.</summary>
+        /// <summary>Whether a planned change is the fix of an error: the same check on the same mesh, or on the same file.</summary>
         internal static bool Fixes(PrepareLine change, PrepareLine error)
         {
+            if (change.check != error.check) return false;
+            if (Bare(change.subject) == Bare(error.subject)) return true;
             string mesh = SubjectMesh(change.subject);
-            return change.check == error.check && mesh != null && mesh == SubjectMesh(error.subject);
+            return mesh != null && mesh == SubjectMesh(error.subject);
         }
+
+        // A file's path stands in a subject with quotes or without.
+        static string Bare(string subject) => (subject ?? "").Trim('\'');
 
         // An error about an object the Scene Cleanup takes out goes with it: a mesh on or under such an object, or
         // a finding that names only such objects (the scaled nodes of a Node scale line).

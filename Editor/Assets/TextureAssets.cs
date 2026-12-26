@@ -1,5 +1,5 @@
 // TextureAssets.cs — pixels in and out of textures and texture files: a Texture2D from
-// a pixel buffer (previews, encodes), PNG/EXR/RLE TGA encoding through a transient texture, a
+// a pixel buffer (previews), PNG/EXR/RLE TGA encoding straight from the buffer, a
 // file written with its directory, a PNG read back to pixels, and the importer
 // configuration of a written map (colour, linear data or normal map). The remesh
 // exporter, the remesh previews, the hierarchical repack diagnostics and the UV PNG
@@ -31,7 +31,7 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// An RGBA32 texture holding <paramref name="pixels"/> (row-major, bottom row
         /// first, as Unity stores them), applied and flagged HideAndDontSave: for a
-        /// preview or an encode, never an asset. <paramref name="linear"/> marks the data
+        /// preview, never an asset. <paramref name="linear"/> marks the data
         /// as not sRGB. The caller destroys it.
         /// </summary>
         internal static Texture2D FromPixels(Color32[] pixels, int width, int height, bool linear, bool mipmaps = false)
@@ -45,42 +45,18 @@ namespace SashaRX.MeshLab
 
         // ── encoding ──
 
-        /// <summary>The pixels as a PNG, through a transient texture that is destroyed again.</summary>
-        internal static byte[] EncodePng(Color32[] pixels, int width, int height)
-        {
-            var texture = FromPixels(pixels, width, height, linear: true);
-            if (texture == null) return null;
-            try { return texture.EncodeToPNG(); }
-            finally { Object.DestroyImmediate(texture); }
-        }
-
-        /// <summary>The HDR pixels as a float EXR, through a transient texture that is destroyed again.</summary>
-        internal static byte[] EncodeExr(Color[] pixels, int width, int height)
-        {
-            if (pixels == null || pixels.Length != width * height) return null;
-            var texture = new Texture2D(width, height, TextureFormat.RGBAFloat, false, true) { hideFlags = HideFlags.HideAndDontSave };
-            try
-            {
-                texture.SetPixels(pixels);
-                texture.Apply();
-                return texture.EncodeToEXR(Texture2D.EXRFlags.OutputAsFloat);
-            }
-            finally { Object.DestroyImmediate(texture); }
-        }
-
         /// <summary>
-        /// The pixels as a PNG straight from the buffer (bottom row first, as <see cref="EncodePng"/> takes them), with
-        /// no texture: <see cref="ImageConversion.EncodeArrayToPNG"/> is safe on a worker. Null for a missing or
-        /// mis-sized buffer.
+        /// The pixels (bottom row first) as a PNG, straight from the buffer with no texture:
+        /// <see cref="ImageConversion.EncodeArrayToPNG"/> is safe on a worker. Null for a missing or mis-sized buffer.
         /// </summary>
-        internal static byte[] EncodePngPixels(Color32[] pixels, int width, int height)
+        internal static byte[] EncodePng(Color32[] pixels, int width, int height)
         {
             if (pixels == null || pixels.Length != width * height) return null;
             return ImageConversion.EncodeArrayToPNG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
         }
 
-        /// <summary>The HDR pixels as a float EXR straight from the buffer, as <see cref="EncodeExr"/> writes them; safe on a worker.</summary>
-        internal static byte[] EncodeExrPixels(Color[] pixels, int width, int height)
+        /// <summary>The HDR pixels as a float EXR, straight from the buffer as <see cref="EncodePng"/> takes them; safe on a worker.</summary>
+        internal static byte[] EncodeExr(Color[] pixels, int width, int height)
         {
             if (pixels == null || pixels.Length != width * height) return null;
             return ImageConversion.EncodeArrayToEXR(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32B32A32_SFloat,

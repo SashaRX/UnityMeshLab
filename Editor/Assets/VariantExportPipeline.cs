@@ -157,12 +157,9 @@ namespace SashaRX.MeshLab
             IReadOnlyDictionary<Mesh, Color[]> stackInput = null)
         {
             var results = new List<Result>();
-            using (var steps = ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy,
-                       results, modelRoot, stackInput))
-                while (steps.MoveNext())
-                {
-                    // Each step writes one variant whole; the wrapper only runs them to the end.
-                }
+            // Each step writes one variant whole.
+            UiJob.RunToEnd(ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy,
+                results, modelRoot, stackInput));
             return results;
         }
 
@@ -564,29 +561,50 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static int UseVariant(IEnumerable<GameObject> instances, GameObject variantPrefab)
         {
-            if (variantPrefab == null || instances == null) return 0;
+            if (instances == null) return 0;
+            int swapped = 0;
+            UiJob.RunToEnd(UseVariantSteps(instances.ToList(), variantPrefab, _ => swapped++));
+            return swapped;
+        }
+
+        /// <summary>
+        /// <see cref="UseVariant"/> an instance a step, for a job: each value yielded is the progress, 0 to 1, and
+        /// <paramref name="swapped"/> hears each instance swapped, true with the first one of an Undo step. The instances go
+        /// in one Undo step for as long as nobody works in the editor between two of them: an event of the user's opens a
+        /// group of its own, and what is swapped after it is a new step, so no edit made meanwhile is undone with the prefabs.
+        /// </summary>
+        internal static IEnumerator<float> UseVariantSteps(IReadOnlyList<GameObject> instances, GameObject variantPrefab, Action<bool> swapped)
+        {
+            if (variantPrefab == null) yield break;
             var source = PrefabUtility.GetCorrespondingObjectFromSource(variantPrefab);
             string sourcePath = source != null ? AssetDatabase.GetAssetPath(source) : null;
-            if (string.IsNullOrEmpty(sourcePath)) return 0;
+            if (string.IsNullOrEmpty(sourcePath)) yield break;
             var settings = new PrefabReplacingSettings
             {
                 logInfo = false,
                 changeRootNameToAssetName = false,
                 // Objects matched by hierarchy and every override kept that can be: the defaults.
             };
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName($"Use {variantPrefab.name}");
-            int swapped = 0;
-            foreach (var root in instances)
+            string undoName = $"Use {variantPrefab.name}";
+            int group = 0, left = -1;
+            for (int i = 0; i < instances.Count; i++)
             {
+                var root = instances[i];
                 if (root == null || !PrefabUtility.IsOutermostPrefabInstanceRoot(root)) continue;
                 if (PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(root) != sourcePath) continue;
+                bool newStep = Undo.GetCurrentGroup() != left;
+                if (newStep)
+                {
+                    Undo.IncrementCurrentGroup();
+                    group = Undo.GetCurrentGroup();
+                    Undo.SetCurrentGroupName(undoName);
+                }
                 PrefabUtility.ReplacePrefabAssetOfPrefabInstance(root, variantPrefab, settings, InteractionMode.UserAction);
-                swapped++;
+                Undo.CollapseUndoOperations(group);
+                left = Undo.GetCurrentGroup();
+                swapped(newStep);
+                yield return (i + 1f) / instances.Count;
             }
-            Undo.CollapseUndoOperations(group);
-            return swapped;
         }
 
         static bool ResolveOutputPaths(

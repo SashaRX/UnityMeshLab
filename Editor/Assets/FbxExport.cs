@@ -365,11 +365,19 @@ namespace SashaRX.MeshLab
             return null;
         }
 
-        internal static void ReimportWithoutSidecars(string path, Action import)
+        internal static void ReimportWithoutSidecars(string path, Action import) => ReimportWithoutSidecars(new[] { path }, import);
+
+        /// <summary>Runs <paramref name="import"/>, which imports the files at <paramref name="paths"/>, with their sidecars left out.</summary>
+        internal static void ReimportWithoutSidecars(IReadOnlyCollection<string> paths, Action import)
         {
-            bool added = Uv2AssetPostprocessor.bypassPaths.Add(path);
-            try { import(); }
-            finally { if (added) Uv2AssetPostprocessor.bypassPaths.Remove(path); }
+            var added = new List<string>(paths.Count);
+            try
+            {
+                foreach (string path in paths)
+                    if (Uv2AssetPostprocessor.bypassPaths.Add(path)) added.Add(path);
+                import();
+            }
+            finally { foreach (string path in added) Uv2AssetPostprocessor.bypassPaths.Remove(path); }
         }
 
         /// <summary>
@@ -383,8 +391,7 @@ namespace SashaRX.MeshLab
         internal static FbxWriteOutcome WriteRepairs(string fbxPath, IReadOnlyList<MeshEntry> uv1Entries, IReadOnlyList<Mesh> reshaped)
         {
             var outcome = FbxWriteOutcome.NotWritten;
-            using (var steps = WriteRepairsSteps(fbxPath, uv1Entries, reshaped, o => outcome = o, sliced: false))
-                while (steps.MoveNext()) { }
+            UiJob.RunToEnd(WriteRepairsSteps(fbxPath, uv1Entries, reshaped, o => outcome = o, sliced: false));
             return outcome;
         }
 
@@ -657,8 +664,7 @@ namespace SashaRX.MeshLab
             string polygonsOf = null, Dictionary<string, string> renames = null)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            using var steps = WriteAtomicSteps(targetFbxPath, root, normalizedTransforms, committed, polygonsOf, renames, sliced: false);
-            while (steps.MoveNext()) { }
+            UiJob.RunToEnd(WriteAtomicSteps(targetFbxPath, root, normalizedTransforms, committed, polygonsOf, renames, sliced: false));
 #else
             throw new InvalidOperationException("FBX Exporter package not installed.");
 #endif
@@ -840,8 +846,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static void ReplaceAtomically(string targetFbxPath, Action<string> write, Action committed = null)
         {
-            using var steps = ReplaceAtomicallySteps(targetFbxPath, tmpRelPath => { write(tmpRelPath); return Written(); }, committed);
-            while (steps.MoveNext()) { }
+            UiJob.RunToEnd(ReplaceAtomicallySteps(targetFbxPath, tmpRelPath => { write(tmpRelPath); return Written(); }, committed));
         }
 
         static IEnumerator<float> Written() { yield break; }
@@ -1479,7 +1484,7 @@ namespace SashaRX.MeshLab
                 stripped.SetVertices(srcCol.vertices);
                 stripped.subMeshCount = srcCol.subMeshCount;
                 for (int s = 0; s < srcCol.subMeshCount; s++)
-                    stripped.SetTriangles(srcCol.GetTriangles(s), s);
+                    stripped.SetIndices(srcCol.GetIndices(s), srcCol.GetTopology(s), s);
                 stripped.RecalculateNormals();
                 if (TangentValidator.HasTangents(srcCol))
                 {
@@ -1568,13 +1573,13 @@ namespace SashaRX.MeshLab
                 try
                 {
                     foreach (var binding in bindings)
-                        RelinkComponent(binding.Key, binding.Value.name, binding.Value.previous, meshes, renameMap);
+                        RelinkComponent(binding.Key, binding.Value.name, binding.Value.previous, meshes, renameMap, path);
                 }
                 finally { Undo.CollapseUndoOperations(undoGroup); }
             }
 
             static void RelinkComponent(Component component, string name, Mesh previous,
-                Dictionary<string, Mesh> meshes, Dictionary<string, string> renameMap)
+                Dictionary<string, Mesh> meshes, Dictionary<string, string> renameMap, string path)
             {
                 if (component == null) return;
                 // A scene edit stays on its renderer until a save writes its geometry, as does
@@ -1587,7 +1592,7 @@ namespace SashaRX.MeshLab
                 Undo.RecordObject(component, RelinkUndoLabel);
                 switch (component)
                 {
-                    case MeshFilter filter: filter.sharedMesh = fresh; break;
+                    case MeshFilter filter: ShowImported(filter, fresh, path); break;
                     case SkinnedMeshRenderer skin: skin.sharedMesh = fresh; break;
                     case MeshCollider collider: collider.sharedMesh = fresh; break;
                 }
@@ -1669,7 +1674,7 @@ namespace SashaRX.MeshLab
                     if (meshByName.TryGetValue(meshName, out var freshMesh) && mf.sharedMesh != freshMesh)
                     {
                         Undo.RecordObject(mf, RelinkUndoLabel);
-                        mf.sharedMesh = freshMesh;
+                        ShowImported(mf, freshMesh, fbxPath);
                         relinked++;
                     }
                     continue;
@@ -1739,6 +1744,47 @@ namespace SashaRX.MeshLab
 
             if (relinked > 0)
                 UvtLog.Info($"[FBX Export] Relinked {relinked} mesh reference(s) after reimport.");
+        }
+
+        /// <summary>
+        /// Gives a filter the mesh of the file and, where the import cut it into other submeshes than the mesh shown
+        /// before (Keep Quads puts the quads and the triangles of one material into two), its renderer the model's
+        /// materials for them, when they are the ones it shows already: a slot too few leaves faces undrawn, one in
+        /// another order draws them in the wrong material. A renderer with materials of its own keeps them; one
+        /// material on all of it stays on all of it.
+        /// </summary>
+        internal static void ShowImported(MeshFilter filter, Mesh fresh, string fbxPath)
+        {
+            var before = filter.sharedMesh;
+            filter.sharedMesh = fresh;
+            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || SameSlots(before, fresh, renderer)) return;
+            var own = renderer.sharedMaterials;
+            // Under a preview the renderer shows no materials of its own.
+            if (own.Length == 0 || !own.SequenceEqual(PreviewMaterials.Original(renderer))) return;
+            var model = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            var imported = model == null ? null : model.GetComponentsInChildren<MeshRenderer>(true)
+                .FirstOrDefault(r => r.TryGetComponent<MeshFilter>(out var shown) && shown.sharedMesh == fresh)?.sharedMaterials;
+            Material[] wanted;
+            if (imported != null && new HashSet<Material>(own).SetEquals(imported)) wanted = imported;
+            else if (own.All(m => m == own[0])) wanted = Enumerable.Repeat(own[0], fresh.subMeshCount).ToArray();
+            else
+            {
+                UvtLog.Warn($"[FBX Export] '{filter.name}': the file's mesh has {fresh.subMeshCount} submesh(es) where the renderer's materials are its own; check which material stands on which.");
+                return;
+            }
+            if (own.SequenceEqual(wanted)) return;
+            Undo.RecordObject(renderer, RelinkUndoLabel);
+            renderer.sharedMaterials = wanted;
+            if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+        }
+
+        static bool SameSlots(Mesh before, Mesh fresh, Renderer renderer)
+        {
+            if (before == null) return renderer.sharedMaterials.Length == fresh.subMeshCount;
+            if (before.subMeshCount != fresh.subMeshCount) return false;
+            for (int s = 0; s < fresh.subMeshCount; s++)
+                if (before.GetTopology(s) != fresh.GetTopology(s) || before.GetIndexCount(s) > 0 != fresh.GetIndexCount(s) > 0) return false;
+            return true;
         }
 
         // Whether a mesh is of a model file that is not the one at fbxPath. One of no model file (a working copy, a

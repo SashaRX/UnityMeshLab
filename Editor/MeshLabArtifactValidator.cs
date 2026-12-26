@@ -255,7 +255,7 @@ namespace SashaRX.MeshLab
 
         [MenuItem(MenuPath, true)]
         static bool ValidateSelectionMenuValidate() =>
-            CollectMeshes(Selection.objects).Count > 0;
+            HasMeshes(Selection.objects);
 
         // Next to Validate Models: the other check of what is selected.
         [MenuItem(MenuPath, false, 23)]
@@ -296,6 +296,24 @@ namespace SashaRX.MeshLab
 
         static string Meshes(int count) => count == 1 ? "1 mesh" : count + " meshes";
 
+        /// <summary>
+        /// Whether a selection has meshes to check, as far as can be told without loading anything: the menu asks each time it
+        /// opens. An asset that may hold meshes inside it (a scriptable one) counts; the check itself says when it holds none.
+        /// </summary>
+        internal static bool HasMeshes(Object[] objects)
+        {
+            if (objects == null) return false;
+            foreach (var obj in objects)
+            {
+                if (obj is GameObject go)
+                {
+                    if (go != null && (go.GetComponentInChildren<MeshFilter>(true) != null || go.GetComponentInChildren<SkinnedMeshRenderer>(true) != null)) return true;
+                }
+                else if (obj != null && (obj is Mesh || obj is ScriptableObject)) return true;
+            }
+            return false;
+        }
+
         static List<(Mesh mesh, string label)> CollectMeshes(Object[] objects)
         {
             var result = new List<(Mesh, string)>();
@@ -323,6 +341,8 @@ namespace SashaRX.MeshLab
                     continue;
                 }
 
+                // A scene is not read this way: Unity answers with an error.
+                if (obj is SceneAsset) continue;
                 string path = AssetDatabase.GetAssetPath(obj);
                 if (!string.IsNullOrEmpty(path))
                 {

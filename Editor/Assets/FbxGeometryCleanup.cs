@@ -54,7 +54,6 @@ namespace SashaRX.MeshLab
         public bool leavesNothing;
 
         public bool Changes => polygons != null || keptPoints != null;
-        public int Faults => doubledCorners + flatPolygons + repeatedPolygons + unusedPoints;
 
         /// <summary>The plan in words, each fault it removes with its count ("" when it removes none).</summary>
         public string Words()
@@ -489,8 +488,7 @@ namespace SashaRX.MeshLab
             if (input == null) return FbxWriteOutcome.NotWritten;
             using var edited = EditFile(input);
             var outcome = FbxWriteOutcome.NotWritten;
-            using (var steps = CommitSteps(edited, log, false, made => outcome = made))
-                while (steps.MoveNext()) { /* one call: each step right after the last */ }
+            UiJob.RunToEnd(CommitSteps(edited, log, false, made => outcome = made));
             return outcome;
         }
 

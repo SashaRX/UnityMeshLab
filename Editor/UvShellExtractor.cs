@@ -102,8 +102,10 @@ namespace SashaRX.MeshLab
         /// <summary>Whether descriptor has been computed.</summary>
         public bool hasDescriptor;
         /// <summary>Symmetry split axis (0=X, 1=Y, 2=Z). -1 means not a SymSplit product.</summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public int symSplitAxis = -1;
         /// <summary>Symmetry split side: +1 = positive side (groupA), -1 = negative side (groupB), 0 = not split.</summary>
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public int symSplitSide = 0;
     }
 
@@ -126,29 +128,7 @@ namespace SashaRX.MeshLab
             // Public shell IDs historically sort union-by-rank roots, not minimum members.
             var shellsOfFaces = new DisjointSet(faceCount, preserveRankRoots: true);
 
-            // vertex → faces
-            var vertToFaces = new Dictionary<int, List<int>>();
-            for (int f = 0; f < faceCount; f++)
-            {
-                for (int j = 0; j < 3; j++)
-                {
-                    int v = triangles[f * 3 + j];
-                    if (!vertToFaces.TryGetValue(v, out var list))
-                    {
-                        list = new List<int>();
-                        vertToFaces[v] = list;
-                    }
-                    list.Add(f);
-                }
-            }
-
-            // Union faces sharing a vertex
-            foreach (var kv in vertToFaces)
-            {
-                var list = kv.Value;
-                for (int i = 1; i < list.Count; i++)
-                    shellsOfFaces.Union(list[0], list[i]);
-            }
+            JoinFacesByVertex(triangles, faceCount, uvs.Length, shellsOfFaces);
 
             // Group faces by root
             var groups = new Dictionary<int, List<int>>();
@@ -204,6 +184,40 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
+        /// Joins the faces that share a vertex. The vertices are gone through in the order the triangles name them, each
+        /// with its first face against the later ones: which face ends up the root of a shell, and with it the shell's ID,
+        /// follows from that order.
+        /// </summary>
+        static void JoinFacesByVertex(int[] triangles, int faceCount, int vertexCount, DisjointSet shellsOfFaces)
+        {
+            int cornerCount = faceCount * 3;
+            var corners = new int[vertexCount];
+            var order = new int[vertexCount];
+            int used = 0;
+            for (int c = 0; c < cornerCount; c++)
+                if (corners[triangles[c]]++ == 0) order[used++] = triangles[c];
+
+            // The faces of all vertices in one array, a vertex's behind those of the vertex before it.
+            var end = new int[vertexCount];
+            int filled = 0;
+            for (int k = 0; k < used; k++)
+            {
+                end[order[k]] = filled;
+                filled += corners[order[k]];
+            }
+            var faces = new int[cornerCount];
+            for (int c = 0; c < cornerCount; c++) faces[end[triangles[c]]++] = c / 3;
+
+            for (int k = 0; k < used; k++)
+            {
+                int v = order[k];
+                int first = end[v] - corners[v];
+                for (int i = first + 1; i < end[v]; i++)
+                    shellsOfFaces.Union(faces[first], faces[i]);
+            }
+        }
+
+        /// <summary>
         /// Build per-face shell ID array (uint[faceCount]).
         /// Each shell gets a unique ID → pass as faceMaterialData to xatlas.
         /// xatlas never merges faces from different material IDs into one chart.
@@ -211,6 +225,14 @@ namespace SashaRX.MeshLab
         /// </summary>
         public static uint[] BuildPerFaceShellIds(Vector2[] uvs, int[] triangles,
             out List<UvShell> outShells, out List<List<int>> outOverlapGroups)
+        {
+            uint[] ids = BuildPerFaceShellIds(uvs, triangles, out outShells);
+            outOverlapGroups = FindOverlapGroups(outShells);
+            return ids;
+        }
+
+        /// <summary>The same without the overlap groups, which compare the shells' boxes with one another.</summary>
+        internal static uint[] BuildPerFaceShellIds(Vector2[] uvs, int[] triangles, out List<UvShell> outShells)
         {
             outShells = Extract(uvs, triangles);
             int faceCount = triangles.Length / 3;
@@ -220,7 +242,6 @@ namespace SashaRX.MeshLab
                 foreach (int f in shell.faceIndices)
                     ids[f] = (uint)shell.shellId;
 
-            outOverlapGroups = FindOverlapGroups(outShells);
             return ids;
         }
 

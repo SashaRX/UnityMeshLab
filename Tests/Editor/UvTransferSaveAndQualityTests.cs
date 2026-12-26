@@ -299,6 +299,27 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(UiState.NotRun, RunResult(workflow).state, "said until the next run");
         }
 
+        // The save is a job: by the time it writes, the user may have gone to another tab, and it is that one the hub tells.
+        [Test]
+        public void ASaveThatEndsBehindAnotherTabIsSaidToBeSaved()
+        {
+            var context = new UvToolContext { HasRepack = true };
+            var entry = new MeshEntry { originalMesh = NewMesh("Crate_LOD0"), repackedMesh = NewMesh("Packed"), include = false };
+            context.MeshEntries.Add(entry);
+            var workflow = Workflow(context);
+            typeof(UvTransferWorkflow).GetField("heldWhenDrawn", Private).SetValue(workflow, true);
+            context.Assets.ToolExportPathChooser = (path, intent, overwrite) => path;
+            // The model read again after the write, as this tab hears of it from behind.
+            context.Assets.BeforeWrite = () =>
+            {
+                context.HasRepack = false;
+                entry.repackedMesh = null;
+                typeof(UvTransferWorkflow).GetMethod("NoteDropped", Private).Invoke(workflow, null);
+            };
+            typeof(UvTransferWorkflow).GetMethod("ApplyNow", Private).Invoke(workflow, new object[] { "Save UV2" });
+            StringAssert.StartsWith("UV2 ", RunResult(workflow).words);
+        }
+
         [Test]
         public void ARunThatDropsTheUv2MadeBeforeSaysSo()
         {
@@ -472,6 +493,19 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AnUnfinishedOverlapCheckIsNotCalledGood()
+        {
+            var entries = new[] { Checked(new TransferValidator.ValidationReport { totalTriangles = 50, overlapScanUnfinished = true }) };
+            entries[0].transferredMesh = NewMesh("Transferred");
+            var verdict = UvTransferQuality.Verdict(entries, false);
+            Assert.AreEqual(UiState.Warning, verdict?.state);
+            StringAssert.Contains("not every overlap looked for", verdict?.words);
+            Assert.AreEqual("not fully checked", UvTransferQuality.Short(entries, false));
+            Assert.AreEqual(UiState.Ok, UvTransferQuality.Verdict(entries, true)?.state, "faces on one another are no fault there");
+            Assert.AreEqual("good", UvTransferQuality.Short(entries, true));
+        }
+
+        [Test]
         public void AClosedLodSaysWhatItHolds()
         {
             var with = Checked(null, 100, 98);
@@ -523,6 +557,27 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(changed.Json(), read.Json(), "every setting of the context goes both ways");
         }
 
+        // Reverse UV's stand in the workflow, as the stages' switches do.
+        [Test]
+        public void TheTabTakesAndGivesEverySettingReverseUvIncluded()
+        {
+            var changed = UvTransferPipelineSettings.Defaults();
+            changed.oversample = 1; changed.splitTargets = true; changed.transfer = false;
+            changed.reversePrepare = false; changed.reverseOverlap = true; changed.reverseFill = true; changed.reverseReach = .2f;
+            var tab = new LightmapTransferTool();
+            tab.OnActivate(new UvToolContext(), new UvCanvasView());
+            try
+            {
+                tab.UseSettings(UvTransferPipelineSettings.Read(changed.Json()));
+                Assert.AreEqual(changed.Json(), tab.CurrentSettings().Json());
+            }
+            finally { tab.OnDeactivate(); }
+        }
+
+        [TestCase("-1")] [TestCase("0")]
+        public void ASearchDistanceNoRunWouldTakeIsReadAsTheDefault(string saved)
+            => Assert.AreEqual(.05f, UvTransferPipelineSettings.Read("{\"reverseReach\":" + saved + "}").reverseReach);
+
         [Test]
         public void ANewContextStartsFromTheDefaults()
         {
@@ -547,11 +602,23 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(read.coverage, Is.InRange(.3f, .95f));
         }
 
+        // Align to 4×4 blocks is gone from the tab, where it aligned islands to no block of the lightmap: a model saved
+        // with it on must not go on paying for it with no way to switch it off.
+        [Test]
+        public void TheBlockAlignmentOfAnOlderFileIsReadAndNotUsed()
+        {
+            var context = new UvToolContext();
+            UvTransferPipelineSettings.Read("{\"density\":20,\"blockAlign\":true}").ApplyTo(context);
+            Assert.AreEqual(20f, context.LightmapDensity);
+            Assert.IsFalse(context.XatlasBlockAlign);
+        }
+
         [Test]
         public void WhatStandsOutsideFineTuningDoesNotCountAsAChangeOfIt()
         {
             var now = UvTransferPipelineSettings.Defaults();
             now.density = 35f; now.atlasPerMesh = !now.atlasPerMesh; now.cutJunctions = true;
+            now.reversePrepare = false; now.reverseOverlap = true; now.reverseFill = true; now.reverseReach = .2f;
             Assert.AreEqual(now.Json(), UvTransferPipelineSettings.Defaults().WithShownFrom(now).Json());
             Assert.AreEqual(1, now.Experimental);
             now.oversample = 1;

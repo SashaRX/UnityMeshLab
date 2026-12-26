@@ -95,7 +95,7 @@ What the bars mean for the bake:
 - Not placed: part of the LOD found no island of LOD0. It gets wrong light. Usually its texture UVs are cut differently.
 - Collapsed: a face has only one pixel or none. A dark or flat spot.
 - Outside the square: its light is cut off or comes from elsewhere.
-- Overlapping: two places show each other's light.
+- Overlapping: two places show each other's light. "Not every overlap looked for" means that the check reached its limit of comparisons and stopped before the end, so there may be more. It happens where thousands of faces lie on one another or close together.
 - Stretched: a face is far larger or smaller in the lightmap than its neighbours. Shadows look blurred or blocky there.
 - Other density: a face gets far more or fewer pixels for its size than the rest of the mesh.
 - Mirrored: no harm to a bake.
@@ -139,7 +139,7 @@ With the default way of saving you can bake once without touching the FBX:
 
 The try also turns off Generate Lightmap UVs in the model's import settings, or Unity's own UVs would take the place of the new ones. **Remove Saved UV2** puts the import settings back as they were.
 
-The next import of the model takes the tried UVs away. They are only on your computer. If you make one mesh again and try again, the other meshes keep the UVs you tried on them.
+The next import of the model takes the tried UVs away. They are only on your computer, in the open editor: save them before you build the game. If you make one mesh again and try again, the other meshes keep the UVs you tried on them.
 
 ## Go back
 
@@ -223,9 +223,8 @@ The last line of the fold says where the settings are kept. A model with a file 
 | **Fix from a stretch of** | From what stretch an island is flattened again. Default 1.5. Lower: more islands, slower. |
 | **Flattening steps** | How long each of them is worked on. Default 50. 100 to 200 for strongly twisted ones, and slower. |
 | **Filled share** | How much of the square the islands are sized to fill. Default 0.75. Higher: larger islands, and a risk that all have to be made smaller to fit. Lower: room to spare. Needs **Even density**. |
-| **Filtering & compression** | Fold: room for what the graphics card does with the lightmap. |
+| **Filtering** | Fold: room for the smoothing the graphics card does when it shows the lightmap. |
 | **Extra pixel for filtering** | A pixel more around each island, so smoothing does not take a neighbour's light. On by default. |
-| **Align to 4×4 blocks** | Puts islands on the blocks of texture compression, so a block never mixes two of them. Costs 3 to 8 % of the room. For BC, DXT and ETC. The block sizes of ASTC are not supported. |
 | **Repack Only** | Packs LOD0 again and does nothing else. The other LODs keep the old layout until you press **Transfer to LODs**. |
 
 ### Experimental
@@ -302,6 +301,7 @@ If you select another model, the window keeps this one until you decide, see [Wi
 
 - "No mesh is ticked in the list at the right." or "LOD0 is not ticked, and the layout is made from it.": press **All** in the list. For a model of one mesh the ticks are in Fine-tuning, **LODs to work on**.
 - "1 of 3 meshes has no new UV2: Door_LOD2 (no texture UV (UV0))": that mesh was never unwrapped. Do it in the 3D program, or make the level again in LOD Gen.
+- "… (no triangles)": that mesh is empty. Take its tick off or delete the object: there is nothing to unwrap.
 - "… (no island of it matches LOD0)": the texture UVs of that level are cut differently or lie elsewhere. Make the level from LOD0 in LOD Gen, or try **Run Reverse UV**.
 - "Not run. The model must first be reimported …": some meshes or some of their LODs are not ticked, and the reimport would drop their UVs. Press **All** in the list and run once. For a model of one mesh, tick every level in **LODs to work on** instead. After that you can make single meshes again.
 - "Wait for … to finish, or cancel it": a run of this tab or other work of Mesh Lab is not over, a save for example. The buttons that change the model or save it are off until it ends. Its progress and **Cancel** are at the bottom of the window.

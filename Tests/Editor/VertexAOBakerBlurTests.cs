@@ -63,6 +63,18 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(result[2], Is.EqualTo(0.5f).Within(0.0001f));
         }
 
+        // The neighbour's cell is one further along two axes: at the model's origin as anywhere else it weighs once.
+        [TestCase(0f)]
+        [TestCase(10f)]
+        public void BlurAO3D_NeighbourInADiagonalCell_CountsOnce(float shift)
+        {
+            var positions = new[] { new Vector3(.5f, .5f, .5f), new Vector3(1.05f, 1.05f, .5f) };
+            for (int i = 0; i < positions.Length; i++) positions[i] += Vector3.right * shift;
+            float weight = 1f - Vector3.Distance(positions[0], positions[1]);
+            float[] blurred = VertexAOBaker.BlurAO3D(new[] { 0f, 1f }, positions, 1, 1f, 1f);
+            Assert.AreEqual(weight / (1f + weight), blurred[0], 1e-5f);
+        }
+
         [Test, Timeout(30000)]
         public void BlurAO3D_DenseMesh_CompletesWithinWorkBudget()
         {

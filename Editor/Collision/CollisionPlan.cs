@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEngine;
 using static System.FormattableString;
 
 namespace SashaRX.MeshLab
@@ -97,14 +98,41 @@ namespace SashaRX.MeshLab
             /// </summary>
             public int maxTriangles;
             public List<Choice> rows = new List<Choice>();
+            /// <summary>The model is made as One Surface instead of by its parts; the rows wait for when it is not.</summary>
+            public OneSurface surface = new OneSurface();
         }
 
         /// <summary>
-        /// Whether a plan says anything of its own: a row, a triangle limit, a body that moves. One that does not
+        /// Each mesh as one simplified surface (the tab's Ground / Shell): whether the model is made so, and by what
+        /// (<see cref="CollisionSimplifier.Settings"/>). Off, it holds nothing.
+        /// </summary>
+        [Serializable]
+        internal sealed class OneSurface
+        {
+            public bool on;
+            public int triangles;
+            public float maxError, featureAngle;
+            public CollisionMeshBuilder.OpenMeshes openMeshes;
+
+            internal static OneSurface Of(CollisionSimplifier.Settings settings) => new OneSurface
+            {
+                on = true, triangles = settings.targetTriangles, maxError = settings.maxError, featureAngle = settings.featureAngle, openMeshes = settings.openMeshes,
+            };
+
+            /// <summary>The same, but for what a slider that shows percent does to a value on its way there and back.</summary>
+            internal bool Is(OneSurface other) => on == other.on && triangles == other.triangles && openMeshes == other.openMeshes
+                && Mathf.Approximately(maxError, other.maxError) && Mathf.Approximately(featureAngle, other.featureAngle);
+        }
+
+        /// <summary>Whether the plan makes the model as One Surface.</summary>
+        internal static bool IsSurface(Model plan) => plan?.surface != null && plan.surface.on;
+
+        /// <summary>
+        /// Whether a plan says anything of its own: a row, a triangle limit, a body that moves, One Surface. One that does not
         /// is what a model with no plan has (as a sidecar with no plan saved reads).
         /// </summary>
         internal static bool SetsAnything(Model plan) =>
-            plan != null && ((plan.rows != null && plan.rows.Count > 0) || plan.maxTriangles > 0 || plan.target != Target.Static);
+            plan != null && ((plan.rows != null && plan.rows.Count > 0) || plan.maxTriangles > 0 || plan.target != Target.Static || IsSurface(plan));
 
         /// <summary>Which settings a row sets itself.</summary>
         [Flags]

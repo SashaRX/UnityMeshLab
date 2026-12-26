@@ -10,8 +10,11 @@ namespace SashaRX.MeshLab.Tests
         const string Target = "0123456789abcdef0123456789abcdef";
         const string Other = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+        static long[] Named(FileIdRebind.Naming naming, string text, string guid)
+            => FileIdRebind.AllIdsIn(naming, text).TryGetValue(guid, out var ids) ? ids : new long[0];
+
         [Test]
-        public void TargetedScanMatchesPreviousRegexOnMixedReferences()
+        public void TheScanFindsWhatAPatternOfAReferenceDoesInMixedText()
         {
             var text = new StringBuilder();
             for (int i = 0; i < 25000; i++)
@@ -27,11 +30,11 @@ namespace SashaRX.MeshLab.Tests
             var expected = Regex.Matches(input, @"fileID: (-?\d+), guid: ([0-9a-f]{32})")
                 .Cast<Match>().Where(m => m.Groups[2].Value == Target && long.TryParse(m.Groups[1].Value, out _))
                 .Select(m => long.Parse(m.Groups[1].Value)).ToArray();
-            CollectionAssert.AreEqual(expected, FileIdRebind.ReferencedIds(input, Target).ToArray());
+            CollectionAssert.AreEqual(expected, Named(FileIdRebind.Naming.Reference, input, Target));
         }
 
         [Test]
-        public void OnePassOverATextNamesEachAssetAsTheScanForItAlone()
+        public void OnePassOverATextNamesEachAssetByItself()
         {
             var text = new StringBuilder("%YAML 1.1\n");
             for (int i = 0; i < 400; i++)
@@ -45,15 +48,23 @@ namespace SashaRX.MeshLab.Tests
             }
             text.Append("fileID: 9223372036854775808, guid: ").Append(Target).Append("\n");
             string input = text.ToString();
-            foreach (FileIdRebind.Naming naming in System.Enum.GetValues(typeof(FileIdRebind.Naming)))
+            foreach (var (naming, before, after) in new[]
             {
-                var all = FileIdRebind.AllIdsIn(naming, input);
+                (FileIdRebind.Naming.Reference, "", ""),
+                (FileIdRebind.Naming.Placement, "- target: \\{", @", type: 3\}\n +propertyPath: m_LocalPosition"),
+                (FileIdRebind.Naming.Placement, "- target: \\{", @", type: 3\}\n +propertyPath: m_LocalScale"),
+                (FileIdRebind.Naming.Added, "targetCorrespondingSourceObject: \\{", ""),
+                (FileIdRebind.Naming.AddedAtPoint, "targetCorrespondingSourceObject: \\{", @", type: 3\}\n +insertIndex: -1\n +addedObject: \{"),
+            })
                 foreach (string guid in new[] { Target, Other })
                 {
-                    var alone = FileIdRebind.IdsIn(naming, input, guid).ToArray();
-                    CollectionAssert.AreEqual(alone, all.TryGetValue(guid, out var ids) ? ids : new long[0], naming + " " + guid);
+                    var expected = Regex.Matches(input, before + "fileID: (-?\\d+), guid: " + guid + after).Cast<Match>()
+                        .Where(m => long.TryParse(m.Groups[1].Value, out _)).Select(m => long.Parse(m.Groups[1].Value)).ToArray();
+                    Assert.IsNotEmpty(expected);
+                    var named = Named(naming, input, guid);
+                    if (naming == FileIdRebind.Naming.Placement) CollectionAssert.IsSubsetOf(expected, named, after + " " + guid);
+                    else CollectionAssert.AreEqual(expected, named, naming + " " + guid);
                 }
-            }
         }
 
         [Test]
@@ -68,17 +79,16 @@ namespace SashaRX.MeshLab.Tests
                 + Added(20, Target, 200) + Added(21, Target, 201) + Added(22, Target, 202) + Added(23, Target, 203, wrapped: true) + Added(24, Target, 999)
                 + "--- !u!4 &100 stripped\nTransform:\n--- !u!65 &200\nBoxCollider:\n--- !u!64 &201\nMeshCollider:\n"
                 + "--- !u!114 &202\nMonoBehaviour:\n--- !u!205 &203\nLODGroup:\n";
-            CollectionAssert.AreEqual(new long[] { 10, 20, 23, 24 }, FileIdRebind.IdsIn(FileIdRebind.Naming.AddedAtPoint, text, Target).ToArray(),
+            CollectionAssert.AreEqual(new long[] { 10, 20, 23, 24 }, Named(FileIdRebind.Naming.AddedAtPoint, text, Target),
                 "a child, a box collider and a LODGroup; not a mesh collider or a script; one the file does not hold counts");
-            CollectionAssert.AreEqual(new long[] { 11 }, FileIdRebind.IdsIn(FileIdRebind.Naming.AddedAtPoint, text, Other).ToArray());
+            CollectionAssert.AreEqual(new long[] { 11 }, Named(FileIdRebind.Naming.AddedAtPoint, text, Other));
         }
 
         [Test]
-        public void InvalidGuidDoesNotMatchARealReference()
+        public void AGuidCutShortOrInCapitalsIsNoReference()
         {
-            string text = "fileID: 10, guid: " + Target;
-            Assert.IsEmpty(FileIdRebind.ReferencedIds(text, Target.Substring(0, 31)));
-            Assert.IsEmpty(FileIdRebind.ReferencedIds(text, Target.ToUpperInvariant()));
+            Assert.IsEmpty(FileIdRebind.AllIdsIn(FileIdRebind.Naming.Reference, "fileID: 10, guid: " + Target.Substring(0, 31)));
+            Assert.IsEmpty(FileIdRebind.AllIdsIn(FileIdRebind.Naming.Reference, "fileID: 10, guid: " + Target.ToUpperInvariant()));
         }
     }
 }

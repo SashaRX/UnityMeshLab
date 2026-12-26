@@ -5,7 +5,8 @@ namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Centralized logger with verbosity levels and per-category mute mask.
-    /// Stored in EditorPrefs per-user.
+    /// Stored in EditorPrefs per-user; a batch run (CI, Prepare from the command line) neither reads nor writes them:
+    /// it logs at the defaults, since EditorPrefs are shared by every editor of the user running beside it.
     /// </summary>
     public static class UvtLog
     {
@@ -38,6 +39,8 @@ namespace SashaRX.MeshLab
         static Level? _cachedLevel;
         static int?   _cachedMask;
 
+        static bool Kept => !Application.isBatchMode;
+
         // EditorPrefs is main-thread-only, but the caches above are filled lazily and the
         // first log can come from a Task.Run worker (the remesh/bake pipeline). Touch both
         // getters once on the main thread at load so workers only ever read the cache.
@@ -53,13 +56,13 @@ namespace SashaRX.MeshLab
             get
             {
                 if (!_cachedLevel.HasValue)
-                    _cachedLevel = (Level)EditorPrefs.GetInt(LevelPrefKey, (int)Level.Info);
+                    _cachedLevel = Kept ? (Level)EditorPrefs.GetInt(LevelPrefKey, (int)Level.Info) : Level.Info;
                 return _cachedLevel.Value;
             }
             set
             {
                 _cachedLevel = value;
-                EditorPrefs.SetInt(LevelPrefKey, (int)value);
+                if (Kept) EditorPrefs.SetInt(LevelPrefKey, (int)value);
             }
         }
 
@@ -69,13 +72,13 @@ namespace SashaRX.MeshLab
             get
             {
                 if (!_cachedMask.HasValue)
-                    _cachedMask = EditorPrefs.GetInt(MaskPrefKey, (int)Category.All);
+                    _cachedMask = Kept ? EditorPrefs.GetInt(MaskPrefKey, (int)Category.All) : (int)Category.All;
                 return (Category)_cachedMask.Value;
             }
             set
             {
                 _cachedMask = (int)value;
-                EditorPrefs.SetInt(MaskPrefKey, (int)value);
+                if (Kept) EditorPrefs.SetInt(MaskPrefKey, (int)value);
             }
         }
 

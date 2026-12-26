@@ -22,6 +22,7 @@ namespace SashaRX.MeshLab.Tests
         UvToolContext context;
         MeshEntry entry;
         Mesh mesh;
+        WeldMode weldMode;
 
         static object Get(object target, string field) => target.GetType().GetField(field, Private).GetValue(target);
         static object Call(object target, string method, params object[] args)
@@ -41,9 +42,18 @@ namespace SashaRX.MeshLab.Tests
             Call(tool, "AfterMeshEdit", (object)checks);
         }
 
+        // The weld mode is saved on the computer for every project: without this the tests weld as whoever last used the tab there.
+        [SetUp]
+        public void WeldStrictly()
+        {
+            weldMode = WeldSettings.Mode;
+            WeldSettings.Mode = WeldMode.Strict;
+        }
+
         [TearDown]
         public void Cleanup()
         {
+            WeldSettings.Mode = weldMode;
             tool?.OnDeactivate();
             foreach (var item in owned)
             {
@@ -235,6 +245,23 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(HasIssues("Degenerate"), "only Unused was checked again");
         }
 
+        // Such a row reads no vertex, so it cannot tell whether the mesh would be read now.
+        [TestCase("EmptySubmeshes")]
+        [TestCase("Placement")]
+        public void ARowThatReadsNoVertexLeavesTheMeshesThatCouldNotBeReadNamed(string row)
+        {
+            OpenDegenerateMesh();
+            Run("Weld", false);
+            var unread = (IList)Get(Report, "unreadMeshes");
+            unread.Add("Earlier");
+
+            Run(row, false);
+            CollectionAssert.AreEqual(new[] { "Earlier" }, unread);
+
+            Run("Weld", false);
+            Assert.IsEmpty(unread, "a row that reads the vertices names them anew");
+        }
+
         [Test]
         public void StaleFixRechecksAndSkipsMutationWhenTheIssueHasDisappeared()
         {
@@ -307,6 +334,91 @@ namespace SashaRX.MeshLab.Tests
             AssertReadOnly(() => Run("EmptyChannels", OffersFix("EmptyChannels")));
         }
 
+        // A wind phase or a pivot packed into z and w was taken off as an empty channel.
+        [TestCase(0f, 0f, .5f, 0f)]
+        [TestCase(0f, 0f, 0f, -2f)]
+        [TestCase(float.NaN, 0f, 0f, 0f)]
+        public void AChannelWithDataInOneOfItsFourNumbersIsNotEmpty(float x, float y, float z, float w)
+        {
+            OpenDegenerateMesh();
+            var packed = Enumerable.Repeat(Vector4.zero, mesh.vertexCount).ToList();
+            packed[4] = new Vector4(x, y, z, w);
+            mesh.SetUVs(6, packed);
+            Run("EmptyChannels", false);
+            Assert.IsFalse(HasIssues("EmptyChannels"), "the channel holds data");
+
+            mesh.SetUVs(6, Enumerable.Repeat(Vector4.zero, mesh.vertexCount).ToList());
+            Run("EmptyChannels", false);
+            Assert.IsTrue(OffersFix("EmptyChannels"), "all four numbers zero at every vertex: empty");
+        }
+
+        // Four triangles, corners in pairs at one position, normal and UV0: a lightmap seam (1|3), a mirrored tangent (2|5) and
+        // a colour edge (4|6), which are no false seams, and two that are (7|9, 8|11).
+        void OpenMeshWithSeamsOutsideUv0()
+        {
+            OpenMesh(new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0),
+                new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 1, 0),
+                new Vector3(1, 1, 0), new Vector3(2, 1, 0), new Vector3(2, 2, 0),
+                new Vector3(2, 1, 0), new Vector3(3, 1, 0), new Vector3(2, 2, 0) },
+                new[] { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 });
+            var lightmap = mesh.uv2;
+            lightmap[3] += new Vector2(.4f, 0f);
+            mesh.uv2 = lightmap;
+            var tangents = mesh.tangents;
+            tangents[5].w = -1f;
+            mesh.tangents = tangents;
+            var colours = mesh.colors;
+            colours[6] = Color.red;
+            mesh.colors = colours;
+        }
+
+        void AssertSeamsOutsideUv0Kept()
+        {
+            Assert.AreEqual(10, mesh.vertexCount, "the two false seams are gone, the three real ones stand");
+            Assert.AreEqual(2, At(Vector3.right).Select(i => mesh.uv2[i]).Distinct().Count(), "the lightmap seam");
+            CollectionAssert.AreEquivalent(new[] { 1f, -1f }, At(Vector3.up).Select(i => mesh.tangents[i].w), "the mirrored tangent");
+            Assert.AreEqual(2, At(new Vector3(1, 1, 0)).Select(i => mesh.colors32[i].g).Distinct().Count(), "the colour edge");
+        }
+
+        int[] At(Vector3 position)
+            => Enumerable.Range(0, mesh.vertexCount).Where(i => mesh.vertices[i] == position).ToArray();
+
+        [Test]
+        public void FixOfFalseSeamsKeepsTheSeamsOfOtherChannels()
+        {
+            OpenMeshWithSeamsOutsideUv0();
+            Run("Weld", false);
+            Assert.IsTrue(OffersFix("Weld"));
+            Undo.IncrementCurrentGroup();
+            Run("Weld", true);
+            AssertSeamsOutsideUv0Kept();
+            Assert.IsFalse(HasIssues("Weld"));
+        }
+
+        [Test]
+        public void FixOfFalseSeamsKeepsTheBoneWeights()
+        {
+            OpenMeshWithSeamsOutsideUv0();
+            mesh.boneWeights = Enumerable.Repeat(new BoneWeight { boneIndex0 = 0, weight0 = 1f }, mesh.vertexCount).ToArray();
+            mesh.bindposes = new[] { Matrix4x4.identity };
+            Run("Weld", false);
+            Undo.IncrementCurrentGroup();
+            Run("Weld", true);
+            Assert.AreEqual(10, mesh.vertexCount);
+            Assert.AreEqual(10, mesh.boneWeights.Length, "the optimizer, which drops them, is left out");
+            Assert.AreEqual(1, mesh.bindposes.Length);
+        }
+
+        [Test]
+        public void TheOptimizerKeepsTheSeamsOfOtherChannels()
+        {
+            OpenMeshWithSeamsOutsideUv0();
+            var result = MeshOptimizer.OptimizeKeepingSeams(mesh);
+            Assert.IsTrue(result.ok, result.error);
+            AssertSeamsOutsideUv0Kept();
+        }
+
+        [TestCase("Weld")]
         [TestCase("Degenerate")]
         [TestCase("Duplicates")]
         [TestCase("Unused")]

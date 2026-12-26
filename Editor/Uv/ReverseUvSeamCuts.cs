@@ -384,7 +384,7 @@ namespace SashaRX.MeshLab
                     throw new InvalidOperationException($"Reverse UV seam refinement '{s.input.key}' loses a triangle at float precision; no result was published.");
             s.positions = positions.ToArray(); s.indices = Enumerable.Range(0, positions.Count).ToArray();
             s.pixels = pixels.ToArray(); s.faces = faces.ToArray(); s.sourceFaces = sourceFaces.ToArray();
-            s.sourceBarycentrics = barycentrics.ToArray(); s.splitSourceFaces = changed;
+            s.sourceBarycentrics = barycentrics.ToArray(); s.splitSourceFaces = changed; s.firstHalves = null;
             RefreshMetricFrames(s);
         }
 

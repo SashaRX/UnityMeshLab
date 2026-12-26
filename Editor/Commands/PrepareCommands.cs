@@ -50,7 +50,7 @@ namespace SashaRX.MeshLab
             yield return new MeshLabCommand(ApplyId,
                 "Does what a preview showed, as it was shown. It refuses when a model, its files, the recipe or the settings changed since: preview again then. Get the person's consent to the preview's files first.",
                 CommandEffect.WritesFiles, Apply,
-                CommandParameter.Text("preview", $"The run of the {PreviewId} to carry out.").Needed(),
+                CommandParameter.Text("preview", "The run of the preview to carry out, as its answer gives it.").Needed(),
                 CommandParameter.Texts(PrepareAnswers.Models, "Only these of the preview's models, named as the preview names them; all of them when left out."),
                 CommandParameter.Flag("copies", "Whether the files are copied before they are changed. Without copies only your version control takes a change back.", true))
             {
@@ -171,7 +171,9 @@ namespace SashaRX.MeshLab
             if (also.Count > 0) told["also"] = also;
             Remember(run, outcome, stamps, files.Keys);
             string list = files.Count > PrepareAnswers.RowsInShort ? $"which files are written (all {files.Count} are in the run's file, under result, writes)" : "which files are written";
-            run.Answer(Words(writes, outcome, notReached.Count), ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = PrepareAnswers.Of(results) }),
+            string words = Words(writes, outcome, notReached.Count);
+            if (ended == UiJobOutcome.Cancelled) words = $"Stopped before its end, so it cannot be carried out: preview again. Of the models it had looked at by then: {words}";
+            run.Answer(words, ModelCommands.With(told, new Dictionary<string, object> { ["checks"] = PrepareAnswers.Checks(results), [PrepareAnswers.Models] = PrepareAnswers.Of(results) }),
                 outcome.failed.Count == 0 && notReached.Count == 0,
                 writes.Any && ended == UiJobOutcome.Done ? $"To do it: tell the person {list}, get their consent, then {run.Way.Apply(run.Id)}." : null,
                 () => PrepareAnswers.InShort(told, results));

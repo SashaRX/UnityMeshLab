@@ -120,12 +120,31 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(UvCorners(expected, expected.uv), UvCorners(cut, cut.uv));
         }
 
+        [Test]
+        public void NoJunctionCutRunsAlongAQuadsDiagonal()
+        {
+            // The shortest way across this strip's jog is the diagonal of its middle quad, an edge only in triangles.
+            var uv = new List<Vector2>
+            {
+                new Vector2(0, 0), new Vector2(3, 1), new Vector2(0, 1), new Vector2(-3, 0),
+                new Vector2(-3, -10), new Vector2(0, -10), new Vector2(3, 11), new Vector2(0, 11)
+            };
+            var quads = Quads("Jog_LOD0", uv.Select(p => (Vector3)p).ToList(), uv, new List<int> { 0, 1, 2, 3, 3, 4, 5, 0, 2, 1, 6, 7 });
+            var plan = UvJunctionCuts.Find(quads.uv, quads.triangles);
+            Assert.AreNotEqual(plan.regions[0], plan.regions[1], "the same strip of triangles is cut there");
+            var cut = UvJunctionCuts.CopyForRepack(quads, Vector2.one); owned.Add(cut);
+            Assert.IsNotNull(cut, "the strip of quads is cut too, along the quads' own edges");
+            Assert.AreEqual(MeshTopology.Quads, cut.GetTopology(0));
+            Assert.AreEqual(3, UvShellExtractor.Extract(cut.uv, cut.triangles).Count);
+            CollectionAssert.AreEqual(Corners(quads), Corners(cut));
+        }
+
         [TestCase(false)] [TestCase(true)]
         public void PiecesOfQuadsAreJoinedForThePackAsTheSamePiecesOfTriangles(bool cutJunctions)
         {
             var quads = WallMesh(); var triangles = AsTriangles(quads);
-            var joined = UvMirrorUnfold.CopyForRepack(quads, Vector2.one, EveryJoin, cutJunctions);
-            var expected = UvMirrorUnfold.CopyForRepack(triangles, Vector2.one, EveryJoin, cutJunctions);
+            var joined = UvMirrorUnfold.CopyForRepack(quads, Vector2.one, EveryJoin, cutJunctions, false).GetAwaiter().GetResult();
+            var expected = UvMirrorUnfold.CopyForRepack(triangles, Vector2.one, EveryJoin, cutJunctions, false).GetAwaiter().GetResult();
             Assert.IsNotNull(joined, "quads are joined too"); Assert.IsNotNull(expected);
             owned.Add(joined.mesh); owned.Add(joined.kept); owned.Add(expected.mesh); owned.Add(expected.kept);
             Assert.AreEqual(MeshTopology.Quads, joined.mesh.GetTopology(0));
@@ -150,12 +169,100 @@ namespace SashaRX.MeshLab.Tests
                 new List<Vector3> { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up, new Vector3(2, 0, 0), new Vector3(2, 1, 0) },
                 new List<Vector2> { Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector2.zero, Vector2.up },
                 new List<int> { 0, 1, 2, 3, 1, 4, 5, 2 });
-            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one);
+            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, UvMirrorUnfold.Joins.Mirrored, false, false).GetAwaiter().GetResult();
             Assert.IsNotNull(unfolded);
             owned.Add(unfolded.mesh); owned.Add(unfolded.kept);
             Assert.AreEqual(MeshTopology.Quads, unfolded.mesh.GetTopology(0));
             CollectionAssert.AreEqual(Corners(mesh), Corners(unfolded.mesh));
             Assert.AreEqual(2f, unfolded.uv.Max(p => p.x) - unfolded.uv.Min(p => p.x), 1e-5f, "one island two quads wide");
+        }
+
+        [Test]
+        public void AQuadFoldedAlongItsDiagonalIsAQuadAgainOnceUnfolded()
+        {
+            // The mirror line of the texture runs through the quad itself: its two triangles lie on each other in UV0.
+            var mesh = Quads("Gusset_LOD0",
+                new List<Vector3> { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up },
+                new List<Vector2> { Vector2.zero, Vector2.right, Vector2.one, Vector2.right },
+                new List<int> { 0, 1, 2, 3 });
+            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, UvMirrorUnfold.Joins.Mirrored, false, false).GetAwaiter().GetResult();
+            Assert.IsNotNull(unfolded);
+            owned.Add(unfolded.mesh); owned.Add(unfolded.kept);
+            Assert.IsFalse(unfolded.standsIn);
+            Assert.AreEqual(4, unfolded.mesh.vertexCount, "no seam is left on the diagonal");
+            Assert.AreEqual(MeshTopology.Quads, unfolded.mesh.GetTopology(0));
+            CollectionAssert.AreEqual(Corners(mesh), Corners(unfolded.mesh));
+        }
+
+        [Test]
+        public void ACopyThatChangesNoFaceKeepsTheQuadsAndASubdividedOneIsTriangles()
+        {
+            // What Transfer publishes when it places single faces anew.
+            var mesh = FrameMesh();
+            var unit = new[] { Vector3.right, Vector3.up, Vector3.forward };
+            var corners = Enumerable.Range(0, 48 * 3).Select(i => unit[i % 3]).ToArray();
+            var uv = UvCorners(mesh, mesh.uv);
+            var same = ReverseUvRefinedMesh.Copy(mesh, Enumerable.Range(0, 48).ToArray(), corners, uv); owned.Add(same);
+            Assert.AreEqual(MeshTopology.Quads, same.GetTopology(0));
+            CollectionAssert.AreEqual(Corners(mesh), Corners(same));
+            CollectionAssert.AreEqual(uv, UvCorners(same, same.uv2));
+
+            // Its two halves placed one by one, apart by rounding alone, are one quad.
+            var rounded = uv.Select((p, i) => i < 3 ? p + Vector2.one * 1e-7f : p).ToArray();
+            var near = ReverseUvRefinedMesh.Copy(mesh, Enumerable.Range(0, 48).ToArray(), corners, rounded); owned.Add(near);
+            Assert.AreEqual(MeshTopology.Quads, near.GetTopology(0));
+            Assert.AreEqual(mesh.vertexCount, near.vertexCount);
+
+            // One face of a quad on a lightmap place of its own is a seam on the diagonal: triangles, each at its place.
+            var moved = uv.Select((p, i) => i < 3 ? p + Vector2.one : p).ToArray();
+            var parted = ReverseUvRefinedMesh.Copy(mesh, Enumerable.Range(0, 48).ToArray(), corners, moved); owned.Add(parted);
+            Assert.AreEqual(MeshTopology.Triangles, parted.GetTopology(0));
+            CollectionAssert.AreEqual(Corners(mesh), Corners(parted));
+            CollectionAssert.AreEqual(moved, UvCorners(parted, parted.uv2));
+
+            var middle = new Vector3(0, .5f, .5f);
+            var faces = new[] { 0 }.Concat(Enumerable.Range(0, 48)).ToArray();
+            var halves = new[] { Vector3.right, Vector3.up, middle, Vector3.right, middle, Vector3.forward }.Concat(corners.Skip(3)).ToArray();
+            var halved = ReverseUvRefinedMesh.Copy(mesh, faces, halves, uv.Take(3).Concat(uv).ToArray()); owned.Add(halved);
+            Assert.AreEqual(MeshTopology.Triangles, halved.GetTopology(0));
+            Assert.AreEqual(49 * 3, halved.GetIndexCount(0));
+        }
+
+        [Test]
+        public void TheSharedLightmapPlacesCollapsedFacesOfQuadsAndLeavesAMeshWithLinesAlone()
+        {
+            var source = WallMesh();
+            source.uv2 = source.uv.Select((p, i) => new Vector2((i / 4 + p.x) * .3f + .02f, .1f + (i % 4 >= 2 ? .3f : 0))).ToArray();
+            var target = Object.Instantiate(source); owned.Add(target);
+            // The last quad's shell collapsed to a point.
+            var legacy = source.uv2.Select((p, i) => i < 8 ? p : Vector2.zero).ToArray();
+            var shells = Enumerable.Range(0, 12).Select(i => i < 8 ? i / 4 : -1).ToArray();
+            var placed = SharedLightmapFallback.Apply(source, target, legacy, shells, new SharedLightmapFallback.Report()).mesh; owned.Add(placed);
+            Assert.IsNotNull(placed);
+            Assert.AreEqual(MeshTopology.Quads, placed.GetTopology(0));
+            CollectionAssert.AreEqual(Corners(target), Corners(placed));
+            Assert.IsNull(SharedLightmapFallback.Apply(source, WithLines(target), legacy, shells, new SharedLightmapFallback.Report()).mesh,
+                "the placed copy would lose the lines");
+        }
+
+        [Test]
+        public void TheImportReplayOfAWeldKeepsTheQuads()
+        {
+            // Two quads side by side, each on vertices of its own, one UV0 over both: the weld joins their edge.
+            var mesh = Quads("Panel_LOD0",
+                new List<Vector3> { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up, Vector3.right, new Vector3(2, 0, 0), new Vector3(2, 1, 0), new Vector3(1, 1, 0) },
+                new List<Vector2> { Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector2.right, new Vector2(2, 0), new Vector2(2, 1), Vector2.one },
+                new List<int> { 0, 1, 2, 3, 4, 5, 6, 7 });
+            var corners = Corners(mesh);
+            var data = ScriptableObject.CreateInstance<Uv2DataAsset>(); owned.Add(data);
+            data.entries = new List<MeshUv2Entry> { new MeshUv2Entry { meshName = mesh.name, edgeWelded = true,
+                schemaVersion = Uv2DataAsset.CurrentSchemaVersion, targetUvChannel = 1, uv2 = new Vector2[6] } };
+            var arguments = new object[] { data, mesh, null };
+            Assert.IsTrue((bool)typeof(Uv2AssetPostprocessor).GetMethod("ApplyEntryToMesh", BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(null, arguments));
+            Assert.AreEqual(6, mesh.vertexCount, "welded");
+            Assert.AreEqual(MeshTopology.Quads, mesh.GetTopology(0));
+            CollectionAssert.AreEqual(corners, Corners(mesh));
         }
 
         [Test]
@@ -185,6 +292,7 @@ namespace SashaRX.MeshLab.Tests
             foreach (var output in result.meshes.SelectMany(level => level))
             {
                 CollectionAssert.AreEqual(Corners(cut), Corners(output), "every face keeps its place and its corners");
+                Assert.AreEqual(MeshTopology.Quads, output.GetTopology(0), "no seam runs along a quad's diagonal");
                 Assert.AreEqual(output.vertexCount, output.uv2.Length);
             }
             Assert.AreEqual(MeshTopology.Quads, cut.GetTopology(0), "the source is not touched");
@@ -240,18 +348,22 @@ namespace SashaRX.MeshLab.Tests
             var frame = WithLines(FrameMesh()); var wall = WithLines(WallMesh());
             Assert.IsNull(UvCollapsedShellCuts.CopyForRepack(frame));
             Assert.IsNull(UvJunctionCuts.CopyForRepack(frame, Vector2.one));
-            Assert.IsNull(UvMirrorUnfold.CopyForRepack(wall, Vector2.one, EveryJoin, true));
-            var error = Assert.Throws<InvalidOperationException>(() => ReverseUvInputs.Prepare(new[] { Level(1, frame) }));
-            StringAssert.Contains("Curtain_LOD0", error.Message);
-            StringAssert.Contains("submesh 1 is Lines", error.Message);
+            Assert.IsNull(UvMirrorUnfold.CopyForRepack(wall, Vector2.one, EveryJoin, true, false).GetAwaiter().GetResult());
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("Curtain_LOD0.*submesh 1 is Lines"));
+            using var prepared = ReverseUvInputs.Prepare(new[] { Level(1, frame) });
+            CollectionAssert.AreEqual(frame.GetTriangles(0), prepared.levels[0].inputs[0].mesh.triangles, "the faces stay, the lines are left out");
         }
 
         [Test]
         public void AMeshWithLinesDoesNotStopTheRepackOfTheOthers()
         {
             var frame = FrameMesh(); var curtain = WithLines(FrameMesh());
+            // Lines and nothing else: the native pack has no chart to make of them.
+            var wire = new Mesh { name = "Wire_LOD0", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.one }, uv = new Vector2[4] };
+            owned.Add(wire);
+            wire.SetIndices(new[] { 0, 1, 2, 3 }, MeshTopology.Lines, 0);
             var context = new UvToolContext { CutNarrowUvJunctions = true, RepackResolutionMode = ResolutionMode.Manual, AtlasResolution = 128 };
-            foreach (var mesh in new[] { curtain, frame })
+            foreach (var mesh in new[] { curtain, frame, wire })
             {
                 var go = new GameObject(mesh.name); owned.Add(go);
                 context.MeshEntries.Add(new MeshEntry { fbxMesh = mesh, originalMesh = mesh, meshGroupKey = mesh.name,
@@ -264,7 +376,8 @@ namespace SashaRX.MeshLab.Tests
                 var task = (Task)typeof(UvTransferWorkflow).GetMethod("ExecRepackCoreImpl", Private)
                     .Invoke(Workflow(context), new object[] { context.MeshEntries, false });
                 task.GetAwaiter().GetResult();
-                foreach (var entry in context.MeshEntries) Assert.IsNotNull(entry.repackedMesh, entry.renderer.name);
+                foreach (var entry in context.MeshEntries.Take(2)) Assert.IsNotNull(entry.repackedMesh, entry.renderer.name);
+                Assert.IsNull(context.MeshEntries[2].repackedMesh, "a mesh of lines alone is left out");
                 Assert.AreEqual(MeshTopology.Lines, context.MeshEntries[0].repackedMesh.GetTopology(1), "its lines stay");
                 Assert.AreEqual(curtain.vertexCount, context.MeshEntries[0].repackedMesh.vertexCount, "not cut");
                 Assert.Greater(context.MeshEntries[1].repackedMesh.vertexCount, frame.vertexCount, "cut at its corners");
@@ -272,7 +385,7 @@ namespace SashaRX.MeshLab.Tests
             finally
             {
                 LogAssert.ignoreFailingMessages = false;
-                foreach (var entry in context.MeshEntries) owned.Add(entry.repackedMesh);
+                foreach (var entry in context.MeshEntries) if (entry.repackedMesh) owned.Add(entry.repackedMesh);
             }
         }
 

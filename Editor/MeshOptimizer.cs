@@ -44,18 +44,33 @@ namespace SashaRX.MeshLab
             public int tangentOffset;
             public int colorOffset;
             public int totalStride;
-            public int dedupStride; // bytes to compare for dedup (pos + normal + uv0 only)
+            public int dedupStride; // bytes to compare for dedup (pos + normal + uv0, or the whole vertex)
         }
 
         /// <summary>
         /// Run meshoptimizer full pipeline on a Unity Mesh (in-place).
         /// Each submesh is optimized independently. All vertex channels are preserved.
+        /// A submesh of quads stays quads: its vertices are joined and its quads ordered
+        /// as the optimizer joined and ordered their triangles.
         /// Supports up to 8 UV channels with dynamic dimensions (Vector2/3/4).
+        /// A mesh with a skin or blend shapes, which the rewrite would lose, and one with lines or points are left as they
+        /// are, and the result says why.
         /// Does NOT use meshopt simplify — LOD generation is handled elsewhere.
         /// </summary>
         /// <param name="mesh">Mesh to optimize in-place.</param>
         /// <param name="overdrawThreshold">Overdraw optimization threshold (1.05 typical).</param>
-        public static OptimizeResult Optimize(Mesh mesh, float overdrawThreshold = 1.05f)
+        public static OptimizeResult Optimize(Mesh mesh, float overdrawThreshold = DefaultOverdraw) => Optimize(mesh, overdrawThreshold, false);
+
+        /// <summary>
+        /// <see cref="Optimize(Mesh, float)"/> that joins two vertices only where every channel of both is the same, tangent,
+        /// colour and UV1–7 too. The compare of the other one is position, normal and UV0: a lightmap seam, a mirrored
+        /// tangent or a colour edge on one continuous UV0 loses one of its two values there.
+        /// </summary>
+        internal static OptimizeResult OptimizeKeepingSeams(Mesh mesh) => Optimize(mesh, DefaultOverdraw, true);
+
+        const float DefaultOverdraw = 1.05f;
+
+        static OptimizeResult Optimize(Mesh mesh, float overdrawThreshold, bool everyChannel)
         {
             var result = new OptimizeResult();
 
@@ -76,6 +91,9 @@ namespace SashaRX.MeshLab
             result.originalVertexCount = vertCount;
             result.submeshCount = subCount;
 
+            result.error = RefusalReason(mesh);
+            if (result.error != null) return result;
+
             // ── Detect channel layout ──
             if (!mesh.HasVertexAttribute(VertexAttribute.Position))
             {
@@ -84,6 +102,7 @@ namespace SashaRX.MeshLab
             }
 
             var layout = BuildChannelLayout(mesh);
+            if (everyChannel) layout.dedupStride = layout.totalStride;
 
             if (!TryGetPackedByteCount(vertCount, layout.totalStride, out _))
             {
@@ -94,7 +113,7 @@ namespace SashaRX.MeshLab
             long totalIndexCount = 0;
             for (int s = 0; s < subCount; s++)
             {
-                totalIndexCount += mesh.GetIndexCount(s);
+                totalIndexCount += MeshFaces.TriangleCount(mesh, s) * 3;
                 if (totalIndexCount > MAX_OPTIMIZE_INDICES)
                 {
                     result.error = $"Mesh exceeds optimization budget ({totalIndexCount} indices)";
@@ -143,7 +162,7 @@ namespace SashaRX.MeshLab
                     allOutUv[ch] = new List<Vector4>();
             }
 
-            var submeshTriangles = new List<int[]>();
+            var submeshFaces = new List<(int[] indices, MeshTopology topology)>();
             int totalOutVerts = 0;
             int totalLocalVerts = 0;
 
@@ -152,7 +171,7 @@ namespace SashaRX.MeshLab
                 int[] subTris = mesh.GetTriangles(s);
                 if (subTris.Length == 0)
                 {
-                    submeshTriangles.Add(new int[0]);
+                    submeshFaces.Add((new int[0], mesh.GetTopology(s)));
                     continue;
                 }
 
@@ -216,12 +235,21 @@ namespace SashaRX.MeshLab
                     outVertexBytes, (int)outVertCount, layout,
                     allOutPositions, allOutNormals, allOutTangents, allOutColors, allOutUv);
 
-                // Remap output indices to global space (offset by totalOutVerts)
-                int[] finalTris = new int[localIndexCount];
-                for (int i = 0; i < (int)localIndexCount; i++)
-                    finalTris[i] = (int)outIndices[i] + totalOutVerts;
+                var topology = mesh.GetTopology(s);
+                int[] faces = topology == MeshTopology.Quads
+                    ? OptimizedQuads(System.Array.ConvertAll(mesh.GetIndices(s), v => globalToLocal[v]),
+                        vertexBytes, outVertexBytes, (int)outVertCount, layout, outIndices)
+                    : System.Array.ConvertAll(outIndices, v => (int)v);
+                if (faces == null)
+                {
+                    result.error = $"meshoptOptimize returned vertices that are not the mesh's on submesh {s}";
+                    return result;
+                }
 
-                submeshTriangles.Add(finalTris);
+                // Remap output indices to global space (offset by totalOutVerts)
+                for (int i = 0; i < faces.Length; i++) faces[i] += totalOutVerts;
+
+                submeshFaces.Add((faces, topology));
                 totalOutVerts += (int)outVertCount;
 
                 UvtLog.Verbose($"[meshopt] Submesh {s}: {localVertCount} → {outVertCount} verts, " +
@@ -234,6 +262,8 @@ namespace SashaRX.MeshLab
             mesh.Clear();
 
             mesh.SetVertices(allOutPositions);
+            // Submeshes that shared vertices have a copy each now: there can be more than 16-bit indices reach.
+            if (totalOutVerts > 65535) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
             if (allOutNormals  != null) mesh.SetNormals(allOutNormals);
             if (allOutTangents != null) mesh.SetTangents(allOutTangents);
             if (allOutColors   != null) mesh.SetColors(allOutColors);
@@ -246,6 +276,7 @@ namespace SashaRX.MeshLab
                 int dim = layout.uvDim[ch];
                 switch (dim)
                 {
+                    case 1:   // no list of single floats goes into a mesh: the second component is the 0 it was read as
                     case 2:
                     {
                         var list2 = new List<Vector2>(allOutUv[ch].Count);
@@ -276,7 +307,7 @@ namespace SashaRX.MeshLab
 
             mesh.subMeshCount = subCount;
             for (int s = 0; s < subCount; s++)
-                mesh.SetTriangles(submeshTriangles[s], s);
+                mesh.SetIndices(submeshFaces[s].indices, submeshFaces[s].topology, s);
 
             mesh.RecalculateBounds();
             mesh.UploadMeshData(false);
@@ -290,6 +321,75 @@ namespace SashaRX.MeshLab
             return result;
         }
 
+        /// <summary>Why a mesh is no case for the rewrite, null for one that is.</summary>
+        static string RefusalReason(Mesh mesh)
+        {
+            if (MeshAccess.IsDeformed(mesh)) return "Mesh has a skin or blend shapes, which would be lost";
+            return SubmeshTopology.OnlyFaces(mesh) ? null : "Mesh has a submesh of lines or points";
+        }
+
+        // The quads of a submesh over the optimized vertices, in the order the optimizer gave their triangles.
+        // It takes triangles alone, but only joins equal vertices, moves them and reorders whole triangles: a
+        // corner is found again by the bytes the join compared, a quad's place by its first triangle's.
+        // Null when a corner is not among the optimized vertices.
+        static int[] OptimizedQuads(int[] quads, byte[] packed, byte[] optimized, int count, ChannelLayout layout, uint[] triangles)
+        {
+            var places = new Dictionary<int, int>(count, new VertexRows(packed, optimized, layout.totalStride, layout.dedupStride));
+            for (int v = 0; v < count; v++) places[~v] = v;
+            var corners = new int[quads.Length];
+            for (int i = 0; i < quads.Length; i++)
+                if (!places.TryGetValue(quads[i], out corners[i])) return null;
+
+            var first = new Dictionary<(int, int, int), int>(triangles.Length / 3);
+            for (int t = 0; t + 2 < triangles.Length; t += 3)
+                first.TryAdd(Corners((int)triangles[t], (int)triangles[t + 1], (int)triangles[t + 2]), t);
+            int At(int a, int b, int c) => first.TryGetValue(Corners(corners[a], corners[b], corners[c]), out int t) ? t : int.MaxValue;
+            var order = new int[quads.Length / 4];
+            var place = new long[order.Length];
+            for (int q = 0; q < order.Length; q++)
+            {
+                order[q] = q;
+                // The quad's own number after its place: quads of one place keep their order.
+                place[q] = (long)System.Math.Min(At(4 * q, 4 * q + 1, 4 * q + 2), At(4 * q, 4 * q + 2, 4 * q + 3)) << 32 | (uint)q;
+            }
+            System.Array.Sort(place, order);
+            var ordered = new int[quads.Length];
+            for (int q = 0; q < order.Length; q++) System.Array.Copy(corners, 4 * order[q], ordered, 4 * q, 4);
+            return ordered;
+        }
+
+        // A triangle by its corners, whichever it starts from.
+        static (int, int, int) Corners(int a, int b, int c)
+        {
+            if (a <= b && a <= c) return (a, b, c);
+            return b <= c ? (b, c, a) : (c, a, b);
+        }
+
+        // Vertices of two packed buffers compared by the bytes the join compares: v is a vertex of the first,
+        // ~v one of the second.
+        sealed class VertexRows : IEqualityComparer<int>
+        {
+            readonly byte[] first, second;
+            readonly int stride, compared;
+
+            internal VertexRows(byte[] first, byte[] second, int stride, int compared)
+            {
+                this.first = first; this.second = second; this.stride = stride; this.compared = compared;
+            }
+
+            System.ReadOnlySpan<byte> Row(int v) => v >= 0
+                ? new System.ReadOnlySpan<byte>(first, v * stride, compared) : new System.ReadOnlySpan<byte>(second, ~v * stride, compared);
+
+            public bool Equals(int a, int b) => System.MemoryExtensions.SequenceEqual(Row(a), Row(b));
+
+            public int GetHashCode(int v)
+            {
+                uint hash = 2166136261;
+                foreach (byte value in Row(v)) hash = unchecked((hash ^ value) * 16777619);
+                return unchecked((int)hash);
+            }
+        }
+
         // ── Layout computation ──
 
         /// <summary>
@@ -299,6 +399,43 @@ namespace SashaRX.MeshLab
         /// of accepting a geometry dedup that could join unrelated UV charts.
         /// </summary>
         internal static OptimizeResult OptimizeUvTriangleOrder(Mesh mesh)
+        {
+            var order = ReadUvTriangles(mesh);
+            var result = OrderUvTriangles(order);
+            if (result.ok) WriteUvTriangles(mesh, order);
+            return result;
+        }
+
+        /// <summary>
+        /// The triangles <see cref="OptimizeUvTriangleOrder"/> works on, apart from their mesh. That is read
+        /// (<see cref="ReadUvTriangles"/>) and written (<see cref="WriteUvTriangles"/>) on the main thread; the ordering
+        /// between the two (<see cref="OrderUvTriangles"/>) takes these arrays alone and may run on a worker.
+        /// </summary>
+        internal sealed class UvTriangleOrder
+        {
+            /// <summary>With an error when the mesh cannot be ordered; it is then left as it is.</summary>
+            internal OptimizeResult result;
+            internal Vector3[] positions;
+            internal int[] baseVertices;
+            /// <summary>By submesh: with the base vertex added as read, without it once ordered.</summary>
+            internal readonly List<int[]> triangles = new List<int[]>();
+        }
+
+        /// <summary>Reads what the ordering takes of a mesh.</summary>
+        internal static UvTriangleOrder ReadUvTriangles(Mesh mesh)
+        {
+            var order = new UvTriangleOrder { result = Orderable(mesh) };
+            if (order.result.error != null) return order;
+            order.positions = mesh.vertices;
+            order.baseVertices = new int[mesh.subMeshCount];
+            for (int submesh = 0; submesh < mesh.subMeshCount; ++submesh) {
+                order.baseVertices[submesh] = (int)mesh.GetBaseVertex(submesh);
+                order.triangles.Add(mesh.GetTriangles(submesh));
+            }
+            return order;
+        }
+
+        static OptimizeResult Orderable(Mesh mesh)
         {
             var result = new OptimizeResult();
             if (mesh == null || !mesh.isReadable || mesh.vertexCount == 0 || mesh.subMeshCount == 0) {
@@ -320,27 +457,38 @@ namespace SashaRX.MeshLab
                     return result;
                 }
             }
-            var positions = mesh.vertices;
-            var triangles = new List<int[]>();
-            var baseVertices = new int[mesh.subMeshCount];
-            for (int submesh = 0; submesh < mesh.subMeshCount; ++submesh) {
-                var indices = mesh.GetTriangles(submesh);
-                var ordered = OptimizeUvSubmesh(indices, positions, submesh, result);
+            return result;
+        }
+
+        /// <summary>Orders what was read, submesh by submesh, on any thread. Ok only when every submesh was.</summary>
+        internal static OptimizeResult OrderUvTriangles(UvTriangleOrder order)
+        {
+            var result = order.result;
+            if (result.error != null) return result;
+            var positions = order.positions;
+            for (int submesh = 0; submesh < order.triangles.Count; ++submesh) {
+                var indices = order.triangles[submesh];
+                var ordered = OptimizeUvSubmesh(indices, positions, submesh, ref result);
                 if (ordered == null) return result;
-                int baseVertex = (int)mesh.GetBaseVertex(submesh);
-                baseVertices[submesh] = baseVertex;
+                int baseVertex = order.baseVertices[submesh];
                 for (int i = 0; i < ordered.Length; ++i) ordered[i] -= baseVertex;
-                triangles.Add(ordered);
+                order.triangles[submesh] = ordered;
             }
-            // Commit only after every submesh succeeds. Keep all vertex buffers,
-            // layouts, skinning data, blend shapes and submesh boundaries intact.
-            for (int s = 0; s < triangles.Count; ++s) mesh.SetTriangles(triangles[s], s, false, baseVertices[s]);
-            VertexChannels.RaiseChanged(mesh);
             result.ok = true;
             return result;
         }
 
-        static int[] OptimizeUvSubmesh(int[] indices, Vector3[] positions, int submesh, OptimizeResult result)
+        /// <summary>
+        /// Writes the ordered triangles into the mesh they were read from, on the main thread: only once every submesh was
+        /// ordered. All vertex buffers, layouts, skinning data, blend shapes and submesh boundaries stay as they are.
+        /// </summary>
+        internal static void WriteUvTriangles(Mesh mesh, UvTriangleOrder order)
+        {
+            for (int s = 0; s < order.triangles.Count; ++s) mesh.SetTriangles(order.triangles[s], s, false, order.baseVertices[s]);
+            VertexChannels.RaiseChanged(mesh);
+        }
+
+        static int[] OptimizeUvSubmesh(int[] indices, Vector3[] positions, int submesh, ref OptimizeResult result)
         {
             if (indices.Length == 0) return indices;
             const int stride = 16;
@@ -362,12 +510,12 @@ namespace SashaRX.MeshLab
                 result.error = $"UV triangle ordering failed on submesh {submesh} (error {error}, vertices {count})";
                 return null;
             }
-            var originalIndices = DecodeOriginalIndices(output, count, stride, positions.Length, localVertices, result);
-            return originalIndices == null ? null : DecodeOrderedTriangles(outputIndices, count, originalIndices, result);
+            var originalIndices = DecodeOriginalIndices(output, count, stride, positions.Length, localVertices, ref result);
+            return originalIndices == null ? null : DecodeOrderedTriangles(outputIndices, count, originalIndices, ref result);
         }
 
         static int[] DecodeOriginalIndices(byte[] output, uint count, int stride, int vertexCount,
-            Dictionary<int, int> localVertices, OptimizeResult result)
+            Dictionary<int, int> localVertices, ref OptimizeResult result)
         {
             var originalIndices = new int[count];
             for (int i = 0; i < originalIndices.Length; ++i) {
@@ -381,7 +529,7 @@ namespace SashaRX.MeshLab
             return originalIndices;
         }
 
-        static int[] DecodeOrderedTriangles(uint[] outputIndices, uint count, int[] originalIndices, OptimizeResult result)
+        static int[] DecodeOrderedTriangles(uint[] outputIndices, uint count, int[] originalIndices, ref OptimizeResult result)
         {
             var ordered = new int[outputIndices.Length];
             for (int i = 0; i < ordered.Length; ++i) {

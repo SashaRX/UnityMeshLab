@@ -61,6 +61,10 @@ UNITY_SDK_VERSION = "2021.1.14.1"
 NUNIT_VERSION = "3.13.3"
 FBX_DEFINE = "LIGHTMAP_UV_TOOL_FBX_EXPORTER"
 
+# A project's own define, never a versionDefine: with it Uv2AssetPostprocessor is a postprocessor. Set in the variant
+# with the FBX Exporter, so both halves of its #if build.
+SIDECAR_DEFINE = "MESHLAB_SIDECAR_IMPORT"
+
 CLI_DEFINE = "MESHLAB_UNITY_CLI"
 CLI_FOLDER = "UnityCli"
 
@@ -91,6 +95,10 @@ SHIMS = [
      "EditorSettings.refreshImportMode (Parallel Import) is 2021.2+; the shim below stands in."),
     ("**/*.cs", r"AssetDatabase\.RefreshImportMode\b", "RefreshImportModeShim",
      "AssetDatabase.RefreshImportMode is 2021.2+; the shim enum below stands in."),
+    ("**/*.cs", r"AssetDatabase\.SaveAssetIfDirty\(", "SaveOneAssetShim.SaveAssetIfDirty(",
+     "AssetDatabase.SaveAssetIfDirty is absent from the 2021.1 references; SaveAssets is the 2021.1 equivalent, for every asset."),
+    ("**/PostprocessorDefineManager.cs", r"PlayerSettings\.(Get|Set)ScriptingDefineSymbols\(", r"NamedBuildTarget.\1ScriptingDefineSymbols(",
+     "NamedBuildTarget and the define lists by it are 2021.2+; the shim struct below stands in for both."),
     ("**/*.cs", r"AssetDatabase\.ActiveRefreshImportMode\b", "EditorSettingsShim.refreshImportMode",
      "AssetDatabase.ActiveRefreshImportMode is 2021.2+; the same shim stands in for the session's mode."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
@@ -127,6 +135,16 @@ namespace UnityEngine.Networking
             UnityWebRequestTexture.GetTexture(uri, !parameters.readable);
     }
 }
+namespace UnityEditor.Build
+{
+    internal readonly struct NamedBuildTarget
+    {
+        public static readonly NamedBuildTarget Server = default;
+        public static NamedBuildTarget FromBuildTargetGroup(UnityEditor.BuildTargetGroup group) => throw new System.NotSupportedException();
+        public static void GetScriptingDefineSymbols(NamedBuildTarget target, out string[] defines) => throw new System.NotSupportedException();
+        public static void SetScriptingDefineSymbols(NamedBuildTarget target, string[] defines) => throw new System.NotSupportedException();
+    }
+}
 namespace UnityEditor
 {
     public class PrefabReplacingSettings
@@ -139,6 +157,10 @@ namespace UnityEditor
         public static RefreshImportModeShim refreshImportMode { get; set; }
     }
     public enum RefreshImportModeShim { InProcess, OutOfProcessPerQueue }
+    public static class SaveOneAssetShim
+    {
+        public static void SaveAssetIfDirty(UnityEngine.Object obj) => AssetDatabase.SaveAssets();
+    }
     public static class PrefabReplaceShim
     {
         public static void ReplacePrefabAssetOfPrefabInstance(UnityEngine.GameObject prefabInstanceRoot, UnityEngine.GameObject prefabAssetRoot,
@@ -572,7 +594,7 @@ EDITOR_CSPROJ = f"""<Project Sdk="Microsoft.NET.Sdk">
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <NoWarn>$(NoWarn);{NOWARN}</NoWarn>
     <DefineConstants>$(DefineConstants);UNITY_EDITOR</DefineConstants>
-    <DefineConstants Condition="'$(MeshLabFbx)' == 'true'">$(DefineConstants);{FBX_DEFINE}</DefineConstants>
+    <DefineConstants Condition="'$(MeshLabFbx)' == 'true'">$(DefineConstants);{FBX_DEFINE};{SIDECAR_DEFINE}</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
 {{compile}}
@@ -591,7 +613,7 @@ TESTS_CSPROJ = f"""<Project Sdk="Microsoft.NET.Sdk">
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <NoWarn>$(NoWarn);{NOWARN}</NoWarn>
     <DefineConstants>$(DefineConstants);UNITY_EDITOR;UNITY_INCLUDE_TESTS</DefineConstants>
-    <DefineConstants Condition="'$(MeshLabFbx)' == 'true'">$(DefineConstants);{FBX_DEFINE}</DefineConstants>
+    <DefineConstants Condition="'$(MeshLabFbx)' == 'true'">$(DefineConstants);{FBX_DEFINE};{SIDECAR_DEFINE}</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../Tests/**/*.cs" LinkBase="Tests" />

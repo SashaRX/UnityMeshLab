@@ -36,6 +36,8 @@ namespace SashaRX.MeshLab
         // The plan the last generation was made by, as text: saved with its collision, and what the rows'
         // results are compared against. Null with no result of this mode.
         string madePlan;
+        // The same of a result of One Surface or Convex Pieces: the plan says only which way it was made then.
+        string madeWay;
         // What the last generation was made of, as the preview's key (PreviewKey): the plan, the meshes, where they stand.
         string madeKey;
         // What the model's triangle limit came to in the last generation, null with no limit.
@@ -201,7 +203,7 @@ namespace SashaRX.MeshLab
             partRows.Clear();
             inTheModel.Clear();
             sourceWithNoFile = null;
-            var root = ctx?.LodGroup != null ? ctx.LodGroup.transform : null;
+            var root = ModelObject != null ? ModelObject.transform : null;
             if (root == null) return;
             var sources = SourceMeshes();
             foreach (var source in sources)
@@ -314,8 +316,15 @@ namespace SashaRX.MeshLab
             // The plan left behind is written down now if a change of it still waits to be.
             KeepPlan();
             if (planModel != null) sessionPlans[planModel] = plan;
+            bool another = planModel != null;
             planModel = model;
             if (!sessionPlans.TryGetValue(model, out plan)) plan = KeptPlan(model);
+            // One Surface is the model's: the next one is made its own way, by the usual values.
+            if (another || CollisionPlan.IsSurface(plan))
+            {
+                ResetSimplified();
+                TakeSurface();
+            }
             pickedRow = "";
             rowSearch = "";
             foldedRows.Clear();
@@ -716,7 +725,7 @@ namespace SashaRX.MeshLab
             otherLevels.Clear();
             replacedHandMade.Clear();
             handMadeReport.Clear();
-            madePlan = null;
+            madePlan = madeWay = null;
             madeKey = null;
             modelBudget = null;
             foreach (var piece in shownPieces) DestroyCachedMesh(piece.wire);
@@ -1309,7 +1318,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         List<Source> PartSources(out float modelSize)
         {
-            var root = ctx.LodGroup.transform;
+            var root = ModelObject.transform;
             var meshes = SourceMeshes();
             var facts = ReadFacts(root, meshes);
             modelSize = ModelSize(root, meshes);
@@ -2159,8 +2168,8 @@ namespace SashaRX.MeshLab
         // another level: a part has one collision, whatever level it is made of.
         void RememberOtherLevels(List<Source> parts)
         {
-            if (ctx?.LodGroup == null) return;
-            var own = OwnUnder(ctx.LodGroup.transform);
+            if (ModelObject == null) return;
+            var own = OwnUnder(ModelObject.transform);
             if (own.Count == 0) return;
             foreach (var part in parts)
             {
@@ -2180,8 +2189,8 @@ namespace SashaRX.MeshLab
         // elements taken out of it.
         void RememberHandMade(List<Source> parts)
         {
-            if (ctx?.LodGroup == null) return;
-            var root = ctx.LodGroup.transform;
+            if (ModelObject == null) return;
+            var root = ModelObject.transform;
             var made = new HashSet<PartMember>();
             // The meshes of a part named None: what was made by hand for them leaves as for a part made.
             var none = new HashSet<PartMember>();
@@ -2309,8 +2318,8 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal UiJob FindElementsJob(string row)
         {
-            if (ctx?.LodGroup == null) return null;
-            var root = ctx.LodGroup.transform;
+            if (ModelObject == null) return null;
+            var root = ModelObject.transform;
             var meshes = SourceMeshes();
             var members = new List<PartMember>();
             foreach (var mesh in meshes)
@@ -2421,7 +2430,7 @@ namespace SashaRX.MeshLab
             if (original != null && AssetDatabase.GetAssetPath(original) == fbxPath)
                 return CollisionHierarchyAnalyzer.RelativePath(original.root, original);
             if (model == null) return null;
-            string candidate = CollisionHierarchyAnalyzer.RelativePath(ctx.LodGroup.transform, node);
+            string candidate = CollisionHierarchyAnalyzer.RelativePath(ModelObject.transform, node);
             var found = CollisionHierarchyAnalyzer.Find(model.transform, candidate);
             return found != null && found != model.transform && found.name == node.name ? candidate : null;
         }

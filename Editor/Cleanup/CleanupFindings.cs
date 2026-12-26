@@ -41,18 +41,21 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Takes the ticks the user removed over to the findings of a new check, so that a check after a fix does not
-        /// put back what was left out of it.
+        /// put back what was left out of it; and a tick the user set on a line that starts without one (a deletion).
         /// </summary>
         internal static void KeepLeftOut<T>(List<T> before, List<T> after) where T : ICleanupFinding
         {
             if (before == null || after == null) return;
-            var leftOut = new HashSet<string>(before.Where(f => f.LeftOut).Select(f => f.Key));
-            if (leftOut.Count == 0) return;
+            // A line without a repair had no tick to give: it says nothing about one that has.
+            var ticks = new Dictionary<string, bool>();
+            foreach (var finding in before)
+                if (finding.LeftOut || finding.Repair != null)
+                    ticks[finding.Key] = finding.LeftOut || (ticks.TryGetValue(finding.Key, out bool other) && other);
             for (int i = 0; i < after.Count; i++)
             {
-                if (!leftOut.Contains(after[i].Key)) continue;
+                if (!ticks.TryGetValue(after[i].Key, out bool leftOut) || after[i].LeftOut == leftOut) continue;
                 var finding = after[i];
-                finding.LeftOut = true;
+                finding.LeftOut = leftOut;
                 after[i] = finding;
             }
         }

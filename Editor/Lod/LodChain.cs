@@ -1,7 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -66,6 +70,11 @@ namespace SashaRX.MeshLab
         public bool preserveFolds;
         /// <summary>The normals' cost is clamped to the error's scale.</summary>
         public bool clampAttributes;
+        /// <summary>
+        /// A source with quads (Keep Quads): each level is also tried from the source without the edge loops its error can
+        /// do without (<see cref="LodQuadLoops"/>), and takes the lighter of the two. Nothing else is given up for it.
+        /// </summary>
+        public bool quadLoops;
 
         internal static LodChainSettings Default(int count, int firstLod = 1)
         {
@@ -82,7 +91,7 @@ namespace SashaRX.MeshLab
                 pixelError = 1, screenHeight = 1080, allowance = 2,
                 features = LodFeatures.Settings.Default, prune = true, freeShapeEdgesFrom = 1, reachRatio = true,
                 regularize = LodRegularize.Off, normalWeight = 1,
-                update = true, preserveFolds = true, clampAttributes = true
+                update = true, preserveFolds = true, clampAttributes = true, quadLoops = true
             };
         }
     }
@@ -127,6 +136,8 @@ namespace SashaRX.MeshLab
         public bool pruned;
         /// <summary>How many triangles the level had before it let anything go for its ceiling; zero when it let nothing go.</summary>
         public int trianglesKeepingAll;
+        /// <summary>How many whole edge loops of the source's quads were taken out before the reduction; zero when it is lighter without.</summary>
+        public int quadLoops;
         public double milliseconds;
 
         internal float ErrorPixels => pixel > 0 ? error / pixel : 0;
@@ -184,6 +195,8 @@ namespace SashaRX.MeshLab
             var tolerances = Tolerances(surface, settings);
             var levels = new LodLevel[settings.ratios.Length];
             var search = new Search(features, distance, cancel);
+            var quads = settings.quadLoops && LodQuadLoops.HasQuads(features) ? new LodQuadLoops(features) : null;
+            int quadRuns = 0;
             int sourceTriangles = surface.TriangleCount;
             int previous = sourceTriangles;
             for (int i = 0; i < levels.Length; i++)
@@ -200,7 +213,7 @@ namespace SashaRX.MeshLab
                     regularize = settings.regularize, normalWeight = settings.normalWeight,
                     update = settings.update, preserveFolds = settings.preserveFolds, clampAttributes = settings.clampAttributes
                 };
-                int runsBefore = search.Runs;
+                int runsBefore = search.Runs + quadRuns;
                 bool mayFree = settings.freeShapeEdgesFrom > 0 && lod >= settings.freeShapeEdgesFrom;
                 var level = search.Level(pass, settings.allowance, previous, mayFree, settings.reachRatio && settings.prune);
                 float allowed = tolerances[i] * Mathf.Max(1, settings.allowance) * Slack;
@@ -210,11 +223,14 @@ namespace SashaRX.MeshLab
                     level = Repeat(levels[i - 1], ceiling, level);
                 else if (level.error > allowed)
                     level = search.Verified(pass, allowed);
+                // A level that needed its allowance to come down to its ceiling stands there: nothing lighter is asked of it.
+                if (quads != null && level.limit != LodLimit.Ceiling)
+                    level = WithoutLoops(quads, features, distance, pass, settings, mayFree, previous, level, ref quadRuns, cancel) ?? level;
                 level.lod = lod;
                 level.sourceTriangles = sourceTriangles;
                 level.tolerance = tolerances[i];
                 level.pixel = settings.diagonalError > 0 ? 0 : Pixel(settings, i);
-                level.runs = search.Runs - runsBefore;
+                level.runs = search.Runs + quadRuns - runsBefore;
                 level.milliseconds = clock.Elapsed.TotalMilliseconds;
                 level.noLighter = i > 0 && level.triangles >= previous;
                 level.overTolerance = level.error > tolerances[i] * Slack;
@@ -222,6 +238,65 @@ namespace SashaRX.MeshLab
                 previous = level.triangles;
             }
             return levels;
+        }
+
+        /// <summary>
+        /// Any thread: <paramref name="work"/> for each number of <paramref name="order"/>, begun in that order and up to
+        /// <paramref name="most"/> at once, but never on every core: the editor keeps one. Each writes what is its own alone.
+        /// What one throws comes out as it was thrown, a cancel before a failure.
+        /// </summary>
+        internal static void SideBySide(IReadOnlyList<int> order, int most, CancellationToken cancel, Action<int> work)
+        {
+            if (order.Count == 1) { cancel.ThrowIfCancellationRequested(); work(order[0]); return; }
+            var options = new ParallelOptions
+            {
+                CancellationToken = cancel,
+                MaxDegreeOfParallelism = Math.Max(1, Math.Min(most, Environment.ProcessorCount - 1))
+            };
+            try { Parallel.ForEach(Partitioner.Create(order, EnumerablePartitionerOptions.NoBuffering), options, work); }
+            catch (AggregateException failed)
+            {
+                var causes = failed.Flatten().InnerExceptions;
+                ExceptionDispatchInfo.Capture(causes.FirstOrDefault(cause => cause is OperationCanceledException) ?? causes[0]).Throw();
+            }
+        }
+
+        /// <summary>
+        /// The level made from the source without the edge loops the error can do without, where that is lighter than
+        /// <paramref name="level"/> and stays within the error, or within the one that level made past it; else null.
+        /// The loops go by an estimate, the distance of the points they take along to the edges in their place: what is
+        /// left is measured, and the error the loops may make is lowered when it does not hold.
+        /// </summary>
+        static LodLevel WithoutLoops(LodQuadLoops quads, LodFeatures features, LodDistance distance, LodReducer.Pass pass, LodChainSettings settings,
+            bool mayFree, int previous, LodLevel level, ref int runs, CancellationToken cancel)
+        {
+            float allowed = Mathf.Max(pass.error * Slack, level.error), error = pass.error;
+            var left = default(LodQuadLoops.Result);
+            for (int attempt = 0; attempt < Attempts; attempt++)
+            {
+                left = quads.Take(error, pass.ceiling, cancel);
+                if (left.loops == 0) return null;
+                float measured = distance.Measure(left.surface.positions, left.surface.AllTriangles(), false);
+                if (measured <= allowed) break;
+                error *= Mathf.Clamp(allowed / measured * .9f, .1f, .9f);
+                left.loops = 0;
+            }
+            // Few loops on a dense mesh change next to nothing, and a run costs what the whole source costs.
+            if (left.loops == 0 || (features.surface.TriangleCount - left.surface.TriangleCount) * LoopShare < features.surface.TriangleCount) return null;
+            var search = new Search(new LodFeatures(left.surface, features.settings, cancel), distance, cancel);
+            var made = search.Level(pass, settings.allowance, previous, mayFree, settings.reachRatio && settings.prune);
+            runs += search.Runs;
+            // Lighter by enough to be worth other faces, and with no seam or small part given up that the level keeps. Hard
+            // edges may go here as they may there (freeShapeEdgesFrom): the error still bounds the shape.
+            if (made.triangles >= level.triangles * .98f || made.error > allowed || (made.released & ~level.released) != 0
+                || made.pruned && !level.pruned) return null;
+            for (int v = 0; v < made.mesh.vertexSource.Length; v++) made.mesh.vertexSource[v] = features.workSource[made.mesh.vertexSource[v]];
+            // Its triangles stand in twice the submeshes: a material's quads and its triangles apart.
+            made.mesh.JoinSubmeshes(features.surface.submeshes.Length);
+            made.shapeEdges = features.shapeEdges.Count;
+            made.shapeEdgesKept = KeptShapeEdges(features, made.mesh);
+            made.quadLoops = left.loops;
+            return made;
         }
 
         /// <summary>
@@ -234,7 +309,7 @@ namespace SashaRX.MeshLab
             limit = tried.limit, shapeEdges = before.shapeEdges, shapeEdgesKept = before.shapeEdgesKept,
             unreduced = before.unreduced, shapeEdgesFreed = before.shapeEdgesFreed,
             trianglesWithoutHold = tried.trianglesWithoutHold < before.triangles ? tried.trianglesWithoutHold : 0, alsoHeldBy = tried.alsoHeldBy,
-            released = before.released, pruned = before.pruned, trianglesKeepingAll = before.trianglesKeepingAll
+            released = before.released, pruned = before.pruned, trianglesKeepingAll = before.trianglesKeepingAll, quadLoops = before.quadLoops
         };
 
         /// <summary>A level more than this many times its ceiling is far from it: what holds it is let go (<see cref="LodChainSettings.reachRatio"/>).</summary>
@@ -248,6 +323,8 @@ namespace SashaRX.MeshLab
         const int LevelRuns = 6;
         /// <summary>Runs for a level again without its shape edges at most.</summary>
         const int FreedRuns = 3;
+        /// <summary>One in so many of the source's triangles must go with its edge loops for a level to be made without them.</summary>
+        const int LoopShare = 20;
         /// <summary>One in so many of a level's triangles must go with a kind of edge for the edges to be what holds the level.</summary>
         const int HoldShare = 10;
 
@@ -408,14 +485,10 @@ namespace SashaRX.MeshLab
                 {
                     int best = level.triangles;
                     int[] holder = null;
-                    foreach (var set in stage)
-                    {
-                        var release = freed;
-                        foreach (int k in set) release |= kinds[k].hold;
-                        bool corners = pass.lockCorners && (release & LodFeatures.Holds.ShapeEdge) == 0;
-                        int triangles = reducer.Run(trial, features.VertexFlags(corners, release), cancel).triangles;
-                        if (triangles < best) { best = triangles; holder = set; }
-                    }
+                    var without = Without(trial, freed, kinds, stage);
+                    // The first of the lightest, in the order they stand in.
+                    for (int t = 0; t < without.Length; t++)
+                        if (without[t] < best) { best = without[t]; holder = stage[t]; }
                     if (holder == null) continue;
                     if (!Holds(level.triangles, best, level.ceiling)) { littleGained = true; continue; }
                     var held = LodFeatures.Holds.None;
@@ -434,6 +507,23 @@ namespace SashaRX.MeshLab
                 }
                 // The same where nothing let go takes a triangle away and the level was tried without its seams already.
                 if (littleGained || level.refused != LodFeatures.Holds.None) level.limit = LodLimit.Tolerance;
+            }
+
+            /// <summary>Trial runs at once at most: each works on a copy of the whole source.</summary>
+            const int Trials = 4;
+
+            // How many triangles a run leaves without each of the sets, on top of what is let go already.
+            int[] Without(LodReducer.Pass trial, LodFeatures.Holds freed, List<(LodLimit limit, LodFeatures.Holds hold)> kinds, List<int[]> sets)
+            {
+                var triangles = new int[sets.Count];
+                SideBySide(Enumerable.Range(0, sets.Count).ToArray(), Trials, cancel, t =>
+                {
+                    var release = freed;
+                    foreach (int k in sets[t]) release |= kinds[k].hold;
+                    bool corners = trial.lockCorners && (release & LodFeatures.Holds.ShapeEdge) == 0;
+                    triangles[t] = reducer.Run(trial, features.VertexFlags(corners, release), cancel).triangles;
+                });
+                return triangles;
             }
 
             LodLevel Strict(LodReducer.Pass pass, float allowance, int previous, byte[] flags, LodFeatures.Holds released, int budget)
@@ -460,11 +550,13 @@ namespace SashaRX.MeshLab
 
             /// <summary>
             /// The first level within <paramref name="allowed"/> as measured: runs at a quarter of
-            /// the error and less until one is; the source itself when none is.
+            /// the error and less until one is; the source itself when none is. The runs go as light as
+            /// their error lets them; the level is told by the ceiling it was asked for.
             /// </summary>
             internal LodLevel Verified(LodReducer.Pass pass, float allowed)
             {
                 var flags = features.VertexFlags(pass.lockCorners);
+                int ceiling = pass.ceiling;
                 pass.ceiling = 1;
                 float error = pass.error;
                 for (int attempt = 0; attempt < Attempts; attempt++)
@@ -473,10 +565,10 @@ namespace SashaRX.MeshLab
                     pass.error = error;
                     var run = new Try { outcome = reducer.Run(pass, flags, cancel) };
                     run.measured = Measure(run.outcome, pass.prune);
-                    if (run.measured <= allowed) return Finish(run, pass.ceiling, Holding(features, run.outcome.indices), allowed);
+                    if (run.measured <= allowed) return Finish(run, ceiling, Holding(features, run.outcome.indices), allowed);
                 }
                 var source = new Try { outcome = new LodReducer.Outcome { indices = features.workIndices, triangles = features.workIndices.Length / 3 } };
-                var level = Finish(source, pass.ceiling, LodLimit.Tolerance, allowed);
+                var level = Finish(source, ceiling, LodLimit.Tolerance, allowed);
                 level.unreduced = true;
                 return level;
             }
@@ -575,6 +667,14 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>The source's shape edges the level keeps whole: both ends and the edge between them.</summary>
+        static int KeptShapeEdges(LodFeatures features, LodMesh mesh)
+        {
+            // By the source vertices a level's stand for: the features' own first of each point.
+            var workOf = new Dictionary<int, uint>();
+            for (int w = 0; w < features.workSource.Length; w++) workOf[features.workSource[w]] = (uint)w;
+            return KeptShapeEdges(features, Array.ConvertAll(mesh.AllTriangles(), v => workOf[mesh.vertexSource[v]]));
+        }
+
         static int KeptShapeEdges(LodFeatures features, uint[] indices)
         {
             var edges = new HashSet<long>(PackedKeyComparer.Instance);

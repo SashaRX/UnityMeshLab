@@ -119,7 +119,7 @@ namespace SashaRX.MeshLab
         {
             var submeshes = new int[mesh.subMeshCount][];
             for (int submesh = 0; submesh < submeshes.Length; submesh++)
-                submeshes[submesh] = mesh.GetTopology(submesh) == MeshTopology.Triangles ? mesh.GetTriangles(submesh) : Array.Empty<int>();
+                submeshes[submesh] = MeshFaces.Triangles(mesh, submesh);
             return submeshes;
         }
 
@@ -151,14 +151,14 @@ namespace SashaRX.MeshLab
             for (int submesh = 0; submesh < submeshes.Length; submesh++)
             {
                 var descriptor = data.GetSubMesh(submesh);
-                if (descriptor.topology != MeshTopology.Triangles)
+                if (!MeshFaces.Is(descriptor.topology))
                 {
                     submeshes[submesh] = Array.Empty<int>();
                     continue;
                 }
                 using var indices = new NativeArray<int>(descriptor.indexCount, Allocator.Temp);
                 data.GetIndices(indices, submesh);
-                submeshes[submesh] = indices.ToArray();
+                submeshes[submesh] = MeshFaces.Triangles(indices.ToArray(), descriptor.topology);
             }
             return true;
         }

@@ -1,7 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -90,6 +92,64 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsEmpty(issues);
         }
 
+        // The tolerance of a placement is a tenth of a millimetre, on whatever side of a round number the two stand.
+        [TestCase(0f, 5e-5f, true)]
+        [TestCase(1.00048f, 1.00053f, true)]
+        [TestCase(-12.5f, -12.50005f, true)]
+        [TestCase(0f, 5e-4f, false)]
+        [TestCase(0f, .5f, false)]
+        public void CopiesStandAtOnePlaceWithinTheTolerance(float first, float second, bool copies)
+        {
+            var root = new GameObject("Crate");
+            created.Add(root);
+            Collision(root.transform, "Crate_COL", Solid("Crate_COL", Vector3.up), renderer: false).transform.localPosition = Vector3.right * first;
+            Collision(root.transform, "Crate_COL_2", Solid("Crate_COL_2", Vector3.up), renderer: false).transform.localPosition = Vector3.right * second;
+            var issues = new List<CleanupColliders.Issue>();
+
+            CleanupColliders.Scan(root.transform, issues);
+
+            Assert.AreEqual(copies, issues.Any(i => i.kind == CleanupColliders.Issue.Kind.Duplicate));
+        }
+
+        [Test]
+        public void CopiesAreListedInTheOrderOfTheObjectsTheyCopy()
+        {
+            var root = new GameObject("Crate");
+            created.Add(root);
+            Collision(root.transform, "Crate_COL_Hull0", Solid("Hull0"), renderer: false);
+            Collision(root.transform, "Lid_COL", Triangle("Lid"), renderer: false);
+            var lid = Collision(root.transform, "Lid2_COL", Triangle("Lid2"), renderer: false);
+            Collision(root.transform, "Crate_COL_Hull1", Solid("Hull1", Vector3.right), renderer: false);
+            var hull = Collision(root.transform, "Crate_COL_Hull2", Solid("Hull2"), renderer: false);
+            var issues = new List<CleanupColliders.Issue>();
+
+            CleanupColliders.Scan(root.transform, issues);
+
+            CollectionAssert.AreEqual(new[] { hull, lid }, issues.Where(i => i.kind == CleanupColliders.Issue.Kind.Duplicate).Select(i => i.gameObject));
+        }
+
+        [Test]
+        public void TheFixOfExtraAttributesKeepsACollisionMeshsQuads()
+        {
+            var root = new GameObject("Crate");
+            created.Add(root);
+            var mesh = MeshFacesTests.QuadsAndTriangle();
+            created.Add(mesh);
+            mesh.name = "Crate_COL";
+            mesh.RecalculateNormals();
+            var before = mesh.triangles;
+            var topologies = Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTopology).ToArray();
+            Collision(root.transform, "Crate_COL", mesh, renderer: false).AddComponent<MeshCollider>().sharedMesh = mesh;
+            var issues = new List<CleanupColliders.Issue>();
+            CleanupColliders.Scan(root.transform, issues);
+
+            CleanupColliders.Fix(issues.Where(i => i.kind == CleanupColliders.Issue.Kind.ExtraAttributes).ToList());
+
+            Assert.IsEmpty(mesh.normals);
+            CollectionAssert.AreEqual(topologies, Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTopology).ToArray());
+            CollectionAssert.AreEqual(before, mesh.triangles);
+        }
+
         [Test]
         public void ACopyWithObjectsOfItsOwnIsNotDeleted()
         {
@@ -168,6 +228,103 @@ namespace SashaRX.MeshLab.Tests
             issues.Clear();
             CleanupColliders.Scan(root.transform, issues);
             Assert.IsFalse(issues.Any(i => i.kind == CleanupColliders.Issue.Kind.RendererActive), "the check after the fix finds nothing more");
+        }
+
+        // A mesh that is drawn as well: with normals, UVs and colours.
+        Mesh Drawn(string name)
+        {
+            var mesh = Solid(name);
+            mesh.RecalculateNormals();
+            mesh.uv = mesh.vertices.Select(v => new Vector2(v.x, v.y)).ToArray();
+            mesh.colors = Enumerable.Repeat(Color.red, mesh.vertexCount).ToArray();
+            return mesh;
+        }
+
+        static readonly VertexAttribute[] ReadByNoCollider = { VertexAttribute.Normal, VertexAttribute.TexCoord0, VertexAttribute.Color };
+
+        static bool HasChannels(Mesh mesh) => ReadByNoCollider.All(mesh.HasVertexAttribute);
+        static bool HasNoChannels(Mesh mesh) => !ReadByNoCollider.Any(mesh.HasVertexAttribute);
+
+        static List<CleanupColliders.Issue> Scanned(GameObject root)
+        {
+            var issues = new List<CleanupColliders.Issue>();
+            CleanupColliders.Scan(root.transform, issues);
+            return issues;
+        }
+
+        [Test]
+        public void ChannelsGoFromTheCollisionMeshAndStayOnTheObjectDrawnWithIt()
+        {
+            var root = new GameObject("Wall");
+            created.Add(root);
+            var mesh = Drawn("Wall");
+            var positions = mesh.vertices;
+            var triangles = mesh.triangles;
+            root.AddComponent<MeshCollider>().sharedMesh = mesh;
+            var wall = Collision(root.transform, "Wall_LOD0", mesh, renderer: true);
+            var collision = Collision(root.transform, "Wall_COL", mesh, renderer: false);
+            Undo.IncrementCurrentGroup();
+
+            CleanupColliders.Fix(Scanned(root));
+
+            Assert.AreSame(mesh, wall.GetComponent<MeshFilter>().sharedMesh);
+            Assert.IsTrue(HasChannels(mesh), "the wall would be drawn black and without its texture");
+            var stripped = collision.GetComponent<MeshFilter>().sharedMesh;
+            created.Add(stripped);
+            Assert.AreNotSame(mesh, stripped);
+            Assert.IsTrue(HasNoChannels(stripped));
+            CollectionAssert.AreEqual(positions, stripped.vertices);
+            CollectionAssert.AreEqual(triangles, stripped.triangles);
+            Assert.AreSame(stripped, root.GetComponent<MeshCollider>().sharedMesh, "the model's collider is this collision mesh");
+            Assert.IsEmpty(Scanned(root));
+
+            Undo.PerformUndo();
+
+            Assert.AreSame(mesh, collision.GetComponent<MeshFilter>().sharedMesh);
+            Assert.AreSame(mesh, root.GetComponent<MeshCollider>().sharedMesh);
+            Assert.IsTrue(stripped == null, "the copy goes with the fix that made it");
+        }
+
+        [Test]
+        public void AMeshOnlyCollisionObjectsHaveIsStrippedAsItIs()
+        {
+            var root = new GameObject("Gate");
+            created.Add(root);
+            var mesh = Drawn("Post_COL");
+            var left = Collision(root.transform, "Post1_COL", mesh, renderer: false);
+            var right = Collision(root.transform, "Post2_COL", mesh, renderer: false);
+            right.transform.localPosition = Vector3.right * 2f;
+            foreach (var post in new[] { left, right }) post.AddComponent<MeshCollider>().sharedMesh = mesh;
+            Undo.IncrementCurrentGroup();
+
+            CleanupColliders.Fix(Scanned(root));
+
+            foreach (var post in new[] { left, right })
+            {
+                Assert.AreSame(mesh, post.GetComponent<MeshFilter>().sharedMesh);
+                Assert.AreSame(mesh, post.GetComponent<MeshCollider>().sharedMesh);
+            }
+            Assert.IsTrue(HasNoChannels(mesh));
+            Assert.IsEmpty(Scanned(root));
+
+            Undo.PerformUndo();
+
+            Assert.IsTrue(HasChannels(mesh));
+        }
+
+        [Test]
+        public void ACollisionMeshThatStaysDrawnKeepsItsChannels()
+        {
+            var root = new GameObject("Crate");
+            created.Add(root);
+            var mesh = Drawn("Crate_COL");
+            var drawn = Collision(root.transform, "Crate_COL", mesh, renderer: true);
+
+            CleanupColliders.Fix(Scanned(root).Where(i => i.kind == CleanupColliders.Issue.Kind.ExtraAttributes).ToList());
+
+            Assert.IsTrue(HasChannels(mesh));
+            Assert.AreSame(mesh, drawn.GetComponent<MeshFilter>().sharedMesh);
+            Assert.IsTrue(drawn.GetComponent<MeshRenderer>().enabled);
         }
 
         [Test]

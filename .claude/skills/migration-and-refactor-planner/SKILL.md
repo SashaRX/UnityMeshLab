@@ -52,7 +52,7 @@ The sidecar `_uv2data.asset` and the project settings outlive every version. Rul
 - A tab class is no public API and goes without a period of `[Obsolete]` (`AGENTS.md`). The hub ignores the id that settings keep of it.
 - `PrepareBatch.Run` and its options are called by build scripts: keep them, or say in the changelog what replaces them.
 - Remove its tests, its lines in the lists above, its pages in the guide and its document in the same pull request.
-- The package id, the namespace and the assembly names are not changed any more: asset files, manifests and scripts of projects hold them.
+- The package id, the namespace and the assembly names are not changed any more: asset files, manifests and scripts of projects hold them. The namespace was changed once, from `SashaRX.UnityMeshLab` to `SashaRX.MeshLab`, because the Asset Store takes no "Unity" in one. The assembly names and the keys of saved settings (`SashaRX.UnityMeshLab.WeldMode` and others) kept the old name on purpose.
 
 ## A native export
 

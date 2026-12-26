@@ -32,49 +32,6 @@ namespace SashaRX.MeshLab
         }
     }
 
-    /// <summary>
-    /// The undo of an operation that runs in steps across frames (a <c>UiJob.InSlices</c> stage): each step is its own undo
-    /// group of the label, closed before the editor gets its frame (<see cref="Pause"/>) and a new one opened after
-    /// (<see cref="Resume"/>), so an edit the user makes between two steps keeps its own undo and is never collapsed into ours.
-    /// </summary>
-    internal sealed class SlicedUndo : IDisposable
-    {
-        readonly string label;
-        int group;
-        bool open;
-
-        internal SlicedUndo(string label)
-        {
-            this.label = label;
-            Open();
-        }
-
-        void Open()
-        {
-            Undo.IncrementCurrentGroup();
-            group = Undo.GetCurrentGroup();
-            if (!string.IsNullOrEmpty(label)) Undo.SetCurrentGroupName(label);
-            open = true;
-        }
-
-        /// <summary>The step's changes become one undo group; called before the step yields.</summary>
-        internal void Pause()
-        {
-            if (!open) return;
-            Undo.CollapseUndoOperations(group);
-            Undo.IncrementCurrentGroup();
-            open = false;
-        }
-
-        /// <summary>A new group for the next step; called when the step resumes.</summary>
-        internal void Resume()
-        {
-            if (!open) Open();
-        }
-
-        public void Dispose() => Pause();
-    }
-
     internal static class MeshHygieneUtility
     {
         // ── Compiled regexes (shared, thread-safe) ──
@@ -99,9 +56,6 @@ namespace SashaRX.MeshLab
         /// indices at or above this are rejected rather than silently clamped.
         /// </summary>
         internal const int MaxLodLevels = MeshNaming.MaxLodLevels;
-
-        /// <summary>Parses the trailing <c>_LOD{N}</c> suffix (see <see cref="MeshNaming.TryParseLod"/>).</summary>
-        internal static bool TryParseLodIndex(string name, out int lodIndex) => MeshNaming.TryParseLod(name, out _, out lodIndex);
 
         // ── Name helpers ──
 
@@ -171,18 +125,10 @@ namespace SashaRX.MeshLab
         // ── Mesh stats ──
 
         /// <summary>
-        /// Returns the total triangle count across all submeshes. Safe to call on
+        /// Returns the total triangle count across all submeshes, a quad as two and lines and points as none. Safe to call on
         /// non-readable meshes.
         /// </summary>
-        public static int GetTriangleCount(Mesh mesh)
-        {
-            if (mesh == null) return 0;
-            long count = 0;
-            int subCount = mesh.subMeshCount;
-            for (int i = 0; i < subCount; i++)
-                count += mesh.GetIndexCount(i);
-            return (int)(count / 3L);
-        }
+        public static int GetTriangleCount(Mesh mesh) => mesh == null ? 0 : (int)Math.Min(int.MaxValue, MeshFaces.TriangleCount(mesh));
 
         /// <summary>
         /// Whether two meshes are the same shape: every position within a ten-thousandth of the mesh's size of its
@@ -247,10 +193,45 @@ namespace SashaRX.MeshLab
 
         public static UndoGroupScope BeginUndoGroup(string label) => new UndoGroupScope(label);
 
-        /// <summary>The undo of a fix that runs a mesh a step (<see cref="SlicedUndo"/>).</summary>
-        internal static SlicedUndo BeginSlicedUndo(string label) => new SlicedUndo(label);
+        /// <summary>
+        /// Runs <paramref name="write"/> as one Undo step of its own named <paramref name="label"/>: for the last step of a job,
+        /// which comes in whatever group the editor is at by then, and must not join what the user did before or does next.
+        /// </summary>
+        internal static void AsOneUndoStep(string label, Action write)
+        {
+            Undo.IncrementCurrentGroup();
+            int group = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName(label);
+            try { write(); }
+            finally
+            {
+                // What RecordObject was told of is compared here, or it would land in the group after this one.
+                Undo.FlushUndoRecordObjects();
+                Undo.CollapseUndoOperations(group);
+                Undo.IncrementCurrentGroup();
+            }
+        }
+
+        /// <summary>
+        /// Keeps a change just made to <paramref name="changed"/> as an override of the prefab instance it is part of;
+        /// nothing for an object of no instance. <see cref="Undo.RecordObject"/> stands before the change, this after it.
+        /// </summary>
+        internal static void RecordOverride(UnityEngine.Object changed)
+        {
+            if (PrefabUtility.IsPartOfPrefabInstance(changed)) PrefabUtility.RecordPrefabInstancePropertyModifications(changed);
+        }
 
         // ── Mesh mutation helpers ──
+
+        /// <summary>
+        /// Whether an entry's mesh is imported from an FBX: a save of it keeps the file's own vertices and the material
+        /// slots of its node.
+        /// </summary>
+        internal static bool FromFbx(MeshEntry entry)
+        {
+            var imported = entry?.fbxMesh;
+            return imported != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(imported));
+        }
 
         /// <summary>
         /// Prepares a MeshEntry for in-place mutation:
@@ -269,16 +250,108 @@ namespace SashaRX.MeshLab
         public static bool PrepareWritable(MeshEntry entry, string undoLabel, out Mesh mesh)
         {
             mesh = null;
+            if (!CanEdit(entry, null, out var source, out var edit)) return false;
+            if (edit == MeshEdit.InPlace) mesh = source;
+            else
+            {
+                mesh = EditableCopy(source);
+                if (mesh == null) return false;
+                TakeOver(entry, source, mesh, edit, undoLabel, null);
+            }
+            RecordWhole(mesh, undoLabel);
+            return true;
+        }
+
+        /// <summary>
+        /// A copy of the mesh <see cref="PrepareWritable"/> would make writable, for an edit that is put in place later by
+        /// <see cref="PutInPlace"/>: nothing of the scene changes. Null (with a warning) when the mesh cannot be edited.
+        /// </summary>
+        internal static Mesh CopyToEdit(MeshEntry entry, out Mesh source)
+        {
+            // Whether another renderer shows the mesh too is asked when the edit is put in place.
+            if (!CanEdit(entry, MeshUsers.None, out source, out _)) return null;
+            var copy = EditableCopy(source);
+            if (copy != null) copy.name = source.name;
+            return copy;
+        }
+
+        /// <summary>
+        /// Puts <paramref name="edited"/>, an edited <see cref="CopyToEdit"/> of the entry's mesh, where
+        /// <see cref="PrepareWritable"/> and the same edit would have left the mesh, and returns the mesh the entry has now:
+        /// the copy itself where that makes a clone, else the entry's own mesh with the copy's content, the copy gone. Null
+        /// (with a warning) when the mesh cannot be edited any more; the copy is then left to the caller. With
+        /// <paramref name="forThisRenderer"/> the edit goes with a change of this renderer alone (its material slots): a mesh
+        /// of the scene that another renderer shows too is then left as it is there, and this one takes the copy.
+        /// </summary>
+        internal static Mesh PutInPlace(MeshEntry entry, Mesh edited, string undoLabel, MeshUsers users, bool forThisRenderer = false)
+        {
+            if (!CanEdit(entry, users, out var source, out var edit)) return null;
+            if (forThisRenderer && edit == MeshEdit.InPlace && ShownBeside(users, source, entry.meshFilter)) edit = MeshEdit.CloneOfScene;
+            if (edit != MeshEdit.InPlace)
+            {
+                edited.hideFlags = HideFlags.None;
+                TakeOver(entry, source, edited, edit, undoLabel, users);
+                RecordWhole(edited, undoLabel);
+                return edited;
+            }
+            RecordWhole(source, undoLabel);
+            var flags = source.hideFlags;
+            CopyContent(edited, source);
+            source.hideFlags = flags;
+            EditorUtility.SetDirty(source);
+            UnityEngine.Object.DestroyImmediate(edited);
+            return source;
+        }
+
+        // CopySerialized leaves a mesh with bone weights without a vertex, so what is skinned or has blend shapes is copied
+        // through the mesh's own calls.
+        static void CopyContent(Mesh from, Mesh to)
+        {
+            if (!MeshAccess.IsDeformed(from))
+            {
+                // Emptied first: the copy's streams then come in place of the old ones whatever their layout.
+                to.Clear();
+                EditorUtility.CopySerialized(from, to);
+                return;
+            }
+            to.name = from.name;
+            new MeshVertexStreams(from).Write(to, Enumerable.Range(0, from.vertexCount).ToArray());
+            to.indexFormat = from.indexFormat;
+            to.subMeshCount = from.subMeshCount;
+            for (int s = 0; s < from.subMeshCount; s++)
+                to.SetIndices(from.GetIndices(s, false), from.GetTopology(s), s, true, (int)from.GetBaseVertex(s));
+            var (positions, normals, tangents) = (new Vector3[from.vertexCount], new Vector3[from.vertexCount], new Vector3[from.vertexCount]);
+            for (int shape = 0; shape < from.blendShapeCount; shape++)
+                for (int frame = 0; frame < from.GetBlendShapeFrameCount(shape); frame++)
+                {
+                    from.GetBlendShapeFrameVertices(shape, frame, positions, normals, tangents);
+                    to.AddBlendShapeFrame(from.GetBlendShapeName(shape), from.GetBlendShapeFrameWeight(shape, frame), positions, normals, tangents);
+                }
+            to.bounds = from.bounds;
+        }
+
+        // How a mesh is edited: as it is, or as a clone in its place, of an asset, of a mesh of the scene, of a scene edit
+        // another renderer shows too, or of a pipeline working copy.
+        enum MeshEdit { InPlace, CloneOfAsset, CloneOfScene, CloneOfShared, CloneOfWorkingCopy }
+
+        // users: who shows which mesh, for many entries; null: the loaded objects are searched for this one.
+        static bool ShownBeside(MeshUsers users, Mesh mesh, Component except)
+            => users != null ? users.Shows(mesh, except) : LodGroupUtility.IsMeshReferenced(mesh, except);
+
+        static bool CanEdit(MeshEntry entry, MeshUsers users, out Mesh source, out MeshEdit edit)
+        {
+            source = null;
+            edit = MeshEdit.InPlace;
             if (entry == null) return false;
-            var source = entry.originalMesh ?? entry.fbxMesh;
+            source = entry.originalMesh ?? entry.fbxMesh;
             if (source == null) return false;
 
             // A scene edit another renderer shows too (the object was duplicated with it on) is
             // copied before it is edited: the edit on this renderer must leave the other as it is.
-            bool shared = source == entry.sceneEditMesh && source != entry.fbxMesh
-                && LodGroupUtility.IsMeshReferenced(source, entry.meshFilter);
-            bool assetOrShared = AssetDatabase.Contains(source) || shared;
-            bool workingCopy = !assetOrShared && source != entry.fbxMesh && source != entry.sceneEditMesh;
+            bool shared = source == entry.sceneEditMesh && source != entry.fbxMesh && ShownBeside(users, source, entry.meshFilter);
+            if (AssetDatabase.Contains(source)) edit = shared ? MeshEdit.CloneOfShared : MeshEdit.CloneOfAsset;
+            else if (shared) edit = MeshEdit.CloneOfShared;
+            else if (source != entry.fbxMesh && source != entry.sceneEditMesh) edit = MeshEdit.CloneOfWorkingCopy;
             // An unreadable mesh is edited in a readable copy (MeshAccess), which carries no
             // skinning or blend shapes; one that would be edited in place cannot be.
             if (!source.isReadable && MeshAccess.IsDeformed(source))
@@ -286,37 +359,33 @@ namespace SashaRX.MeshLab
                 UvtLog.Warn($"[Cleanup] Skipped '{source.name}': it is skinned or has blend shapes and Read/Write is off, so its readable copy would lose them. Enable Read/Write on its importer to edit it.");
                 return false;
             }
-            if (!source.isReadable && !(assetOrShared || workingCopy))
+            if (!source.isReadable && edit == MeshEdit.InPlace)
             {
                 UvtLog.Warn($"[Cleanup] Skipped '{source.name}': mesh not readable (enable Read/Write in import settings).");
                 return false;
             }
+            return true;
+        }
 
-            if (assetOrShared)
+        // The clone becomes the renderer's mesh and the entry's scene edit, recorded for Undo.
+        static void TakeOver(MeshEntry entry, Mesh source, Mesh clone, MeshEdit edit, string undoLabel, MeshUsers users)
+        {
+            bool workingCopy = edit == MeshEdit.CloneOfWorkingCopy, shared = edit == MeshEdit.CloneOfShared;
+            clone.name = workingCopy && entry.fbxMesh != null ? entry.fbxMesh.name : source.name;
+            var prior = entry.sceneEditMesh;
+            // The clone is the renderer's new mesh, not a pipeline working copy: Undo
+            // destroys it together with the swap, and a context refresh keeps it
+            // (MeshEntry.sceneEditMesh) instead of restoring the imported mesh over it.
+            // The registry tells every later context which imported mesh it stands for.
+            Undo.RegisterCreatedObjectUndo(clone, undoLabel);
+            if (entry.meshFilter != null)
             {
-                var clone = EditableCopy(source);
-                if (clone == null) return false;
-                clone.name = source.name;
-                // The clone is the renderer's new mesh, not a pipeline working copy: Undo
-                // destroys it together with the swap, and a context refresh keeps it
-                // (MeshEntry.sceneEditMesh) instead of restoring the imported mesh over it.
-                // The registry tells every later context which imported mesh it stands for.
-                Undo.RegisterCreatedObjectUndo(clone, undoLabel);
-                if (entry.meshFilter != null)
-                {
-                    Undo.RecordObject(entry.meshFilter, undoLabel);
-                    entry.meshFilter.sharedMesh = clone;
-                    if (PrefabUtility.IsPartOfPrefabInstance(entry.meshFilter))
-                        PrefabUtility.RecordPrefabInstancePropertyModifications(entry.meshFilter);
-                }
-                entry.originalMesh = clone;
-                entry.sceneEditMesh = clone;
-                SceneEditRegistry.Register(entry.meshFilter, shared ? entry.fbxMesh : source, clone);
-                // A copy of a shared merge is still that merge.
-                if (shared) MeshMergeRecords.Carry(source, clone);
-                mesh = clone;
+                users?.Moved(entry.meshFilter, entry.meshFilter.sharedMesh, clone);
+                Undo.RecordObject(entry.meshFilter, undoLabel);
+                entry.meshFilter.sharedMesh = clone;
+                RecordOverride(entry.meshFilter);
             }
-            else if (workingCopy)
+            if (workingCopy)
             {
                 // A pipeline working copy (the transfer workflow's weld or symmetry split) is not
                 // Undo's to keep, so the edit goes into a clone that is: the clone is the renderer's
@@ -325,43 +394,31 @@ namespace SashaRX.MeshLab
                 // so an Undo of the edit brings the pipeline state back as it stood instead of
                 // leaving a stray mesh on the renderer. That earlier edit, now part of the clone,
                 // goes through Undo with the copy.
-                var prior = entry.sceneEditMesh;
-                var clone = EditableCopy(source);
-                if (clone == null) return false;
-                clone.name = entry.fbxMesh != null ? entry.fbxMesh.name : source.name;
-                Undo.RegisterCreatedObjectUndo(clone, undoLabel);
-                if (entry.meshFilter != null)
-                {
-                    Undo.RecordObject(entry.meshFilter, undoLabel);
-                    entry.meshFilter.sharedMesh = clone;
-                    if (PrefabUtility.IsPartOfPrefabInstance(entry.meshFilter))
-                        PrefabUtility.RecordPrefabInstancePropertyModifications(entry.meshFilter);
-                }
                 SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh, source, workingCopy: true, baseline: prior);
                 SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh, clone);
                 // The clone carries the merge the earlier edit was (or the working copy was taken from).
                 MeshMergeRecords.Carry(prior, clone);
                 // The copy and the earlier edit go through Undo unless another renderer still shows
                 // them (the object was duplicated while they were on it).
-                if (!LodGroupUtility.IsMeshReferenced(source)) Undo.DestroyObjectImmediate(source);
-                if (prior != null && prior != entry.fbxMesh && !AssetDatabase.Contains(prior) && !LodGroupUtility.IsMeshReferenced(prior))
+                if (!ShownBeside(users, source, null)) Undo.DestroyObjectImmediate(source);
+                if (prior != null && prior != entry.fbxMesh && !AssetDatabase.Contains(prior) && !ShownBeside(users, prior, null))
                     Undo.DestroyObjectImmediate(prior);
-                entry.originalMesh = clone;
-                entry.sceneEditMesh = clone;
-                mesh = clone;
             }
             else
             {
-                mesh = source;
+                SceneEditRegistry.Register(entry.meshFilter, shared ? entry.fbxMesh : source, clone);
+                // A copy of a shared merge is still that merge.
+                if (shared) MeshMergeRecords.Carry(source, clone);
             }
-
-            // A complete snapshot, not RecordObject: the callers rewrite the whole mesh, and the
-            // property diff of a recorded mesh against its rewrite, which Undo makes at its next
-            // operation, grows with every such mesh in the group (minutes from the third mesh of an
-            // Optimize Mesh run). For a clone it also gives Redo the rewritten geometry.
-            Undo.RegisterCompleteObjectUndo(mesh, undoLabel);
-            return true;
+            entry.originalMesh = clone;
+            entry.sceneEditMesh = clone;
         }
+
+        // A complete snapshot, not RecordObject: the callers rewrite the whole mesh, and the
+        // property diff of a recorded mesh against its rewrite, which Undo makes at its next
+        // operation, grows with every such mesh in the group (minutes from the third mesh of an
+        // Optimize Mesh run). For a clone it also gives Redo the rewritten geometry.
+        static void RecordWhole(Mesh mesh, string undoLabel) => Undo.RegisterCompleteObjectUndo(mesh, undoLabel);
 
         // The mesh to edit in place of source; null (with a warning) when an unreadable one cannot
         // be copied, so a batch fix skips that mesh instead of stopping halfway.
@@ -387,16 +444,27 @@ namespace SashaRX.MeshLab
         public static int CountDegenerateTriangles(Mesh mesh)
         {
             if (mesh == null || !mesh.isReadable) return 0;
-            var verts = mesh.vertices;
-            int count = 0;
+            return CountDegenerateTriangles(mesh.vertices, SubmeshIndices(mesh));
+        }
+
+        /// <summary><see cref="CountDegenerateTriangles(Mesh)"/> over the arrays of <see cref="SubmeshIndices"/>, safe on a worker.</summary>
+        internal static int CountDegenerateTriangles(Vector3[] positions, IEnumerable<(MeshTopology topology, int[] indices)> submeshes)
+            => submeshes.Where(s => s.topology == MeshTopology.Triangles || s.topology == MeshTopology.Quads)
+                .Sum(s => MeshValidation.DegenerateFaceMask(positions, s.indices).Count(flat => flat));
+
+        /// <summary>
+        /// Each submesh's topology and indices, a submesh of quads as the two triangles of each, as Validate reads it
+        /// (<see cref="MeshValidation.Triangles"/>). Requires a readable mesh.
+        /// </summary>
+        internal static List<(MeshTopology topology, int[] indices)> SubmeshIndices(Mesh mesh)
+        {
+            var submeshes = new List<(MeshTopology, int[])>(mesh.subMeshCount);
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
-                // A quad counts by its two triangles, as in Validate (MeshValidation.Triangles).
                 var topology = mesh.GetTopology(s);
-                if (topology != MeshTopology.Triangles && topology != MeshTopology.Quads) continue;
-                count += MeshValidation.DegenerateFaceMask(verts, mesh.GetTriangles(s)).Count(flat => flat);
+                submeshes.Add((topology, topology == MeshTopology.Quads ? mesh.GetTriangles(s) : mesh.GetIndices(s)));
             }
-            return count;
+            return submeshes;
         }
 
         /// <summary>
@@ -442,25 +510,43 @@ namespace SashaRX.MeshLab
         // ── Duplicate face detection / removal ──
 
         /// <summary>
-        /// Counts the triangles that repeat another one of the same submesh: the same three
-        /// positions in the same winding (<see cref="MeshValidation.DuplicateFaceMask"/>).
+        /// Counts the triangles that repeat another one of the same submesh: the same
+        /// positions in the same winding (<see cref="MeshValidation.DuplicateFaceMask"/>). A quad
+        /// that repeats another quad counts by its two triangles.
         /// Requires a readable mesh; returns 0 when unreadable.
         /// </summary>
         public static int CountDuplicateFaces(Mesh mesh)
         {
             if (mesh == null || !mesh.isReadable) return 0;
-            var verts = mesh.vertices;
-            int count = 0;
-            for (int s = 0; s < mesh.subMeshCount; s++)
-                if (mesh.GetTopology(s) == MeshTopology.Triangles)
-                    count += MeshValidation.DuplicateFaceMask(verts, mesh.GetTriangles(s)).Count(copy => copy);
-            return count;
+            return CountDuplicateFaces(mesh.vertices, SubmeshIndices(mesh));
+        }
+
+        /// <summary><see cref="CountDuplicateFaces(Mesh)"/> over the arrays of <see cref="SubmeshIndices"/>, safe on a worker.</summary>
+        internal static int CountDuplicateFaces(Vector3[] positions, IEnumerable<(MeshTopology topology, int[] indices)> submeshes)
+            => submeshes.Sum(s => DuplicateTriangles(s.topology, s.indices, positions).Count(copy => copy));
+
+        /// <summary>
+        /// Per triangle of a submesh, whether it repeats an earlier face. <paramref name="triangles"/> are
+        /// <see cref="MeshFaces.Triangles(Mesh, int)"/>, <paramref name="topology"/> the submesh's own. A quad is compared
+        /// whole, by its four corners, so both its triangles are copies or neither is.
+        /// </summary>
+        internal static bool[] DuplicateTriangles(MeshTopology topology, int[] triangles, Vector3[] positions)
+        {
+            if (!MeshFaces.Is(topology)) return Array.Empty<bool>();
+            if (topology == MeshTopology.Triangles) return MeshValidation.DuplicateFaceMask(positions, triangles);
+            var quads = new int[triangles.Length / 6 * 4];
+            for (int q = 0, t = 0; q < quads.Length; q += 4, t += 6)
+                (quads[q], quads[q + 1], quads[q + 2], quads[q + 3]) = (triangles[t], triangles[t + 1], triangles[t + 2], triangles[t + 5]);
+            var copies = MeshValidation.DuplicateQuadMask(positions, quads);
+            var halves = new bool[copies.Length * 2];
+            for (int f = 0; f < halves.Length; f++) halves[f] = copies[f / 2];
+            return halves;
         }
 
         /// <summary>
         /// Removes the triangles <see cref="CountDuplicateFaces"/> counts (the first of each
-        /// set stays) and returns how many are gone. Caller is responsible for cloning
-        /// asset-backed meshes and wrapping in an Undo group.
+        /// set stays, quads stay quads) and returns how many are gone. Caller is responsible for
+        /// cloning asset-backed meshes and wrapping in an Undo group.
         /// </summary>
         public static int RemoveDuplicateFaces(Mesh mesh)
         {
@@ -469,38 +555,33 @@ namespace SashaRX.MeshLab
             int removed = 0;
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
-                if (mesh.GetTopology(s) != MeshTopology.Triangles) continue;
-                var tris = mesh.GetTriangles(s);
-                var kept = WithoutFaces(tris, MeshValidation.DuplicateFaceMask(verts, tris));
-                if (kept.Count == tris.Length) continue;
-                mesh.SetTriangles(kept, s);
-                removed += (tris.Length - kept.Count) / 3;
+                var topology = mesh.GetTopology(s);
+                if (!MeshFaces.Is(topology)) continue;
+                bool quads = topology == MeshTopology.Quads;
+                var faces = mesh.GetIndices(s);
+                int corners = quads ? 4 : 3;
+                var kept = WithoutFaces(faces, corners, quads
+                    ? MeshValidation.DuplicateQuadMask(verts, faces) : MeshValidation.DuplicateFaceMask(verts, faces));
+                if (kept.Count == faces.Length) continue;
+                mesh.SetIndices(kept.ToArray(), topology, s);
+                removed += (faces.Length - kept.Count) / corners * (corners - 2);
             }
             if (removed > 0) VertexChannels.RaiseChanged(mesh);
             return removed;
         }
 
-        static List<int> WithoutFaces(int[] tris, bool[] drop)
+        static List<int> WithoutFaces(int[] indices, int corners, bool[] drop)
         {
-            var kept = new List<int>(tris.Length);
+            var kept = new List<int>(indices.Length);
             for (int f = 0; f < drop.Length; f++)
-            {
-                if (drop[f]) continue;
-                kept.Add(tris[f * 3]); kept.Add(tris[f * 3 + 1]); kept.Add(tris[f * 3 + 2]);
-            }
+                for (int k = 0; k < corners && !drop[f]; k++) kept.Add(indices[f * corners + k]);
             return kept;
         }
 
         static int RemoveFlatTriangles(Mesh mesh, int submesh, Vector3[] verts)
         {
             var tris = mesh.GetTriangles(submesh);
-            var flat = MeshValidation.DegenerateFaceMask(verts, tris);
-            var kept = new List<int>(tris.Length);
-            for (int f = 0; f < flat.Length; f++)
-            {
-                if (flat[f]) continue;
-                kept.Add(tris[f * 3]); kept.Add(tris[f * 3 + 1]); kept.Add(tris[f * 3 + 2]);
-            }
+            var kept = WithoutFaces(tris, 3, MeshValidation.DegenerateFaceMask(verts, tris));
             if (kept.Count != tris.Length) mesh.SetTriangles(kept, submesh);
             return (tris.Length - kept.Count) / 3;
         }
@@ -536,46 +617,36 @@ namespace SashaRX.MeshLab
         // ── Unused vertex detection / compaction ──
 
         /// <summary>
-        /// Returns a per-vertex boolean mask where true = vertex not referenced by any triangle.
+        /// Returns a per-vertex boolean mask where true = vertex not referenced by any submesh:
+        /// by no face, and by no line or point either.
         /// Returns null for unreadable meshes.
         /// </summary>
         internal static bool[] GetUnusedVertexMask(Mesh mesh)
         {
             if (mesh == null || !mesh.isReadable) return null;
-            var used = new bool[mesh.vertexCount];
-            int subCount = mesh.subMeshCount;
-            for (int s = 0; s < subCount; s++)
-            {
-                var tris = mesh.GetTriangles(s);
-                for (int t = 0; t < tris.Length; t++)
-                    if (tris[t] >= 0 && tris[t] < used.Length) used[tris[t]] = true;
-            }
-            // Invert: true = unused
-            var mask = new bool[mesh.vertexCount];
-            for (int i = 0; i < mask.Length; i++)
-                mask[i] = !used[i];
-            return mask;
+            return UnusedVertexMask(mesh.vertexCount, SubmeshIndices(mesh));
+        }
+
+        /// <summary><see cref="GetUnusedVertexMask"/> over the arrays of <see cref="SubmeshIndices"/>, safe on a worker.</summary>
+        internal static bool[] UnusedVertexMask(int vertexCount, IEnumerable<(MeshTopology topology, int[] indices)> submeshes)
+        {
+            var unused = Enumerable.Repeat(true, vertexCount).ToArray();
+            foreach (var (_, indices) in submeshes)
+                foreach (int i in indices)
+                    if (i >= 0 && i < unused.Length) unused[i] = false;
+            return unused;
         }
 
         /// <summary>
-        /// Returns the number of vertices not referenced by any submesh triangle.
-        /// Requires a readable mesh.
+        /// Returns the number of vertices <see cref="GetUnusedVertexMask"/> marks.
+        /// Requires a readable mesh; returns 0 when unreadable.
         /// </summary>
         public static int CountUnusedVertices(Mesh mesh)
-        {
-            if (mesh == null || !mesh.isReadable) return 0;
-            var used = new HashSet<int>();
-            int subCount = mesh.subMeshCount;
-            for (int s = 0; s < subCount; s++)
-            {
-                var tris = mesh.GetTriangles(s);
-                for (int t = 0; t < tris.Length; t++) used.Add(tris[t]);
-            }
-            return Mathf.Max(0, mesh.vertexCount - used.Count);
-        }
+            => GetUnusedVertexMask(mesh)?.Count(unused => unused) ?? 0;
 
         /// <summary>
-        /// Removes unreferenced vertices and remaps submesh indices. Skips meshes
+        /// Removes unreferenced vertices and remaps submesh indices; every submesh keeps its
+        /// topology, quads too, and every vertex attribute its format. Skips meshes
         /// with blend shapes (remap can corrupt deltas) and returns 0. Caller owns
         /// cloning and Undo. Returns the number of vertices removed.
         /// </summary>
@@ -588,99 +659,33 @@ namespace SashaRX.MeshLab
                 return 0;
             }
 
-            int subCount = mesh.subMeshCount;
-            var subTris = new int[subCount][];
-            for (int s = 0; s < subCount; s++)
-                subTris[s] = mesh.GetTriangles(s);
-
-            var oldToNew = new Dictionary<int, int>();
-            var order = new List<int>(mesh.vertexCount);
-            for (int s = 0; s < subCount; s++)
+            var topologies = new MeshTopology[mesh.subMeshCount];
+            var indices = new int[topologies.Length][];
+            // Vertices keep the order the faces name them in first: -1 for one that nothing has named.
+            var oldToNew = Enumerable.Repeat(-1, mesh.vertexCount).ToArray();
+            var order = new List<int>(oldToNew.Length);
+            for (int s = 0; s < topologies.Length; s++)
             {
-                var tris = subTris[s];
-                for (int t = 0; t < tris.Length; t++)
+                topologies[s] = mesh.GetTopology(s);
+                indices[s] = mesh.GetIndices(s);
+                for (int i = 0; i < indices[s].Length; i++)
                 {
-                    int oi = tris[t];
-                    if (!oldToNew.ContainsKey(oi))
+                    int old = indices[s][i];
+                    if (oldToNew[old] < 0)
                     {
-                        oldToNew[oi] = order.Count;
-                        order.Add(oi);
+                        oldToNew[old] = order.Count;
+                        order.Add(old);
                     }
+                    indices[s][i] = oldToNew[old];
                 }
             }
 
-            int srcVertCount = mesh.vertexCount;
-            int newCount = order.Count;
-            int removed = srcVertCount - newCount;
-            if (removed <= 0) return 0;
+            int removed = oldToNew.Length - order.Count;
+            if (removed == 0) return 0;
 
-            var srcPos = mesh.vertices;
-            var srcNorm = mesh.normals;
-            var srcTan = mesh.tangents;
-            var srcColors = mesh.colors;
-            var srcBw = mesh.boneWeights;
-
-            bool hasNorm = srcNorm != null && srcNorm.Length == srcVertCount;
-            bool hasTan = srcTan != null && srcTan.Length == srcVertCount;
-            bool hasCol = srcColors != null && srcColors.Length == srcVertCount;
-            bool hasBw = srcBw != null && srcBw.Length == srcVertCount;
-
-            var newPos = new Vector3[newCount];
-            var newNorm = hasNorm ? new Vector3[newCount] : null;
-            var newTan = hasTan ? new Vector4[newCount] : null;
-            var newColors = hasCol ? new Color[newCount] : null;
-            var newBw = hasBw ? new BoneWeight[newCount] : null;
-
-            var srcUvs = new List<Vector4>[8];
-            var newUvs = new List<Vector4>[8];
-            for (int ch = 0; ch < 8; ch++)
-            {
-                var tmp = new List<Vector4>();
-                mesh.GetUVs(ch, tmp);
-                if (tmp.Count == srcVertCount)
-                {
-                    srcUvs[ch] = tmp;
-                    var dst = new List<Vector4>(newCount);
-                    for (int i = 0; i < newCount; i++) dst.Add(default);
-                    newUvs[ch] = dst;
-                }
-            }
-
-            for (int ni = 0; ni < newCount; ni++)
-            {
-                int oi = order[ni];
-                newPos[ni] = srcPos[oi];
-                if (newNorm != null) newNorm[ni] = srcNorm[oi];
-                if (newTan != null) newTan[ni] = srcTan[oi];
-                if (newColors != null) newColors[ni] = srcColors[oi];
-                if (newBw != null) newBw[ni] = srcBw[oi];
-                for (int ch = 0; ch < 8; ch++)
-                    if (newUvs[ch] != null)
-                        newUvs[ch][ni] = srcUvs[ch][oi];
-            }
-
-            mesh.Clear();
-            if (newCount > 65535)
-                mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
-
-            mesh.SetVertices(newPos);
-            if (newNorm != null) mesh.SetNormals(newNorm);
-            if (newTan != null) mesh.SetTangents(newTan);
-            if (newColors != null) mesh.SetColors(newColors);
-            if (newBw != null) mesh.boneWeights = newBw;
-            for (int ch = 0; ch < 8; ch++)
-                if (newUvs[ch] != null)
-                    mesh.SetUVs(ch, newUvs[ch]);
-
-            mesh.subMeshCount = subCount;
-            for (int s = 0; s < subCount; s++)
-            {
-                var old = subTris[s];
-                var remapped = new int[old.Length];
-                for (int t = 0; t < old.Length; t++)
-                    remapped[t] = oldToNew[old[t]];
-                mesh.SetTriangles(remapped, s);
-            }
+            new MeshVertexStreams(mesh).Write(mesh, order);
+            mesh.subMeshCount = topologies.Length;
+            for (int s = 0; s < topologies.Length; s++) mesh.SetIndices(indices[s], topologies[s], s);
             mesh.RecalculateBounds();
             // The compacted mesh keeps its instance ID — cached views (inspection
             // reports) must drop their pre-compaction copies.
@@ -702,8 +707,6 @@ namespace SashaRX.MeshLab
                 WeldVertices,
                 MeshCompression,
                 MeshOptimization,
-                /// <summary>No longer reported: the meshes are read whatever Read/Write says.</summary>
-                NotReadable,
             }
             public string assetPath;
             public Kind kind;

@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -13,19 +12,10 @@ namespace SashaRX.MeshLab
             var indices = mesh.GetIndices(submesh);
             if (topology == MeshTopology.Triangles) return indices;
             if (topology != MeshTopology.Quads) throw new InvalidOperationException("LOD generation requires triangle or quad faces.");
-            var result = new List<int>();
-            for (int i = 0; i < indices.Length; i += 4)
-                result.AddRange(new[] { indices[i], indices[i + 1], indices[i + 2], indices[i], indices[i + 2], indices[i + 3] });
-            return result.ToArray();
+            return MeshFaces.Triangles(indices, topology);
         }
 
-        internal static int TriangleCount(Mesh mesh)
-        {
-            int count = 0;
-            for (int s = 0; s < mesh.subMeshCount; s++)
-                count += (int)mesh.GetIndexCount(s) * (mesh.GetTopology(s) == MeshTopology.Quads ? 2 : 1) /
-                    (mesh.GetTopology(s) == MeshTopology.Quads ? 4 : 3);
-            return count;
-        }
+        /// <summary>The faces a level is made from: triangles, a quad as two, lines and points as none; 0 for no mesh.</summary>
+        internal static int TriangleCount(Mesh mesh) => MeshHygieneUtility.GetTriangleCount(mesh);
     }
 }

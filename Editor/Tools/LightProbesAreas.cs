@@ -1,6 +1,6 @@
 // LightProbesAreas.cs — the Light Probes tab's steps and its Areas step. An area is a part of the open scene picked by hand:
 // a street the open space is calculated over, a group of rooms, what is left out, or the volume nothing is calculated
-// outside of (ProbeAreaSet, kept per scene under Library/). The step lists the areas in the settings column and shows the
+// outside of (ProbeAreaSet, kept per scene in a file of the project). The step lists the areas in the settings column and shows the
 // chosen one beside it: its objects, rule and boxes.
 // The steps put the tab's work in order: areas, calculation, draft, after a bake.
 
@@ -84,12 +84,29 @@ namespace SashaRX.MeshLab
             return areas;
         }
 
-        // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
-        void AreasFollowScene()
+        // When the areas' file was last asked whether version control or another editor changed it.
+        double areasAskedAt;
+        const double AreasAskSeconds = 2;
+
+        // Areas changed outside the window (an update from version control) are read again: an edit here would else be made on
+        // the old ones and saved over the new. Not while a calculation or a drag of a box works with the ones shown.
+        void TakeAreasFromDisk()
         {
-            areas.scenePath = areasScene.path;
-            areas.Save();
+            double now = EditorApplication.timeSinceStartup;
+            if (areas == null || boxDragged || Busy || Calculating || areasScene != SceneManager.GetActiveScene() || now - areasAskedAt < AreasAskSeconds)
+                return;
+            areasAskedAt = now;
+            if (!areas.ChangedOnDisk())
+                return;
+            areas = null;
+            Areas();
+            ForgetZones();
+            SceneView.RepaintAll();
+            SetStatus("The areas of this scene were changed in the project's files and are read again.", false);
         }
+
+        // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
+        void AreasFollowScene() => areas.Follow(areasScene.path);
 
         // The scene was saved: its areas are written now, not at the next draw of the tab. Behind another tab, or with the window
         // closed right after the save, that draw does not come, and the areas of a scene never saved before would be lost.
@@ -435,7 +452,12 @@ namespace SashaRX.MeshLab
 
         void SaveAreas()
         {
-            areas.Save();
+            // A file version control keeps read-only until it is checked out, say: the edit stands in the window, unsaved.
+            try { areas.Save(); }
+            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
+            {
+                SetStatus($"The areas were not saved: {error.Message} The next change of the areas tries again.", true);
+            }
             ForgetZones();
             SceneView.RepaintAll();
         }
@@ -455,7 +477,7 @@ namespace SashaRX.MeshLab
             var set = Areas();
             UiStatus.Note("An area is a part of this scene picked by hand: objects from the Hierarchy, a rule by name, tag or layer, and boxes drawn in the "
                 + "Scene view. Optional: without areas the whole scene is taken. The scene is not changed.");
-            UiStatus.Note("Saved on this computer only (Library folder): teammates do not get them, and deleting Library deletes them.");
+            UiStatus.Note("Saved by themselves in " + ProbeAreaSet.ProjectFolder + ", a file for each scene. Commit it, and your team works with the same areas.");
             if (string.IsNullOrEmpty(set.scenePath))
                 UiStatus.Line(UiState.Warning, "This scene was never saved, so its areas are only in memory. Save the scene to keep them.",
                     "Until the scene is saved they go when another scene is opened, the window closes, Play starts or scripts compile.");

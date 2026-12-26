@@ -19,7 +19,10 @@ scan replaces the whole project. Everything below follows from that.
   changes fails the check, except for the advisory rules.
 - **Advisory rules** are reported and do not block a pull request: S3776 (cognitive complexity), S3267 (use LINQ),
   S3358 (nested ternary), S1075 (path delimiter), S4036 (command without an absolute path), S1133 (deprecated code to
-  remove). The reasons stand at the top of `sonar-pr-check.mjs`. They can still fail main's own gate.
+  remove). The reasons stand at the top of `sonar-pr-check.mjs`. The analysis of main leaves these rules out (the
+  second list in the scanner's begin step, kept equal to `ADVISORY_RULES` by a test), so main's gate does not fail on
+  a finding that no pull request was asked to fix, and main's project on the server does not show them. A pull
+  request's check is where they are seen.
 - **Rules switched off** for the whole package are in the scanner's begin step of the workflow, each with its reason:
   S125, S1104, S107, S1168, and S1215 in `Editor/Bench` only.
 
@@ -52,6 +55,12 @@ Code in `Editor/Burst` (`SashaRX.UnityMeshLab.Burst.Editor`) gets no coverage fr
 **A new suite does not count until it is added to the script's lists.** This is separate from the Unity Tests workflow,
 which runs everything without coverage.
 
+Of Light Probes four suites are measured (`$probeSuites`): `ProbeOutdoorTests`, `ProbeDraftTests`,
+`ProbeAreaUiRegressionTests` and `ProbeRoomStructureTests`, the lightest ones. With sixteen suites the run did not end
+within its time limit (35 minutes in the script, 40 for the job), and a run that times out leaves main with no analysis
+at all. Code that only the other Light Probes suites reach counts as not covered. Before adding a suite, compare the
+duration of the job `Unity coverage for main` with and without it.
+
 | Repository variable | What it holds |
 |---|---|
 | `UNITY_COVERAGE_EDITOR_PATH` | Windows path of an activated Unity |
@@ -69,6 +78,9 @@ python3 Tools~/sonar-unity-coverage.py --root . --bundle <that folder> --output 
 ```
 
 ## When main fails
+
+The job `main` of the run ends with the gate's verdict per condition, in its summary and in its log (the step
+*Summarize the main analysis*): which condition failed, its threshold and the value.
 
 1. Run *Sonar Backlog Report* by hand. Its artifact has `*.quality-gate.json`, `*.new-issues.json` and
    `*.new-coverage.json` beside the full backlog, so new code is told from old.

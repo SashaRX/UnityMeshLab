@@ -353,6 +353,42 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // As a job swaps them, an instance a step while the editor is live: an edit of the user's between two of them is a
+        // step of its own in the history, and the instances after it one more.
+        [Test]
+        public void UseVariantSteps_AnEditMadeMeanwhileIsNotUndoneWithTheInstances()
+        {
+            using (var p = new NestedPrefabs())
+            {
+                var variant = VariantExportPipeline.BuildPrefabVariant(p.inner, p.oldMeshPath, p.newMeshPath, p.folder + "/BusStop_Red.prefab");
+                var placed = new List<GameObject>();
+                for (int i = 0; i < 3; i++) placed.Add((GameObject)PrefabUtility.InstantiatePrefab(p.inner));
+                owned.AddRange(placed);
+                var edited = new GameObject("Edited"); owned.Add(edited);
+                var starts = new List<bool>();
+                using (var steps = VariantExportPipeline.UseVariantSteps(placed, variant, starts.Add))
+                {
+                    Assert.IsTrue(steps.MoveNext());
+                    Assert.IsTrue(steps.MoveNext());
+                    Undo.IncrementCurrentGroup();
+                    Undo.RecordObject(edited.transform, "Move");
+                    edited.transform.position = Vector3.one;
+                    Undo.FlushUndoRecordObjects();
+                    UiJob.RunToEnd(steps);
+                }
+                CollectionAssert.AreEqual(new[] { true, false, true }, starts);
+
+                Undo.PerformUndo();
+                Assert.AreSame(p.inner, PrefabUtility.GetCorrespondingObjectFromSource(placed[2]));
+                Assert.AreSame(variant, PrefabUtility.GetCorrespondingObjectFromSource(placed[1]));
+                Assert.AreEqual(Vector3.one, edited.transform.position, "The edit is not part of it.");
+                Undo.PerformUndo();
+                Assert.AreEqual(Vector3.zero, edited.transform.position);
+                Undo.PerformUndo();
+                foreach (var instance in placed) Assert.AreSame(p.inner, PrefabUtility.GetCorrespondingObjectFromSource(instance));
+            }
+        }
+
         [Test]
         public void UseVariant_LeavesAnInstanceOfAnotherPrefab()
         {

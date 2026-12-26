@@ -16,14 +16,14 @@ namespace SashaRX.MeshLab.Tests
     public sealed class XatlasPackStopTests
     {
         double timeLimit, grace;
-        int destroyed;
+        int created, createdAtDestroy, destroyed;
 
         [SetUp]
         public void SetUp()
         {
             timeLimit = XatlasRepack.PackTimeLimitSeconds;
             grace = XatlasRepack.StopGraceSeconds;
-            destroyed = 0;
+            created = createdAtDestroy = destroyed = 0;
         }
 
         [TearDown]
@@ -37,7 +37,8 @@ namespace SashaRX.MeshLab.Tests
         // A library whose pack runs until it is asked to stop, then reports it stopped.
         XatlasNative.Api Stoppable(ManualResetEventSlim stop) => new XatlasNative.Api
         {
-            create = () => { }, destroy = () => Interlocked.Increment(ref destroyed),
+            create = () => Interlocked.Increment(ref created),
+            destroy = () => { createdAtDestroy = created; Interlocked.Increment(ref destroyed); },
             requestStop = stop.Set, packStatus = () => stop.IsSet ? 1 : 0,
         };
 
@@ -69,8 +70,10 @@ namespace SashaRX.MeshLab.Tests
 
                 XatlasRepack.EndNativeSession();
                 Assert.AreEqual(1, destroyed, "the atlas of a pack that ended is destroyed at once");
+                Assert.AreEqual(1, createdAtDestroy, "a new atlas first: only it takes the stop request back, for the unwraps of Remesh & Bake");
                 Assert.IsTrue(XatlasRepack.TryAcquireNativeSession(), "and the session is free");
-                XatlasRepack.ReleaseNativeSession();
+                XatlasRepack.EndNativeSession();
+                Assert.AreEqual(1, created, "a session no pack was stopped in is only destroyed");
             }
         }
 

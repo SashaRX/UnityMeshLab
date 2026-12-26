@@ -1,6 +1,8 @@
 // PivotMoveTests.cs — the Pivot tab's calculation without a scene: the points of the bounds a pivot
 // snaps to, the nearest point on screen, a mesh's shift for a pivot and where an instance moves so
 // its meshes stay put, the offset taken back into FBX space, and the trial import's check.
+using System.Collections.Generic;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -11,9 +13,9 @@ namespace SashaRX.MeshLab.Tests
         static readonly Bounds Box = new Bounds(new Vector3(1, 2, 3), new Vector3(2, 4, 6));
 
         [Test]
-        public void BoundsPoints_AreTheCornersEdgeMiddlesFaceCentresAndCentre()
+        public void BoxPoints_OfABoxAlongTheAxes_AreItsCornersEdgeMiddlesFaceCentresAndCentre()
         {
-            var points = PivotMove.BoundsPoints(Box);
+            var points = PivotMove.BoxPoints(PivotMove.AlongAxes(Box));
             Assert.AreEqual(27, points.Length);
             Assert.AreEqual(Box.min, points[0], "x, y, z at their minimum");
             Assert.AreEqual(Box.max, points[26], "x, y, z at their maximum");
@@ -22,21 +24,34 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AllItemsAreUnique(points);
         }
 
+        [Test]
+        public void TheBoxAndThePointsOfANodeAreThoseOfItsMeshesWhereTheyStandEachPointOnce()
+        {
+            var quad = new[] { new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(1, 1, 0), new Vector3(0, 0, 0) };
+            var apart = new[] { new Vector3(0, 0, 0), new Vector3(0, 0, 2) };
+            var meshes = new List<(Vector3[], Matrix4x4)>
+            {
+                (quad, Matrix4x4.Translate(new Vector3(5, 0, 0))),
+                // Its first point falls on the quad's second.
+                (apart, Matrix4x4.Translate(new Vector3(6, 0, 0))),
+            };
+            CollectionAssert.AreEqual(new[] { new Vector3(5, 0, 0), new Vector3(6, 0, 0), new Vector3(6, 1, 0), new Vector3(6, 0, 2) },
+                PivotMove.DistinctPoints(meshes, CancellationToken.None));
+            var around = PivotMove.Around(meshes);
+            Assert.AreEqual(new Vector3(5, 0, 0), around.min, "the origin is no point of it");
+            Assert.AreEqual(new Vector3(6, 1, 2), around.max);
+            Assert.AreEqual(new Bounds(), PivotMove.Around(new List<(Vector3[], Matrix4x4)>()), "no mesh, no box");
+            using var stopped = new CancellationTokenSource();
+            stopped.Cancel();
+            Assert.Throws<System.OperationCanceledException>(() => PivotMove.DistinctPoints(meshes, stopped.Token));
+        }
+
         [TestCase(0f, 0)]
         [TestCase(1f, 1)]
         [TestCase(2f, 2)]
         [TestCase(.5f, -1)]
         public void AtAlong_TellsWhichPointOfAnAxisAValueStandsAt(float x, int expected)
             => Assert.AreEqual(expected, PivotMove.AtAlong(Box, 0, x));
-
-        [Test]
-        public void Nearest_TakesTheClosestWithinReachAndNothingBeyond()
-        {
-            var screen = new[] { new Vector2(0, 0), new Vector2(10, 0), new Vector2(12, 0), new Vector2(float.MaxValue, float.MaxValue) };
-            Assert.AreEqual(2, PivotMove.Nearest(screen, new Vector2(12, 1), 5));
-            Assert.AreEqual(1, PivotMove.Nearest(screen, new Vector2(11, 0), 5), "a tie goes to the first");
-            Assert.AreEqual(-1, PivotMove.Nearest(screen, new Vector2(40, 40), 5));
-        }
 
         [Test]
         public void BottomSide_IsTheOneThatFacesTheFloorWhereTheObjectStands()
@@ -89,6 +104,10 @@ namespace SashaRX.MeshLab.Tests
             string empty = PivotMove.MovesAlong(0, 1);
             StringAssert.StartsWith("Its 1 empty node moves by the same distance.", empty);
             StringAssert.DoesNotContain("door", empty, "there is no part that could turn");
+            Assert.IsNull(PivotMove.MovesAlong(0, 0, true));
+            StringAssert.StartsWith("Its parts and empty nodes keep their pivots", PivotMove.MovesAlong(3, 1, true));
+            StringAssert.StartsWith("Its parts keep their pivots", PivotMove.MovesAlong(3, 0, true));
+            StringAssert.StartsWith("Its empty nodes keep their pivots", PivotMove.MovesAlong(0, 2, true));
         }
 
         [Test]
@@ -299,6 +318,54 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsNull(PivotMove.NodePlacement(root, plan.nodeMoves), "the moved model passes the trial import's check");
                 handle.localPosition += Vector3.up * .01f;
                 StringAssert.Contains("'Handle' imports", PivotMove.NodePlacement(root, plan.nodeMoves));
+            }
+            finally { DestroyModel(root); }
+        }
+
+        [Test]
+        public void PlanPart_OfTheRootKeepsEveryNodeWithItsPivotWhereItWas()
+        {
+            var root = PartModel(out var part, out var collision, out var handle, out var scaled);
+            var hull = Node("Root_COL", root.transform, new Vector3(0, 1, 0), Quaternion.identity, Vector3.one);
+            using var plan = new FbxStructurePlan();
+            try
+            {
+                var pivot = new Vector3(.5f, -.25f, .1f);
+                var stay = new[] { part, collision, handle, scaled };
+                var placed = System.Array.ConvertAll(stay, node => node.localToWorldMatrix);
+                Vector3 inHull = new Vector3(.3f, .7f, -.2f), hullPoint = hull.TransformPoint(inHull);
+                Assert.IsNull(PivotMove.PlanPart(TargetOf(root), root.transform, pivot, plan));
+
+                var move = plan.nodeMoves[0];
+                Assert.IsTrue(move.ofRoot);
+                CollectionAssert.AreEqual(new[] { "Part[0]" }, move.kept.ConvertAll(k => k.path), "what hangs under a part follows it");
+                CollectionAssert.AreEqual(new[] { "Root_COL[0]" }, move.carried);
+                CollectionAssert.AreEqual(new[] { "Root_COLMesh" }, plan.pointShifts.ConvertAll(s => s.name), "no part's points move");
+
+                // As the instances have it afterwards: the root at the pivot, the nodes where the file puts them.
+                foreach (var (path, expected) in move.kept) CollisionHierarchyAnalyzer.Find(root.transform, path).localPosition = expected;
+                Assert.IsNull(PivotMove.NodePlacement(root, plan.nodeMoves));
+                root.transform.position = pivot;
+                for (int n = 0; n < stay.Length; n++)
+                {
+                    Assert.That(Vector3.Distance(placed[n].GetColumn(3), stay[n].position), Is.LessThan(1e-4f), stay[n].name + "'s pivot");
+                    Assert.That(Vector3.Distance(placed[n].MultiplyPoint3x4(inHull), stay[n].TransformPoint(inHull)), Is.LessThan(1e-4f), stay[n].name + "'s mesh");
+                }
+                Assert.That(Vector3.Distance(hullPoint, hull.TransformPoint(inHull - pivot)), Is.LessThan(1e-4f), "the root's collision stays with its points shifted");
+            }
+            finally { DestroyModel(root); }
+        }
+
+        [Test]
+        public void TheModelsPivotMovesTheNodesPointsUnlessItsPartsKeepTheirs()
+        {
+            var root = PartModel(out var part, out _, out _, out _);
+            try
+            {
+                Assert.IsNull(PivotWriting.Moving(root, null, false), "the points move, the parts' pivots along");
+                Assert.AreSame(root.transform, PivotWriting.Moving(root, null, true));
+                Assert.AreSame(part, PivotWriting.Moving(root, part, true), "a part's own pivot is moved as ever");
+                Assert.IsNull(PivotWriting.Moving(part.GetChild(0).gameObject, null, true), "no parts to keep");
             }
             finally { DestroyModel(root); }
         }

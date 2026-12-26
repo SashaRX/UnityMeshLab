@@ -68,8 +68,7 @@ namespace SashaRX.MeshLab
 
             // Mark LODGroup settings as modified so prefab-instance overrides
             // for size / fade / lods are persisted.
-            if (PrefabUtility.IsPartOfPrefabInstance(lg))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(lg);
+            MeshHygieneUtility.RecordOverride(lg);
 
             return lg;
         }
@@ -106,8 +105,7 @@ namespace SashaRX.MeshLab
             if (lg == null || newLods == null) return;
             Undo.RecordObject(lg, "Update LODs");
             lg.SetLODs(NormalizeTransitions(newLods));
-            if (PrefabUtility.IsPartOfPrefabInstance(lg))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(lg);
+            MeshHygieneUtility.RecordOverride(lg);
         }
 
         /// <summary>
@@ -115,7 +113,8 @@ namespace SashaRX.MeshLab
         /// Unity requires LOD[i].screenRelativeTransitionHeight &gt;
         /// LOD[i+1].screenRelativeTransitionHeight; out-of-order entries cause
         /// silent LOD flicker or the wrong mesh rendering. Preserves the
-        /// first value and nudges later ones down when needed.
+        /// first value and nudges later ones down when needed. Only the heights
+        /// change: a level keeps its cross-fade width.
         /// </summary>
         internal static LOD[] NormalizeTransitions(LOD[] lods)
         {
@@ -125,7 +124,7 @@ namespace SashaRX.MeshLab
 
             // Clamp the first into (0,1].
             if (copy[0].screenRelativeTransitionHeight <= 0f || copy[0].screenRelativeTransitionHeight > 1f)
-                copy[0] = new LOD(Mathf.Clamp(copy[0].screenRelativeTransitionHeight, 0.01f, 1f), copy[0].renderers);
+                copy[0].screenRelativeTransitionHeight = Mathf.Clamp(copy[0].screenRelativeTransitionHeight, 0.01f, 1f);
 
             const float minStep = 0.001f;
             for (int i = 1; i < copy.Length; i++)
@@ -138,11 +137,11 @@ namespace SashaRX.MeshLab
                     // minStep. Falling back to half of prev when the current
                     // value was absurd (>=prev) or missing.
                     h = h < prev - minStep ? h : Mathf.Max(prev * 0.5f, minStep);
-                    copy[i] = new LOD(h, copy[i].renderers);
+                    copy[i].screenRelativeTransitionHeight = h;
                 }
                 // Clamp lower bound.
                 if (copy[i].screenRelativeTransitionHeight < minStep)
-                    copy[i] = new LOD(minStep, copy[i].renderers);
+                    copy[i].screenRelativeTransitionHeight = minStep;
             }
             return copy;
         }
@@ -270,25 +269,41 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// The loaded MeshFilters showing <paramref name="mesh"/> other than <paramref name="except"/>;
-        /// hidden don't-save objects (previews) are left out.
+        /// The loaded MeshFilters showing each of <paramref name="meshes"/>, found in one walk over them all; a mesh none
+        /// shows is left out, and so are hidden don't-save objects (previews).
         /// </summary>
-        internal static List<MeshFilter> FiltersShowing(Mesh mesh, Component except = null)
+        internal static Dictionary<Mesh, List<MeshFilter>> FiltersShowing(ICollection<Mesh> meshes)
         {
-            var filters = new List<MeshFilter>();
+            var showing = new Dictionary<Mesh, List<MeshFilter>>();
+            if (meshes.Count == 0) return showing;
             foreach (var filter in Resources.FindObjectsOfTypeAll<MeshFilter>())
-                if (filter != except && filter.sharedMesh == mesh && (filter.hideFlags & HideFlags.DontSave) == 0) filters.Add(filter);
-            return filters;
+            {
+                var mesh = filter.sharedMesh;
+                if (mesh == null || !meshes.Contains(mesh) || (filter.hideFlags & HideFlags.DontSave) != 0) continue;
+                if (!showing.TryGetValue(mesh, out var filters))
+                {
+                    filters = new List<MeshFilter>();
+                    showing.Add(mesh, filters);
+                }
+                filters.Add(filter);
+            }
+            return showing;
         }
 
         /// <summary>Whether a loaded MeshFilter or SkinnedMeshRenderer other than <paramref name="except"/> shows <paramref name="mesh"/>.</summary>
         internal static bool IsMeshReferenced(Mesh mesh, Component except = null)
         {
-            foreach (var filter in Resources.FindObjectsOfTypeAll<MeshFilter>())
-                if (filter != except && filter.sharedMesh == mesh) return true;
-            foreach (var renderer in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>())
-                if (renderer != except && renderer.sharedMesh == mesh) return true;
+            foreach (var (user, shown) in LoadedMeshUsers())
+                if (user != except && shown == mesh) return true;
             return false;
+        }
+
+        /// <summary>Every loaded MeshFilter and SkinnedMeshRenderer with the mesh it shows (null for none); a question about
+        /// many meshes asks <see cref="MeshUsers"/>, which walks them once.</summary>
+        internal static IEnumerable<(Component user, Mesh mesh)> LoadedMeshUsers()
+        {
+            foreach (var filter in Resources.FindObjectsOfTypeAll<MeshFilter>()) yield return (filter, filter.sharedMesh);
+            foreach (var renderer in Resources.FindObjectsOfTypeAll<SkinnedMeshRenderer>()) yield return (renderer, renderer.sharedMesh);
         }
 
         /// <summary>
@@ -347,8 +362,7 @@ namespace SashaRX.MeshLab
             Undo.RecordObject(ctx.LodGroup, "Adopt Written LODs");
             ctx.LodGroup.SetLODs(lods);
             ctx.LodGroup.RecalculateBounds();
-            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            MeshHygieneUtility.RecordOverride(ctx.LodGroup);
             // Only the objects no slot holds any more go; the rest stay generated.
             foreach (var lod in lods)
                 foreach (var r in lod.renderers ?? System.Array.Empty<Renderer>())
@@ -375,8 +389,7 @@ namespace SashaRX.MeshLab
             if (go.activeSelf) return;
             Undo.RecordObject(go, "Adopt Written LODs");
             go.SetActive(true);
-            if (PrefabUtility.IsPartOfPrefabInstance(go))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(go);
+            MeshHygieneUtility.RecordOverride(go);
         }
 
         // The imported renderer shows what the generated one did: materials the import does not
@@ -388,8 +401,7 @@ namespace SashaRX.MeshLab
             if (materials.SequenceEqual(imported.sharedMaterials)) return;
             Undo.RecordObject(imported, "Adopt Written LODs");
             imported.sharedMaterials = materials;
-            if (PrefabUtility.IsPartOfPrefabInstance(imported))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(imported);
+            MeshHygieneUtility.RecordOverride(imported);
         }
 
         internal static void ClearGeneratedLods(UvToolContext ctx)
@@ -412,8 +424,7 @@ namespace SashaRX.MeshLab
         {
             Undo.RecordObject(ctx.LodGroup, "Clear Generated LODs");
             ctx.LodGroup.SetLODs(kept);
-            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            MeshHygieneUtility.RecordOverride(ctx.LodGroup);
             // The run may take this component away next (Rebuild): its levels are on the Undo stack before that.
             Undo.FlushUndoRecordObjects();
             DestroyGeneratedLodObjects(ctx, objects);
@@ -447,8 +458,7 @@ namespace SashaRX.MeshLab
                     cleanedLods.Add(new LOD(keptHeights[cleanedLods.Count], remaining[i].ToArray()) { fadeTransitionWidth = lods[i].fadeTransitionWidth });
             Undo.RecordObject(ctx.LodGroup, "Clear Generated LODs");
             ctx.LodGroup.SetLODs(cleanedLods.ToArray());
-            if (PrefabUtility.IsPartOfPrefabInstance(ctx.LodGroup))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(ctx.LodGroup);
+            MeshHygieneUtility.RecordOverride(ctx.LodGroup);
         }
 
         static List<Renderer> RemainingLodRenderers(LOD lod, HashSet<GameObject> generatedSet)
@@ -460,6 +470,18 @@ namespace SashaRX.MeshLab
             return remaining;
         }
 
+        /// <summary>
+        /// The mesh a run made for a generated object, in no file: the one noted for it, or the one the object shows where
+        /// that is gone (an Undo of a remake took the remade mesh away and brought the one before back). Null for an object
+        /// no run made and once its mesh is in a file.
+        /// </summary>
+        internal static Mesh GeneratedMesh(UvToolContext ctx, GameObject go)
+        {
+            if (!ctx.GeneratedLodMeshes.TryGetValue(go, out var mesh)) return null;
+            if (!mesh && go && go.TryGetComponent(out MeshFilter filter)) mesh = filter.sharedMesh;
+            return mesh && !EditorUtility.IsPersistent(mesh) ? mesh : null;
+        }
+
         static void DestroyGeneratedLodObjects(UvToolContext ctx) => DestroyGeneratedLodObjects(ctx, ctx.GeneratedLodObjects);
 
         static void DestroyGeneratedLodObjects(UvToolContext ctx, IEnumerable<GameObject> objects)
@@ -467,16 +489,24 @@ namespace SashaRX.MeshLab
             var ownedMeshes = new HashSet<Mesh>();
             foreach (var go in objects)
             {
-                if (ctx.GeneratedLodMeshes.TryGetValue(go, out var mesh))
-                {
-                    if (mesh && !EditorUtility.IsPersistent(mesh)) ownedMeshes.Add(mesh);
-                    ctx.GeneratedLodMeshes.Remove(go);
-                }
+                var made = GeneratedMesh(ctx, go);
+                if (made != null) ownedMeshes.Add(made);
+                ctx.GeneratedLodMeshes.Remove(go);
                 RemoveLevelObject(go);
             }
-            foreach (var mesh in ownedMeshes)
-                if (!IsMeshReferenced(mesh)) Undo.DestroyObjectImmediate(mesh);
+            DestroyUnshown(ownedMeshes);
         }
 
+        /// <summary>
+        /// Takes away those of <paramref name="meshes"/> that no loaded object shows, through Undo: an Undo of the step
+        /// brings them back on their renderers. The loaded objects are gone through once, however many meshes there are.
+        /// </summary>
+        internal static void DestroyUnshown(IReadOnlyCollection<Mesh> meshes)
+        {
+            if (meshes.Count == 0) return;
+            var shown = new HashSet<Mesh>(LoadedMeshUsers().Select(user => user.mesh));
+            foreach (var mesh in meshes)
+                if (!shown.Contains(mesh)) Undo.DestroyObjectImmediate(mesh);
+        }
     }
 }

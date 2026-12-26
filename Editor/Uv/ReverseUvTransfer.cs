@@ -60,10 +60,16 @@ namespace SashaRX.MeshLab
             // (FaceProjector.InheritFromFartherChart).
             internal float donorFallbackScale;
 
+            /// <summary>
+            /// A copy that carries every option, one added later too. The dictionaries and sets are
+            /// the same objects: a copy that writes into one takes its own first.
+            /// </summary>
+            internal Options Copy() => (Options)MemberwiseClone();
+
             /// <summary>A copy of these options with another projection reach.</summary>
             internal Options WithReach(float reach)
             {
-                var copy = (Options)MemberwiseClone();
+                var copy = Copy();
                 copy.projectionReach = reach;
                 return copy;
             }
@@ -73,15 +79,13 @@ namespace SashaRX.MeshLab
             internal HashSet<(int lod,int node,int source)> inheritedPriority;
 
             /// <summary>
-            /// A copy for packing at <paramref name="scale"/> times the requested density,
-            /// without the packers' own filling: its gutter grows by the same factor, so a
-            /// bake at the requested density still keeps <see cref="padding"/> texels
-            /// between charts.
+            /// A copy for packing at <paramref name="scale"/> times the requested density:
+            /// its gutter grows by the same factor, so a bake at the requested density still
+            /// keeps <see cref="padding"/> texels between charts.
             /// </summary>
             internal Options AtDensity(double scale)
             {
-                var copy=(Options)MemberwiseClone();
-                copy.fillFinalAtlas=false;
+                var copy=Copy();
                 copy.padding=scale>1?(int)Math.Ceiling(padding*scale-1e-6):padding;
                 return copy;
             }
@@ -180,6 +184,19 @@ namespace SashaRX.MeshLab
             public int lod, underMesh, underFace, overMesh, overFace;
         }
 
+        /// <summary>
+        /// An output mesh as the checks of a finished layout read it, so that they need no mesh and may run on
+        /// a worker, with the quality the first check measured, for the next one.
+        /// </summary>
+        internal sealed class OutputBuffers
+        {
+            internal readonly Vector3[] positions;
+            internal readonly Vector2[] uv;
+            internal readonly int[] triangles;
+            internal TransferUvQuality quality;
+            internal OutputBuffers(Mesh mesh) { positions = mesh.vertices; uv = mesh.uv2; triangles = mesh.triangles; }
+        }
+
         internal sealed class Result : IDisposable
         {
             internal Report report;
@@ -192,6 +209,24 @@ namespace SashaRX.MeshLab
                         if (mesh) UnityEngine.Object.DestroyImmediate(mesh);
                 meshes.Clear();
                 surfaces=null;
+            }
+
+            /// <summary>The buffers of every output mesh, by level and node; to be read on the editor thread.</summary>
+            internal async Task<OutputBuffers[][]> ReadBuffers(bool useAsync, CancellationToken token)
+            {
+                var levels = new OutputBuffers[meshes.Count][];
+                var slice = System.Diagnostics.Stopwatch.StartNew();
+                for (int level = 0; level < levels.Length; ++level)
+                {
+                    levels[level] = new OutputBuffers[meshes[level].Length];
+                    for (int node = 0; node < levels[level].Length; ++node)
+                    {
+                        await FrameBetweenMeshes(slice, useAsync);
+                        token.ThrowIfCancellationRequested();
+                        levels[level][node] = new OutputBuffers(meshes[level][node]);
+                    }
+                }
+                return levels;
             }
         }
 
@@ -213,6 +248,8 @@ namespace SashaRX.MeshLab
             internal int orientation;
             internal int[] sourceFaces;
             internal Vector3[] sourceBarycentrics;
+            /// <summary><see cref="SubmeshTopology.FirstHalves(Mesh)"/> of the input; null without quads or once faces are subdivided.</summary>
+            internal bool[] firstHalves;
             internal int splitSourceFaces;
             internal (double length,double x,double y)[] packingFrames;
             internal (double length,double x,double y)[] metricFrames;
@@ -253,20 +290,31 @@ namespace SashaRX.MeshLab
             {
                 token.ThrowIfCancellationRequested();
                 long captureStarted = options.performance == null ? 0 : System.Diagnostics.Stopwatch.GetTimestamp();
-                var preparedChain=options.regroupPreparedAtlas?levels.Select(l=>Capture(l,origin)).ToArray():null;
-                if(preparedChain!=null)
+                var slice=System.Diagnostics.Stopwatch.StartNew();
+                Surface[][] preparedChain=null;
+                if(options.regroupPreparedAtlas)
                 {
-                    if(options.frozenShellCascade && !options.preserveProjectedOverlap)
+                    // Unity mesh access stays on the editor thread, a mesh at a time.
+                    // Every normalization/repair/cut below uses these owned arrays.
+                    preparedChain=levels.Select(l=>new Surface[l.inputs.Length]).ToArray();
+                    var preparedUv=new Dictionary<Surface,Vector2[]>();
+                    for(int level=0;level<levels.Length;++level)
+                        for(int node=0;node<preparedChain[level].Length;++node)
+                        {
+                            await FrameBetweenMeshes(slice,useAsync);
+                            token.ThrowIfCancellationRequested();
+                            var surface=preparedChain[level][node]=Capture(levels[level],node,origin);
+                            preparedUv.Add(surface,surface.input.mesh.uv2);
+                        }
+                    void PrepareChain()
                     {
-                        // Unity mesh access stays on the editor thread. Every
-                        // normalization/repair/cut below uses these owned arrays.
-                        var preparedUv=preparedChain.SelectMany(l=>l).ToDictionary(s=>s,s=>s.input.mesh.uv2);
-                        void PrepareFrozen()=>InitializeFrozenShellChain(preparedChain,options,result.report,
-                            ref nextChart,ref width,ref height,token,preparedUv);
-                        if(useAsync) await Task.Run(PrepareFrozen,token);
-                        else PrepareFrozen();
+                        if(options.frozenShellCascade && !options.preserveProjectedOverlap)
+                            InitializeFrozenShellChain(preparedChain,options,result.report,
+                                ref nextChart,ref width,ref height,token,preparedUv);
+                        else InitializePreparedChain(preparedChain,options,ref nextChart,ref width,ref height,token,preparedUv);
                     }
-                    else InitializePreparedChain(preparedChain,options,ref nextChart,ref width,ref height,token);
+                    if(useAsync) await Task.Run(PrepareChain,token);
+                    else PrepareChain();
                 }
                 var seed = preparedChain==null?Capture(levels[0], origin):preparedChain[0];
                 if(preparedChain==null) InitializeSeed(seed, options, ref nextChart, token);
@@ -286,10 +334,10 @@ namespace SashaRX.MeshLab
                             if(options.frozenShellCascade && !options.preserveProjectedOverlap)
                                 ProjectFrozenShells(all[level-1],targets,options,ref nextChart,ref width,ref height,token);
                             else ProjectPreparedChain(all[level-1],targets,options,token);
+                            RecordOverlapRelations(targets,result.report,options,token);
                         }
                         if(useAsync) await Task.Run(ProjectStep,token);
                         else ProjectStep();
-                        RecordOverlapRelations(targets,result.report,options,token);
                         all.Add(targets);
                         continue;
                     }
@@ -312,10 +360,13 @@ namespace SashaRX.MeshLab
                         await Task.Run(() => Project(donor, targets, options, token), token);
                     else Project(donor, targets, options, token);
                     AppendNew(targets, all, density, options, ref width, ref height, ref nextChart, token);
-                    if (useAsync)
-                        await Task.Run(() => ProjectNewUnderlays(targets, options, token), token);
-                    else ProjectNewUnderlays(targets, options, token);
-                    RecordOverlapRelations(targets, result.report, options, token);
+                    void ProjectUnderlays()
+                    {
+                        ProjectNewUnderlays(targets, options, token);
+                        RecordOverlapRelations(targets, result.report, options, token);
+                    }
+                    if (useAsync) await Task.Run(ProjectUnderlays, token);
+                    else ProjectUnderlays();
                     if (Math.Max(width, height) > options.maxAtlasSize)
                         throw new InvalidOperationException("Reverse UV atlas exceeds the configured size limit; no result was published.");
                     all.Add(targets);
@@ -325,18 +376,24 @@ namespace SashaRX.MeshLab
                     throw new InvalidOperationException("Reverse UV square atlas exceeds the size limit.");
                 result.report.atlasSize = side;
                 using var outputTiming = options.performance?.Measure("Correspondence graph and output meshes");
+                void ConnectLevels()
+                {
+                    foreach (var level in all) result.report.edges.AddRange(ReverseUvCorrespondenceGraph.Build(level, token).edges);
+                }
+                if (useAsync) await Task.Run(ConnectLevels, token);
+                else ConnectLevels();
+                // A prepared chain is packed anew from its surfaces, and its meshes are made after that.
+                bool packedFirst = options.repackFinalAtlas && options.regroupPreparedAtlas && options.beforeFinalPacking == null;
+                slice.Restart();
                 foreach (var level in all)
                 {
-                    result.report.edges.AddRange(ReverseUvCorrespondenceGraph.Build(level, token).edges);
-                    token.ThrowIfCancellationRequested();
-                    var outputs = new Mesh[level.Length];
-                    result.meshes.Add(outputs);
+                    var outputs = packedFirst ? null : new Mesh[level.Length];
+                    if (outputs != null) result.meshes.Add(outputs);
                     foreach (var surface in level)
                     {
-                        var normalized = surface.pixels.Select(p => p / side).ToArray();
-                        outputs[surface.node] = surface.sourceBarycentrics == null
-                            ? ReverseUvMesh.Copy(surface.input.mesh, surface.indices, normalized)
-                            : ReverseUvRefinedMesh.Copy(surface.input.mesh, surface.sourceFaces, surface.sourceBarycentrics, normalized);
+                        await FrameBetweenMeshes(slice, useAsync);
+                        token.ThrowIfCancellationRequested();
+                        if (outputs != null) outputs[surface.node] = OutputMesh(surface, side);
                         var node = new NodeReport { lod = surface.lod, key = surface.input.key, faces = surface.faces,
                             sourceFaces = surface.sourceFaces.Select(f => surface.input.sourceFaces == null ? f : surface.input.sourceFaces[f]).ToArray(),
                             removedSourceFaces = surface.input.removedSourceFaces, splitSourceFaces = surface.splitSourceFaces + surface.input.splitSourceFaces,
@@ -363,6 +420,23 @@ namespace SashaRX.MeshLab
                 return result;
             }
             catch { result.Dispose(); throw; }
+        }
+
+        // Meshes are read and made on the editor thread: with useAsync the editor gets its frame
+        // between two of them, once those since the last one took a slice of its time.
+        internal static async Task FrameBetweenMeshes(System.Diagnostics.Stopwatch slice,bool useAsync)
+        {
+            if(!useAsync || slice.Elapsed.TotalSeconds<UiJob.SliceSeconds) return;
+            await Task.Yield();
+            slice.Restart();
+        }
+
+        static Mesh OutputMesh(Surface surface,int side)
+        {
+            var normalized=surface.pixels.Select(p=>p/side).ToArray();
+            return surface.sourceBarycentrics==null
+                ?ReverseUvMesh.Copy(surface.input.mesh,surface.indices,normalized)
+                :ReverseUvRefinedMesh.Copy(surface.input.mesh,surface.sourceFaces,surface.sourceBarycentrics,normalized);
         }
 
         static async Task FinalizePacking(Result result,Options options,bool useAsync,CancellationToken token)
@@ -393,7 +467,12 @@ namespace SashaRX.MeshLab
                 footprints|=report.finalPackingFootprints;native&=report.finalPackingNative;
                 scale=Math.Max(scale,report.finalPackingScale);rectangleRefusal=report.finalPackingRectangleRefusal??rectangleRefusal;
             }
-            if(options.shareLod0Lightmap) ReverseUvSharedLightmap.Place(result.surfaces,s=>atlases[s].side,report,token);
+            if(options.shareLod0Lightmap)
+            {
+                void ReadLod0()=>ReverseUvSharedLightmap.Place(result.surfaces,s=>atlases[s].side,report,token);
+                if(useAsync) await Task.Run(ReadLod0,token);
+                else ReadLod0();
+            }
             report.finalPackingFamilies=families;report.resolutionLimitedFaces=limited;
             report.finalPackingFootprints=footprints;report.finalPackingNative=native;
             report.finalPackingScale=scale;report.finalPackingRectangleRefusal=rectangleRefusal;
@@ -411,17 +490,15 @@ namespace SashaRX.MeshLab
                     +string.Join(", ",sets.Select(set=>$"{string.Join("+",set.Select(s=>UvToolContext.ExtractGroupKey(s.input.key??string.Empty)).Distinct())} {atlases[set[0]].side}px")) +".");
             using var replacement=new Result();
             using var meshTiming = options.performance?.Measure("Final output meshes");
+            var slice=System.Diagnostics.Stopwatch.StartNew();
             foreach(var level in result.surfaces)
             {
-                token.ThrowIfCancellationRequested();
                 var outputs=new Mesh[level.Length];replacement.meshes.Add(outputs);
                 foreach(var surface in level)
                 {
-                    int own=atlases[surface].side;
-                    var normalized=surface.pixels.Select(p=>p/own).ToArray();
-                    outputs[surface.node]=surface.sourceBarycentrics==null
-                        ?ReverseUvMesh.Copy(surface.input.mesh,surface.indices,normalized)
-                        :ReverseUvRefinedMesh.Copy(surface.input.mesh,surface.sourceFaces,surface.sourceBarycentrics,normalized);
+                    await FrameBetweenMeshes(slice,useAsync);
+                    token.ThrowIfCancellationRequested();
+                    outputs[surface.node]=OutputMesh(surface,atlases[surface].side);
                 }
             }
             foreach(var level in result.meshes)
@@ -436,6 +513,8 @@ namespace SashaRX.MeshLab
                 foreach(var surface in result.surfaces[level])
                 {
                     token.ThrowIfCancellationRequested();
+                    // No meshes yet: the surface holds the same frames, measured on its mesh's own corners.
+                    if(result.meshes.Count==0) {surface.packingFrames=surface.metricFrames;continue;}
                     var mesh=result.meshes[level][surface.node];
                     var positions=mesh.vertices;var indices=mesh.triangles;
                     surface.packingFrames=new (double,double,double)[surface.faces.Length];
@@ -535,21 +614,25 @@ namespace SashaRX.MeshLab
         static Surface[] Capture(Level level, Vector3 origin)
         {
             var surfaces = new Surface[level.inputs.Length];
-            for (int node = 0; node < surfaces.Length; ++node)
-            {
-                var input = level.inputs[node];
-                var indices = input.mesh.triangles;
-                if (indices.Length == 0 || indices.Length > 750000)
-                    throw new InvalidOperationException("Reverse UV prototype supports 1–250000 triangles per input.");
-                var positions = RelativePositions(input, origin, level.lod);
-                surfaces[node] = new Surface { input = input, indices = indices, positions = positions,projectionOrigin=origin,
-                    sourcePositions = input.mesh.vertices, sourceIndices = indices.ToArray(),
-                    pixels = new Vector2[indices.Length], faces = Enumerable.Range(0, indices.Length / 3).Select(_ => new Face()).ToArray(),
-                    sourceFaces = Enumerable.Range(0, indices.Length / 3).ToArray(),
-                    lod = level.lod, node = node, orientation = Math.Sign(LinearDeterminant(input.toWorld)) };
-                RefreshMetricFrames(surfaces[node]);
-            }
+            for (int node = 0; node < surfaces.Length; ++node) surfaces[node] = Capture(level, node, origin);
             return surfaces;
+        }
+
+        static Surface Capture(Level level, int node, Vector3 origin)
+        {
+            var input = level.inputs[node];
+            var indices = input.mesh.triangles;
+            if (indices.Length == 0 || indices.Length > 750000)
+                throw new InvalidOperationException("Reverse UV prototype supports 1–250000 triangles per input.");
+            var positions = RelativePositions(input, origin, level.lod);
+            var surface = new Surface { input = input, indices = indices, positions = positions,projectionOrigin=origin,
+                sourcePositions = input.mesh.vertices, sourceIndices = indices.ToArray(),
+                pixels = new Vector2[indices.Length], faces = Enumerable.Range(0, indices.Length / 3).Select(_ => new Face()).ToArray(),
+                sourceFaces = Enumerable.Range(0, indices.Length / 3).ToArray(),
+                firstHalves = SubmeshTopology.FirstHalves(input.mesh),
+                lod = level.lod, node = node, orientation = Math.Sign(LinearDeterminant(input.toWorld)) };
+            RefreshMetricFrames(surface);
+            return surface;
         }
 
         internal static void RefreshMetricFrames(Surface surface)
@@ -605,7 +688,7 @@ namespace SashaRX.MeshLab
                     int t = f * 3;
                     double area = Vector3.Cross(s.positions[s.indices[t + 1]] - s.positions[s.indices[t]],
                         s.positions[s.indices[t + 2]] - s.positions[s.indices[t]]).magnitude;
-                    double density=Math.Sqrt(Math.Abs(Cross(s.pixels[t + 1] - s.pixels[t], s.pixels[t + 2] - s.pixels[t])) / area);
+                    double density=Math.Sqrt(Math.Abs(MeshGeometry.Cross(s.pixels[t + 1] - s.pixels[t], s.pixels[t + 2] - s.pixels[t])) / area);
                     if(density>0 && !double.IsInfinity(density) && !double.IsNaN(density)) densities.Add(density);
                 }
             densities.Sort();
@@ -776,7 +859,7 @@ namespace SashaRX.MeshLab
             Options options, ref long comparisons, CancellationToken token)
         {
             var triangle = new[] { pixels[start], pixels[start + 1], pixels[start + 2] };
-            double area = Math.Abs(Cross(triangle[1] - triangle[0], triangle[2] - triangle[0]));
+            double area = Math.Abs(MeshGeometry.Cross(triangle[1] - triangle[0], triangle[2] - triangle[0]));
             double covered = 0;
             var min = Vector2.Min(triangle[0], Vector2.Min(triangle[1], triangle[2]));
             var max = Vector2.Max(triangle[0], Vector2.Max(triangle[1], triangle[2]));
@@ -833,15 +916,15 @@ namespace SashaRX.MeshLab
             var lo = Vector2.Min(a, Vector2.Min(b, c)); var hi = Vector2.Max(a, Vector2.Max(b, c));
             if (hi.x <= min.x || hi.y <= min.y || lo.x >= max.x || lo.y >= max.y) return 0;
             var polygon = new List<Vector2>(triangle);
-            double orientation = Math.Sign(Cross(b - a, c - a));
+            double orientation = Math.Sign(MeshGeometry.Cross(b - a, c - a));
             for (int edge = 0; edge < 3 && polygon.Count > 0; ++edge)
             {
                 var x = parent.pixels[t + edge]; var y = parent.pixels[t + (edge + 1) % 3];
                 var clipped = new List<Vector2>(); var previous = polygon[polygon.Count - 1];
-                double previousSide = orientation * Cross(y - x, previous - x);
+                double previousSide = orientation * MeshGeometry.Cross(y - x, previous - x);
                 foreach (var point in polygon)
                 {
-                    double side = orientation * Cross(y - x, point - x);
+                    double side = orientation * MeshGeometry.Cross(y - x, point - x);
                     if ((side >= 0) != (previousSide >= 0))
                         clipped.Add(Vector2.LerpUnclamped(previous, point, (float)(previousSide / (previousSide - side))));
                     if (side >= 0) clipped.Add(point);
@@ -851,7 +934,7 @@ namespace SashaRX.MeshLab
             }
             double clippedArea = 0;
             for (int k = 1; k + 1 < polygon.Count; ++k)
-                clippedArea += Cross(polygon[k] - polygon[0], polygon[k + 1] - polygon[0]);
+                clippedArea += MeshGeometry.Cross(polygon[k] - polygon[0], polygon[k + 1] - polygon[0]);
             return Math.Abs(clippedArea);
         }
 
@@ -1214,7 +1297,5 @@ namespace SashaRX.MeshLab
             return (length, (ex * dx + ey * dy + ez * dz) / length,
                 Math.Sqrt(cx * cx + cy * cy + cz * cz) / length);
         }
-
-        static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
     }
 }

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.IO;
@@ -6,6 +7,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.MeshLab.Tests
@@ -110,11 +112,13 @@ namespace SashaRX.MeshLab.Tests
             var mesh = Grid(pattern, 3);
             try
             {
+                var straight = UvJunctionCuts.Find(mesh.uv, mesh.triangles);
                 float a = angle * Mathf.Deg2Rad;
                 mesh.uv = mesh.uv.Select(p => new Vector2(Mathf.Cos(a) * p.x - Mathf.Sin(a) * p.y,
                     Mathf.Sin(a) * p.x + Mathf.Cos(a) * p.y)).ToArray();
                 var plan = UvJunctionCuts.Find(mesh.uv, mesh.triangles);
                 Assert.AreEqual(1, plan.originalCharts); Assert.Greater(plan.charts, 1); Assert.Greater(plan.cuts, 1);
+                Assert.AreEqual((straight.charts, straight.cuts), (plan.charts, plan.cuts), "A turned chart is cut where the same chart unturned is.");
                 var corners = mesh.triangles.Select(i => mesh.vertices[i]).ToArray();
                 var pixels = mesh.triangles.Select(i => mesh.uv[i] * 8).ToArray();
                 var packed = UvJunctionCuts.Pack(corners, pixels, 2, default);
@@ -192,6 +196,51 @@ namespace SashaRX.MeshLab.Tests
                 CollectionAssert.AreEqual(indices, mesh.triangles); CollectionAssert.AreEqual(uv, mesh.uv);
             }
             finally { if (copy) Object.DestroyImmediate(copy); Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void ACutMeshKeepsItsQuadSubmeshes()
+        {
+            // A model whose FBX the tool re-saves is imported with its quads. A cell of the grid is 0 1 2 and 0 2 3.
+            var mesh = Grid("#######/#.....#/#.....#/#.....#/#.....#/#.....#/#######"); Mesh copy = null;
+            try
+            {
+                var indices = mesh.triangles;
+                mesh.SetIndices(indices.Where((v, i) => i % 6 != 3 && i % 6 != 4).ToArray(), MeshTopology.Quads, 0);
+                CollectionAssert.AreEqual(indices, mesh.triangles);
+                copy = UvJunctionCuts.CopyForRepack(mesh, Vector2.one);
+                Assert.IsNotNull(copy); Assert.Greater(copy.vertexCount, mesh.vertexCount);
+                Assert.AreEqual(MeshTopology.Quads, copy.GetTopology(0), "no cut parts a quad's two triangles");
+                Assert.AreEqual(mesh.GetIndexCount(0), copy.GetIndexCount(0));
+                CollectionAssert.AreEqual(indices.Select(v => mesh.vertices[v]).ToArray(), copy.triangles.Select(v => copy.vertices[v]).ToArray());
+                CollectionAssert.AreEqual(indices.Select(v => mesh.uv[v]).ToArray(), copy.triangles.Select(v => copy.uv[v]).ToArray());
+            }
+            finally
+            {
+                if (copy) Object.DestroyImmediate(copy);
+                Object.DestroyImmediate(mesh);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CutsFoundOnAWorkerAreTheOnesFoundInTheCall()
+        {
+            var mesh = Grid("#######/#.....#/#.....#/#.....#/#.....#/#.....#/#######"); Mesh expected = null, actual = null;
+            try
+            {
+                expected = UvJunctionCuts.CopyForRepack(mesh, new Vector2(2, 1));
+                Assert.IsNotNull(expected);
+                var task = UvJunctionCuts.CopyForRepackAsync(mesh, new Vector2(2, 1), true);
+                while (!task.IsCompleted) yield return null;
+                actual = task.GetAwaiter().GetResult();
+                Assert.IsNotNull(actual);
+                CollectionAssert.AreEqual(TransferMeshSnapshot.Capture(expected), TransferMeshSnapshot.Capture(actual));
+            }
+            finally
+            {
+                foreach (var made in new[] { expected, actual, mesh })
+                    if (made) Object.DestroyImmediate(made);
+            }
         }
 
         [Test]
@@ -329,8 +378,8 @@ namespace SashaRX.MeshLab.Tests
         [Test] public void FinalPackingHonoursTheAtlasLimitBeforeItsFirstPlacement()
         {
             var chart = new[] {Vector2.zero,Vector2.right*20,Vector2.one*20};
-            Assert.Throws<InvalidOperationException>(() => ReverseUvSeedPacking.PackRigid(new[] {chart},
-                new ReverseUvTransfer.Options {maxAtlasSize=16,padding=2},default,out _,out _));
+            Assert.Throws<InvalidOperationException>(() => ReverseUvFamilyPacking.Pack(new[] {chart},
+                new ReverseUvTransfer.Options {maxAtlasSize=16,padding=2},default,out _));
         }
 
         [TestCase("Cafe_Table_A_01")] [TestCase("WindowsNA_R_1.5")]

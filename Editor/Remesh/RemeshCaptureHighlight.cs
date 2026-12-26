@@ -114,7 +114,7 @@ namespace SashaRX.MeshLab
             foreach (var (mesh, matrix) in excluded) {
                 if (!mesh) continue;
                 for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                    if (mesh.GetTopology(sub) == MeshTopology.Triangles) Graphics.DrawMeshNow(mesh, toWorld * matrix, sub);
+                    if (MeshFaces.Is(mesh.GetTopology(sub))) Graphics.DrawMeshNow(mesh, toWorld * matrix, sub);
             }
         }
 

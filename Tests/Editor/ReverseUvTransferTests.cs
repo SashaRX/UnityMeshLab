@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using NUnit.Framework;
 using Unity.Collections;
 using UnityEngine;
@@ -146,6 +147,75 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(snapshot,uv);
         }
 
+        // The repair as it was before it kept its corners in a grid: a copy of the chart and a look at every corner for each move tried.
+        static Vector2[] RepairByScanningEveryCorner(Vector3[] corners,Vector2[] uv,(double length,double x,double y)[] frames,float limit)
+        {
+            var output=(Vector2[])uv.Clone();
+            double Metric(int f,Vector2[] p)=>ReverseUvTransfer.TriangleAnisotropy(frames[f],p[f*3],p[f*3+1],p[f*3+2]);
+            for(int pass=0;pass<8;++pass)
+            {
+                bool changed=false;
+                for(int f=0;f<frames.Length;++f)
+                {
+                    double old=Metric(f,output);if(old<=limit) continue;
+                    int t=f*3;var rest=new[] {(x:0d,y:0d),(x:frames[f].length,y:0d),(x:frames[f].x,y:frames[f].y)};
+                    Vector2[] best=null;double bestMetric=old;
+                    for(int third=0;third<3;++third)
+                    {
+                        int a=(third+1)%3,b=(third+2)%3;
+                        double ex=rest[b].x-rest[a].x,ey=rest[b].y-rest[a].y,px=rest[third].x-rest[a].x,py=rest[third].y-rest[a].y;
+                        double length=Math.Sqrt(ex*ex+ey*ey);
+                        double ux=(double)output[t+b].x-output[t+a].x,uy=(double)output[t+b].y-output[t+a].y,uvLength=Math.Sqrt(ux*ux+uy*uy);
+                        if(length<=0 || uvLength<=0) continue;
+                        double along=(px*ex+py*ey)/(length*length),height=Math.Abs(ex*py-ey*px)/(length*length);
+                        double cross=ux*((double)output[t+third].y-output[t+a].y)-uy*((double)output[t+third].x-output[t+a].x),sign=cross<0?-1:1;
+                        var point=new Vector2((float)(output[t+a].x+ux*along-uy*height*sign),(float)(output[t+a].y+uy*along+ux*height*sign));
+                        var trial=(Vector2[])output.Clone();var affected=new HashSet<int>();
+                        for(int i=0;i<trial.Length;++i)
+                            if(corners[i]==corners[t+third] && output[i]==output[t+third]) {trial[i]=point;affected.Add(i/3);}
+                        double metric=Metric(f,trial);
+                        if(!(metric<bestMetric) || affected.Any(n=>n!=f && Metric(n,trial)>Math.Max(limit,Metric(n,output)))) continue;
+                        best=trial;bestMetric=metric;
+                    }
+                    if(best==null) continue;
+                    output=best;changed=true;
+                }
+                if(!changed) break;
+            }
+            return output;
+        }
+
+        [TestCase(1)] [TestCase(2)] [TestCase(3)] [TestCase(4)]
+        public void ThinFaceRepairMovesTheCornersAScanOfTheWholeChartMoves(int seed)
+        {
+            const int side=9;var random=new System.Random(seed);
+            float Noise(double size)=>(float)((random.NextDouble()-.5)*size);
+            var points=new Vector3[side*side];var flat=new Vector2[points.Length];
+            for(int v=0;v<points.Length;++v)
+            {
+                points[v]=new Vector3(v%side*.1f,v/side*.1f,Noise(.02));
+                // A quarter of the points are pressed close to a neighbour in the chart: their faces are far over the limit.
+                flat[v]=new Vector2(v%side*.1f+Noise(.03)+(random.Next(4)==0?.09f:0),v/side*.1f+Noise(.03));
+            }
+            var corners=new List<Vector3>();var uv=new List<Vector2>();
+            for(int y=0;y<side-1;++y)
+                for(int x=0;x<side-1;++x)
+                    foreach(int v in new[] {y*side+x,y*side+x+1,(y+1)*side+x+1,y*side+x,(y+1)*side+x+1,(y+1)*side+x})
+                    {
+                        // Unity's == takes corners a few micrometres apart for one place, in the model and in the chart.
+                        bool near=random.Next(3)==0;
+                        corners.Add(points[v]+(near?new Vector3(Noise(1.4e-5),Noise(1.4e-5),0):Vector3.zero));
+                        uv.Add(flat[v]+(near?new Vector2(Noise(1.4e-5),Noise(1.4e-5)):Vector2.zero));
+                    }
+            var frames=Enumerable.Range(0,corners.Count/3).Select(f=>ReverseUvTransfer.TriangleFrame(corners[f*3],corners[f*3+1],corners[f*3+2])).ToArray();
+            var given=uv.ToArray();
+            var repaired=ReverseUvTransfer.RepairPreparedSharedCorners(corners.ToArray(),given,frames,1.3f,default);
+            var expected=RepairByScanningEveryCorner(corners.ToArray(),given,frames,1.3f);
+            Assert.Greater(Enumerable.Range(0,given.Length).Count(c=>!given[c].Equals(expected[c])),20,"The chart has to have something to repair.");
+            for(int c=0;c<expected.Length;++c) Assert.IsTrue(expected[c].Equals(repaired[c]),$"corner {c}: {expected[c]:G9} / {repaired[c]:G9}");
+            CollectionAssert.AreEqual(uv,given);
+        }
+
         [TestCase(false)] [TestCase(true)]
         public void ClosedPreparedShellRepairPreservesFacesAndUsesConnectedNativeCharts(bool overlap)
         {
@@ -233,6 +303,41 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(fineSnapshot,TransferMeshSnapshot.Capture(fine));
         }
 
+        [TestCase(1)] [TestCase(-1)]
+        public void ARepairedShellIsLaidOnItsHealthyFaceTheRightWayUp(int hand)
+        {
+            // The healthy face is so thin that it fits its old place turned over too, within the tolerance.
+            var original=new[] {Vector2.zero,new Vector2(10,0),new Vector2(5,.1f),Vector2.zero,new Vector2(10,0),new Vector2(5,0)};
+            var repaired=new[] {Vector2.zero,new Vector2(10,0),new Vector2(5,.1f),Vector2.zero,new Vector2(10,0),new Vector2(5,-4)}
+                .Select(p=>new Vector2(p.x,p.y*hand)).ToArray();
+            var frames=new[] {(10d,5d,.1),(10d,5d,4d)};
+            var aligned=ReverseUvTransfer.AlignPreparedRepair(repaired,original,frames,new ReverseUvTransfer.Options());
+            Assert.IsNotNull(aligned);
+            Assert.Less(Vector2.Distance(new Vector2(5,-4),aligned[5]),.001f);
+            for(int c=0;c<3;++c) Assert.Less(Vector2.Distance(original[c],aligned[c]),.001f);
+        }
+
+        [TestCase(false)] [TestCase(true)]
+        public void TheAuditOfAFinishedLayoutReadsNoMeshAndTakesTheQualityAlreadyMeasured(bool overlap)
+        {
+            var seed=Combine(Quad(),Quad(3));
+            seed.uv2=Enumerable.Range(0,seed.vertexCount).Select(i=>seed.uv[i]*.15f
+                +Vector2.one*(i<4?.05f:.75f)).ToArray();
+            var options=Options(overlap);options.repackFinalAtlas=true;
+            using var state=ReverseUvJunctionTrial.Build(new[] {Level(1,seed),Level(0,Combine(seed,Quad(.25f,.02f,.25f)))},
+                options,false,0).GetAwaiter().GetResult();
+            var levels=state.inputs.levels;
+            string expected=JsonUtility.ToJson(ReverseUvAudit.Measure(state.result,levels));
+            Assert.IsTrue(state.outputs.SelectMany(level=>level).All(output=>output.quality!=null));
+            foreach(var mesh in state.result.meshes.SelectMany(level=>level)) Object.DestroyImmediate(mesh);
+
+            ReverseUvAudit.Audit Audit(CancellationToken token)=>ReverseUvAudit.Measure(state.result,levels,state.outputs,token);
+            var audit=Task.Run(()=>Audit(default)).GetAwaiter().GetResult();
+            Assert.AreEqual(expected,JsonUtility.ToJson(audit));
+            using var canceled=new CancellationTokenSource();canceled.Cancel();
+            Assert.Throws<OperationCanceledException>(()=>Audit(canceled.Token));
+        }
+
         [Test]
         public void RequestedFinalPackingFailureCannotPublishTheIntermediateAtlas()
         {
@@ -298,6 +403,33 @@ namespace SashaRX.MeshLab.Tests
                 CollectionAssert.AreEqual(snapshot,TransferMeshSnapshot.Capture(source));
             }
             finally {foreach(var mesh in meshes) Object.DestroyImmediate(mesh);}
+        }
+
+        [Test]
+        public void ARefinementTrialCarriesEveryOptionOfItsRunButItsOwn()
+        {
+            var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.Public|System.Reflection.BindingFlags.NonPublic;
+            var options=new ReverseUvTransfer.Options();
+            var set=new List<System.Reflection.FieldInfo>();
+            foreach(var field in typeof(ReverseUvTransfer.Options).GetFields(flags))
+            {
+                object value=field.GetValue(options);
+                if(value is bool on) field.SetValue(options,!on);
+                else if(value is int whole) field.SetValue(options,whole+1);
+                else if(value is float number) field.SetValue(options,number+1);
+                else continue;
+                set.Add(field);
+            }
+            options.splitDonorSeams=true;
+            options.seamCutExclusions=new Dictionary<(int,int),HashSet<int>> {[(0,0)]=new HashSet<int> {1}};
+            var trial=(ReverseUvTransfer.Options)typeof(ReverseUvTransfer)
+                .GetMethod("TrialOptions",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)
+                .Invoke(null,new object[] {options,true});
+            foreach(var field in set.Where(f=>f.Name!=nameof(ReverseUvTransfer.Options.validateCutsIncrementally)))
+                Assert.AreEqual(field.GetValue(options),field.GetValue(trial),field.Name);
+            Assert.IsFalse(trial.validateCutsIncrementally);
+            Assert.AreEqual(0,trial.seamCutExclusions.Count,"A trial protects faces in a set of its own.");
+            Assert.AreEqual(1,options.seamCutExclusions.Count);
         }
 
         [Test]
@@ -454,6 +586,39 @@ namespace SashaRX.MeshLab.Tests
             var error = Assert.Throws<InvalidOperationException>(() => ReverseUvInputs.Prepare(new[] { Level(1, source) }));
             StringAssert.Contains("skinning or blend shapes", error.Message);
             Assert.AreEqual(count, Resources.FindObjectsOfTypeAll<Mesh>().Length); Assert.IsFalse(source.isReadable);
+        }
+
+        [Test]
+        public void CleanupReadsAQuadAsItsTwoTrianglesAndLeavesLinesOut()
+        {
+            var source = new Mesh { name = "Quads and triangles" }; owned.Add(source);
+            source.vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up, new Vector3(2, 0), new Vector3(2, 1) };
+            source.subMeshCount = 2;
+            source.SetIndices(new[] { 0, 1, 2, 3, 0, 0, 1, 1 }, MeshTopology.Quads, 0);
+            source.SetTriangles(new[] { 1, 4, 5, 1, 5, 2 }, 1);
+            var before = source.triangles;
+            using (var prepared = ReverseUvInputs.Prepare(new[] { Level(1, source) }))
+            {
+                var input = prepared.levels[0].inputs[0];
+                CollectionAssert.AreEqual(new[] { 0, 1, 4, 5 }, input.sourceFaces, "Faces are numbered as in Mesh.triangles.");
+                CollectionAssert.AreEqual(new[] { 2, 3 }, input.removedSourceFaces);
+                CollectionAssert.AreEqual(before.Take(6), input.mesh.GetTriangles(0));
+                CollectionAssert.AreEqual(before.Skip(12), input.mesh.GetTriangles(1));
+                Assert.AreEqual(MeshTopology.Triangles, input.mesh.GetTopology(0));
+            }
+            Assert.AreEqual(MeshTopology.Quads, source.GetTopology(0));
+            CollectionAssert.AreEqual(before, source.triangles);
+            source.SetIndices(new[] { 0, 1 }, MeshTopology.Lines, 1);
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("submesh 1 is Lines"));
+            using (var prepared = ReverseUvInputs.Prepare(new[] { Level(1, source) }))
+            {
+                var input = prepared.levels[0].inputs[0];
+                CollectionAssert.AreEqual(new[] { 0, 1 }, input.sourceFaces);
+                CollectionAssert.AreEqual(before.Take(6), input.mesh.triangles);
+                Assert.AreEqual(2, input.mesh.subMeshCount, "the material slots stay");
+                Assert.AreEqual(MeshTopology.Triangles, input.mesh.GetTopology(1));
+            }
+            Assert.AreEqual(MeshTopology.Lines, source.GetTopology(1));
         }
 
         [Test]
@@ -1435,6 +1600,52 @@ namespace SashaRX.MeshLab.Tests
             SidecarStore.RestoreReverseProvenance(entry, saved);
             Assert.AreEqual(saved.reverseTransferJson, entry.reverseTransferJson);
             Assert.AreEqual(128u, entry.repackedAtlasWidth);
+        }
+
+        [Test] public void AKeptCheckOfAReverseRecordIsMadeAgainAfterAnEditInPlace()
+        {
+            var mesh = Quad();
+            mesh.uv2 = new[] { Vector2.zero, Vector2.right * .5f, Vector2.one * .5f, Vector2.up * .5f };
+            var saved = new MeshUv2Entry {
+                targetUvChannel = 1, vertPositions = mesh.vertices, vertUv0 = mesh.uv, uv2 = mesh.uv2,
+                optimizedTriangles = mesh.triangles, submeshTriangleCounts = new[] { mesh.triangles.Length },
+                reverseTransferJson = JsonUtility.ToJson(new ReverseUvAudit.ProvenanceEntry {
+                    atlasSize = 128, key = mesh.name, faceCount = 2, faceFlags = new int[2], faceChart = new[] { 0, 0 }
+                })
+            };
+            string Restored()
+            {
+                var entry = new MeshEntry { fbxMesh = mesh, originalMesh = mesh };
+                SidecarStore.RestoreReverseProvenance(entry, saved);
+                Assert.AreEqual(entry.reverseTransferJson == null ? 0u : 128u, entry.repackedAtlasWidth);
+                return entry.reverseTransferJson;
+            }
+            Assert.AreEqual(saved.reverseTransferJson, Restored());
+            Assert.AreEqual(saved.reverseTransferJson, Restored(), "nothing has changed");
+
+            var layout = mesh.uv2;
+            mesh.uv2 = layout.Select(uv => uv + Vector2.one * .1f).ToArray();
+            Assert.IsNull(Restored(), "another layout in the same mesh");
+            mesh.uv2 = layout;
+            Assert.AreEqual(saved.reverseTransferJson, Restored());
+
+            var faces = mesh.triangles;
+            mesh.triangles = faces.Skip(3).Concat(faces.Take(3)).ToArray();
+            Assert.IsNull(Restored(), "another order of faces in the same mesh");
+            mesh.triangles = faces;
+            Assert.AreEqual(saved.reverseTransferJson, Restored());
+
+            saved.uv2[0] = Vector2.one;
+            Assert.IsNull(Restored(), "another layout in the same record");
+        }
+
+        [Test] public void AReverseRecordIsParsedOnceForAString()
+        {
+            string json = JsonUtility.ToJson(new ReverseUvAudit.ProvenanceEntry { atlasSize = 128, key = "Quad", faceCount = 0 });
+            Assert.IsNotNull(ReverseUvAudit.ParseProvenance(json));
+            Assert.AreSame(ReverseUvAudit.ParseProvenance(json), ReverseUvAudit.ParseProvenance(json));
+            Assert.IsNull(ReverseUvAudit.ParseProvenance("not JSON"));
+            Assert.IsNull(ReverseUvAudit.ParseProvenance(null));
         }
 
         [TestCase(false,false,false)] [TestCase(true,false,false)] [TestCase(false,true,false)] [TestCase(false,false,true)]

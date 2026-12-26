@@ -30,7 +30,6 @@ namespace SashaRX.MeshLab
             internal Vector3[] positions;
             internal Vector3[] normals;
             internal int[][] indices;
-            internal MeshTopology[] topology;
         }
         sealed class Input
         {
@@ -269,12 +268,8 @@ namespace SashaRX.MeshLab
         static Geometry Snapshot(Mesh mesh)
         {
             var input = new Geometry { mesh = mesh, positions = mesh.vertices, indices = new int[mesh.subMeshCount][],
-                normals = mesh.normals, topology = new MeshTopology[mesh.subMeshCount] };
-            for (int sub = 0; sub < mesh.subMeshCount; sub++)
-            {
-                input.indices[sub] = mesh.GetIndices(sub);
-                input.topology[sub] = mesh.GetTopology(sub);
-            }
+                normals = mesh.normals };
+            for (int sub = 0; sub < mesh.subMeshCount; sub++) input.indices[sub] = MeshFaces.Triangles(mesh, sub);
             return input;
         }
 
@@ -304,7 +299,6 @@ namespace SashaRX.MeshLab
             for (int sub = 0; sub < input.geometry.indices.Length; sub++)
             {
                 token.ThrowIfCancellationRequested();
-                if (input.geometry.topology[sub] != MeshTopology.Triangles) continue;
                 AppendFaceCorners(input, sub, positions, colors, selectedVertices, token);
             }
             return new MaskData { positions = positions.ToArray(), colors = colors.ToArray(),

@@ -31,12 +31,16 @@ namespace SashaRX.MeshLab
         public bool textureAspect = true, evenDensity = true, fixStretched = true;
         public float stretchThreshold = 1.5f, coverage = .75f;
         public int relaxIterations = 50;
-        public bool bilinear = true, blockAlign;
+        public bool bilinear = true;
+        public bool blockAlign;   // no setting of the tab any more: a file saved with it is still read
         public bool postPackDensity = true;
         public float texelsPerUvUnit;
 
         // Experimental.
         public bool cutJunctions, unfoldMirrored, sewCut;
+        // Reverse UV, which only its own button runs.
+        public bool reversePrepare = true, reverseOverlap, reverseFill;
+        public float reverseReach = .05f;
 
         /// <summary>The settings a new model starts from: the package's, with the project's own for the layout's size (Project Settings).</summary>
         internal static UvTransferPipelineSettings Defaults()
@@ -73,6 +77,7 @@ namespace SashaRX.MeshLab
         {
             if (!Enum.IsDefined(typeof(SymmetrySplitShells.ThresholdMode), symmetryThreshold)) symmetryThreshold = 0;
             if (!Enum.IsDefined(typeof(ResolutionMode), resolutionMode)) resolutionMode = (int)ResolutionMode.AutoFromTexelDensity;
+            reverseReach = reverseReach > 0f ? MeshLabWindowPreferences.Clamp(reverseReach, 0f, float.MaxValue, .05f) : .05f;
             density = MeshLabWindowPreferences.Clamp(density, .5f, 100f, 10f);
             atlasResolution = UvTransferWorkflow.SanitizeAtlasResolution(atlasResolution);
             islandPadding = UvTransferWorkflow.SanitizePadding(islandPadding);
@@ -83,6 +88,9 @@ namespace SashaRX.MeshLab
             relaxIterations = Mathf.Clamp(relaxIterations, 10, 200);
             coverage = MeshLabWindowPreferences.Clamp(coverage, .3f, .95f, .75f);
             texelsPerUvUnit = MeshLabWindowPreferences.Clamp(texelsPerUvUnit, 0f, float.MaxValue, 0f);
+            // The pack aligned islands to pixels of its own finer grid and the layout was scaled after it, so none of them
+            // stood on a block of a compressed lightmap: a file that has it on only paid with room.
+            blockAlign = false;
         }
 
         /// <summary>The settings <paramref name="context"/> holds; the stages' own are the caller's.</summary>
@@ -129,6 +137,10 @@ namespace SashaRX.MeshLab
             copy.cutJunctions = other.cutJunctions;
             copy.unfoldMirrored = other.unfoldMirrored;
             copy.sewCut = other.sewCut;
+            copy.reversePrepare = other.reversePrepare;
+            copy.reverseOverlap = other.reverseOverlap;
+            copy.reverseFill = other.reverseFill;
+            copy.reverseReach = other.reverseReach;
             return copy;
         }
 

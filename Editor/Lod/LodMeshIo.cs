@@ -5,9 +5,9 @@ using UnityEngine.Rendering;
 namespace SashaRX.MeshLab
 {
     /// <summary>
-    /// A source mesh read once for the LOD generator, on the main thread: the arrays the
-    /// generator works on (<see cref="Surface"/>) and every channel a level copies from its
-    /// source vertices. <see cref="Build"/> makes a level's <see cref="Mesh"/>; the caller
+    /// A source mesh read once for the LOD generator, on the main thread: every channel a level
+    /// copies from its source vertices, and from them the arrays the generator works on
+    /// (<see cref="Surface"/>). <see cref="Build"/> makes a level's <see cref="Mesh"/>; the caller
     /// owns it and destroys it when it is not kept.
     /// </summary>
     internal sealed class LodMeshSource
@@ -21,13 +21,21 @@ namespace SashaRX.MeshLab
         readonly List<Vector4>[] uvs = new List<Vector4>[UvChannels];
         readonly int[] uvDimensions = new int[UvChannels];
 
-        internal readonly LodSurface Surface;
+        readonly System.Lazy<LodSurface> surface;
+
+        /// <summary>
+        /// Any thread: the arrays the generator works on, made of what was read by the first who asks (the worker that
+        /// reduces it), so that the read holds the editor only for what must be asked of the mesh itself.
+        /// </summary>
+        internal LodSurface Surface => surface.Value;
+        internal int VertexCount => positions.Length;
 
         /// <summary>
         /// Reads <paramref name="mesh"/>, through a readable copy when its Read/Write is off (the
         /// copy is destroyed before this returns); the mesh itself is not kept.
+        /// <paramref name="materialOf"/> is <see cref="MaterialOf"/>; null takes every submesh for a material of its own.
         /// </summary>
-        internal LodMeshSource(Mesh mesh)
+        internal LodMeshSource(Mesh mesh, int[] materialOf = null)
         {
             draft = MeshUvState.IsDraft(mesh);
             var readable = MeshAccess.Readable(mesh, out bool isCopy);
@@ -49,10 +57,32 @@ namespace SashaRX.MeshLab
                     if (uvs[channel].Count != count) { uvs[channel] = null; uvDimensions[channel] = 0; }
                 }
                 var submeshes = new int[readable.subMeshCount][];
-                for (int s = 0; s < submeshes.Length; s++) submeshes[s] = LodMeshData.Triangles(readable, s);
-                Surface = new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count));
+                var quads = new bool[submeshes.Length];
+                for (int s = 0; s < submeshes.Length; s++)
+                {
+                    submeshes[s] = LodMeshData.Triangles(readable, s);
+                    quads[s] = readable.GetTopology(s) == MeshTopology.Quads;
+                }
+                surface = new System.Lazy<LodSurface>(() =>
+                    new LodSurface(positions, submeshes, normals, Uv(0), Uv(1), colors, Extra(count), materialOf, quads));
             }
             finally { if (isCopy && readable != null) Object.DestroyImmediate(readable); }
+        }
+
+        /// <summary>
+        /// Per submesh, the first one of its material, as a renderer of <paramref name="materials"/> shows the mesh:
+        /// the quads and the triangles of one material are two submeshes of a Keep Quads import
+        /// (<see cref="SubmeshTopology.MaterialParts"/>). Null where each submesh is a material of its own.
+        /// </summary>
+        internal static int[] MaterialOf(Mesh mesh, IReadOnlyList<Material> materials)
+        {
+            if (mesh == null || materials == null) return null;
+            var parts = SubmeshTopology.MaterialParts(mesh, materials);
+            if (parts.Count == mesh.subMeshCount) return null;
+            var first = new int[mesh.subMeshCount];
+            foreach (var part in parts)
+                foreach (int submesh in part) first[submesh] = part[0];
+            return first;
         }
 
         /// <summary>

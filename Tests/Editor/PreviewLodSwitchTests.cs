@@ -404,6 +404,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsTrue(MeshHygieneUtility.PrepareWritable(entry1,"Scene edit",out var edit1)); owned.Add(edit1);
                 var duplicate=Object.Instantiate(lod0.gameObject); owned.Add(duplicate); // Ctrl+D: shows edit0 too
                 Assert.AreSame(edit0,duplicate.GetComponent<MeshFilter>().sharedMesh);
+                lod1.sharedMaterial=lod0.sharedMaterial; // a merge takes objects of one material alone
                 UnityEditor.Undo.IncrementCurrentGroup();
                 int merged=MeshSplitMerge.MergeSameMaterial(ctx,new[] { new MeshSplitMerge.MergeGroup { lodIndex=0, material=lod0.sharedMaterial, entries=new List<MeshEntry> { entry0, entry1 } } },"Merge");
                 Assert.AreEqual(1,merged);
@@ -650,6 +651,13 @@ namespace SashaRX.MeshLab.Tests
                 MeshAssetOperations.SyncSceneEditChannels(entry,result,FbxExportIntent.UV1,"Test");
                 CollectionAssert.AreEqual(result.uv2,edited.uv2,"the edit takes the written UV1");
                 CollectionAssert.AreEqual(result.uv,edited.uv,"channels the save did not write are left");
+                Assert.AreEqual(2,edited.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord1),"a UV set of two floats stays one");
+                result.SetUVs(2,edited.uv.Select(uv=>new Vector3(uv.x,uv.y,1)).ToArray());
+                MeshAssetOperations.SyncSceneEditChannels(entry,result,FbxExportIntent.UV2,"Test");
+                Assert.AreEqual(3,edited.GetVertexAttributeDimension(UnityEngine.Rendering.VertexAttribute.TexCoord2));
+                result.SetUVs(2,new List<Vector2>());
+                MeshAssetOperations.SyncSceneEditChannels(entry,result,FbxExportIntent.UV2,"Test");
+                Assert.IsFalse(edited.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord2),"a channel the result lost goes from the edit too");
                 var other=new Mesh { name="other", vertices=new[] {Vector3.zero,Vector3.right,Vector3.up}, triangles=new[] {0,1,2},
                     uv2=new[] {Vector2.zero,Vector2.right,Vector2.up} }; owned.Add(other);
                 LogAssert.Expect(LogType.Warning,new System.Text.RegularExpressions.Regex("keeps its vertex channels"));
@@ -1312,31 +1320,6 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreSame(meshes[i], renderers[i].GetComponent<MeshFilter>().sharedMesh);
                 CollectionAssert.AreEqual(materials[i], renderers[i].sharedMaterials);
             }
-        }
-
-        [Test]
-        public void TransferWorkflowCollectsOnlyTheRequestedLightmapLayer()
-        {
-            Group(true, out var renderer, out var other);
-            var authored = renderer.sharedMaterials;
-            var preview = new Material(authored[0]); owned.Add(preview);
-            var workflow = new UvTransferWorkflow();
-            Set(workflow, "lightmapPreviewMat", preview);
-            var backups = Get<Dictionary<Renderer, Material[]>>(workflow, "lightmapBackups");
-            backups.Add(renderer, authored);
-            var sentinel = new PreviewSafetyGuard.MaterialLayer(other.sharedMaterial, other.sharedMaterials);
-            var layers = new List<PreviewSafetyGuard.MaterialLayer> { sentinel };
-
-            workflow.CollectLightmapMaterialLayers(other, layers);
-            Assert.AreEqual(1, layers.Count);
-            workflow.CollectLightmapMaterialLayers(renderer, layers);
-
-            Assert.AreEqual(2, layers.Count);
-            Assert.AreSame(sentinel.preview, layers[0].preview);
-            Assert.AreSame(preview, layers[1].preview);
-            CollectionAssert.AreEqual(authored, layers[1].captured);
-            CollectionAssert.AreEqual(authored, renderer.sharedMaterials, "Collecting a layer must not change the renderer.");
-            Assert.AreEqual(1, backups.Count, "Collecting a layer must leave the restoration backup available.");
         }
 
         [TestCase(UvCanvasView.PreviewMode.Off)]
@@ -2016,10 +1999,10 @@ namespace SashaRX.MeshLab.Tests
             target.transferredMesh = Object.Instantiate(target.fbxMesh);
             target.transferredMesh.uv2 = ShiftedUvs(.1f);
             var expected = source.repackedMesh.uv2;
-            CallWorkflow("CaptureAutoTuneChoice", best);
+            CaptureChoice(best);
             var savedAtlas = SavedAutoTuneMesh(best, "Atlases", source);
             var savedTransfer = SavedAutoTuneMesh(best, "Transfers", target);
-            CallWorkflow("CaptureAutoTuneChoice", best);
+            CaptureChoice(best);
             Assert.IsTrue(savedAtlas == null, "Replacing the best attempt releases its atlas snapshot.");
             Assert.IsTrue(savedTransfer == null, "Replacing the best attempt releases its transfer snapshot.");
             var oldAtlas = source.repackedMesh; var oldTransfer = target.transferredMesh;
@@ -2034,6 +2017,218 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(oldAtlas == null); Assert.IsTrue(oldTransfer == null);
             ((System.IDisposable)best).Dispose();
             Assert.IsNotNull(source.repackedMesh); Assert.IsNotNull(target.transferredMesh);
+        }
+
+        [TestCase("ResetWorkingCopies")]
+        [TestCase("ResetWorkingMeshesToFbx")]
+        public void AResetLeavesNothingOfTheResultItDrops(string reset)
+        {
+            var ctx = Open(Group(true, out _, out var targetRenderer));
+            var target = ctx.MeshEntries.Find(e => e.renderer == targetRenderer);
+            var imported = target.fbxMesh;
+            var working = target.originalMesh = Object.Instantiate(imported);
+            var transferred = target.transferredMesh = Object.Instantiate(imported);
+            target.repackedAtlasWidth = target.diagnosticPackedAtlasWidth = 512;
+            target.shellTransferResult = new GroupedShellTransfer.TransferResult();
+            target.validationReport = new TransferValidator.ValidationReport();
+            target.reverseTransferJson = "a result no file has";
+            target.forwardUvReference = ForwardUvReference.Capture(imported, imported.triangles, imported.uv2, new int[4], new[] { 0, 1 },
+                new[] { Vector3.right, Vector3.up, Vector3.forward, Vector3.right, Vector3.up, Vector3.forward }, new HashSet<int>());
+            target.wasEdgeWelded = target.wasSymmetrySplit = true;
+
+            CallWorkflow(reset, reset == "ResetWorkingMeshesToFbx" ? new object[] { true } : new object[0]);
+
+            Assert.IsTrue(working == null); Assert.IsTrue(transferred == null);
+            Assert.AreSame(imported, target.originalMesh); Assert.IsNull(target.transferredMesh);
+            Assert.AreEqual(0, target.repackedAtlasWidth); Assert.AreEqual(0, target.diagnosticPackedAtlasWidth);
+            Assert.IsNull(target.shellTransferResult);
+            Assert.IsNull(target.validationReport, "The check's findings are about the UV2 that is gone.");
+            Assert.IsNull(target.reverseTransferJson, "The record would count the mesh as one Reverse UV made.");
+            Assert.IsNull(target.forwardUvReference);
+            Assert.IsFalse(target.wasEdgeWelded || target.wasSymmetrySplit);
+        }
+
+        /// <summary>
+        /// No stage reads or changes a mesh that is not ticked: the auto-tune takes no copy of it, and it ends the run on
+        /// the file's mesh and not on a clone of it.
+        /// </summary>
+        [Test]
+        public void AutoTuneLeavesAMeshThatIsNotTickedAlone()
+        {
+            var group = Group(true, out var lod0, out var lod1);
+            var lod2 = Lod(group.transform, "Prop_LOD2", Quad("Prop_LOD2", true));
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { lod0 }), new LOD(.2f, new Renderer[] { lod1 }), new LOD(.1f, new Renderer[] { lod2 }) });
+            var ctx = Open(group);
+            ctx.AtlasResolution = 64; ctx.InternalOversample = 1; ctx.RepackResolutionMode = ResolutionMode.Manual;
+            var left = ctx.MeshEntries.Find(e => e.renderer == lod2);
+            left.include = false;
+            Assert.IsTrue(((System.Threading.Tasks.Task<bool>)CallWorkflow("ExecFullPipelineCoreImpl", false)).GetAwaiter().GetResult());
+            Assert.IsNotNull(ctx.MeshEntries.Find(e => e.renderer == lod1).transferredMesh);
+            Assert.AreSame(left.fbxMesh, left.originalMesh);
+            Assert.IsNull(left.transferredMesh);
+        }
+
+        /// <summary>
+        /// A mesh is welded off the main thread: when the model is read again meanwhile, the result is of a mesh that is
+        /// gone, and no entry takes it.
+        /// </summary>
+        [Test]
+        public void AWeldOfAMeshThatIsGoneIsDropped()
+        {
+            var group = Group(true, out _, out _);
+            var ctx = Open(group);
+            using (var step = ((IEnumerable<object>)CallWorkflow("WeldUv0Steps", false)).GetEnumerator())
+            {
+                Assert.IsTrue(step.MoveNext());
+                ((System.Action)step.Current)();
+                ctx.Refresh(group);
+                Assert.Throws<System.OperationCanceledException>(() => step.MoveNext());
+            }
+            Assert.IsTrue(ctx.MeshEntries.All(e => !e.wasEdgeWelded && e.originalMesh == e.fbxMesh));
+        }
+
+        /// <summary>
+        /// An Undo reads the model again while the work of a stage is on a worker. The run stops there and says why: going
+        /// on, it would weld or transfer meshes of a model that is gone, or make the new one's without the stages before.
+        /// </summary>
+        [TestCase("Join False Seams")]
+        [TestCase("Transfer → LOD1")]
+        public void AnUndoWhileTheRunWaitsStopsTheRun(string phase)
+        {
+            bool whole = phase == "Join False Seams";
+            var ctx = Open(Group(true, out var sourceRenderer, out _));
+            var before = ctx.MeshEntries.ToArray();
+            if (!whole)
+            {
+                var source = System.Array.Find(before, e => e.renderer == sourceRenderer);
+                source.repackedMesh = Object.Instantiate(source.originalMesh);
+                source.repackedAtlasWidth = source.repackedAtlasHeight = 64;
+                ctx.HasRepack = true;
+            }
+            bool undone = false;
+            void UndoAtTheNextWait()
+            {
+                if (undone || !UvProgress.IsActive || UvProgress.Current.phase != phase) return;
+                undone = true;
+                System.Threading.SynchronizationContext.Current.Post(_ => Call(hub, "OnUndoRedo"), null);
+            }
+            async System.Threading.Tasks.Task<bool> Run()
+            {
+                await (System.Threading.Tasks.Task)CallWorkflow(whole ? "ExecFullPipelineCoreImpl" : "ExecTransferAllImpl", true);
+                return true;
+            }
+            UvProgress.OnChanged += UndoAtTheNextWait;
+            try { Assert.Catch<System.OperationCanceledException>(() => RunOnMainThreadQueue(Run)); }
+            finally { UvProgress.OnChanged -= UndoAtTheNextWait; }
+
+            Assert.IsTrue(undone);
+            Assert.IsFalse(before.Any(ctx.MeshEntries.Contains), "the model was read again");
+            Assert.IsTrue(before.All(e => e.repackedMesh == null && e.transferredMesh == null), "no mesh is left on what nothing releases");
+            Assert.IsTrue(ctx.MeshEntries.All(e => e.originalMesh == e.fbxMesh && !e.HasNewUv2), "the new model is untouched");
+            Assert.IsFalse(UvProgress.IsActive);
+            Assert.AreEqual(UvTransferWorkflow.StoppedByReadModel,
+                typeof(UvTransferWorkflow).GetField("runProblem", Private).GetValue(hub.DiagnosticWorkflow));
+            var stages = (System.Array)typeof(UvTransferWorkflow).GetField("stageOutcome", Private).GetValue(hub.DiagnosticWorkflow);
+            Assert.IsTrue(stages.Cast<object>().All(stage => stage.ToString() != "Failed" && stage.ToString() != "Running"));
+        }
+
+        // The words of a Transfer's progress as it comes to the last LOD of a model of three.
+        const string LastLodPhase = "Transfer → LOD2";
+
+        /// <summary>
+        /// A Cancel between two LODs of a Transfer: the LOD it reached is without fault, so a try judged by it alone
+        /// would end the run as complete, with the other LOD left out and nobody told.
+        /// </summary>
+        [Test]
+        public void ARunCancelledBetweenTwoLodsIsNotComplete()
+        {
+            var group = Group(true, out var lod0, out var lod1);
+            var lod2 = Lod(group.transform, "Prop_LOD2", Quad("Prop_LOD2", true));
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { lod0 }), new LOD(.2f, new Renderer[] { lod1 }), new LOD(.1f, new Renderer[] { lod2 }) });
+            var ctx = Open(group);
+            ctx.AtlasResolution = 64; ctx.InternalOversample = 1; ctx.RepackResolutionMode = ResolutionMode.Manual;
+            void CancelAtTheLastLod()
+            {
+                if (!UvProgress.CancelRequested && UvProgress.Current.phase == LastLodPhase) UvProgress.RequestCancel();
+            }
+            bool completed;
+            UvProgress.OnChanged += CancelAtTheLastLod;
+            try { completed = ((System.Threading.Tasks.Task<bool>)CallWorkflow("ExecFullPipelineCoreImpl", false)).GetAwaiter().GetResult(); }
+            finally { UvProgress.OnChanged -= CancelAtTheLastLod; }
+
+            Assert.IsNotNull(ctx.MeshEntries.Find(e => e.renderer == lod1).transferredMesh, "the Transfer reached LOD1");
+            Assert.IsNull(ctx.MeshEntries.Find(e => e.renderer == lod2).transferredMesh, "and stopped before LOD2");
+            Assert.IsFalse(completed);
+            Assert.IsTrue(ctx.HasTransfer, "LOD1 holds a new UV2 that no file has");
+            var outcome = (System.Array)typeof(UvTransferWorkflow).GetField("stageOutcome", Private).GetValue(hub.DiagnosticWorkflow);
+            Assert.AreEqual("Idle", outcome.GetValue(5).ToString(), "neither done nor failed");
+            Assert.IsFalse(UvProgress.IsActive);
+        }
+
+        /// <summary>
+        /// Transfer to LODs over a new layout, cancelled after LOD1: LOD2 does not keep what it took from the layout before,
+        /// which a save would write beside the new ones.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ACancelledTransferLeavesNoEarlierUv2OnTheLodsItDidNotReach(bool madeByReverse)
+        {
+            var group = Group(true, out var lod0, out var lod1);
+            var lod2 = Lod(group.transform, "Prop_LOD2", Quad("Prop_LOD2", true));
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { lod0 }), new LOD(.2f, new Renderer[] { lod1 }), new LOD(.1f, new Renderer[] { lod2 }) });
+            var ctx = Open(group);
+            MeshEntry Of(Renderer renderer) => ctx.MeshEntries.Find(e => e.renderer == renderer);
+            var source = Of(lod0);
+            source.repackedMesh = Object.Instantiate(source.originalMesh);
+            source.repackedAtlasWidth = source.repackedAtlasHeight = 64;
+            foreach (var target in new[] { Of(lod1), Of(lod2) })
+            {
+                target.transferredMesh = Object.Instantiate(target.originalMesh);
+                target.shellTransferResult = new GroupedShellTransfer.TransferResult();
+                target.validationReport = new TransferValidator.ValidationReport();
+                if (madeByReverse) target.reverseTransferJson = "a result no file has";
+            }
+            var earlier = Of(lod2).transferredMesh;
+            ctx.HasRepack = ctx.HasTransfer = true;
+            void CancelAtTheLastLod()
+            {
+                if (!UvProgress.CancelRequested && UvProgress.Current.phase == LastLodPhase) UvProgress.RequestCancel();
+            }
+            UvProgress.OnChanged += CancelAtTheLastLod;
+            try { ((System.Threading.Tasks.Task)CallWorkflow("ExecTransferAllImpl", false)).GetAwaiter().GetResult(); }
+            finally { UvProgress.OnChanged -= CancelAtTheLastLod; }
+
+            Assert.IsNotNull(Of(lod1).transferredMesh, "the Transfer reached LOD1");
+            Assert.IsTrue(earlier == null, "the mesh with the old layout's UV2 is gone");
+            Assert.IsFalse(Of(lod2).HasNewUv2, "a save has nothing of LOD2 to write");
+            Assert.IsNull(Of(lod2).shellTransferResult);
+            Assert.IsNull(Of(lod2).validationReport);
+            Assert.IsNull(Of(lod2).reverseTransferJson);
+            Assert.IsTrue(ctx.HasTransfer, "LOD1 holds its new UV2");
+        }
+
+        /// <summary>A Transfer from LOD0's own UV2, with no layout packed, that fails at LOD2: LOD1 holds a new UV2 that no file has.</summary>
+        [Test]
+        public void ATransferThatFailsAtALaterLodStillHoldsWhatItMade()
+        {
+            var group = Group(true, out var lod0, out var lod1);
+            var lod2 = Lod(group.transform, "Prop_LOD2", Quad("Prop_LOD2", true));
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { lod0 }), new LOD(.2f, new Renderer[] { lod1 }), new LOD(.1f, new Renderer[] { lod2 }) });
+            var ctx = Open(group);
+            void RefuseTheSourceAtTheLastLod()
+            {
+                if (UvProgress.Current.phase == LastLodPhase) ctx.MeshEntries.Find(e => e.renderer == lod0).reverseTransferJson = "made by Reverse UV";
+            }
+            UvProgress.OnChanged += RefuseTheSourceAtTheLastLod;
+            try
+            {
+                Assert.Throws<System.InvalidOperationException>(() =>
+                    ((System.Threading.Tasks.Task)CallWorkflow("ExecTransferAllImpl", false)).GetAwaiter().GetResult());
+            }
+            finally { UvProgress.OnChanged -= RefuseTheSourceAtTheLastLod; }
+
+            Assert.IsNotNull(ctx.MeshEntries.Find(e => e.renderer == lod1).transferredMesh, "the Transfer reached LOD1");
+            Assert.IsTrue(ctx.HasTransfer, "and the window counts it as unsaved");
         }
 
         /// <summary>Repeated symmetry splits reuse the executed attempt and publish the same source atlas.</summary>
@@ -2152,6 +2347,93 @@ namespace SashaRX.MeshLab.Tests
                 Assert.That(Vector2.Distance(expected[i], output.uv2[i]), Is.LessThan(1e-5), "The target reads the source's own UV2.");
         }
 
+        // Two quads side by side, x 0..1 and 1..2, as LOD0: one UV0 strip, two UV2 islands, so the vertices at x = 1 are
+        // split for UV2 alone. LOD1 is a quad.
+        LODGroup StripGroup(out Renderer source, out Mesh strip)
+        {
+            strip = new Mesh { name = "Strip_LOD0" };
+            strip.vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up,
+                Vector3.right, new Vector3(2, 0), new Vector3(2, 1), new Vector3(1, 1) };
+            strip.triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+            strip.uv = strip.vertices.Select(p => new Vector2(p.x * .5f, p.y)).ToArray();
+            var unit = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
+            strip.uv2 = unit.Select(p => p * .4f).Concat(unit.Select(p => new Vector2(.5f, 0) + p * .4f)).ToArray();
+            strip.RecalculateNormals(); owned.Add(strip);
+            var root = new GameObject("Strip"); owned.Add(root);
+            source = Lod(root.transform, "Strip_LOD0", strip);
+            var target = Lod(root.transform, "Strip_LOD1", Quad("Strip_LOD1", false));
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { source }), new LOD(.1f, new Renderer[] { target }) });
+            return group;
+        }
+
+        /// <summary>
+        /// The button's run hands the arrays of a mesh to workers and gives the editor its frames; sweeps and tests run the
+        /// same stages in one call. The meshes are the same.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator ARunThatKeepsTheEditorFreeMakesTheSameMeshes()
+        {
+            var ctx = Open(StripGroup(out _, out _));
+            ctx.AtlasResolution = 64; ctx.InternalOversample = 1; ctx.RepackResolutionMode = ResolutionMode.Manual;
+            byte[][] Made() => ctx.MeshEntries.SelectMany(e => new[] { e.originalMesh, e.repackedMesh, e.transferredMesh })
+                .Where(mesh => mesh != null).Select(TransferMeshSnapshot.Capture).ToArray();
+
+            Assert.IsTrue(((System.Threading.Tasks.Task<bool>)CallWorkflow("ExecFullPipelineCoreImpl", false)).GetAwaiter().GetResult());
+            var expected = Made();
+            var run = (System.Threading.Tasks.Task<bool>)CallWorkflow("ExecFullPipelineCoreImpl", true);
+            while (!run.IsCompleted) yield return null;
+
+            Assert.IsTrue(run.Result);
+            Assert.IsTrue(ctx.MeshEntries.Exists(e => e.wasEdgeWelded) && ctx.HasRepack && ctx.HasTransfer);
+            var actual = Made();
+            Assert.AreEqual(expected.Length, actual.Length);
+            for (int i = 0; i < expected.Length; i++) CollectionAssert.AreEqual(expected[i], actual[i]);
+        }
+
+        /// <summary>
+        /// Where the editor stays free, a target's checks and its places on LOD0's surface are worked out on a worker, else
+        /// in the call: the UV2 and what the checks say of it are the same.
+        /// </summary>
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ATransferCheckedOnAWorkerIsTheSame(bool sharedLightmap)
+        {
+            var group = StripGroup(out var sourceRenderer, out _);
+            // One face pair over both islands of LOD0: stretched between them, which the shared lightmap does not leave so.
+            var wide = Quad("Strip_LOD1", false);
+            wide.vertices = new[] { Vector3.zero, new Vector3(2, 0), new Vector3(2, 1), Vector3.up };
+            group.GetLODs()[1].renderers[0].GetComponent<MeshFilter>().sharedMesh = wide;
+            var ctx = Open(group);
+            ctx.LodsShareLod0Lightmap = sharedLightmap;
+            var source = ctx.MeshEntries.Find(e => e.renderer == sourceRenderer);
+            var target = ctx.MeshEntries.Find(e => e.renderer != sourceRenderer);
+            source.repackedMesh = Object.Instantiate(source.originalMesh);
+            source.repackedAtlasWidth = source.repackedAtlasHeight = 64;
+            ctx.HasRepack = true;
+            async System.Threading.Tasks.Task<bool> Run(bool useAsync)
+            {
+                await (System.Threading.Tasks.Task)CallWorkflow("ExecTransferAllImpl", useAsync);
+                return ctx.HasTransfer;
+            }
+
+            Assert.IsTrue(Run(false).GetAwaiter().GetResult());
+            var expected = TransferMeshSnapshot.Capture(target.transferredMesh);
+            var expectedReport = target.validationReport;
+            int workerFaces = UvTransferWorkflow.WorkerFaces;
+            UvTransferWorkflow.WorkerFaces = 1;
+            try { Assert.IsTrue(RunOnMainThreadQueue(() => Run(true))); }
+            finally { UvTransferWorkflow.WorkerFaces = workerFaces; }
+
+            CollectionAssert.AreEqual(expected, TransferMeshSnapshot.Capture(target.transferredMesh));
+            Assert.AreNotSame(expectedReport, target.validationReport);
+            CollectionAssert.AreEqual(expectedReport.perTriangle, target.validationReport.perTriangle);
+            CollectionAssert.AreEqual(expectedReport.stretchRatios, target.validationReport.stretchRatios);
+            CollectionAssert.AreEqual(expectedReport.texelDensityRatios, target.validationReport.texelDensityRatios);
+            Assert.AreEqual((expectedReport.cleanCount, expectedReport.overlapShellPairs, expectedReport.overlapTriangleCount),
+                (target.validationReport.cleanCount, target.validationReport.overlapShellPairs, target.validationReport.overlapTriangleCount));
+        }
+
         /// <summary>
         /// The UV0 edge weld keeps one vertex's UV2, so on a source read with its own UV2 it would
         /// close a seam only that UV2 has. Without Repack the source is not welded; with Repack,
@@ -2161,22 +2443,7 @@ namespace SashaRX.MeshLab.Tests
         [TestCase(true)]
         public void WithoutRepackTheSourceKeepsASeamOnlyItsUv2Has(bool repack)
         {
-            // Two quads side by side, x 0..1 and 1..2: one UV0 strip, two UV2 islands, so the
-            // vertices at x = 1 are split for UV2 alone.
-            var strip = new Mesh { name = "Strip_LOD0" };
-            strip.vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1), Vector3.up,
-                Vector3.right, new Vector3(2, 0), new Vector3(2, 1), new Vector3(1, 1) };
-            strip.triangles = new[] { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
-            strip.uv = strip.vertices.Select(p => new Vector2(p.x * .5f, p.y)).ToArray();
-            var unit = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up };
-            strip.uv2 = unit.Select(p => p * .4f).Concat(unit.Select(p => new Vector2(.5f, 0) + p * .4f)).ToArray();
-            strip.RecalculateNormals(); owned.Add(strip);
-            var root = new GameObject("Strip"); owned.Add(root);
-            var source = Lod(root.transform, "Strip_LOD0", strip);
-            var target = Lod(root.transform, "Strip_LOD1", Quad("Strip_LOD1", false));
-            var group = root.AddComponent<LODGroup>();
-            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { source }), new LOD(.1f, new Renderer[] { target }) });
-            var ctx = Open(group);
+            var ctx = Open(StripGroup(out var source, out var strip));
             typeof(UvTransferWorkflow).GetField("stageRunRepack", Private).SetValue(hub.DiagnosticWorkflow, repack);
             CallWorkflow("ExecWeldUv0", false);
             var welded = ctx.MeshEntries.Find(e => e.renderer == source).originalMesh;
@@ -2236,6 +2503,73 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(ctx.HasRepack, "Apply UV2 has no repack to write after the cancelled run.");
         }
 
+        /// <summary>Repack Only with Atlas per Mesh, with no operation open around it: one Cancel ends the run, not one mesh's pack.</summary>
+        [Test]
+        public void ACancelOfARepackPerMeshStopsTheMeshesAfterIt()
+        {
+            var root = new GameObject("Yard"); owned.Add(root);
+            var parts = Enumerable.Range(0, 3).Select(i => (Renderer)Lod(root.transform, $"Part{i}_LOD0", Quad($"Part{i}_LOD0", true))).ToArray();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, parts) });
+            var ctx = Open(group); ctx.SourceLodIndex = 0; ctx.RepackPerMesh = true;
+            var sources = ctx.ForLod(0);
+            foreach (var e in sources) e.repackedMesh = Object.Instantiate(e.originalMesh);
+            ctx.HasRepack = true;
+            var begun = new List<string>();
+            void CancelTheFirst()
+            {
+                var now = UvProgress.Current;
+                if (now.phase != "Preparing the islands" || now.detail == null || begun.Contains(now.detail)) return;
+                begun.Add(now.detail);
+                if (begun.Count == 1) UvProgress.RequestCancel();
+            }
+            Assert.IsFalse(UvProgress.IsActive);
+            UvProgress.OnChanged += CancelTheFirst;
+            try { ((System.Threading.Tasks.Task)CallWorkflow("ExecRepackPerMeshImpl", sources, false)).GetAwaiter().GetResult(); }
+            finally { UvProgress.OnChanged -= CancelTheFirst; }
+            Assert.AreEqual(1, begun.Count, "Meshes were packed after the Cancel: " + string.Join(", ", begun));
+            Assert.IsTrue(sources.All(e => e.repackedMesh == null), "No mesh keeps an earlier run's atlas.");
+            Assert.IsFalse(ctx.HasRepack);
+            Assert.IsFalse(UvProgress.IsActive, "The run ended its operation.");
+            Assert.IsFalse(UvProgress.CancelRequested, "The Cancel went with it.");
+        }
+
+        /// <summary>A Cancel while the meshes are cut and joined for the pack stops before the next one, and is no failure.</summary>
+        [Test]
+        public void ACancelWhileTheIslandsArePreparedStopsBeforeTheNextMesh()
+        {
+            var root = new GameObject("Yard"); owned.Add(root);
+            var parts = Enumerable.Range(0, 4).Select(i => (Renderer)Lod(root.transform, $"Part{i}_LOD0", Quad($"Part{i}_LOD0", true))).ToArray();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, parts) });
+            var ctx = Open(group); ctx.SourceLodIndex = 0;
+            var sources = ctx.ForLod(0);
+            var authored = sources.Select(e => e.originalMesh.uv).ToArray();
+            int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Length;
+            var prepared = new List<string>();
+            void CancelAtTheSecond()
+            {
+                var now = UvProgress.Current;
+                if (now.phase != "Preparing the islands" || now.detail == null || prepared.Contains(now.detail)) return;
+                prepared.Add(now.detail);
+                if (prepared.Count == 2) UvProgress.RequestCancel();
+            }
+            UvProgress.Begin("Cancelled repack", cancelable: true);
+            UvProgress.OnChanged += CancelAtTheSecond;
+            try { ((System.Threading.Tasks.Task)CallWorkflow("ExecRepackCoreImpl", sources, false)).GetAwaiter().GetResult(); }
+            finally
+            {
+                UvProgress.OnChanged -= CancelAtTheSecond;
+                while (UvProgress.IsActive) UvProgress.Cancel();
+            }
+            Assert.AreEqual(2, prepared.Count, "Meshes were prepared for a pack that is not wanted: " + string.Join(", ", prepared));
+            Assert.IsTrue(sources.All(e => e.repackedMesh == null));
+            Assert.IsFalse(ctx.HasRepack);
+            Assert.IsNull(CallWorkflow("StageProblem", 4), "A Cancel is no problem of a mesh.");
+            for (int i = 0; i < sources.Count; i++) CollectionAssert.AreEqual(authored[i], sources[i].originalMesh.uv);
+            Assert.AreEqual(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Length, "The copies made for the pack are gone.");
+        }
+
         [TestCase(".001")]
         [TestCase(".002")]
         public void NumericInstanceLodTransfersFromItsOwnSourceInsteadOfTheFirstRenderer(string instance)
@@ -2256,6 +2590,8 @@ namespace SashaRX.MeshLab.Tests
             for (int i = 0; i < expected.Length; ++i)
                 Assert.That(Vector2.Distance(expected[i], output.uv2[i]), Is.LessThan(1e-5), "LOD instance must retain its matching source atlas.");
         }
+
+        void CaptureChoice(object best) => ((IEnumerable<object>)CallWorkflow("CaptureAutoTuneChoiceSteps", best)).Count();
 
         static Mesh SavedAutoTuneMesh(object best, string field, MeshEntry entry)
         {
@@ -2280,7 +2616,7 @@ namespace SashaRX.MeshLab.Tests
                 ((System.Threading.Tasks.Task)CallWorkflow("ExecTransferAllImpl", false)).GetAwaiter().GetResult();
                 Assert.AreEqual(0, target.shellTransferResult.targetShellToSourceShell[0]);
                 var expected = target.transferredMesh.uv2;
-                CallWorkflow("CaptureAutoTuneChoice", best);
+                CaptureChoice(best);
 
                 Object.DestroyImmediate(source.repackedMesh);
                 source.repackedMesh = NearbyChartAtlas(true);
@@ -3419,6 +3755,44 @@ namespace SashaRX.MeshLab.Tests
                 }
             }
             finally { inputWindow.Close(); }
+        }
+
+        /// <summary>
+        /// The spot of the Scene view: the point under the mouse is found on a mesh turned and scaled in the scene, on faces
+        /// a fraction of a millimetre wide too, once the canvas has the mesh's tree; until then there is no hit.
+        /// </summary>
+        [TestCase(1f)]
+        [TestCase(.0002f)]
+        public void TheSceneSpotIsFoundOnATurnedAndScaledMesh(float side)
+        {
+            var group = Group(true, out var renderer, out _);
+            var ctx = Open(group);
+            var canvas = Get<UvCanvasView>(hub, "canvas");
+            var place = renderer.transform;
+            place.position = new Vector3(3, -2, 5); place.rotation = Quaternion.Euler(20, 50, -10);
+            place.localScale = new Vector3(side, side * 2, side);
+            var entry = ctx.MeshEntries.Find(e => e.renderer == renderer);
+            var mesh = ctx.DMesh(entry);
+            // A point inside the quad's first triangle, seen along its normal.
+            Vector3[] corners = mesh.vertices; int[] tri = mesh.triangles; Vector2[] uv = mesh.uv2;
+            Vector3 Mix(Vector3 a, Vector3 b, Vector3 c) => a * .5f + b * .2f + c * .3f;
+            Vector3 point = place.TransformPoint(Mix(corners[tri[0]], corners[tri[1]], corners[tri[2]]));
+            Vector2 expected = Mix(uv[tri[0]], uv[tri[1]], uv[tri[2]]);
+            var ray = new Ray(point - place.forward * 4, place.forward);
+            canvas.SpotMode = true;
+            ctx.PreviewUvChannel = 1;
+
+            CallWorkflow("RefreshSceneSpotHit", ray);
+            Assert.IsFalse(canvas.HoverHitValid, "the mesh's tree is not built in the call");
+            var limit = System.Diagnostics.Stopwatch.StartNew();
+            while (!canvas.HoverHitValid && limit.Elapsed.TotalSeconds < 20) canvas.PollPreviewJobs();
+
+            Assert.IsTrue(canvas.HoverHitValid, "the mouse need not move for the hit to come");
+            Assert.That(Vector2.Distance(expected, canvas.UvSpot), Is.LessThan(1e-3f));
+            Assert.That(Vector3.Distance(point, canvas.HoverWorldPos), Is.LessThan(1e-4f));
+            Assert.GreaterOrEqual(canvas.HoveredShellId, 0);
+            CallWorkflow("RefreshSceneSpotHit", new Ray(point - place.forward * 4 + place.right * side * 9, place.forward));
+            Assert.IsFalse(canvas.HoverHitValid, "beside the mesh there is nothing");
         }
 
         [Test]

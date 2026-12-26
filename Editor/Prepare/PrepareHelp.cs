@@ -60,7 +60,7 @@ namespace SashaRX.MeshLab
             [ModelRequirements.ImportScaleCheck] = new PrepareHint(
                 "A scaled import hides a file in the wrong units. Set Scale Factor 1 and Convert Units in the model's import settings, or in the recipe's preset (step 3)."),
             [ModelRequirements.UnitsCheck] = new PrepareHint(
-                "Unity converts the units, so the model has the right size; files in metres keep one scale across all models. Set the units in the 3D program's export."),
+                "Unity converts the units, so the model has the right size; files in metres keep one scale across all models. Convert to Metres in the recipe (step 2) converts the file and leaves the model in Unity as it is; or set the units in the 3D program's export."),
             [ModelRequirements.NodeScaleCheck] = new PrepareHint(
                 "A scaled object skews colliders, lightmap density and anything placed under it; a negative scale mirrors the mesh. Apply (freeze) the transforms in the 3D program."),
             [ModelRequirements.SizeCheck] = new PrepareHint("A model this small or large is usually in the wrong units. Check the export scale."),

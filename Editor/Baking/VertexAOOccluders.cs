@@ -22,8 +22,6 @@ namespace SashaRX.MeshLab
         Bounds all;
         float widest;
 
-        internal int Count => bounds.Count;
-
         internal void Add(Bounds targetBounds, Vector3 anchor, float radius)
         {
             if (bounds.Count == 0) all = targetBounds;
@@ -82,14 +80,8 @@ namespace SashaRX.MeshLab
             return radius;
         }
 
-        /// <summary>The indices of all the mesh's submeshes.</summary>
-        internal static ulong IndexCount(Mesh mesh)
-        {
-            ulong indices = 0;
-            for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
-                indices += mesh.GetIndexCount(submesh);
-            return indices;
-        }
+        /// <summary>The triangle indices the bake reads of a mesh: three per triangle, a quad as two.</summary>
+        internal static ulong IndexCount(Mesh mesh) => (ulong)MeshFaces.TriangleCount(mesh) * 3;
 
         // ── renderers ──
 

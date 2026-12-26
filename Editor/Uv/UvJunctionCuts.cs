@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -16,11 +17,38 @@ namespace SashaRX.MeshLab
             internal int cuts, originalCharts, charts;
         }
 
-        sealed class Edge
+        /// <summary>An edge of the layout, by the vertices of the first face that has it, and all faces that do.</summary>
+        internal sealed class Edge
         {
             internal int a, b;
             internal readonly List<int> faces = new List<int>(2);
         }
+
+        /// <summary>The border of a chart wound one way: the vertex after and before each vertex on it.</summary>
+        internal sealed class Border
+        {
+            internal int sign;
+            internal readonly Dictionary<int, int> next = new Dictionary<int, int>(), previous = new Dictionary<int, int>();
+
+            /// <summary>
+            /// Whether the chart turns inwards at a vertex of its border, by more than the rounding of its UVs can
+            /// bend a straight one. The shorter the edges, the wider that is: a fixed angle takes every other vertex
+            /// of a turned, finely divided border for a corner.
+            /// </summary>
+            internal bool Reflex(Vector2[] uv, int v)
+            {
+                var incoming = uv[v] - uv[previous[v]]; var outgoing = uv[next[v]] - uv[v];
+                double before = Math.Sqrt((double)incoming.sqrMagnitude), after = Math.Sqrt((double)outgoing.sqrMagnitude);
+                double off = Rounding(uv[v]);
+                return MeshGeometry.Cross(incoming, outgoing) * sign < -1e-6 * before * after - off * (before + after);
+            }
+        }
+
+        /// <summary>
+        /// How far a UV may lie off its place: Float32 rounds it to within half of 2^-23 of its distance from
+        /// the origin at every step it went through (the import, the metric, a sewing).
+        /// </summary>
+        internal static double Rounding(Vector2 uv) => 4.8e-7 * Math.Max(Math.Abs(uv.x), Math.Abs(uv.y));
 
         internal struct Box
         {
@@ -30,14 +58,14 @@ namespace SashaRX.MeshLab
         }
 
         static long Key(int a, int b) => ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
-        static double Cross(Vector2 a, Vector2 b) => (double)a.x * b.y - (double)a.y * b.x;
 
-        internal static Plan Find(Vector2[] uv, int[] triangles, CancellationToken token = default)
+        /// <summary>The charts of a layout, faces joined through the edges they share, in the order of their first faces, each with its edges.</summary>
+        internal static List<(int[] faces, List<Edge> edges)> Charts(int[] triangles, CancellationToken token)
         {
-            var plan = new Plan { regions = new int[triangles.Length / 3] };
+            int faceCount = triangles.Length / 3;
             var edges = new Dictionary<long, Edge>(PackedKeyComparer.Instance);
-            var connected = new DisjointSet(plan.regions.Length);
-            for (int f = 0; f < plan.regions.Length; ++f)
+            var connected = new DisjointSet(faceCount);
+            for (int f = 0; f < faceCount; ++f)
             {
                 if ((f & 1023) == 0) token.ThrowIfCancellationRequested();
                 for (int k = 0; k < 3; ++k)
@@ -53,17 +81,49 @@ namespace SashaRX.MeshLab
                     edge.faces.Add(f);
                 }
             }
-            var groups = Enumerable.Range(0, plan.regions.Length).GroupBy(connected.Find).OrderBy(g => g.Min());
             var byComponent = edges.Values.GroupBy(e => connected.Find(e.faces[0])).ToDictionary(g => g.Key, g => g.ToList());
-            foreach (var group in groups)
+            return Enumerable.Range(0, faceCount).GroupBy(connected.Find).OrderBy(g => g.Min())
+                .Select(g => (g.ToArray(), byComponent[g.Key])).ToList();
+        }
+
+        /// <summary>
+        /// The border of a chart; null when its faces do not all turn one way with an area, an edge
+        /// has more than two faces, or the border meets itself, is open or is not there.
+        /// </summary>
+        internal static Border BorderOf(Vector2[] uv, int[] triangles, int[] faces, List<Edge> edges)
+        {
+            var border = new Border();
+            foreach (int f in faces)
+            {
+                int t = f * 3;
+                double area = MeshGeometry.Cross(uv[triangles[t + 1]] - uv[triangles[t]], uv[triangles[t + 2]] - uv[triangles[t]]);
+                if (double.IsNaN(area) || double.IsInfinity(area)) return null;
+                int current = Math.Sign(area);
+                if (current == 0 || border.sign != 0 && border.sign != current) return null;
+                border.sign = current;
+            }
+            foreach (var edge in edges)
+            {
+                if (edge.faces.Count > 2) return null;
+                if (edge.faces.Count != 1) continue;
+                if (border.next.ContainsKey(edge.a) || border.previous.ContainsKey(edge.b)) return null;
+                border.next.Add(edge.a, edge.b); border.previous.Add(edge.b, edge.a);
+            }
+            return border.next.Count == 0 || border.next.Keys.Any(v => !border.previous.ContainsKey(v)) ? null : border;
+        }
+
+        /// <param name="firstHalves">Per triangle, whether it and the next one are a quad (<see cref="SubmeshTopology.FirstHalves"/>):
+        /// no cut runs along a quad's diagonal, which would make the whole submesh triangles. Null: no quads.</param>
+        internal static Plan Find(Vector2[] uv, int[] triangles, CancellationToken token = default, bool[] firstHalves = null)
+        {
+            var plan = new Plan { regions = new int[triangles.Length / 3] };
+            foreach (var (faces, partEdges) in Charts(triangles, token))
             {
                 token.ThrowIfCancellationRequested();
                 ++plan.originalCharts;
-                var faces = group.ToArray();
-                var partEdges = byComponent[group.Key];
                 // Bounds on the optional search, not a refusal of the input mesh.
                 // Large or nonmanifold charts retain their original placement.
-                var selected = faces.Length <= 8192 ? Propose(uv, triangles, faces, partEdges, token) : new HashSet<long>(PackedKeyComparer.Instance);
+                var selected = faces.Length <= 8192 ? Propose(uv, triangles, faces, partEdges, firstHalves, token) : new HashSet<long>(PackedKeyComparer.Instance);
                 var slots = faces.Select((f, i) => (f, i)).ToDictionary(p => p.f, p => p.i);
                 var split = new DisjointSet(faces.Length);
                 foreach (var edge in partEdges)
@@ -89,31 +149,16 @@ namespace SashaRX.MeshLab
             return plan;
         }
 
-        static HashSet<long> Propose(Vector2[] uv, int[] triangles, int[] faces, List<Edge> edges, CancellationToken token)
+        static HashSet<long> Propose(Vector2[] uv, int[] triangles, int[] faces, List<Edge> edges, bool[] firstHalves, CancellationToken token)
         {
             var selected = new HashSet<long>(PackedKeyComparer.Instance);
-            int sign = 0;
-            foreach (int f in faces)
-            {
-                int t = f * 3;
-                double area = Cross(uv[triangles[t + 1]] - uv[triangles[t]], uv[triangles[t + 2]] - uv[triangles[t]]);
-                if (double.IsNaN(area) || double.IsInfinity(area) || area == 0) return selected;
-                int current = Math.Sign(area);
-                if (sign != 0 && sign != current) return selected;
-                sign = current;
-            }
-            var next = new Dictionary<int, int>(); var previous = new Dictionary<int, int>();
+            var border = BorderOf(uv, triangles, faces, edges);
+            if (border == null) return selected;
+            var next = border.next; var previous = border.previous;
             var internalEdges = new Dictionary<int, List<Edge>>();
             foreach (var edge in edges)
-            {
-                if (edge.faces.Count > 2) return selected;
-                if (edge.faces.Count == 1)
-                {
-                    if (next.ContainsKey(edge.a) || previous.ContainsKey(edge.b)) return selected;
-                    next.Add(edge.a, edge.b); previous.Add(edge.b, edge.a);
-                }
-                else
-                {
+                // A quad's diagonal is no edge of the model: no path runs along it.
+                if (edge.faces.Count == 2 && (firstHalves == null || !firstHalves[edge.faces[0]] || edge.faces[1] != edge.faces[0] + 1))
                     foreach (int v in new[] { edge.a, edge.b })
                     {
                         if (!internalEdges.TryGetValue(v, out var list))
@@ -123,15 +168,7 @@ namespace SashaRX.MeshLab
                         }
                         list.Add(edge);
                     }
-                }
-            }
-            if (next.Count == 0 || next.Keys.Any(v => !previous.ContainsKey(v))) return selected;
-            var reflex = new HashSet<int>();
-            foreach (int v in next.Keys)
-            {
-                var incoming = uv[v] - uv[previous[v]]; var outgoing = uv[next[v]] - uv[v];
-                if (Cross(incoming, outgoing) * sign < -1e-6 * Math.Sqrt((double)incoming.sqrMagnitude * outgoing.sqrMagnitude)) reflex.Add(v);
-            }
+            var reflex = new HashSet<int>(next.Keys.Where(v => border.Reflex(uv, v)));
             long remaining = 2000000;
             foreach (int v in reflex.OrderBy(v => v))
             {
@@ -198,7 +235,7 @@ namespace SashaRX.MeshLab
                 if (--remaining < 0) return 0;
                 int end = walk[v]; var edge = uv[end] - uv[v];
                 if (Vector2.Dot(edge, direction) <= 0
-                    || Math.Abs(Cross(edge, direction)) > 1e-5 * Math.Sqrt((double)edge.sqrMagnitude * direction.sqrMagnitude)) break;
+                    || Math.Abs(MeshGeometry.Cross(edge, direction)) > 1e-5 * Math.Sqrt((double)edge.sqrMagnitude * direction.sqrMagnitude)) break;
                 length += edge.magnitude; v = end;
             } while (v != start);
             return length;
@@ -249,16 +286,34 @@ namespace SashaRX.MeshLab
         /// or when a submesh is lines or points, which no copy carries.
         /// </summary>
         internal static Mesh CopyForRepack(Mesh source, Vector2 metric, CancellationToken token = default)
+            => Read(source, metric, out var uv, out var topology) ? Cut(source, topology, Find(uv, topology.Triangles, token, topology.FirstHalves())) : null;
+
+        /// <summary>
+        /// The same copy, with <paramref name="useAsync"/> the cuts found on a worker, where the operation's
+        /// Cancel stops it: the calling thread reads the mesh and makes the copy.
+        /// </summary>
+        internal static async Task<Mesh> CopyForRepackAsync(Mesh source, Vector2 metric, bool useAsync, CancellationToken token = default)
         {
-            if (!SubmeshTopology.OnlyFaces(source)) return null;
-            var uv = source.uv.Select(p => Vector2.Scale(p, metric)).ToArray();
-            if (uv.Length != source.vertexCount) return null;
-            var triangles = source.triangles;
-            var plan = Find(uv, triangles, token);
+            if (!Read(source, metric, out var uv, out var topology)) return null;
+            var plan = await ReverseUvTransfer.RunForwardCpuWork(t => Find(uv, topology.Triangles, t, topology.FirstHalves()), useAsync, token);
+            return Cut(source, topology, plan);
+        }
+
+        // What the cuts are found from; false for a mesh without a UV0, which has no charts, or with lines or points.
+        static bool Read(Mesh source, Vector2 metric, out Vector2[] uv, out SubmeshTopology topology)
+        {
+            uv = source.uv.Select(p => Vector2.Scale(p, metric)).ToArray();
+            topology = uv.Length == source.vertexCount ? SubmeshTopology.Capture(source) : null;
+            return topology != null;
+        }
+
+        static Mesh Cut(Mesh source, SubmeshTopology topology, Plan plan)
+        {
+            var triangles = topology.Triangles;
             if (plan.cuts == 0) return null;
             var tags = new Vector2[triangles.Length];
             for (int i = 0; i < tags.Length; ++i) tags[i] = new Vector2(plan.regions[i / 3], 0);
-            var copy = ReverseUvMesh.Copy(source, triangles, tags);
+            var copy = ReverseUvMesh.Copy(source, triangles, tags, topology);
             copy.name = source.name;
             UvtLog.Info(UvtLog.Category.Repack, $"[JunctionCuts] '{source.name}': {plan.originalCharts} → {plan.charts} charts; {plan.cuts} existing-edge cuts; UV0 and donor corners preserved.");
             return copy;

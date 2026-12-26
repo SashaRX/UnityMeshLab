@@ -96,7 +96,7 @@ namespace SashaRX.MeshLab
                     if(!unique.TryGetValue(key,out int vertex)) {vertex=points.Count;unique.Add(key,vertex);points.Add(key.Item2);}
                     indices[c]=vertex;
                 }
-                var plan=UvJunctionCuts.Find(points.ToArray(),indices,token);cuts+=plan.cuts;
+                var plan=UvJunctionCuts.Find(points.ToArray(),indices,token,surface.firstHalves);cuts+=plan.cuts;
                 foreach(var region in Enumerable.Range(0,surface.faces.Length).GroupBy(f=>plan.regions[f]))
                 {
                     int chart=nextChart++;
@@ -179,7 +179,7 @@ namespace SashaRX.MeshLab
                             var anchorTargets=anchors.Select(c=>proposed[s][c]).ToArray();
                             double residual=double.PositiveInfinity;
                             var trial=affine?FitFrozenAffine(shape,anchorShape,anchorTargets,fitTolerance,token):
-                                FitFrozenShell(shape,anchorShape,anchorTargets,fitTolerance,out residual)
+                                FitShell(shape,anchorShape,anchorTargets,fitTolerance,out residual)
                                 ??FitFrozenConsensus(shape,anchorShape,anchorTargets,
                                     candidate.Select(f=>s.metricFrames[f].length*s.metricFrames[f].y).ToArray(),
                                     fitTolerance,token);
@@ -402,30 +402,6 @@ namespace SashaRX.MeshLab
                 (float)(((double)p.y-origin.y)*scale))).ToArray();
         }
 
-        static Vector2[] FitFrozenShell(Vector2[] whole,Vector2[] source,Vector2[] target,float tolerance,out double residual)
-        {
-            residual=double.PositiveInfinity;
-            double sx=source.Average(p=>(double)p.x),sy=source.Average(p=>(double)p.y);
-            double tx=target.Average(p=>(double)p.x),ty=target.Average(p=>(double)p.y);
-            Vector2[] best=null;
-            foreach(int sign in new[] {1,-1})
-            {
-                double length=0,dot=0,cross=0;
-                for(int i=0;i<source.Length;++i)
-                {
-                    double x=source[i].x-sx,y=(source[i].y-sy)*sign,u=target[i].x-tx,v=target[i].y-ty;
-                    length+=x*x+y*y;dot+=x*u+y*v;cross+=x*v-y*u;
-                }
-                if(length<=0) continue;
-                double a=dot/length,b=cross/length;
-                Vector2 Move(Vector2 p) {double x=p.x-sx,y=(p.y-sy)*sign;
-                    return new Vector2((float)(a*x-b*y+tx),(float)(b*x+a*y+ty));}
-                double error=source.Select((p,i)=>Distance(Move(p),target[i])).Max();
-                if(error<residual) {residual=error;best=whole.Select(Move).ToArray();}
-            }
-            return residual<=tolerance?best:null;
-        }
-
         static double Distance(Vector2 a,Vector2 b)
         {double x=(double)a.x-b.x,y=(double)a.y-b.y;return Math.Sqrt(x*x+y*y);}
 
@@ -501,14 +477,14 @@ namespace SashaRX.MeshLab
             foreach(int seed in Enumerable.Range(0,faceAreas.Length).OrderByDescending(f=>faceAreas[f]).Take(32))
             {
                 token.ThrowIfCancellationRequested();
-                var trial=FitFrozenShell(points,source.Skip(seed*3).Take(3).ToArray(),target.Skip(seed*3).Take(3).ToArray(),
+                var trial=FitShell(points,source.Skip(seed*3).Take(3).ToArray(),target.Skip(seed*3).Take(3).ToArray(),
                     tolerance,out _);
                 if(trial==null) continue;
                 var supported=FrozenSupport(trial,whole.Length,target,faceAreas.Length,tolerance);
                 double area=supported.Sum(f=>faceAreas[f]);
                 if(area<total*minimumSupport || area<=bestArea) continue;
                 var corners=supported.SelectMany(f=>Enumerable.Range(f*3,3)).ToArray();
-                var fitted=FitFrozenShell(whole,corners.Select(c=>source[c]).ToArray(),corners.Select(c=>target[c]).ToArray(),
+                var fitted=FitShell(whole,corners.Select(c=>source[c]).ToArray(),corners.Select(c=>target[c]).ToArray(),
                     tolerance,out _);
                 if(fitted!=null) {best=fitted;bestArea=area;}
             }
@@ -542,7 +518,7 @@ namespace SashaRX.MeshLab
         static double UvArea(Vector2[] uv)
         {
             double area=0;
-            for(int t=0;t+2<uv.Length;t+=3) area+=Math.Abs(ForwardUvReference.Area(uv[t],uv[t+1],uv[t+2]))*.5;
+            for(int t=0;t+2<uv.Length;t+=3) area+=Math.Abs(MeshGeometry.DoubledUvArea(uv[t],uv[t+1],uv[t+2]))*.5;
             return area;
         }
 

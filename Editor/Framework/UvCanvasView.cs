@@ -213,7 +213,10 @@ namespace SashaRX.MeshLab
             (CurrentPreviewMode == PreviewMode.Off && !FillHidden && ActiveFillModeIndex >= 0 && ActiveFillModeIndex < FillModes.Count && FillModes[ActiveFillModeIndex].shellColors));
         // Fill callbacks may provide their own immutable UV arrays. Completion is
         // independent of array identity so a 3D layer never caches a pending blank.
-        internal int DrawBufferRevision => geometry.Generation;
+        internal int DrawBufferRevision => geometry.Generation + fillsArrived;
+        int fillsArrived;
+        /// <summary>What a fill paints came in from a worker: the 3D layers drawn without it are drawn again.</summary>
+        internal void FillArrived() { fillsArrived++; RequestRepaint?.Invoke(); }
         internal static PreviewShellData PreparedShells(UvToolContext ctx, Mesh mesh, int channel)
         {
             ctx.PreviewShellDataCache.TryGetValue(((long)mesh.GetInstanceID() << 8) ^ (uint)channel, out var data);

@@ -47,7 +47,7 @@ namespace SashaRX.MeshLab
         // once (MigrateRecipes); 1 added Validate and its requirements, 2 Fix and its clamp limit,
         // 3 the Prefab step's Static, 4 its LOD group components, 5 the scene cleanup, 6 the level of a
         // missing lightmap UV and a name for the recipe that took every model by naming none.
-        const int RecipesVersion = 6;
+        const int RecipesVersion = 7;
         [SerializeField] int recipesVersion;
         // The importer preset before recipes (1.2.112): read once, moved into a recipe (MoveLegacyPreset).
         [SerializeField] internal UnityEditor.Presets.Preset importerPreset;
@@ -60,6 +60,13 @@ namespace SashaRX.MeshLab
         // The probes and Visibility live in assemblies of their own that cannot see these settings: they read the rules here.
         [InitializeOnLoadMethod]
         static void ShareProbeSceneRules() => ProbeSceneRules.ProjectSource = () => Instance.probeScene;
+
+        // ── Visibility ──
+        // The player whose eyes the Visibility tab looks through.
+        [SerializeField] internal VisibilityPlayer visibilityPlayer = new VisibilityPlayer();
+
+        [InitializeOnLoadMethod]
+        static void ShareVisibilityPlayer() => VisibilityPlayer.ProjectSource = () => Instance.visibilityPlayer;
 
         // ── Developer UI ──
         // When true, the UV2 Transfer tool exposes diagnostic / benchmarking
@@ -81,6 +88,21 @@ namespace SashaRX.MeshLab
         internal float StartDensity => lightmapDensity > 0f ? lightmapDensity : 10f;
 
         static MeshLabProjectSettings s_Instance;
+
+        /// <summary>Whether this project has settings of its own: reading <see cref="Instance"/> writes the file where there is none.</summary>
+        internal static bool Exists => s_Instance != null || System.IO.File.Exists(AssetPath);
+
+        // An import worker can outlive a mode switch that kept the postprocessor compiled.
+        // Only a sidecar with UV entries needs this read. Do not migrate or save settings from a worker.
+        internal static bool SidecarModeForImport()
+        {
+            if (!AssetDatabase.IsAssetImportWorkerProcess()) return Instance.sidecarMode;
+            if (!System.IO.File.Exists(AssetPath)) return false;
+            var loaded = UnityEditorInternal.InternalEditorUtility.LoadSerializedFileAndForget(AssetPath);
+            if (loaded == null) return false;
+            try { return loaded.Length > 0 && loaded[0] is MeshLabProjectSettings current && current.sidecarMode; }
+            finally { foreach (var item in loaded) if (item != null) DestroyImmediate(item); }
+        }
 
         public static MeshLabProjectSettings Instance
         {
@@ -111,7 +133,7 @@ namespace SashaRX.MeshLab
         /// Brings recipes saved in an older format up to date, once: each recipe from before
         /// Validate has it on with the default requirements (fields its file lacked, which load
         /// unset), each from before Fix has it on with the default clamp limit, and each from before
-        /// the scene cleanup takes what a new recipe does. A missing lightmap UV is held to the level the recipe gave
+        /// the scene cleanup or the conversion to metres takes what a new recipe does. A missing lightmap UV is held to the level the recipe gave
         /// a missing channel, which it was one of; a recipe that named neither a name nor a folder, and so
         /// took every model, names '*'. Whether anything changed; a recipe's later choice is kept.
         /// </summary>
@@ -134,6 +156,7 @@ namespace SashaRX.MeshLab
                 // As a new recipe has it: nobody asked an old one to take hidden objects and animation out of the FBX.
                 if (recipesVersion < 5) recipe.fixScene = PrepareRecipe.DefaultCleanup;
                 if (recipesVersion < 4) recipe.prefabLodComponents = true;
+                if (recipesVersion < 7) recipe.fixUnits = true;
                 if (recipesVersion < 6)
                 {
                     if (recipesVersion >= 1 && recipe.requirements != null) recipe.requirements.missingLightmapUv = recipe.requirements.channels;
@@ -243,6 +266,7 @@ namespace SashaRX.MeshLab
                 inst.lodGroupComponents = fresh.lodGroupComponents;
                 inst.recipes         = fresh.recipes;
                 inst.probeScene      = fresh.probeScene;
+                inst.visibilityPlayer = fresh.visibilityPlayer;
                 SaveModules();
                 Changed?.Invoke();
             }

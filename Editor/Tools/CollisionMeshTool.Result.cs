@@ -49,18 +49,18 @@ namespace SashaRX.MeshLab
 
         MadeOf Now() => new MadeOf
         {
-            mode = mode, level = ctx.SourceLodIndex, group = ctx.LodGroup.GetInstanceID(), meshes = MeshesKey(), settings = SettingsKey(),
-            model = ModelKey(), name = ctx.LodGroup.name,
+            mode = mode, level = ctx.SourceLodIndex, group = ModelObject.GetInstanceID(), meshes = MeshesKey(), settings = SettingsKey(),
+            model = ModelKey(), name = ModelObject.name,
         };
 
         // The model and each entry's mesh, by identity: what a result is saved against. Not the level it is made from,
         // which is a setting.
         string MeshesKey()
         {
-            if (ctx?.LodGroup == null) return null;
+            if (ModelObject == null) return null;
             unchecked
             {
-                int hash = ctx.LodGroup.GetInstanceID();
+                int hash = ModelObject.GetInstanceID();
                 if (ctx.MeshEntries != null)
                     foreach (var entry in ctx.MeshEntries)
                     {
@@ -78,7 +78,7 @@ namespace SashaRX.MeshLab
             if (mode == CollisionMode.Parts) return JsonUtility.ToJson(plan);
             string keeps = KeepsExisting ? "|keep" : "";
             if (mode == CollisionMode.Simplified)
-                return FormattableString.Invariant($"{simplifyTriangles}|{simplifyMaxError:R}|{simplifyFeatureAngle:R}|{openMeshes}") + keeps;
+                return FormattableString.Invariant($"{simplifyTriangles}|{simplifyMaxError:R}|{simplifyFeatureAngle:R}|{simplifyOpenMeshes}") + keeps;
             var s = ConvexSettings();
             return FormattableString.Invariant($"{s.engine}|{s.openMeshes}|{s.concavity:R}|{s.maxHulls}|{s.resolution}|{s.maxVertsPerHull}|{s.minVolumePerHull:R}|{s.maxRecursionDepth}|") +
                    FormattableString.Invariant($"{s.shrinkWrap}|{s.fillMode}|{s.minEdgeLength}|{s.findBestPlane}|{s.groupNearbyParts}|{s.partMergeDistance:R}|{s.partMergeAngle:R}|") +
@@ -102,7 +102,7 @@ namespace SashaRX.MeshLab
         void LookAtResult()
         {
             string words = null;
-            if (resultOf != null && ctx?.LodGroup != null && HasResult)
+            if (resultOf != null && ModelObject != null && HasResult)
             {
                 if (resultOf.mode != mode || resultOf.level != ctx.SourceLodIndex || resultOf.settings != SettingsKey()) words = SettingsChangedWords;
                 else if (resultOf.model != ModelKey()) words = ModelChangedWords;
@@ -138,7 +138,7 @@ namespace SashaRX.MeshLab
             if (saving) return;
             string meshes = MeshesKey();
             if (Busy && jobMeshes != null && jobMeshes != meshes) CancelJob();
-            string model = ctx?.LodGroup != null ? meshes + "/" + Stamps() : null;
+            string model = ModelObject != null ? meshes + "/" + Stamps() : null;
             if (model != seenModel)
             {
                 seenModel = model;
@@ -149,8 +149,8 @@ namespace SashaRX.MeshLab
                 ForgetElements();
                 partRowsStale = true;
                 droppedWords = null;
-                if (ctx?.LodGroup != removeOf) removeWords = null;
-                if (ctx?.LodGroup != collidersOf) collidersWords = null;
+                if (ModelObject != removeOf) removeWords = null;
+                if (ModelObject != collidersOf) collidersWords = null;
             }
             if (HasResult && (resultOf == null || resultOf.meshes != meshes)) DropResult();
             LookAtResult();
@@ -171,7 +171,7 @@ namespace SashaRX.MeshLab
         {
             string words = null;
             if (unsaved && resultOf != null)
-                words = ctx?.LodGroup == null || ctx.LodGroup.GetInstanceID() != resultOf.group
+                words = ModelObject == null || ModelObject.GetInstanceID() != resultOf.group
                     ? $"The collision meshes made for '{resultOf.name}' were dropped: another model is shown. Select '{resultOf.name}' and press Generate to make them again."
                     : "The result was dropped: the model's meshes are not the ones it was made of any more. Press Generate to make it again.";
             DestroyGeneratedMeshes();
@@ -202,7 +202,7 @@ namespace SashaRX.MeshLab
         {
             get
             {
-                if (ctx?.LodGroup == null) return "Select a model with a LODGroup first";
+                if (ModelObject == null) return "Select a model first";
                 if (!HasResult) return "Nothing to save yet: press Generate";
                 return resultChanged ?? (generatedMeshes.Count == 0 && !HasRemovals ? "Nothing to save: the result has no collision mesh" : null);
             }
@@ -301,7 +301,7 @@ namespace SashaRX.MeshLab
         // The save put the collision under the model: that is the result's own doing, not a change that makes it old.
         void StandsAsSaved()
         {
-            if (resultOf == null || ctx?.LodGroup == null || resultOf.group != ctx.LodGroup.GetInstanceID()) return;
+            if (resultOf == null || ModelObject == null || resultOf.group != ModelObject.GetInstanceID()) return;
             partRowsStale = existingStale = true;
             previewHierarchy++;
             resultOf.meshes = MeshesKey();
@@ -384,7 +384,7 @@ namespace SashaRX.MeshLab
         // ── The colliders ──
 
         // How the last Make Colliders ended, and how many collision meshes it left with none; for the model it was of.
-        LODGroup collidersOf;
+        GameObject collidersOf;
         UiState collidersState;
         string collidersWords;
         int collidersLeft;
@@ -423,20 +423,20 @@ namespace SashaRX.MeshLab
         const string PrepareId = "prepare";
 
         string MakeCollidersBlockedBy => JobBlockedBy ??
-            (EditorUtility.IsPersistent(ctx.LodGroup.gameObject) ? "The model is an asset, not a scene object: put it into the scene and select it there"
+            (EditorUtility.IsPersistent(ModelObject) ? "The model is an asset, not a scene object: put it into the scene and select it there"
                 : unsaved ? "Save the result first, or clear it: the save changes the collision meshes" : null);
 
         void OpenPrepare()
         {
-            if (ctx?.LodGroup == null) return;
-            Selection.activeGameObject = ctx.LodGroup.gameObject;
+            if (ModelObject == null) return;
+            Selection.activeGameObject = ModelObject;
             UvToolHub.OpenWithTool(PrepareId);
         }
 
         void MakeColliders()
         {
             // Asked again: a run may have begun since the click.
-            if (ctx?.LodGroup == null || MakeCollidersBlockedBy != null) return;
+            if (ModelObject == null || MakeCollidersBlockedBy != null) return;
             var job = MakeCollidersJob();
             if (job == null) return;
             jobMeshes = null;
@@ -449,11 +449,11 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal UiJob MakeCollidersJob()
         {
-            var model = ctx.LodGroup;
+            var model = ModelObject;
             ReadExisting();
-            if (bareMeshes == 0 || !model.gameObject.scene.IsValid()) return null;
-            var chain = new PrepareChain(null, null, new IPrepareStep[] { CollidersStep(model.gameObject) });
-            var targets = new[] { (PrepareTarget.ForSceneObject(model.gameObject), chain) };
+            if (bareMeshes == 0 || !model.scene.IsValid()) return null;
+            var chain = new PrepareChain(null, null, new IPrepareStep[] { CollidersStep(model) });
+            var targets = new[] { (PrepareTarget.ForSceneObject(model), chain) };
             LookAtResult();
             int bare = bareMeshes, version = resultVersion;
             // The colliders are no change of a result that is in the file: only one that stood stays so.
@@ -461,7 +461,7 @@ namespace SashaRX.MeshLab
             return PrepareJob.Make("Make colliders", targets, true, (outcome, results) =>
             {
                 ReadExisting();
-                if (ctx?.LodGroup == model)
+                if (ModelObject == model)
                 {
                     collidersOf = model;
                     collidersLeft = bareMeshes;
@@ -564,7 +564,7 @@ namespace SashaRX.MeshLab
         int bareMeshes;
         string unnamedWords, colliderOn;
         // How the last Remove from FBX ended; for the model it was of.
-        LODGroup removeOf;
+        GameObject removeOf;
         UiState removeState;
         string removeWords;
         bool existingStale = true;
@@ -596,7 +596,7 @@ namespace SashaRX.MeshLab
                 if (removeWords != null) UiStatus.Line(removeState, removeWords);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    string asset = EditorUtility.IsPersistent(ctx.LodGroup.gameObject) ? "The model is an asset, not a scene object" : null;
+                    string asset = EditorUtility.IsPersistent(ModelObject) ? "The model is an asset, not a scene object" : null;
                     if (UiActions.Button("Remove from Scene",
                             $"Deletes {(existingObjects.Count == 1 ? "the collision object" : $"all {existingObjects.Count} collision objects")} under this model in the scene, also ones made by hand. The FBX keeps them. Undo brings them back.",
                             UiRole.Danger, existingObjects.Count == 0 ? "There is no collision object under the model in the scene" : asset))
@@ -645,20 +645,20 @@ namespace SashaRX.MeshLab
             existingObjects.Clear();
             existingInFile = keptBeside = bareMeshes = 0;
             unnamedWords = colliderOn = null;
-            if (ctx?.LodGroup == null) return;
+            if (ModelObject == null) return;
             // A collision mesh is often the mesh of a collider on the model's root, not on its own node.
             var users = new Dictionary<Mesh, string>();
-            var instance = PrepareTarget.InstanceRoot(ctx.LodGroup.gameObject);
+            var instance = PrepareTarget.InstanceRoot(ModelObject);
             var files = SidecarStore.FbxPaths(ctx.MeshEntries);
             var source = PrefabUtility.GetCorrespondingObjectFromOriginalSource(instance);
             bool ofFile = source != null && files.Contains(AssetDatabase.GetAssetPath(source));
             foreach (var collider in instance.GetComponentsInChildren<Collider>(true))
             {
                 if (colliderOn == null && Collides(collider) && (ofFile || OfModel(collider, files)))
-                    colliderOn = collider.transform == ctx.LodGroup.transform ? "its root" : $"'{collider.name}'";
+                    colliderOn = collider.transform == ModelObject.transform ? "its root" : $"'{collider.name}'";
                 if (collider is MeshCollider of && of.sharedMesh != null && !users.ContainsKey(of.sharedMesh)) users[of.sharedMesh] = of.name;
             }
-            foreach (var go in FindExistingCollisionObjects(ctx.LodGroup.transform))
+            foreach (var go in FindExistingCollisionObjects(ModelObject.transform))
             {
                 var one = ExistingInfo(go, users);
                 existingObjects.Add(one);
@@ -684,7 +684,7 @@ namespace SashaRX.MeshLab
 
         // In a prefab of more than this model (a house and what stands in it) a collider is the model's when it is on or under
         // it, or made of a mesh of its file.
-        bool OfModel(Collider collider, List<string> files) => collider.transform.IsChildOf(ctx.LodGroup.transform)
+        bool OfModel(Collider collider, List<string> files) => collider.transform.IsChildOf(ModelObject.transform)
             || collider is MeshCollider made && files.Contains(AssetDatabase.GetAssetPath(made.sharedMesh));
 
         // Make Colliders goes by the names: a mesh under a collision object that has another kind of name gets none.
@@ -707,7 +707,7 @@ namespace SashaRX.MeshLab
             {
                 if (filter.sharedMesh == null) continue;
                 meshes++;
-                triangles += TriangleCount(filter.sharedMesh);
+                triangles += MeshFaces.TriangleCount(filter.sharedMesh);
                 bool used = users.TryGetValue(filter.sharedMesh, out string by);
                 if (user == null) user = by;
                 if (used || Collides(filter.gameObject)) continue;
@@ -720,7 +720,7 @@ namespace SashaRX.MeshLab
                 var mesh = collider as MeshCollider;
                 if (mesh != null && mesh.sharedMesh == null) continue;
                 // A node whose mesh was taken off keeps its collider: its triangles are the collider's.
-                if (mesh != null && meshes == 0) triangles += TriangleCount(mesh.sharedMesh);
+                if (mesh != null && meshes == 0) triangles += MeshFaces.TriangleCount(mesh.sharedMesh);
                 string kind = mesh != null ? mesh.convex ? "convex Mesh Collider" : "Mesh Collider" : ObjectNames.NicifyVariableName(collider.GetType().Name);
                 if (!kinds.Contains(kind)) kinds.Add(kind);
             }
@@ -738,20 +738,13 @@ namespace SashaRX.MeshLab
         static bool Collides(GameObject go) => go.GetComponents<Collider>().Any(Collides);
         static bool Collides(Collider collider) => !collider.isTrigger && (!(collider is MeshCollider mesh) || mesh.sharedMesh != null);
 
-        // Counted from the submesh index counts: no copy of the triangle array.
-        static long TriangleCount(Mesh mesh)
-        {
-            long indices = 0;
-            for (int s = 0; s < mesh.subMeshCount; s++) indices += mesh.GetIndexCount(s);
-            return indices / 3;
-        }
 
         void RemoveFromScene()
         {
-            if (ctx.LodGroup == null) return;
-            if (EditorUtility.IsPersistent(ctx.LodGroup.gameObject)) return;
+            if (ModelObject == null) return;
+            if (EditorUtility.IsPersistent(ModelObject)) return;
 
-            var existing = FindExistingCollisionObjects(ctx.LodGroup.transform);
+            var existing = FindExistingCollisionObjects(ModelObject.transform);
             if (existing.Count == 0)
             {
                 UvtLog.Info("No collision objects found to remove.");
@@ -779,7 +772,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         void RemoveFromFile()
         {
-            if (ctx?.LodGroup == null || RemoveFromFileBlockedBy != null) return;
+            if (ModelObject == null || RemoveFromFileBlockedBy != null) return;
             var staged = StagedRemovals(out var beside);
             if (staged.Count == 0)
             {
@@ -787,7 +780,7 @@ namespace SashaRX.MeshLab
                 return;
             }
             saving = true;
-            removeOf = ctx.LodGroup;
+            removeOf = ModelObject;
             int version = resultVersion;
             ctx.Assets.SaveCollisionEntries(ctx.MeshEntries, staged, true, () => DestroyAll(staged.Values), _ =>
             {
@@ -840,7 +833,7 @@ namespace SashaRX.MeshLab
                 Repaint();
                 return;
             }
-            removeOf = ctx.LodGroup;
+            removeOf = ModelObject;
             if (UiDialogs.Ask("Remove Collision", $"Drop the collision kept beside {Files(files)}?\n\n" +
                     "No FBX is changed: there is no collision mesh in it. The settings the collision was made by stay. Undo does not bring it back.", "Remove", "Cancel"))
             {

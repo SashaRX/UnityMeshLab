@@ -51,6 +51,10 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(PrepareCures.May(clamp, Error(ModelRequirements.LightmapUvCheck, "'Back'")), "another mesh");
             Assert.IsFalse(PrepareCures.May(clamp, Error(ModelRequirements.UnitsCheck, "'Assets/Bench.fbx'")), "another check");
 
+            var metres = Step(FixStep.StepName, false, ("'Assets/Bench.fbx'", ModelRequirements.UnitsCheck));
+            Assert.IsTrue(PrepareCures.May(metres, Error(ModelRequirements.UnitsCheck, "Assets/Bench.fbx")), "the file it converts, as Validate names it");
+            Assert.IsFalse(PrepareCures.May(metres, Error(ModelRequirements.ImportScaleCheck, "Assets/Bench.fbx")));
+
             var cleanup = Step(FixStep.StepName, false, ("'Helper'", FbxSceneCleanup.HiddenCheck));
             Assert.IsTrue(PrepareCures.May(cleanup, Error(ModelRequirements.FiniteValuesCheck, "'Helper/Box'")), "a mesh under the object that goes");
             Assert.IsFalse(PrepareCures.May(cleanup, Error(ModelRequirements.FiniteValuesCheck, "'Seat'")), "a mesh that stays");

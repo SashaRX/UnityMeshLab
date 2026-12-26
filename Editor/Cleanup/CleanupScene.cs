@@ -50,20 +50,10 @@ namespace SashaRX.MeshLab
             var colObjects = MeshHygieneUtility.FindCollisionObjects(root);
             var colSet = new HashSet<GameObject>(colObjects);
 
-            // Try to get FBX prefab children for comparison
-            HashSet<string> prefabChildNames = null;
-            foreach (var r in root.GetComponentsInChildren<Renderer>(true))
-            {
-                var prefabSource = PrefabUtility.GetCorrespondingObjectFromSource(r.gameObject);
-                if (prefabSource != null && prefabSource.transform.parent != null)
-                {
-                    var prefabRoot = prefabSource.transform.root;
-                    prefabChildNames = new HashSet<string>();
-                    for (int i = 0; i < prefabRoot.childCount; i++)
-                        prefabChildNames.Add(prefabRoot.GetChild(i).name);
-                    break;
-                }
-            }
+            // The children the prefab has at this very place: the object with the LODGroup is not always the prefab's root.
+            // Null when it is no part of a prefab: there is nothing to compare its children with.
+            var inPrefab = PrefabUtility.GetCorrespondingObjectFromSource(root);
+            var prefabChildNames = inPrefab != null ? new HashSet<string>(inPrefab.Cast<Transform>().Select(child => child.name)) : null;
 
             // The parts the LODGroup shows: only a further LOD of one of those is a leftover.
             var shownParts = LodHierarchy.PartsShown(lodGroup);
@@ -87,7 +77,7 @@ namespace SashaRX.MeshLab
                 bool hasLodSuffix = MeshNaming.HasLodSuffix(child.name);
 
                 // If prefab available, check if this child doesn't exist in prefab
-                bool orphanedFromPrefab = prefabChildNames != null && !prefabChildNames.Contains(child.name);
+                bool orphanedFromPrefab = prefabChildNames != null && !prefabChildNames.Contains(child.name) && !IsChildOf(inPrefab, child);
 
                 if (hasLodSuffix || orphanedFromPrefab)
                 {
@@ -95,11 +85,9 @@ namespace SashaRX.MeshLab
                     // A part the LODGroup shows nothing of was left out of it on purpose (a LODGroup made by the names leaves
                     // out a part with fewer LODs) or forgotten: this may be all there is of it, so Fix never deletes it.
                     bool leftover = orphanedFromPrefab || shownParts.Contains(LodHierarchy.PartOf(child, root));
-                    bool missing = leftover && IsMissingLod(child, root, referenced);
-                    string deletes = "deletes it";
-                    if (missing)
-                        deletes = (byNames.Values.Any(level => level.Contains(childRenderer))
-                            ? "puts it into its level with the LODGroup's own line, and " : "") + "deletes it only with a tick here";
+                    // Deleting is the user's word: such a line starts without its tick.
+                    bool placed = leftover && IsMissingLod(child, root, referenced) && byNames.Values.Any(level => level.Contains(childRenderer));
+                    string deletes = (placed ? "puts it into its level with the LODGroup's own line, and " : "") + "deletes it only with a tick here";
                     issues.Add(new Issue
                     {
                         kind = Issue.Kind.OrphanedLod,
@@ -108,7 +96,7 @@ namespace SashaRX.MeshLab
                             (drawn ? "so it is drawn at every distance" : "and turned off") +
                             (orphanedFromPrefab ? " (the prefab has no such object)" : ""),
                         repair = leftover ? deletes : null,
-                        LeftOut = missing,
+                        LeftOut = leftover,
                     });
                 }
             }
@@ -191,6 +179,14 @@ namespace SashaRX.MeshLab
             // Check root + direct children for characters an FBX node or an asset file may not keep
             CheckName(root.gameObject, issues);
             for (int i = 0; i < root.childCount; i++) CheckName(root.GetChild(i).gameObject, issues);
+        }
+
+        // Whether the prefab has the child, under whatever name: the scene may have given it another one, and so does this
+        // row's own fix of a name.
+        static bool IsChildOf(Transform inPrefab, Transform child)
+        {
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(child);
+            return source != null && source.parent == inPrefab;
         }
 
         // An object in no level that is a LOD of its part the LODGroup shows no mesh for (one without a number is LOD0): the
@@ -332,6 +328,7 @@ namespace SashaRX.MeshLab
                 Undo.RecordObject(go, undoLabel);
                 UvtLog.Info($"{logWord}: {go.name} → {renamed}");
                 go.name = renamed;
+                MeshHygieneUtility.RecordOverride(go);
                 changed = true;
             }
             return changed;
@@ -426,6 +423,7 @@ namespace SashaRX.MeshLab
                 Undo.RecordObject(go, "Add _LOD0 Suffix");
                 UvtLog.Info($"Renamed: {go.name} → {newName}");
                 go.name = newName;
+                MeshHygieneUtility.RecordOverride(go);
                 changed = true;
             }
             return changed;

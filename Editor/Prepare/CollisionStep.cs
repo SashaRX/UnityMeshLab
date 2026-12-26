@@ -22,7 +22,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using UnityEngine;
 
 namespace SashaRX.MeshLab
 {
@@ -38,6 +37,8 @@ namespace SashaRX.MeshLab
         readonly ModelCollision.Maker make;
         readonly Func<string, string> collisionOf;
         readonly Func<string, CollisionPlan.Model> savedPlan;
+        // Why the plan says that no collision can be made; null when it promises it.
+        string refused;
 
         /// <param name="kind">The kind of object a model with no saved plan is made as: a preset of the plan of parts, by name.</param>
         /// <param name="make">The making; the Collision tab's when null. One given (a test's) also runs in one call in the editor.</param>
@@ -69,31 +70,31 @@ namespace SashaRX.MeshLab
 #endif
         }
 
-        public void Plan(PrepareContext context, PrepareReport report) => Choose(context.Target.ModelPath, report, true, out _);
+        public void Plan(PrepareContext context, PrepareReport report) => Choose(context, report, true, out _);
 
         public void Apply(PrepareContext context, PrepareReport report)
         {
             // One call in the editor would hold it while the parts are built: seconds a model.
-            if (make == null && !Application.isBatchMode)
+            if (PrepareMaking.NeedsAJob(make))
             {
                 string model = context.Target.ModelPath;
-                if (Choose(model, report, false, out _) != null)
+                if (Choose(context, report, false, out _) != null)
                     report.Add(PrepareLevel.Warning, Subject(model), Check,
                         "not made here: making a collider takes seconds, and this run is one call that would hold the editor for them. "
                         + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make it in the background, or in a batch run");
                 return;
             }
-            using var steps = Run(context, report, false);
-            while (steps.MoveNext()) { /* one call: nothing draws between the steps */ }
+            UiJob.RunToEnd(Run(context, report, false));
         }
 
         public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => Run(context, report, true);
 
         // What the model is made by, or null with the line that says why nothing is made (it has collision, the
-        // recipe names no kind). planned: also the line that says what will be made.
-        CollisionPlan.Model Choose(string model, PrepareReport report, bool planned, out string from)
+        // recipe names no kind, the model cannot take it). planned: also the line that says what will be made.
+        CollisionPlan.Model Choose(PrepareContext context, PrepareReport report, bool planned, out string from)
         {
             from = null;
+            string model = context.Target.ModelPath;
             string has = collisionOf(model);
             if (has != null)
             {
@@ -107,7 +108,17 @@ namespace SashaRX.MeshLab
                     $"no collision, and none is made: the recipe's kind of object '{kind}' is none of {string.Join(", ", CollisionPresets.Kinds)}");
                 return null;
             }
-            from = fromSaved
+            // Said before the run as a warning, not after it as a promise that was not kept. The run keeps to it, also when a
+            // step before it has changed the model so that collision could be made: nobody was told that the file is written.
+            if (planned) refused = ModelCollision.Refusal(model, plan, context.RootMeshGetsNode);
+            if (refused != null)
+            {
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no collision, and none can be made: {refused}");
+                return null;
+            }
+            from = fromSaved && CollisionPlan.IsSurface(plan)
+                ? $"as one surface for each mesh, as set up for the model ({MeshValidation.Plural(plan.surface.triangles, "triangle", "triangles")} a mesh)"
+                : fromSaved
                 ? $"by the plan saved with the model ({MeshValidation.Plural(plan.rows.Count, "row", "rows")}, {Body(plan.target)})"
                 : $"as {CollisionPresets.Kind(kind).name}, the recipe's kind of object ({Body(plan.target)})";
             if (planned) report.Add(PrepareLevel.Changed, Subject(model), Check, $"no collision: it is made {from} and written into the FBX");
@@ -117,7 +128,7 @@ namespace SashaRX.MeshLab
         IEnumerator<float> Run(PrepareContext context, PrepareReport report, bool sliced)
         {
             string model = context.Target.ModelPath;
-            var plan = Choose(model, report, false, out string from);
+            var plan = Choose(context, report, false, out string from);
             if (plan == null) yield break;
             // What the steps before changed in the importer is imported first: the collider is made of the model as it is then.
             context.ImportPending();
@@ -128,20 +139,10 @@ namespace SashaRX.MeshLab
                 yield break;
             }
             ModelCollision made = null;
-            bool over = false;
-            try
-            {
-                using (var steps = maker(model, plan, sliced, result => made = result))
-                    while (steps.MoveNext())
-                        if (sliced) yield return steps.Current;
-                over = true;
-            }
-            finally
-            {
-                if (!over)
-                    report.Add(PrepareLevel.Warning, Subject(model), Check,
-                        "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
-            }
+            void Stopped() => report.Add(PrepareLevel.Warning, Subject(model), Check,
+                "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, the model is as it was");
+            using (var steps = PrepareMaking.Steps(() => maker(model, plan, sliced, result => made = result), sliced, Stopped))
+                while (steps.MoveNext()) yield return steps.Current;
             Report(model, from, made, report);
         }
 

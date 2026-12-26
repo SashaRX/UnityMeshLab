@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- Prepare, Fix: **Convert to Metres** (a recipe setting, on; older recipes get it too). An FBX exported in centimetres or another unit is converted to metres in the file itself, so the Units check passes, and the model in Unity stays as it was: size, places, meshes and their IDs, normals, UVs, bones, blend shapes, animation, and with them the prefabs and scenes that use it. The file is imported both ways and compared before it is replaced; on any difference it is left alone, with the reason. Mesh Compression rounds a compressed model's normals anew, within the error it had; the plan says so.
 - The window: tabs in two rows. The first row is what you work on (**Model**, **Surface**, **Level**), the second holds that group's tabs in the order the work is usually done; before, 13 tabs stood in one row in no order. Each group opens the tab it was left on, and a tab's tooltip says what it is for.
 - The **Start** tab: every job Mesh Lab does as a card in plain words, with the tab that does it. It opens the first time the window is used.
 - The **Guide**: a button at the top of the window opens a guide beside the tab, in English or Russian. It shows the page of the open tab, explains the control under the pointer, and gives lessons that point at each control and go on by themselves once the step is done. The same pages are on GitHub (`Documentation~/Guide`). Every tab has its page, and every tab of Model, Surface and Level a lesson; the lesson First steps in Mesh Lab is the tour of the window.
@@ -29,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Setup: typed names stay with their object while another one is looked at; a line counts the names not applied yet, and **Discard Names** puts the real ones back.
 - Cleanup: **Check Model**, the first button of the tab, runs every check at once, opens the folds with something found and says in one line what the model came to.
 - Cleanup: every line under Scene, Colliders and Material slots says what Fix does about it and has a tick to leave it out.
+- Cleanup: a line under Scene whose fix deletes an object starts without its tick, so Fix All deletes no object of the scene check unless you say so.
+- Cleanup and LOD Setup: before a fix or a rename is saved into a prefab, the prefab is copied to `Library/MeshLab/PrefabBackups`, and **Show Backup** under the choice of the prefab opens the copy. The newest 30 are kept. Without a copy nothing is saved.
 - Cleanup: after a fix the row is checked again by itself, and a line says what stayed and why.
 - Cleanup: the meshes with a problem stand under each Mesh Data row with their LOD; **Show** turns the previews to that LOD and points at the object.
 - Cleanup: a line on top counts the meshes changed and not saved yet: only Overwrite FBX keeps them, saving the scene does not.
@@ -38,6 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Undo Edit takes back the last edit of the tree, and every deleted node is listed with Restore until the tree is written.
 - reStruct: Ctrl / Cmd and Shift + click pick several rows of the tree; dragging, Delete and Merge Meshes take them together.
 - reStruct: moving a pivot keeps a copy of every file it changes, opened by Show Backup like every other write of the tab.
+- reStruct: **Parts keep their pivots** moves the model's own pivot alone, so a door already on its hinge stays on it. Off by default: the parts' pivots go along, as before.
 - reStruct: before a pivot is moved, scenes that are not open and place the model are named, since their copies would shift; you open them or go on anyway.
 - Collision: Undo and Redo for every change of a method, a kind of object or a setting.
 - Collision: the methods chosen for a model's parts and the tab's settings are there again after the window or Unity is closed, in a project without sidecars too.
@@ -45,7 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: Remove from FBX… takes the collision meshes out of the model's file, after the same question as every overwrite.
 - Collision: Made From chooses the level of the model the collision is made of.
 - Collision: an object selected in the scene picks its row, the picked row's colliders stand out in both views, and a long list of parts has a search field.
-- Collision: an object without a LODGroup is named as such, with a button that adds one.
+- Collision: a model without a LODGroup needs none: **Make Collision for** takes all its visible meshes as one level. Only where the meshes are named as LODs does the tab offer to add a LODGroup.
 - Collision: Tools > Mesh Lab > Collision > Open Collision Tab.
 - Collision: the tab says where the choices for a model are kept, on this computer or beside its FBX for the team.
 - Collision: a mesh that comes from no FBX file is said before Generate and on the save buttons, not only after pressing save.
@@ -75,6 +79,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Visibility: rows of objects not marked static say **(moves?)**, and the question before turning off counts them.
 - Visibility: **Scene Rules…** opens the project's rules for glass, doors and the player's layer from the settings and from the errors that need them.
 - Visibility: Player, Places, Objects and What blocks the view each have **Defaults** and say **(changed)**.
+- Visibility: the player belongs to the project. **Player** in Project Settings holds the numbers everyone starts from, so a level gives the whole team the same result; the tab may try others, and **Set for the Project** makes them the project's. The numbers a new project has are the ones the tab had.
 - Diagnostics: **Run UV2 Transfer and Capture It**, **Replay a Capture File…**, **New Suite**, and under each group what the last capture, sweep or report came to, with **Show File**.
 - Menu: Tools ▸ Mesh Lab ▸ **Project Settings…** opens the page of Mesh Lab.
 - Light Probes, Fine-tuning: pictures. Each group of settings has a live picture drawn from its values: how a room is read, where its probes stand, which are taken out, the open ground. A blue handle in a picture is the setting itself, dragged; a click on a lamp turns its probes on or off. A line under every setting says what more or less of it does, and the setting under the pointer lights up in its row and in the picture. The 16 settings of the open ground's old placement by rounds show only when that placement is chosen: the placement by structure never used them.
@@ -85,8 +90,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes, open ground: a new placement read from the structure of the air, on by default (Open ground: 0 Placement, **From the air's structure**). The air over every place the player gets to is read in cells of 1 m, in layers half a metre apart from 0.5 m to 3 m over the floor, each with its light: in the sun, in the sun's shadow, under cover, in a room. Cells of one light with nothing between them are joined into volumes, so a shadow is a body of air that ends further out low down than overhead. Each volume is outlined in the low and the high layer by one algorithm (the cells' edge traced, straightened to 0.75 m, its turns of 30° or more with faces of 1.5 m are vertices), and each vertex is a site a little inside its light: a corner of the shadow on both sides of it, the edge of a cover, a way into a room, a corner of a wall, a thing standing in the air (a van, a kiosk), the rim. The sites are chosen by one weight, their role's times how much the light changes across them, no two of one light closer than their role's spacing; a large volume gets a probe only where none of its own stands within 12 m. A last pass keeps each probe in its own light past the edge (every neighbour of its cell in the same light) and off the surfaces, and merges two of one light within 1 m into the heavier. Then the set is cleared from the colliders and measured once; a referee gives a probe only to a heavy error (a player's place outside the probes, or taking over half its light from behind a wall), at that place, none within 4 m of another it put; then the set is measured whole with the final pass; the rounds of the check, its clean-up and the passes across the sun's shadow are not run. Off: the placement by the check's rounds, as before. With Show Debug UI on, the Debug fold shows a layer of the air in the Scene view under the result, by light or with a shade per volume, and the report says how much air stands in each light. Not run in Unity yet.
 - Light Probes, open ground: the corners of objects. A thing that stands on the open ground and is no wall (a van, a container, a kiosk, a garage taken as an object: static, opaque, at least 1.2 m a side and high, at most 12 m) gets a low and a high probe off each of the four corners of its box, in the box's own axes, where the player's ground is open there and the corner is the object's body (a tree's crown gets none). These are structure, placed before the check and kept by priority like the shadow's and a cover's edges. On in the tab, off for code that builds the settings itself. Not run in Unity yet.
 - Light Probes, the Scene view: a level's thousands of probes read. The overlay in the Scene view's corner has a **Through walls** switch and a distance. With Through walls off (the default) the probes, their links and the problem places are drawn against the scene's depth, so those behind walls and floors are hidden, and a click goes only to a probe no surface stands in front of (tested by a ray for the few probes next to the mouse, never for the whole set). Probes farther from the eye than the distance (40 m by default, 0: any) are left out, a selected one staying; the links within it are gathered again only when the eye moves a tenth of it. The draft and the result alike; the debug view still sees through. Not run in Unity yet.
+- LOD Setup: Edges and Problems are looked for in the background, with progress and Cancel at the bottom of the window; the thresholds for tiny faces and short edges are applied on Enter or when the field is left.
+- LOD Gen uses the quads of a model imported with Keep Quads: whole edge loops go where the error allows it (20 to 35% fewer triangles on turned shapes within the same Pixel error, about as many as before on free forms), the diagonal of a quad is no hard edge, and Overwrite FBX writes the new levels as quads.
 
 ### Changed
+- **The namespace is `SashaRX.MeshLab`**, before `SashaRX.UnityMeshLab`: the Unity Asset Store takes no namespace with "Unity" in it. Models, sidecars, settings and saved window layouts are not touched. Your own scripts and build commands that name Mesh Lab need the new name, for example `-executeMethod SashaRX.MeshLab.PrepareBatch.Run`. If the instructions for AI agents are in the project, press **Add Agent Instructions** in Project Settings again. The assembly names have not changed.
+- The Console log: a batch run (CI, Prepare from the command line) logs at the default level with every category on, whatever the Log setting of the user's editor, and no longer writes that setting.
 - The Target line over a tab gives the names alone, so that the file at its end is not cut; the overrides are counted in its fold.
 - The window: a narrow window puts the canvas toolbar into two rows instead of pushing its last buttons past the edge, the column of settings starts at 330 pixels, and the title of a fold is no longer cut before the end of its line.
 - Get Version from main asks before it replaces a copy saved earlier, and is off, with the reason, while work runs.
@@ -154,7 +163,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: Make Colliders gives every collision mesh of the model in the scene its collider itself, with or without a Prepare recipe; Open Prepare… beside it opens the whole chain and says what its Apply does.
 - Collision: the 3D view keeps the model under its collision after Generate.
 - Collision: the kind of object Surface is called Ground / Shell; saved settings and recipes are read as before.
-- Collision: One Surface and Cut into Convex Pieces say that they stay on for the next model too; the other kinds of object are kept with the model.
+- Collision: **Ground / Shell** (One Surface) and its settings are kept with the model, as the other kinds of object are, and go to the team and to Prepare with its saved collision. The next model no longer opens this way. A model made so before opens on Automatic until you press Ground / Shell for it once.
+- Collision: Cut into Convex Pieces says that it stays on for the next model too.
 - Collision: the Method list of a piece explains only the methods it offers, and Cuts in a Row says that it stands at its maximum.
 - Collision: what Generate makes is called collision meshes, not colliders, and the One Surface estimate says how far off it is in mm, cm or m.
 - Prepare: a line per step instead of a box with a paragraph; Preview and Apply always stay in view under the column.
@@ -194,6 +204,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Foliage Normals: a changed setting keeps the result, marked as out of date, until it is made again or the setting is put back.
 - Foliage Normals: the Keep the Result box says what goes into the FBX for every scene and what Apply to Scene changes on this object only.
 - Foliage Normals: the choice in the Plant box is called Crown shape, and Likely Leaves Only is offered whenever something else is ticked.
+- Light Probes: the areas belong to the project. They are kept in `ProjectSettings/MeshLab/ProbeAreas`, a file for each scene to commit, and no longer under `Library/`, where a teammate did not get them and deleting `Library` deleted them. Areas drawn before go there by themselves the first time the scene's areas are read. Areas that version control brings while the window is open are read again, and a file changed meanwhile is never written over without a copy of it. The draft stays on this computer.
 - Light Probes: a new result is seen whole, and a line with **Show All** counts the probes left out; dark, missing and faulty probes are drawn through what hides them. Step 2 says in one box, **Rooms**, which rooms are calculated, and the button names the ones it finds. Cancel gives back the result from before. After a Bake starts with **Refine the Draft from the Bake**, and its checks are named by what they find.
 - Light Probes: a calculation goes on when another tab is shown, waits for that tab's job if one is running, and stops only when the window closes.
 - Light Probes: one name for each thing: Take Result on every button that does it, Light Probe Group, Cell size instead of Voxel size, Unneeded: off by less instead of Redundancy tolerance.
@@ -236,28 +247,81 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - FBX save: matching, seams, welds, smoothing, new levels and collision, and the writing of the file no longer hold the editor for seconds on a large model, and Cancel works until the new file is put in place.
 - FBX save: Unity imports one temporary copy of the model instead of two when lightmap UVs are saved, and a save no longer has Unity look through the project once more for each copy it deletes. In a large project each of these held the editor for half a second to two seconds.
 - FBX save and Prepare UV input: a single model is imported by the editor itself, also with Parallel Import on; it was handed to an import worker and waited for.
-- FBX save: the UV2 kept beside the FBX is read a mesh a step, so the editor is not held on a model of many meshes.
 - FBX save: the corners of each mesh are matched once instead of twice, meshes that are not loaded and need new lightmap UVs are split in one pass over the file, and files with many maps, many collision parts or meshes split into many materials are saved quicker.
 - Cleanup writes a fixed FBX in the background, so Cancel works meanwhile, and checks an FBX in less time and memory.
+- A model with a saved Projection UV2 is selected, undone and edited without a pause of 0.1 to 0.2 s for each 100,000 triangles; only the first read after a change checks its record.
+- UV2 Transfer: Save UV2 (Sidecar) and Try UV2 on the Model show their progress and can be cancelled. The model's FBX files are imported together, not one after another, and a Cancel never leaves the model without its UV2.
+- Overwrite FBX keeps the editor responsive while it reads the UV2 of a large model for its sidecar.
+- Visibility: Make Prefabs Without Them can be cancelled while it swaps the prefab instances in the level, and the status says how many were swapped.
+- UV2 Transfer: Make Lightmap UVs and Transfer to LODs measure and check each mesh in the background; the editor no longer stops for each of them.
+- LOD Gen makes the levels of a model's meshes side by side, so a model of many meshes is ready sooner; the levels are the same.
+- LOD Gen's live preview reads the model's meshes and builds the shown level a few at a time, so opening the tab on a heavy model no longer holds the editor, and it frees what it read when the tab is left.
+- LOD Gen's live preview stays when something else in the scene changes; before, any object made, renamed or moved made it start again.
+- Deleting generated LODs or making them again is faster in large scenes: one look through the loaded objects, not one per mesh.
+- LOD Setup: Use LOD0 as Collider is off when LOD0 has several meshes, since one collider takes one of them.
+- Cleanup, Check Model and Check: the meshes are counted in the background, so a dense mesh no longer stops the editor and Cancel works meanwhile. A mesh that many objects draw is read once.
+- Cleanup, Show works out only the meshes the previews show, a dense one in the background, and keeps what it draws, so the window stays quick with many marks.
+- Cleanup, Split Selected is faster on a mesh with many materials, and so is the save of a model with split meshes.
+- Cleanup asks for the FBX file of each mesh once, not once per file, when it checks a level.
+- Cleanup: the FBX geometry check, the material check and the False seams check are faster on large levels and on meshes with many UV islands.
+- Cleanup: the fixes of Mesh Data, Recalculate Normals / Tangents / Bounds, Optimize Mesh, Apply, Split Selected and Merge Selected no longer hold the editor from the first mesh to the last: they show their progress, Cancel leaves the model as it was, and one Ctrl+Z takes all of it back.
+- Cleanup: Fix and Reimport imports all the FBX files together in one job, which can be cancelled before the import begins.
+- Cleanup: the window stays quick on a root with thousands of meshes: lists of meshes scroll in a box of their own, and a list with ticks shows its first twenty lines, the rest behind Show All N Lines.
+- Cleanup: while new UV2 from UV2 Transfer is not saved, the fixes that change meshes are off and say why. A fix made then was missing from the FBX after Overwrite FBX.
+- Cleanup: Optimize Mesh leaves a mesh with lines or points as it is and says so in the Console; it emptied them before.
+- Overwrite FBX after a split spends less time in large scenes: data that can hold no reference is no longer read element by element.
+- UV2 Transfer: stretched islands are flattened on all processor cores but one, about twice as fast on four cores.
+- Hierarchical UV2: the editor stays usable while it runs, Cancel works in every stage, and applying it no longer makes the layouts only a benchmark's pictures need.
+- Hierarchical Probe: runs as a job with progress and Cancel at the bottom of the window.
+- Remesh & Bake, Collision Wrap: the voxel stage takes a fifth to two fifths less time, and a model just under the triangle budget is no longer refused.
+- After a rename, a move or a removal reStruct names the animation clips that find the node by its old path; the clips themselves are not changed.
+- A reStruct write holds the editor for less time: the model is imported once instead of twice, and the FBX and the scenes that use it are worked out in the background.
+- ReStruct no longer holds the editor when a heavy model or a part of it is selected, on a model of thousands of nodes, or while edits of a large tree wait for Apply Names & Hierarchy; the 3D view and the Scene view no longer stutter in Vertex mode or with many nodes.
+- ReStruct: Apply Pivot to FBX no longer holds the editor on a level that stands under one root.
+- Overwrite FBX after a split or a merge goes through the project's prefabs a step at a time, with Cancel, and with new LODs it reads the scenes and prefabs that use the model in the background before it renames LOD0.
+- Prepare's Scene Cleanup reads the files that use the model once, in the background, instead of once per object and image.
+- Move Collision to Model Origin (Changes FBX), Move Collision to Model Origin on Import (Sidecar) and Stop Moving Collision on Import (Sidecar) run over the selected models with progress and Cancel instead of holding the editor; the project's prefabs are read once for all of them.
+- LOD Setup: Move Collision to Model Origin and Put Back run as jobs with progress and Cancel instead of holding the editor.
+- UV2 Transfer: a chart that a LOD cut in pieces, a chart whose UV0 moved, tiled models and meshes of thousands of small charts transfer many times faster (a chart of 20,000 triangles in under a second instead of 25), and the LODs of a model share what is worked out from their source.
+- UV2 Transfer: a dense mirrored island is separated into its two halves. It was cut into many sectors, each with a seam and a place of its own in the lightmap.
+- UV2 Transfer: Separate Mirrored Halves works in the background, in Hierarchical UV2 too: a dense model no longer holds the editor, and Cancel stops it in the middle of a mesh.
+- Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
+- The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
 ### Deprecated
-- For scripts that call Mesh Lab: public members nothing in Mesh Lab uses are marked `[Obsolete]`, still work, and go in a later version. Whole types: `BorderPrimitiveDetector`, `UvMetricCalculator`, `SampleType`, `RegionSignature`, `UvShellData`, `TriangleMetrics`, `SourceMeshData`, `PointBinding`, `BorderPair`, `TriangleTransferResult`, `TargetTransferState`, `ShellColorModelPreview.PreviewShellCache` with its `Apply`. Of the saves: `ExportVertexColorsToFbx` of `MeshAssetOperations`, and the export and `ApplyUv2Public` methods of `UvTransferWorkflow` that only pass a call on to `MeshAssetOperations`. Of the geometry and UV classes: `CoverageSplitSolver.Solve` and `UpgradePoorCoverageToMerged`, `GroupedShellTransfer.TransferAsync` and the `Transfer` of source infos, `StripParameterization.Transfer`, `EdgeAnalyzer.FindHardEdgeVertices` and `FindBorderVertices`, `Uv0Analyzer.WeldUv0`, `WeldInPlace(Mesh)` and `SourceGuidedWeld`, `XatlasRepack.RepackUv` and `ApplyBorderInset`, `MeshoptNative.meshoptSimplify` with its two flags. The rest are single members of the window's view classes, of `VertexAOBaker`, `ValidationReport`, `MeshEntry`, `UvToolContext`, `TexturePackingFiles` and `UvProgress`; the compiler names each where it is used.
+- For scripts that call Mesh Lab: public members nothing in Mesh Lab uses are marked `[Obsolete]`, still work, and go all together in 2.0. Whole types: `BorderPrimitiveDetector`, `UvMetricCalculator`, `SampleType`, `RegionSignature`, `UvShellData`, `TriangleMetrics`, `SourceMeshData`, `PointBinding`, `BorderPair`, `TriangleTransferResult`, `TargetTransferState`, `ShellColorModelPreview.PreviewShellCache` with its `Apply`. Of the saves: `ExportVertexColorsToFbx` of `MeshAssetOperations`, and the export and `ApplyUv2Public` methods of `UvTransferWorkflow` that only pass a call on to `MeshAssetOperations`. Of the geometry and UV classes: `CoverageSplitSolver.Solve` and `UpgradePoorCoverageToMerged`, `GroupedShellTransfer.TransferAsync` and the `Transfer` of source infos, `StripParameterization.Transfer`, `EdgeAnalyzer.FindHardEdgeVertices` and `FindBorderVertices`, `Uv0Analyzer.WeldUv0`, `WeldInPlace(Mesh)` and `SourceGuidedWeld`, `XatlasRepack.RepackUv` and `ApplyBorderInset`, `MeshoptNative.meshoptSimplify` with its two flags. The rest are single members of the window's view classes, of `VertexAOBaker`, `ValidationReport`, `MeshEntry`, `UvToolContext`, `TexturePackingFiles` and `UvProgress`; the compiler names each where it is used.
+- RepackOptions.blockSize, RepackOptions.perturbStrength and RepackResult.overlapGroupCount have no effect and go with them.
 
 ### Fixed
+- When the model import step stays for collision, switching Sidecar UV2 Mode now offers to refresh the FBX files with saved UVs. A rejected preview at startup no longer leaves a model with only some of its lightmap UVs restored.
+- Try UV2 on the Model and Prepare now check that each requested mesh received its UV2. A failed preview restores the previous one. A script reload during startup resumes the remaining models. Reading an FBX for input keeps its pending UV2 even when a sidecar places collision at the root.
+- **Installing Mesh Lab no longer makes Unity import every model of the project again.** Mesh Lab was a step of every model's import, also with Sidecar UV2 Mode off, where it had nothing to do. Now it is one only while the mode is on, by the scripting define `MESHLAB_SIDECAR_IMPORT` in the Player Settings. Turning the mode on or off in Project Settings asks first and says that Unity then imports the models again, once. **On this update Unity goes through the models once more**, in every project that had Mesh Lab. In a project with the mode on, or whose sidecars keep collision at the model's origin, Mesh Lab adds the define by itself as the editor starts and says so in the Console: commit ProjectSettings. To save that project a second pass, add the define to the Player Settings before the update. With the mode off, Try UV2 on the Model and Prepare's UV2 step put the UV2 on the model right after its import, and again after a restart of Unity.
+- Save to FBX: an object added to an open scene, or a scene opened, while the file is being written is looked at too: one that uses a mesh the save takes out stops the save instead of losing its mesh.
+- Bake Collision to Origin and Move Pivot: a scene opened while they read the project stops them before the file is written.
+- Prepare, Fix: Scene Cleanup took out an empty dummy, a camera or a light that an animation moves, and its curves with it (an attachment point of a weapon, say). It stays now as long as the animation does, and the report says so.
+- Prepare, Fix: Convert to Metres compares the animation clips (keys, tangents, root motion, events) and the bone weights too before it replaces the FBX, and puts the original back if the converted file does not import.
 - UV2 Transfer: Make Lightmap UVs stopped with "Reverse UV supports triangle submeshes only" on a model imported with Keep Quads when Cut narrow junctions had something to cut. It runs now, and the result keeps the quads. Unfold mirrored halves and Sew cut pieces, which passed over such a model without a word, work on it too, and so does Reverse UV.
-- UV2 Transfer: a mesh with a submesh of lines no longer stops the run for all the others. It is packed without cuts and joins, and the Console names it.
+- UV2 Transfer: a mesh with a submesh of lines no longer stops the run for all the others. It is packed without cuts and joins, and the Console names it; a mesh of lines alone is left out of the pack.
+- UV2 Transfer: no new lightmap UV seam runs along the diagonal of a quad on a model imported with Keep Quads, but where the quad is folded sharply along it or one half would get far less light otherwise. The cuts of collapsed and mirrored shells, the rescue of overlapped faces and the faces that share LOD0's lightmap took the two halves of a quad one by one; a quad that came apart that way turned its whole material into triangles.
+- FBX save: one quad with an edited half on a model imported with Keep Quads no longer turns every quad of its material into triangles in the file; the others stay as they were. Quads whose own faces were changed and are triangles now are counted in a warning, and a collision mesh written again keeps its quads.
+- Models imported with Keep Quads work in every tab. Collision and Foliage Normals refused their quads or passed over them, Light Probes and Visibility did not see them, the UV canvas and the picking in the 3D view stayed empty over them, and triangle counts left them out. The 3D view picks a whole quad and shows no line across it.
+- Cleanup: Weld, Optimize Mesh, Unused Vertices, Duplicate Faces and the Colliders fix that takes extra attributes off keep the quads of a model imported with Keep Quads. All but Duplicate Faces turned them into triangles, and a repeated quad was not found.
+- Cleanup: the Colliders fix takes the extra attributes off a collision mesh made in the scene. It said so and left them on, and the next check found them again.
+- Cleanup: Split by Material and Merge Same-Material keep quads too, and take the quads and the triangles of one material together. A split made two objects of one name out of them, which could not be saved, and a merge left such a model out. Where the renderer shows its quads and its triangles of one material slot of the file in two materials, the save writes each into its own part; the triangles could be written into both. Material slots are compared with LOD0 by material part, so the same material standing in two slots of one level is no finding.
 - Diagnostics: Run UV2 Transfer and Capture It runs over the ticked meshes only, as Make Lightmap UVs does. It dropped the new UV2 of the others when that was not saved yet, and with nothing ticked it stopped with an error in the Console instead of saying so.
+- LOD Gen: on a model imported with Keep Quads the quads and the triangles of one material were taken for two materials, and the border between them was kept in every level. They are one surface now.
+- FBX save: after a save that gave a mesh another number of submeshes (quads and triangles of one material are two with Keep Quads), a renderer of an unpacked object kept its old material slots, and faces were not drawn or stood in the wrong material. It takes the model's.
 - LOD Gen: after a setting is changed, the box Result and the line over the save buttons say that the levels in the scene were made with other settings. The preview showed the new ones, and a save wrote the old ones without a word.
 - LOD Gen: Generate started at the wrong level in three cases. After levels made one run after another it went back to the first and deleted the later one; after Delete Generated LODs, and after an empty level was closed up, it started at a level of the model's own.
 - LOD Gen: an Undo of Generate on a model whose LODGroup is not a prefab's left the window with no model, and levels an Undo brings back counted as the model's own. The window keeps the model, and they are generated ones again, with Result and Delete Generated LODs.
 - LOD Gen: a level left out of UV2 Transfer counted as missing, and Generate replaced it unasked. It is kept as every level of the model is.
-- Third-party notices hold the text of the GNU LGPL for the Sobol sequence in CoACD, not only a link.
 - reStruct: writing a model's tree no longer holds the editor for half a minute over a large scene. Taking the removed nodes out of a scene of 77 MB and pointing it at the new ones took 23 s of the write; measured outside Unity on such a scene, the same work is some 20 times faster, with the same text as its result. The scenes with unsaved changes are saved one a step, with Cancel between them, and what the asset database says of binary files is kept on a worker. What is left is Unity's own calls, each of which holds the editor until it ends: saving the assets, saving a scene, importing the model, opening the scene again. The log names them as that.
 - reStruct: a write of the tree stopped with "the scene has unsaved changes; save it first" right after it had saved that scene. It goes on now. If it cannot, the message gives the reason that holds it now: a name being typed, another object selected, or the scene changed again after it was saved.
 - reStruct: deleting a LOD of a part shown by a LODGroup over several models (a car: its body, trunk and wheels) left empty slots in the group, and the part vanished at that distance. The nearest LOD left of the same part takes the slot, in scenes and prefabs, a wheel's own LOD and not another wheel's of the same name; a LOD deleted and replaced by one of its name in the same write stays at its level, and the new one is what other deleted LODs of the part find as the nearest. A level with nothing of its own left goes, and the level before it is shown over its distance too; it stays where a scene or a prefab sets the group's levels by number.
 - reStruct: in a project with Serialize Inline Mappings On One Line off (Project Settings, Editor) a write of the tree left what scenes and prefabs set on a renamed or moved node, or added to it, pointing at its old ID, where nothing is any more. It is followed now, as in other projects.
 - reStruct: the meshes of the rows picked in the tree are lit in the 3D view, also through the meshes over them (a collision mesh inside the body), unless they are the whole model. Before, only the pivot's cross said which part was picked.
 - reStruct: closing the window while a tree is written no longer closes the backup of that write before the last scenes and prefabs are in it.
+- The window: the UV canvas shows the UV layout of a model imported with Keep Quads. It drew the model from the front instead, in every channel, and the UV layer and the picking in the 3D view left its quads out. Where there is no layout to show, the line over the canvas says why: no UVs in the channel, or a mesh with lines or points, named in the tooltip.
 - The window: the list "Atlas per mesh" of UV2 Transfer no longer stands beside a tab that shows meshes of its own, where it picked nothing and a mesh marked in it looked like the part picked in the tab.
 - UV2 Transfer: after a run that failed or was cancelled the strip at the bottom showed a tick.
 - 3D canvas, Holes: the arrow back from All holes led to the last hole but one.
@@ -268,9 +332,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prepare: a preview no longer holds after Reset to Defaults or after the recipe's importer preset was changed.
 - Prepare: the line that says which files Apply writes, and the question before an FBX is replaced, also name the import settings that a new lightmap UV changes.
 - Prepare: a model the step LOD can make no LODs of (its mesh is on the file's root, or its LOD Group leaves a mesh out) says so in the preview instead of after an Apply. An LOD step that was stopped, or that wrote no LODs, after it had named the source nodes in the FBX now says that the file was changed.
+- Prepare: a model the step Collision can make no collision of (its mesh is on the file's root, or it has several LOD Groups) says so in the preview instead of after an Apply.
+- Prepare, Colliders: collision meshes are taken out of the prefab's LOD Group before they stop being drawn. Before, the group kept an empty entry for each one the import had put into it.
 - Prepare: Cancel in the first seconds of the step UV2 stops the making of the lightmap UV too. Before, it went on out of sight and kept the next operation from starting.
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.
+- Light Probes: less light from behind walls in rooms by a street. Many places each lit a little through a wall by one and the same probe now get one probe among them; before, each was looked at alone and left as it was.
 - Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.
 - xatlas-unity, a library of the editor, was copied into players' builds.
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.
@@ -322,6 +389,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - reStruct: Bottom Centre takes the side that faces the floor, also on models turned or scaled in their file.
 - reStruct: deleting a new empty node no longer deletes the model's nodes that were dragged into it.
 - reStruct: Bake Scale on the root of a file scaled by 100 says that the scale comes from the FBX, not that it is 1.
+- reStruct: renaming an object whose mesh another object shares, to a name another mesh bears, no longer gives both meshes one UV2 and one collision in the sidecar.
+- FBX save: a failure while the scenes and prefabs of renamed objects are read ahead no longer reports the written file as not written and leaves their references behind.
+- Moving collision to the model's origin: a prefab or a scene object changed by you while it runs is no longer put back to what it was before; it is left as it is and named in the Console.
 - reStruct: a change refused because Mesh Lab keeps UV2 or collision beside the FBX says how to end it. It asked for Overwrite FBX and came back after it.
 - reStruct: Rename and Create Empty open the tree and scroll to the row, so the name can be typed also with the box Model closed or the row out of view. Apply Names & Hierarchy takes a name still being typed.
 - reStruct: moving the model's pivot also names the closed scenes that add an object, a collider or a LODGroup to the model inside another prefab, and says when closed scenes are not looked for because the project does not save them as text.
@@ -468,8 +538,149 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Overwrite FBX no longer stops with an error when a renderer has one empty material slot more than an object the FBX gives no material.
 - On Windows, reading a read-only FBX no longer ends with an error and no longer leaves its temporary folder behind.
 - Cleanup no longer overwrites an FBX that another program saved while it was being cleaned; it keeps that save and says so.
+- Collision: a saved collider of more than 65,535 vertices keeps all its triangles when it is written into the FBX.
+- Apply UV2, Overwrite FBX and Remove Saved UV2 no longer save the materials, prefabs and other assets you had changed and not saved yet; only the model's sidecar is written, which is faster in a large project.
+- UV2 Transfer: on an import after the model got more vertices at a UV seam, such a vertex takes the lightmap UV of its own side of the seam; before, it could take one of another chart up to 1 cm away, a streak in the bake.
+- UV2 Transfer: a model imported with Keep Quads keeps its quads when its saved UV2 is put back on import; they became triangles where UV seams had been welded.
+- With Sidecar UV2 Mode on, an import no longer warns 'Unity MODIFIED mesh after postprocessor' for meshes nothing has changed, and no longer reads every mesh again to find that out.
+- No more 'sidecar auxiliary UV channel -1 is invalid' warning for each mesh on Apply UV2 and on import.
+- A mesh that several objects of a model share takes its saved UV2 once on import, without the false warning that its FBX geometry has changed.
+- UV2 Transfer: with Sidecar UV2 Mode off, trying Apply UV2 again and again no longer fills the memory with the UV2 of every try.
+- UV2 Transfer: when Save UV2 (Sidecar) or Try UV2 on the Model fails half way, the model gets back the UV2 it had, and the tab says why it failed.
+- Overwrite FBX on a model without a LODGroup: an object keeps its own mesh when another mesh of the file has the same name.
+- Overwrite FBX on a model of several files: after a save of only some of them the scene shows the files' meshes, and the changes of the other files can still be saved or tried.
+- Overwrite FBX on a model of several files: a file that already holds its result counts as saved, so it no longer leaves the whole save unfinished.
+- Overwrite FBX: an edited mesh that stays in the scene after a save keeps the number of components of its UV sets.
+- Overwrite FBX: a rebuild that is taken back puts the FBX and its .meta back whole or not at all.
+- Opening the Mesh Lab menu with many assets selected no longer loads them.
 - ReStruct: when the FBX was written but its `.meta` could not be put back or a leftover file could not be deleted, the tab says that the file is written, keeps the backup, and the paths kept beside the FBX follow the new names. It said that nothing was written.
 - FBX save: import settings applied in the Inspector while an FBX is being written are kept.
+- UV canvas: Island Match is painted on the islands in the Lightmap preview, not at the UVs as they are in the mesh.
+- The canvas: the Validation fill checks the meshes in the background and once, with a count of those that are in; it held the window, and every tick in the mesh list checked all of them again.
+- UV2 Transfer: a tick, a click on a mesh name or a finished LOD no longer measures the whole model's surface again.
+- UV2 Transfer: the mesh list no longer slows the window on a model of hundreds of meshes.
+- UV2 Transfer: Make Lightmap UVs can be cancelled, and shows its progress, from its first stage on; the save buttons and other tabs' work wait for it.
+- UV2 Transfer: Make Lightmap UVs no longer holds the editor for a whole dense mesh while it checks UV0, orders triangles, joins false seams, finds islands and separates mirrored halves; the results are the same.
+- UV2 Transfer: Make Lightmap UVs copies and compares meshes in short steps, and only the ticked ones.
+- UV2 Transfer: a run cancelled between two LODs of the transfer is a cancelled run, not a complete one, and the LODs it reached are shown as holding a new UV2.
+- UV2 Transfer: Repack stops at a Cancel while it prepares the meshes, and no longer finishes all of them in one frame.
+- UV2 Transfer: one Cancel stops Repack Only with Atlas per mesh on; it stopped only the mesh being packed, and the next ones went on.
+- UV2 Transfer: Transfer to LODs that is cancelled or fails no longer leaves other LODs with the UV2 of the layout before, which a save then wrote into the FBX.
+- UV2 Transfer: when Transfer to LODs fails at a later LOD of a model that keeps LOD0's own lightmap UV, the LODs it made can be saved or discarded.
+- UV2 Transfer: an Undo while the lightmap UVs are made stops the run and says so; it went on over the meshes read again and ended as complete, or failed on a mesh that was gone.
+- UV2 Transfer: discarding a new UV2 also drops what its check found and the record of a Reverse UV result no file has.
+- UV2 Transfer: the UV spot in the Scene view stands in the right place for UV2 to UV7 too.
+- UV2 Transfer: the UV spot in the Scene view finds the point under the mouse on meshes over 100,000 triangles and on faces of a fraction of a millimetre.
+- Prepare: a Cancel during the UV2 step stops the UV2 pipeline behind it too.
+- Generate LODs no longer saves the project's other unsaved assets.
+- LOD Setup: Remake This Level and Normalize work on the model's own meshes while a preview is shown; before, a level could take the preview's colours or a part could lose its scale.
+- LOD Setup: an Undo, a rename or a level edit while Show on Model is on no longer leaves the model without its meshes in the window.
+- LOD Setup: turning Show on Model off is fast on an instance of a large prefab.
+- LOD Setup: the dots on unused vertices no longer slow the Scene view down.
+- LOD Setup: Check before Saving no longer shows another model's results, or those from before a repair in another tab.
+- LOD Setup: a typed name stays in its field until it is written, and one the prefab has already leaves its field and says why nothing changed.
+- LOD Setup: Normalize on an instance of a prefab or model leaves the levels of a part side by side, with no errors and no empty objects.
+- LOD Setup and Cleanup: a mesh moved off the root into its own child keeps its layer, and Normalize also keeps its light probe, rendering layer and lightmap settings.
+- LOD Setup: Use LOD0 as Collider takes the model's own mesh, not a working copy of UV2 Transfer that later goes away.
+- LOD Setup: Move Collision to Model Origin and Put Back wait while a job or a save runs.
+- LOD Setup: a level made again no longer leaves the generated mesh it replaced in memory.
+- LOD Setup and LOD Gen: a level whose transition height is corrected, or a LODGroup that is compacted, keeps the levels' cross-fade width.
+- LOD Setup's names, Normalize, Convex, Hide Collision Meshes and rebuilt LOD levels, and a level LOD Gen remade, are recorded as overrides on a prefab instance, so they are kept when the scene is loaded again.
+- Triangle counts are right for models with quads in LOD Setup, LOD Gen, Cleanup, UV2 Transfer, the Collision tab and the smoke run (1,000 quads were shown as 1,333 triangles, now 2,000), and Normalize no longer orders such parts wrongly.
+- LOD Gen: a first level found by its error alone says the limit it was asked for, not a limit of 1 triangle, and is no longer marked as a warning when it meets that limit.
+- Prepare says that source nodes were renamed in the FBX when no LOD was written or the run was cancelled after it, and no longer lists such a model as having lost its LODs.
+- The LOD distance timing report writes its numbers the same on every computer.
+- Cleanup, Same material: with a material preview on (Checker, Shells), Split and Merge took the preview's material for the objects' own.
+- Cleanup, Merge Selected: a merge into the object that holds the LODGroup renamed the whole model. The object keeps its name.
+- Cleanup, Split Selected: the parts keep the layer and the tag of the object they come from.
+- Cleanup, Split Selected: the parts of a mesh on the model's own object stay inside the model; they were put beside it.
+- Cleanup, Split Selected: a mesh that changes while the split runs stays whole with a warning, and the others are split.
+- Cleanup: an Undo of a split takes the meshes of its parts with it; they stayed in memory until the editor was closed.
+- Cleanup: checking Empty submeshes or Scale, size again no longer removes the note that names the meshes that could not be read.
+- Cleanup, Scene: Fix no longer deletes an object the prefab has when the LODGroup is below the prefab's root or when the object was renamed in the scene.
+- Cleanup: a mesh fix after two material slots were joined keeps them joined; it brought the old mesh back on a renderer with fewer materials.
+- Cleanup: fixes of materials, collision renderers and names on a prefab's copy in the scene are recorded as its overrides.
+- Cleanup: an empty submesh of an FBX's mesh is reported without a Fix; removing its slot made Overwrite FBX refuse the whole file.
+- Cleanup: zero normals on faces smaller than half a millimetre can be fixed.
+- Cleanup: Fix of False seams and Optimize Mesh keep lightmap seams, mirrored tangents and colour edges where UV0 is continuous; before, they joined such vertices and one of the two values was lost.
+- Cleanup: a mesh with blend shapes keeps them and one with bones its weights: False seams offers no Fix for a mesh with blend shapes, and says why.
+- Cleanup: a UV channel that holds its data in the third and fourth number is no longer called empty and removed.
+- Cleanup: Merge Selected no longer puts a material back that was replaced since the check; an object with another material by now is left out, with a line in the Console.
+- Cleanup: Ctrl+Z while a check or a fix runs stops it, instead of letting it go on with a model that was read again.
+- Cleanup: the Weld field is off while a check or a fix runs, so a fix cannot end in another mode than its check began with.
+- Cleanup: the 3D view shows the result of a second fix too, such as Recalculate Normals after Recalculate Tangents.
+- Cleanup: removing unused vertices keeps quads, line and point submeshes, and the size of the UVs and colours; before, quads became triangles and the mesh could get larger. The fix of false seams keeps quads too.
+- Cleanup: Fix Colliders no longer takes the normals, UVs and colours off a mesh that another object is drawn with; the collision object gets a copy of its own, and Undo takes that copy away again.
+- Cleanup: checking the colliders of a level with hundreds of collision meshes no longer holds the editor for seconds.
+- UV2 Transfer: a mesh without triangles no longer closes Unity during the repack; it is left out and named with "no triangles".
+- UV2 Transfer: Cancel stops a repack while its islands are still being prepared, and the strip says which island it is at.
+- UV2 Transfer: Largest island (px) is measured in pixels of the lightmap; at the default packing precision an island was cut to a quarter of the length typed. Changes the layout of a model that has the limit set.
+- UV2 Transfer: Pixels per UV unit gives the pixels asked for at every packing precision, and islands that do not fit no longer land on one another: the layout takes the next lightmap size that holds them, with a warning. Changes the layout of a model that has the setting on.
+- UV2 Transfer: a mirrored part whose texture UV island is tiny is cut along its mirror instead of through its middle.
+- UV2 Transfer: a source mesh without normals no longer fails the transfer when the log level is Verbose.
+- UV2 Transfer: the chart count of a repack of several meshes is each mesh's own.
+- Remesh & Bake: the xatlas unwrap works again after a UV2 pack was cancelled or ran out of time.
+- Hierarchical UV2: applying it keeps the material slots, all UV channels, skin weights and blend shapes of a mesh.
+- Hierarchical UV2: a LOD whose first renderer slot is empty, LODs above an empty level and models with Read/Write off get their UV2. One with blend shapes or skin weights and Read/Write off is refused with the reason: it would have lost them.
+- Hierarchical UV2: islands no longer lie on one another when there are more than the atlas holds; the layout is made smaller to fit, with a warning. Dense models are no longer refused.
+- Hierarchical UV2: every UV0 island of a shell keeps the place and the spacing it was packed with, on every LOD. The islands of one shell were moved off their places together, up to landing on one another.
+- Hierarchical UV2: a UV0 island that only the finer LODs have gets a place of its own in the lightmap; it could lie outside of it.
+- Hierarchical UV2: the sides of a regular tube whose angle is the shell angle limit (twelve sides at 30°) stay one shell, wherever the model stands in the scene. They fell apart by rounding. The layout of such models changes.
+- Hierarchical Probe: it reports on the shells the repack itself finds, and faces without area no longer count as parents. On curved models its shells are fewer and larger than in older reports.
+- ReStruct also follows references and overrides that Unity wrote over two lines, a reference behind a very long field name included; a rename or move lost them before.
+- ReStruct finds a renamed or removed part in a scene or prefab past a text that Unity wrapped before a quote; the references after it were left as they were, and a removal could take unrelated objects with it.
+- Presets that hold a mesh or a node of the model follow a rename in reStruct and are seen by its checks.
+- Renaming or merging away one of two nodes of the same name no longer loses what scenes and prefabs set on the other, and the second one can be renamed too.
+- The only loaded scene is opened again after a reStruct write when unloaded scenes are listed beside it (its next save put the old references back), and scenes opened again keep their place in the Hierarchy.
+- An open scene with unsaved changes that does not use the model is no longer saved by a reStruct write.
+- ReStruct: Turn the Part takes the part's children along with its mesh; where a scene or a prefab places a child of the part itself or adds an object or a collider to it, the turn is refused and names the files.
+- A part tilted a little and far from the origin can be turned to the model's axes in reStruct.
+- ReStruct: Bake Scale on the root keeps the distances at which the model's LODs switch where a scene or a prefab sets the size of the model's own LODGroup.
+- ReStruct: a click on empty space keeps the picked part and the new pivot placed on it.
+- ReStruct: a write that fails after the FBX was replaced says that the file is written and keeps its backup.
+- Prepare: a map put beside the model after its first run is found, so its embedded copy can be removed from the FBX.
+- UV2 Transfer: Cancel stops a transfer in the middle of a heavy mesh too, and a slow transfer is no longer stopped as if it hung.
+- UV2 Transfer: on a model whose source mesh has over about 20,000 triangles, pieces that came out stretched or folded were never repaired, and nothing said so.
+- UV2 Transfer: a piece of a dense chart that a LOD cut in two no longer takes the lightmap of another part that shares its texture.
+- UV2 Transfer: a piece of a LOD matched by the LOD before it is no longer sent to a far part of the model when another piece claims its place.
+- UV2 Transfer: belts, straps and trims made of small faces take their lightmap UV from the right place on the source; several of their points got one place in the lightmap, or that of the back side.
+- UV2 Transfer: a belt or a trim that stands upright along the model's axes is transferred as a strip too; it was skipped with a warning in the Console.
+- UV2 Transfer: large islands of a lightmap UV that lie on one another are found. The check passed over them, and Check & Save called such a result good.
+- UV2 Transfer: an island cut by hard edges is no longer reported as overlapping itself.
+- UV2 Transfer: when too many faces lie on one another to check them all, Check & Save says that not every overlap was looked for instead of calling the result good, and so does the status bar of the Validation fill.
+- UV2 Transfer: the check of a lightmap UV with many turned islands or tens of thousands of loose cards takes about half a second instead of holding the editor for up to 20 seconds.
+- UV2 Transfer: Separate Mirrored Halves on a mesh with hundreds of mirrored islands takes a fraction of a second instead of several seconds.
+- UV2 Transfer: Separate Mirrored Halves no longer holds the editor for tens of seconds on a large island whose faces all lie on one colour of a palette texture.
+- UV2 Transfer: a small part whose lightmap island was evened out keeps its own place in the LODs; a LOD's part could take the lightmap of another part on the same texture.
+- UV2 Transfer: Separate Mirrored Halves keeps the format of a mesh's UVs and colours; its UV channels came out twice as wide, in a saved mesh too.
+- UV2 Transfer: with Separate on every LOD (debug), an island of a LOD that fits none of the source LOD's cuts is separated too, not only when no island fits.
+- UV2 Transfer: when the triangles of a mesh cannot be put in order before the transfer, the log says why.
+- A mesh that a run takes past 65,535 vertices keeps all its faces; those using the added vertices were lost.
+- Repack: the stretched charts of small models, under about half a metre, are repaired too; every such repair was refused.
+- Repack: a chart whose UV0 is collapsed is unfolded whatever the order of its triangles; some were left collapsed or stretched.
+- Repack: the log's line about hard edges is right for small, dense props too; a flat sheet of small faces was named, and a box of still smaller ones was not.
+- Cleanup: Optimize Mesh leaves a mesh with a skin, blend shapes, lines or points as it is and says why; it lost them and reported success. A UV channel of one number is no longer lost.
+- LOD Setup: Edges on the model no longer counts every edge inside a surface as a UV foldover. The line of a mesh is yellow only for edges shared by three or more faces.
+- Vertex colour and ambient occlusion: Smooth in Space no longer counts a neighbour near the model's axes twice, which pulled the shading to one side there.
+- ReStruct: a change of a model with embedded maps, or of one saved in the other FBX format than the project's, no longer holds the editor while the file is written. What changes in the open scenes or in the file meanwhile still stops the write.
+- After a save of generated LODs, writing LOD0's name into the FBX no longer holds the editor: the project is searched and the file edited in the background. Cancel before the file is replaced leaves the name to the next save, which writes it also when the model holds no other edit.
+- After a save of a mesh split by material, large open scenes no longer hold the editor while they are searched for what refers to the parts.
+- Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
+- Reverse UV with Fill the square keeps the atlas it has already packed when a denser try fails its check; the run ended without lightmap UVs for any LOD.
+- Reverse UV: faces a few millionths of a pixel thick no longer end the run without lightmap UVs for any LOD.
+- Reverse UV: a submesh of lines or points is left out of the result with a warning; it ended the run without lightmap UVs for any LOD.
+- Reverse UV with Details may overlap: a tighter atlas is no longer dropped because of a face too thin for the lightmap's coordinates, and a repaired piece is no longer laid mirrored when its healthy faces are only a sliver.
+- Reverse UV: the editor goes on while a run with Details may overlap is prepared, while the meshes are made and while the finished layout is checked, and Cancel is heard there.
+- Reverse UV: dense meshes with many thin faces, and charts in many loose pieces, take a fraction of the time; the results are the same.
+- UV2 Transfer: Prepare with Transfer, Details may overlap, Fill the square and Search distance are kept like the other settings; a script reload, a reopened window or another model put them back to their defaults.
+- UV2 Transfer: Make Lightmap UVs no longer holds the editor while it looks for the cuts of a dense mesh (collapsed shells, and Cut narrow junctions), and Cancel stops it there.
+- UV2 Transfer: Sew cut pieces and Unfold mirrored halves no longer hold the editor on a surface of hundreds of small pieces, and Cancel stops them.
+- UV2 Transfer: Sew cut pieces and Unfold mirrored halves join a surface whole whatever the order of its vertices; pieces of several UV densities could stay apart.
+- UV2 Transfer and Reverse UV: Cut narrow junctions cuts a chart turned against the UV axes like the same chart unturned; a T of 600 triangles came out in 19 to 52 charts instead of 2.
+- UV2 Transfer: repairing the bad faces of a dense LOD no longer holds the editor, and Cancel leaves the LOD as it was.
+- UV2 Transfer: a mesh repaired for a model that was read again meanwhile no longer stays in memory; the run ends there.
+- Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
+- Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.
 
 ### Added
@@ -685,6 +896,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ### Removed
 - Collision tab: the **Shapes** mode, which cut a model's parts into boxes, with its One Mesh / Convex Hulls switch, Max Shapes and the **Dynamic** and **Dynamic Light** presets built on it. A moving object takes **One Shape** (above), or **Convex Decomp** where one shape does not follow it, until a shape per part comes with the tab's tree of parts. The generator itself (`CollisionShapes`) stays in the code for the joins, boxes and hulls the proxy uses.
+- UV2 Transfer: Align to 4×4 blocks, which took room and put no island on a block of a compressed lightmap. A model saved with it on is packed without it at its next run.
 
 ### Fixed
 - The FBX save's time line in the log (`[FBX Export] '…' written 4.20 s: …`) writes its seconds with a point whatever the system's language. EditMode tests that failed on the self-hosted runner on main (12 of 5179) brought in line with the code: a reflected call with an optional argument, an additive scene refused beside the unsaved untitled one, counts of left-behind workers kept from earlier tests, a fixture that did not test what it says (a false seam whose halves read as instance copies), a test stricter than the collision proxy's own check, and a LOD level that can only equal the reduced source once the shape is at its simplest. A rename test that fails with its job running no longer blocks every job after it. Exporting a colour variant again with nothing changed no longer fails with "FBX export failed": the file already holds it, and its Prefab Variant is made over it.

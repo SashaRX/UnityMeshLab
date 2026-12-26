@@ -35,6 +35,9 @@ namespace SashaRX.MeshLab
             if (barycentrics.Length != sourceFaces.Length * 3 || uv.Length != barycentrics.Length)
                 throw new ArgumentException("Refined reverse corners do not match their source face map.");
             var triangles = source.triangles;
+            // Every face as it was: a Quads submesh (Keep Quads) keeps its quads. A subdivided one is new triangles.
+            var topology = KeepsFaces(sourceFaces, barycentrics, triangles.Length / 3) ? SubmeshTopology.Capture(source) : null;
+            if (topology != null && Array.IndexOf(topology.FirstHalves(), true) >= 0) uv = JoinRounding(triangles, uv);
             var samples = new List<Sample>(); var pixels = new List<Vector2>(); var indices = new int[uv.Length];
             var remap = new Dictionary<(int, int, int, Vector3, Vector2), int>();
             for (int i = 0; i < indices.Length; ++i)
@@ -58,8 +61,12 @@ namespace SashaRX.MeshLab
                 var parts = Enumerable.Range(0, source.subMeshCount).Select(_ => new List<int>()).ToArray();
                 for (int f = 0; f < sourceFaces.Length; ++f)
                     for (int k = 0; k < 3; ++k) parts[faceSubmeshes[sourceFaces[f]]].Add(indices[f * 3 + k]);
-                output.subMeshCount = parts.Length;
-                for (int sub = 0; sub < parts.Length; ++sub) output.SetTriangles(parts[sub], sub, false);
+                if (topology != null) topology.Apply(output, indices);
+                else
+                {
+                    output.subMeshCount = parts.Length;
+                    for (int sub = 0; sub < parts.Length; ++sub) output.SetTriangles(parts[sub], sub, false);
+                }
                 output.bindposes = source.bindposes;
                 CopyBlendShapes(source, output, samples);
                 CopyWeights(source, output, samples);
@@ -68,6 +75,44 @@ namespace SashaRX.MeshLab
                 return output;
             }
             catch { UnityEngine.Object.DestroyImmediate(output); throw; }
+        }
+
+        /// <summary>Whether the map names every face once, in order, each by its own corners.</summary>
+        static bool KeepsFaces(int[] sourceFaces, Vector3[] barycentrics, int faceCount)
+        {
+            if (sourceFaces.Length != faceCount) return false;
+            for (int f = 0; f < faceCount; ++f)
+                if (sourceFaces[f] != f || !barycentrics[f * 3].Equals(Vector3.right) || !barycentrics[f * 3 + 1].Equals(Vector3.up)
+                    || !barycentrics[f * 3 + 2].Equals(Vector3.forward)) return false;
+            return true;
+        }
+
+        /// <summary>The squared UV distance that is rounding: far below a texel of any atlas.</summary>
+        const float Rounding = 1e-12f;
+
+        /// <summary>Whether two UVs are one place but for rounding.</summary>
+        internal static bool SameUv(Vector2 a, Vector2 b) => (a - b).sqrMagnitude <= Rounding;
+
+        /// <summary>
+        /// Faces placed one by one give a vertex they share values apart by rounding alone. Between the halves of
+        /// a quad that would be a seam on its diagonal, and the whole submesh triangles: they take one value.
+        /// </summary>
+        static Vector2[] JoinRounding(int[] triangles, Vector2[] uv)
+        {
+            var joined = new Vector2[uv.Length];
+            var values = new Dictionary<int, List<Vector2>>();
+            for (int i = 0; i < uv.Length; ++i)
+            {
+                if (!values.TryGetValue(triangles[i], out var held))
+                {
+                    held = new List<Vector2>(1);
+                    values.Add(triangles[i], held);
+                }
+                int same = held.FindIndex(value => SameUv(value, uv[i]));
+                if (same < 0) { same = held.Count; held.Add(uv[i]); }
+                joined[i] = held[same];
+            }
+            return joined;
         }
 
         static void CopyStreams(Mesh source, Mesh output, List<Sample> samples)

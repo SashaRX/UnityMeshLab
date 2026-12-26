@@ -63,7 +63,8 @@ namespace SashaRX.MeshLab.Tests
             string firstJson = ProbeDraft.PathFor(ProbeDraft.Folder, FirstPath);
             if (File.Exists(firstJson)) File.Delete(firstJson);
             foreach (string scene in new[] { PathA, PathB, FirstPath })
-                if (File.Exists(ProbeDraft.PathFor(ProbeAreaSet.Folder, scene))) File.Delete(ProbeDraft.PathFor(ProbeAreaSet.Folder, scene));
+                foreach (string file in new[] { ProbeDraft.PathFor(ProbeAreaSet.Folder, scene), ProbeAreaSet.PendingPath(ProbeAreaSet.LocalFolder, scene) })
+                    if (File.Exists(file)) File.Delete(file);
             if (Directory.Exists(ProbeDraft.Folder))
                 foreach (string json in new[] { JsonB, firstJson })
                     foreach (var recovery in Directory.GetFiles(ProbeDraft.Folder, Path.GetFileName(json) + ".*.incoming.json"))

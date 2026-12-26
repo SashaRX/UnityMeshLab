@@ -686,12 +686,7 @@ namespace SashaRX.MeshLab
             return Mathf.Max(distance * 0.25f, (hit.t + eps) * 0.85f);
         }
 
-        static long Triangles(Mesh mesh)
-        {
-            long total = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub) total += mesh.GetIndexCount(sub) / 3;
-            return total;
-        }
+        static long Triangles(Mesh mesh) => MeshFaces.TriangleCount(mesh);
 
         // ── UV ──
 

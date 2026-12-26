@@ -228,6 +228,7 @@ namespace SashaRX.MeshLab.Tests
                 if (atDensity) options.densityResolution = (float)needed;
                 var result = XatlasRepack.RepackMulti(new[] { mesh }, options)[0];
                 Assert.IsTrue(result.ok, result.error);
+                Assert.AreEqual(tiles, (int)result.chartCount);
                 SourceTextureUvMetric.NormalizePackedLightmap(mesh, result.atlasWidth, result.atlasHeight);
                 // The UVs are normalized by the packed atlas: a side past the reported one scales it down.
                 double scale = result.resolution * (double)options.internalOversample / Math.Max(result.atlasWidth, result.atlasHeight);
@@ -366,7 +367,8 @@ namespace SashaRX.MeshLab.Tests
             return options;
         }
 
-        static void RequireNative()
+        /// <summary>Ignores the test where the xatlas library is missing or a pack of the editor uses it: the check drops the atlas in hand.</summary>
+        internal static void RequireNative()
         {
             if (!XatlasRepack.TryAcquireNativeSession()) Assert.Ignore("xatlas native session is busy.");
             try { XatlasNative.xatlasCreate(); XatlasNative.xatlasDestroy(); }

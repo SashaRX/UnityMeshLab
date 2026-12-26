@@ -307,7 +307,8 @@ difference. Each measured on the 23 models as the method of every part:
   has nothing to gain from it: it comes back as its source mesh (1,176 triangles), where Static Prop makes 175 and
   Rubble 316.
 - **Surface**, the sixth preset, is the One Surface way at its defaults and no plan of parts. Its button says **Ground /
-  Shell**.
+  Shell**. The plan keeps it with its settings (`CollisionPlan.OneSurface`), beside the rows of the parts, so a model
+  stays one surface for the team and in Prepare; Convex Pieces alone is a setting of the project.
 
 ### The model's triangle limit
 
@@ -423,7 +424,16 @@ same cache.
 CoACD and V-HACD, kept as the third way for a model no method of the plan suits. It stood five times farther from the
 models than a hand-made collider, filled openings, took up to 164 s for one model and made nothing for a mesh of two of
 them. **Cutting Method** chooses between CoACD (**By Planes**, the default) and V-HACD (**By Voxels**); a piece that is
-not closed is cut by voxels either way. Three buttons set it up:
+not closed is cut by voxels either way.
+
+CoACD is built with two parts of ours (`Native~/src/coacd/`), so that the package holds nothing under the LGPL or the
+MPL: the triangulation that closes a cut, in place of the CDT library, and the Sobol points, in place of its `sobol.cpp`.
+The points are the same to the bit. The triangles of a cut can come in another order, so the hulls differ about as much as
+with another seed. Measured on 2026-12-24 outside Unity, 24 closed shapes (12, as they are and turned), 3 seeds each,
+concavity 0.05: the same shapes were cut and the same one was refused before and after, the number of hulls was
+692 before and 687 after in all (the middle of each three), and it took no longer.
+
+Three buttons set it up:
 
 - **Detailed**: the decomposition alone, 16 hulls.
 - **Coarse Pieces**: the mesh's elements grouped and prepared before the decomposition, 8 hulls.
@@ -476,6 +486,22 @@ The table of each model is in the history: `git show fa3b76c4:Documentation~/COL
 What it left is in use: `Absorb`, `Join`, `Box`, `Hull` and `Sheet` of `CollisionShapes` are the joins, boxes and hulls
 of the proxy, the compound and the single shape. `Build` itself is called only by its tests and the bench, to compare
 with.
+
+## Turned down: using the quads of a Keep Quads import
+
+A model imported with Keep Quads is read as its triangles, and its colliders are those of the same model imported without it
+(`KeepQuadsTabsTests`). Using the quads for more was measured outside Unity on 2026-12-24, on 12 quad models, with what every
+surface here goes through, `CollisionSimplifier`:
+
+| Tried | Result |
+|---|---|
+| Whole edge loops out before the reduction (as LOD Gen does), Max Error 0.5, 1 and 2% | 0 to 12% fewer triangles, the distance to the model grown by about the same share; heavier on some |
+| The same at a limit of 256 triangles | the same fit |
+| A quad's diagonal never a shape edge | 0 to 3% fewer triangles |
+| Convex shapes | nothing to use: a hull stands on the points, whichever way the faces are cut |
+
+A collider keeps no seams and no normals, so the simplifier already takes the rings out where the error allows it. A
+MeshCollider works on triangles, so quads in the collision mesh would save nothing either.
 
 ## Measuring again
 

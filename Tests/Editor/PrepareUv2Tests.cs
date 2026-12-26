@@ -3,11 +3,13 @@
 // steps of a job it gives the editor its frames; one call in the editor itself makes nothing; and, on an exported FBX
 // with two levels, the making itself: the UV2 applied and kept in the sidecar.
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.MeshLab.Tests
@@ -205,7 +207,17 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void TheMaking_AppliesTheFullPipelinesUv2_AndASecondRunLeavesIt()
         {
-            Assume.That(ModelUv2.Kept, Is.True, "with sidecars off the UV2 is kept for one import only");
+            bool mode = ModelUv2.Kept;
+            try
+            {
+                if (!mode) PostprocessorDefineManager.SetEnabled(true);
+                CheckSavedUv2();
+            }
+            finally { if (!mode) PostprocessorDefineManager.SetEnabled(false); }
+        }
+
+        void CheckSavedUv2()
+        {
             int scenes = UnityEngine.SceneManagement.SceneManager.sceneCount;
             Assert.IsFalse(ModelUv2.Has(Model));
             int meshes = WorkingMeshes();
@@ -225,6 +237,87 @@ namespace SashaRX.MeshLab.Tests
                 "the pipeline's meshes go with the instance, also those of the entries Apply's refresh replaced");
             Assert.IsFalse(PrepareRunner.Preview(PrepareTarget.ForAsset(Model), new IPrepareStep[] { new Uv2Step(UvTransferWorkflow.MakeForModel) }).Changes,
                 "a second run changes nothing");
+        }
+
+        [Test]
+        public void PrepareWithoutSidecarsShowsBothLevelsUntilTheNextImport()
+        {
+            bool mode = ModelUv2.Kept;
+            string path = Model;
+            try
+            {
+                if (mode) PostprocessorDefineManager.SetEnabled(false);
+                ModelUv2 made = null;
+                using (var steps = UvTransferWorkflow.MakeForModel(path, false, result => made = result))
+                    while (steps.MoveNext()) { }
+                Assert.IsNotNull(made);
+                Assert.IsTrue(made.applied, made.refusal);
+                Assert.IsFalse(SidecarStore.Exists(path));
+                var entries = UvTransferTriedImports.Entries(path);
+                Assert.AreEqual(2, entries.Count);
+                var meshes = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().ToArray();
+                Assert.AreEqual(2, meshes.Length);
+                foreach (var mesh in meshes)
+                {
+                    var entry = entries.Single(saved => saved.meshName == mesh.name);
+                    var read = MeshAccess.Readable(mesh, out bool copy);
+                    try
+                    {
+                        // The importer can reorder vertices. Compare in the order of the mesh in the scene.
+                        var expected = Uv2AssetPostprocessor.RemapByPosition(entry, entry.uv2, read.vertices,
+                            read.uv.ToList(), mesh.name, "UV2").uv;
+                        var actual = read.uv2;
+                        Assert.IsNotNull(expected);
+                        Assert.AreEqual(read.vertexCount, actual.Length);
+                        Assert.AreEqual(expected.Length, actual.Length);
+                        for (int i = 0; i < actual.Length; i++)
+                            Assert.Less(Vector2.Distance(expected[i], actual[i]), 1e-4f, mesh.name + " vertex " + i);
+                    }
+                    finally { if (copy) Object.DestroyImmediate(read); }
+                }
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate);
+                Assert.IsFalse(UvTransferTriedImports.Holds(path));
+            }
+            finally
+            {
+                UvTransferTriedImports.Forget(new[] { path });
+                UvTransferInputPreparation.PutBack(path);
+                if (mode) PostprocessorDefineManager.SetEnabled(true);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ACancelOfTheJob_StopsThePipelineBeforeTheJobIsOver()
+        {
+            string fbx = Model;
+            int meshes = WorkingMeshes();
+            ModelUv2 made = null;
+            bool began = false, pipelineOver = false;
+            UiJobOutcome? outcome = null;
+            // Begun with the first step: a job cancelled before it has no pipeline to wait for.
+            IEnumerator<float> Making()
+            {
+                using var steps = UvTransferWorkflow.MakeForModel(fbx, true, result => made = result);
+                while (steps.MoveNext())
+                {
+                    began = true;
+                    yield return steps.Current;
+                }
+            }
+            var job = new UiJob("Prepare").InSlices("UV2", Making).Then((ended, _) => { outcome = ended; pipelineOver = made != null; });
+            Assert.IsTrue(job.Start());
+            while (!began && outcome == null) yield return null;
+            Assert.IsNull(made, "The pipeline is still running.");
+
+            UvProgress.RequestCancel(); // the strip's Cancel, the pipeline still at its first meshes
+            while (outcome == null) yield return null;
+
+            Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+            Assert.IsTrue(pipelineOver, "The job ended while the pipeline went on behind it.");
+            Assert.AreEqual("the pipeline was cancelled", made.refusal);
+            Assert.IsFalse(made.applied || ModelUv2.Has(fbx));
+            Assert.IsNull(UiJob.BusyReason, "Nothing of the run is left open.");
+            Assert.LessOrEqual(WorkingMeshes(), meshes, "What the pipeline worked on goes with it.");
         }
 
         // Meshes in memory that are no asset's: the working meshes a run leaves behind.

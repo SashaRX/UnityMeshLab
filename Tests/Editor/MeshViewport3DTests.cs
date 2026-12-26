@@ -497,6 +497,49 @@ namespace SashaRX.MeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        // A model imported with Keep Quads: its quads and its triangles in submeshes of their own.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AModelOfQuadsShowsItsUvLayout(bool withTriangles)
+        {
+            var mesh = Quad();
+            Mesh boundary = null;
+            using (var inspection = new MeshInspection())
+            try {
+                mesh.uv = mesh.uv2 = System.Array.ConvertAll(mesh.vertices, v => (Vector2)v);
+                mesh.subMeshCount = withTriangles ? 2 : 1;
+                mesh.SetIndices(new[] { 0, 1, 3, 2 }, MeshTopology.Quads, 0);
+                if (withTriangles) mesh.SetIndices(new[] { 0, 1, 3 }, MeshTopology.Triangles, 1);
+                var shown = new[] { new MeshViewport3D.Item(mesh, Matrix4x4.identity) };
+                Assert.IsNull(UvToolHub.LayoutBlockedBy(shown, true, inspection, out _), "The canvas drew the model from the front instead");
+                Assert.IsTrue(inspection.Pick(shown, new Vector3(mesh.bounds.center.x + .1f, mesh.bounds.center.y, -2), Vector3.forward, out _));
+                foreach (int channel in new[] { 0, 1 }) {
+                    boundary = UvLayer3D.BuildBoundaryMesh(mesh, channel);
+                    Assert.IsTrue(boundary, $"UV{channel} has its borders in the 3D view");
+                    Object.DestroyImmediate(boundary);
+                }
+            }
+            finally { Object.DestroyImmediate(boundary); Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void ACanvasWithoutALayoutSaysWhy()
+        {
+            var faces = Quad(); var lines = Quad();
+            using (var inspection = new MeshInspection())
+            try {
+                lines.SetIndices(new[] { 0, 1, 3, 2 }, MeshTopology.LineStrip, 0);
+                var shown = new[] { new MeshViewport3D.Item(faces, Matrix4x4.identity), new MeshViewport3D.Item(lines, Matrix4x4.identity) };
+                Assert.AreEqual(UvToolHub.LayoutNoFaces, UvToolHub.LayoutBlockedBy(shown, true, inspection, out var named));
+                Assert.AreSame(lines, named);
+                Assert.AreEqual(UvToolHub.LayoutNoChannel, UvToolHub.LayoutBlockedBy(shown, false, inspection, out named));
+                Assert.IsNull(named, "It is the channel, no one mesh");
+                Assert.IsNull(UvToolHub.LayoutBlockedBy(new[] { shown[0] }, true, inspection, out _));
+                Assert.IsNull(UvToolHub.LayoutBlockedBy(System.Array.Empty<MeshViewport3D.Item>(), false, inspection, out _), "Every mesh unticked: still the UV canvas");
+            }
+            finally { Object.DestroyImmediate(faces); Object.DestroyImmediate(lines); }
+        }
+
         [TestCase(RenderTextureReadWrite.Default)]
         [TestCase(RenderTextureReadWrite.Linear)]
         [TestCase(RenderTextureReadWrite.sRGB)]

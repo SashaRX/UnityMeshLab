@@ -58,11 +58,12 @@ Paths are relative to the project, with forward slashes and the extension.
 
 ## Postprocessors
 
-`Uv2AssetPostprocessor` is the one postprocessor that takes part in the import of models. Do not add another. A new one, or a higher `GetVersion()` of this one, makes Unity import every model of every project that installs the package. Raise the version only when a replayed sidecar would come out differently, at most once per release.
+`Uv2AssetPostprocessor` is the one postprocessor that takes part in the import of models, and only in a project with sidecars: it is compiled as one with the define `MESHLAB_SIDECAR_IMPORT` (`PostprocessorDefineManager`). Do not add another, and never a method for models or textures outside that define: Unity then imports every model of every project that installs the package (`ModelImportStepTests` fails). `OnPreprocessAsset` is the one callback of an import that costs nothing. A higher `GetVersion()` does the same in every project with sidecars. Raise the version only when a replayed sidecar would come out differently, at most once per release.
 
 - What the editor has to tell the next import of a model goes through `ImportMarks` (a file under `Library/`), not through a static set: a static set is empty in an import worker, and the import then runs as if nothing had been said.
 - A mark is taken by the import it was made for, or by its owner in a `finally`. A mark left behind changes some later import.
 - Do not start an import from `OnPreprocessModel` or `OnPostprocessModel`. Note the path under `Library/` and act in the main editor once its imports are over (`PrepareOnImport`).
+- With the define missing nobody takes a mark. What a project without sidecars needs on a mesh after its import goes through `Uv2ForOneImport`, in the main editor.
 - `OnPostprocessAllAssets` adds nothing to an asset's import, so a watcher made of it alone (`PrepareOnImportWatcher`) costs no reimport. Keep it to noting paths; the work comes later, as a job.
 - A mesh in `OnPostprocessModel` is not cleared with `mesh.Clear()` and not uploaded with `UploadMeshData()`. The comments in `Uv2AssetPostprocessor` say what goes wrong.
 

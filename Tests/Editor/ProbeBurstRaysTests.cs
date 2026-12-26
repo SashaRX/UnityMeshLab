@@ -14,7 +14,7 @@ namespace SashaRX.MeshLab.Tests
     {
         private static IDisposable CompilerScope() => ProbeRayAcceleration.beginTestScope?.Invoke();
 
-        // The indexes here hold the kernel to the managed walk: Embree, which answers first where its plugin loads, stays off.
+        // The indexes here hold the kernel to the managed walk: the meshlab-rays plugin, which answers first where it loads, stays off.
         private bool _useNative;
 
         [SetUp]

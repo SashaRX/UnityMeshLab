@@ -102,7 +102,8 @@ namespace SashaRX.MeshLab
         }
     }
 
-    // A scene's areas, kept per scene under Library/ like the draft: editor data, never in the scene or in git.
+    // A scene's areas, kept in a file of the project per scene (Folder), committed with it: work done by hand that the team
+    // shares and that outlives Library/. Whether this computer still has to tick the structure's rooms is its own (LocalFolder).
     [Serializable]
     internal sealed class ProbeAreaSet
     {
@@ -114,7 +115,8 @@ namespace SashaRX.MeshLab
         // The area put in by default and its rooms not ticked in the room list yet: the first calculation that starts in this
         // scene ticks those the player can stand in, by its read of where the player can be (a read cancelled, failed or
         // dropped, a start refused, another scene meanwhile, leave it to the next one).
-        public bool structureTickPending;
+        // This computer's own: the ticks are kept in its editor preferences.
+        [NonSerialized] public bool structureTickPending;
 
         // The flag was cleared here but the file could not be written: the write is tried again, the rooms are not decided again.
         [NonSerialized] internal bool structureTickUnsaved;
@@ -129,10 +131,16 @@ namespace SashaRX.MeshLab
         [NonSerialized] public int version;
         // The file could not be read (held by another program): the first save sets it aside instead of overwriting it.
         [NonSerialized] private bool _keepOldFile;
+        // The project's file as it was last read or written here, and when it was written then; null: there was none.
+        [NonSerialized] private string _onDisk;
+        [NonSerialized] private DateTime _writtenAt;
 
-        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeAreas"));
+        // Where the project keeps the areas, a file per scene, for version control.
+        public const string ProjectFolder = "ProjectSettings/MeshLab/ProbeAreas";
+        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "..", ProjectFolder));
 
-        public static ProbeAreaSet Load(string scenePath) => Load(Folder, scenePath);
+        // What is this computer's own; until 1.2.633 the areas themselves were kept here.
+        public static string LocalFolder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeAreas"));
 
         // The rooms the structure reads and the rules do not name (a stall, a garage, a cafe) are calculated as rooms by default:
         // with no Rooms area reading the structure yet, one is added, once. An area already there is left as it is, on or off,
@@ -154,22 +162,63 @@ namespace SashaRX.MeshLab
         public bool StructureByDefaultPending =>
             !structureByDefault && !areas.Any(area => area.kind == ProbeAreaKind.Rooms && area.structure);
 
-        internal static ProbeAreaSet Load(string folder, string scenePath)
+        public static ProbeAreaSet Load(string scenePath) => Load(Folder, LocalFolder, scenePath);
+
+        internal static ProbeAreaSet Load(string folder, string scenePath) => Load(folder, LocalBeside(folder), scenePath);
+
+        internal static ProbeAreaSet Load(string folder, string localFolder, string scenePath)
         {
             var set = new ProbeAreaSet { scenePath = scenePath };
             if (string.IsNullOrEmpty(scenePath))
                 return set;
-            var read = ProbeJsonFile.Read(ProbeDraft.PathFor(folder, scenePath), json =>
+            string path = ProbeDraft.PathFor(folder, scenePath), old = ProbeDraft.PathFor(localFolder, scenePath);
+            var read = set.ReadAreas(path, json => set._onDisk = Lines(json));
+            set._keepOldFile = read == ProbeJsonRead.Unreadable;
+            if (read == ProbeJsonRead.Read)
+                set._writtenAt = File.GetLastWriteTimeUtc(path);
+            else
+                set._onDisk = null;
+            set.structureTickPending = File.Exists(PendingPath(localFolder, scenePath));
+            // A damaged file was set aside: what this computer still has is better than no areas.
+            bool fromOld = (read == ProbeJsonRead.Missing || read == ProbeJsonRead.Damaged)
+                && set.ReadAreas(old, json => set.structureTickPending |= JsonUtility.FromJson<OldFlags>(json).structureTickPending) == ProbeJsonRead.Read;
+            set.Complete(scenePath);
+            if (fromOld)
+                set.MoveIntoProject(folder, localFolder, old);
+            else if (read == ProbeJsonRead.Read)
+                KeepOldBeside(old, path);
+            return set;
+        }
+
+        // One folder given for both: this computer's own part stands in a folder of its own in it.
+        private static string LocalBeside(string folder) => Path.Combine(folder, "Local");
+
+        // What a file from before the project kept the areas holds beside them.
+        [Serializable]
+        private sealed class OldFlags
+        {
+            public bool structureTickPending;
+        }
+
+        private ProbeJsonRead ReadAreas(string path, Action<string> also)
+        {
+            var read = ProbeJsonFile.Read(path, json =>
             {
                 ProbeJsonFile.RequireArray(json, "areas");
-                JsonUtility.FromJsonOverwrite(json, set);
-                if (set.areas == null || set.areas.Contains(null))
+                JsonUtility.FromJsonOverwrite(json, this);
+                if (areas == null || areas.Contains(null))
                     throw new InvalidDataException("Invalid areas.");
+                also(json);
             });
             if (read != ProbeJsonRead.Read)
-                set.areas = new List<ProbeArea>();
-            set._keepOldFile = read == ProbeJsonRead.Unreadable;
-            foreach (var area in set.areas)
+                areas = new List<ProbeArea>();
+            return read;
+        }
+
+        // The lists a file from before a field existed lacks.
+        private void Complete(string path)
+        {
+            foreach (var area in areas)
             {
                 area.objects ??= new List<ProbeAreaObject>();
                 area.boxes ??= new List<ProbeAreaBox>();
@@ -177,36 +226,157 @@ namespace SashaRX.MeshLab
                 area.objects.RemoveAll(item => item == null);
                 area.boxes.RemoveAll(item => item == null);
             }
-            set.scenePath = scenePath;
-            return set;
+            scenePath = path;
         }
 
-        public void Save() => Save(Folder);
+        // The areas a computer kept under Library/ go into the project the first time they are read. The old file stays under
+        // another name; where the project cannot be written it stays as it is, and the next read tries again.
+        private void MoveIntoProject(string folder, string localFolder, string old)
+        {
+            if (Empty)
+                return;
+            try
+            {
+                Write(folder, localFolder);
+                PutAside(old, ".moved");
+                UvtLog.Info($"Light probes: the areas of {scenePath} are now kept in {ProjectFolder}, for version control.");
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"Light probes: the areas of {scenePath} are still in Library, since {ProjectFolder} could not be written: {error.Message}");
+            }
+        }
+
+        // The project has the scene's areas already (a teammate committed theirs first): they are the ones used, and this
+        // computer's own are kept and named, once.
+        private static void KeepOldBeside(string old, string path)
+        {
+            try
+            {
+                if (!File.Exists(old))
+                    return;
+                string kept = PutAside(old, ".unused");
+                UvtLog.Warn($"Light probes: the areas in {path} are used. Those drawn on this computer before are kept in {kept}.");
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                UvtLog.Warn($"Light probes: {old} is no longer used and could not be renamed: {error.Message}");
+            }
+        }
+
+        private static string PutAside(string path, string ending)
+        {
+            string kept = path + ending;
+            if (File.Exists(kept))
+                kept += "." + Guid.NewGuid().ToString("N");
+            File.Move(path, kept);
+            return kept;
+        }
+
+        public void Save() => Save(Folder, LocalFolder);
 
         // An unsaved scene's areas live in memory only.
-        internal void Save(string folder)
+        internal void Save(string folder) => Save(folder, LocalBeside(folder));
+
+        internal void Save(string folder, string localFolder)
         {
             version++;
-            Write(folder);
+            Write(folder, localFolder, evenEmpty: true);
         }
 
-        // The file written with what the areas pick left as it is (version kept): a flag of the tab's, not an edit of the areas.
-        public void SaveFlags() => Write(Folder);
+        // The files written with what the areas pick left as it is (version kept): a flag of the tab's, not an edit of the areas.
+        public void SaveFlags() => Write(Folder, LocalFolder);
 
-        internal void SaveFlags(string folder) => Write(folder);
+        internal void SaveFlags(string folder) => Write(folder, LocalBeside(folder));
 
-        private void Write(string folder)
+        // Nothing of the user's or of a calculation's to keep: a scene without areas has no file.
+        private bool Empty => areas.Count == 0 && !structureByDefault;
+
+        // The scene's file was given another path: its areas go there, and one without areas gets no file for it.
+        public void Follow(string path)
+        {
+            scenePath = path;
+            version++;
+            Write(Folder, LocalFolder);
+        }
+
+        // The project's file only when it changes: a calculation leaves nothing to commit where the areas are as they were.
+        private void Write(string folder, string localFolder, bool evenEmpty = false)
         {
             if (string.IsNullOrEmpty(scenePath))
                 return;
-            string path = ProbeDraft.PathFor(folder, scenePath);
+            WritePending(PendingPath(localFolder, scenePath));
+            string path = ProbeDraft.PathFor(folder, scenePath), text = JsonUtility.ToJson(this, true);
             if (_keepOldFile)
             {
                 ProbeJsonFile.KeepAside(path);
                 _keepOldFile = false;
             }
-            ProbeJsonFile.Write(path, JsonUtility.ToJson(this, true));
+            string there = TextAt(path);
+            if (there == null ? Empty && !evenEmpty : there == text)
+            {
+                Know(path, there);
+                return;
+            }
+            // Changed since it was read here (an update from version control, another editor): kept before it is written over.
+            if (there != null && there != _onDisk)
+            {
+                string kept = Path.Combine(localFolder, Path.GetFileName(path) + ".replaced." + Guid.NewGuid().ToString("N"));
+                ProbeJsonFile.Write(kept, there);
+                UvtLog.Warn($"Light probes: {path} was changed outside this window and is written over by an edit made here. What it held is kept in {kept}.");
+            }
+            ProbeJsonFile.Write(path, text);
+            Know(path, text);
         }
+
+        private void Know(string path, string text) => (_onDisk, _writtenAt) = (text, File.GetLastWriteTimeUtc(path));
+
+        // The file being there is the flag.
+        internal static string PendingPath(string localFolder, string scenePath) => ProbeDraft.PathFor(localFolder, scenePath) + ".pending";
+
+        private void WritePending(string path)
+        {
+            bool marked = File.Exists(path);
+            if (marked && !structureTickPending)
+                File.Delete(path);
+            else if (structureTickPending && !marked)
+                ProbeJsonFile.Write(path, "The rooms read from the hierarchy are ticked by the next calculation of this scene.");
+        }
+
+        // Whether the project's file is another one than was last read or written here. Asked often: it is read only when its
+        // time changed. False while it cannot be read.
+        public bool ChangedOnDisk() => ChangedOnDisk(Folder);
+
+        internal bool ChangedOnDisk(string folder)
+        {
+            if (string.IsNullOrEmpty(scenePath) || _keepOldFile)
+                return false;
+            string path = ProbeDraft.PathFor(folder, scenePath);
+            try
+            {
+                // A file that is not there has a time of its own, long ago.
+                if (File.GetLastWriteTimeUtc(path) == _writtenAt || !File.Exists(path) && _onDisk == null)
+                    return false;
+                string there = TextAt(path);
+                if (there != _onDisk)
+                    return true;
+                Know(path, there);
+                return false;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
+
+        private static string TextAt(string path)
+        {
+            try { return Lines(File.ReadAllText(path)); }
+            catch (Exception error) when (error is FileNotFoundException || error is DirectoryNotFoundException) { return null; }
+        }
+
+        // Version control may give the file Windows line ends: the same areas.
+        private static string Lines(string text) => text.Replace("\r\n", "\n");
 
         public static ProbeAreaObject Reference(Transform transform) => new ProbeAreaObject
         {

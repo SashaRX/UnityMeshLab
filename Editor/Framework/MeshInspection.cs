@@ -126,10 +126,10 @@ namespace SashaRX.MeshLab
 
         internal bool SupportsMode(Mesh mesh, MeshViewport3D.Shading mode) => (ModeMask(mesh) & (1 << (int)mode)) != 0;
 
-        /// <summary>The bit of <see cref="ModeMask"/> set when every submesh is triangles.</summary>
-        internal const int OnlyTrianglesBit = 1 << 30;
+        /// <summary>The bit of <see cref="ModeMask"/> set when every submesh is triangles or quads: a surface with a UV layout.</summary>
+        internal const int OnlyFacesBit = 1 << 30;
 
-        /// <summary>The shading modes a mesh has data for, a bit per mode, and <see cref="OnlyTrianglesBit"/>: read once
+        /// <summary>The shading modes a mesh has data for, a bit per mode, and <see cref="OnlyFacesBit"/>: read once
         /// per mesh, so a toolbar asks a level's thousands of meshes one lookup each, not a native call per mode.</summary>
         internal int ModeMask(Mesh mesh)
         {
@@ -138,13 +138,13 @@ namespace SashaRX.MeshLab
             if (!supportedModes.TryGetValue(id, out int mask)) {
                 for (int i = 0; i < MeshViewport3D.ShadingNames.Length; ++i)
                     if (Supports(mesh, (MeshViewport3D.Shading)i)) mask |= 1 << i;
-                if (HasOnlyTriangles(mesh)) mask |= OnlyTrianglesBit;
+                if (SubmeshTopology.OnlyFaces(mesh)) mask |= OnlyFacesBit;
                 supportedModes[id] = mask;
             }
             return mask;
         }
 
-        internal bool OnlyTriangles(Mesh mesh) => (ModeMask(mesh) & OnlyTrianglesBit) != 0;
+        internal bool OnlyFaces(Mesh mesh) => (ModeMask(mesh) & OnlyFacesBit) != 0;
 
         // A model-level summary: only the data the mesh actually carries gets a line,
         // so a plain static mesh never shows skinning or blend-shape noise.
@@ -171,17 +171,7 @@ namespace SashaRX.MeshLab
             return reports[id] = text.ToString();
         }
 
-        internal static long TriangleCount(Mesh mesh)
-        {
-            long triangles = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-            {
-                var topology = mesh.GetTopology(sub);
-                if (topology == MeshTopology.Triangles) triangles += (long)mesh.GetIndexCount(sub) / 3;
-                else if (topology == MeshTopology.Quads) triangles += (long)mesh.GetIndexCount(sub) / 4 * 2;
-            }
-            return triangles;
-        }
+        internal static long TriangleCount(Mesh mesh) => MeshFaces.TriangleCount(mesh);
 
         static string ChannelLine(Mesh mesh, VertexAttributeDescriptor attribute)
         {
@@ -244,7 +234,7 @@ namespace SashaRX.MeshLab
             itemIndex = -1; float nearest = float.MaxValue;
             for (int i = 0; i < items.Count; ++i) {
                 var mesh = items[i].mesh;
-                if (!mesh || items[i].WireOnly || !HasOnlyTriangles(mesh)) continue;
+                if (!mesh || items[i].WireOnly || !SubmeshTopology.OnlyFaces(mesh)) continue;
                 int id = mesh.GetInstanceID();
                 ReadPickGeometry(mesh);
                 if (!bvhs.TryGetValue(id, out var data) || !SameValues(data.vertices, pickPositions) || !SameValues(data.triangles, pickTriangles))

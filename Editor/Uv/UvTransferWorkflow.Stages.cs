@@ -91,7 +91,7 @@ namespace SashaRX.MeshLab
         // A mesh of one LOD: its tick, the LOD, what it holds and its size.
         void DrawTickRow(MeshEntry e, float indent)
         {
-            using (new EditorGUILayout.HorizontalScope())
+            using (UiList.Row())
             {
                 if (indent > 0f) GUILayout.Space(indent);
                 bool include = e.include;
@@ -206,8 +206,7 @@ namespace SashaRX.MeshLab
 
             if (UiSection.Fold(Fold + "Repack.Quality", "Packing", false, PackingSummary())) DrawPackingControls();
             if (UiSection.Fold(Fold + "Repack.Islands", "Islands", false, IslandsChanged ? "changed" : null)) DrawIslandControls();
-            if (UiSection.Fold(Fold + "Repack.Compression", "Filtering & compression", false, ctx.XatlasBlockAlign ? "aligned to 4×4 blocks" : null))
-                DrawCompressionControls();
+            if (UiSection.Fold(Fold + "Repack.Compression", "Filtering", false)) DrawFilteringControls();
             if (DebugUi.Enabled && UiSection.Fold(Fold + "Repack.Advanced", "Advanced (debug)", false)) DrawRepackAdvancedControls();
         }
 
@@ -310,14 +309,11 @@ namespace SashaRX.MeshLab
             }
         }
 
-        void DrawCompressionControls()
+        void DrawFilteringControls()
         {
             ctx.XatlasBilinear = UiFields.Check("Extra pixel for filtering",
                 "One more pixel around every island, for lightmaps shown with bilinear filtering, as Unity shows them. Off: tighter, and light may bleed in at the edges.",
                 ctx.XatlasBilinear);
-            ctx.XatlasBlockAlign = UiFields.Check("Align to 4×4 blocks",
-                "Aligns the islands to 4×4 blocks (BC, ETC, DXT), so that a compressed lightmap mixes no colours of two islands in one block. "
-                + "Costs 3 to 8 % of the room. ASTC block sizes are not supported yet.", ctx.XatlasBlockAlign);
         }
 
         void DrawRepackAdvancedControls()
@@ -463,7 +459,7 @@ namespace SashaRX.MeshLab
                         ctx.SewCutUvShells, ctx.CorrectSourceTextureAspect, ctx.NormalizeTexelDensity, ctx.ReparameterizeStretchedShells,
                         ctx.StretchThreshold.ToString(c), ctx.ArapIterations, ctx.TargetUvCoverage.ToString(c), ctx.XatlasBruteForce,
                         ctx.XatlasRotateCharts, ctx.XatlasRotateChartsToAxis, ctx.InternalOversample, ctx.XatlasMaxChartSize,
-                        ctx.XatlasBilinear, ctx.XatlasBlockAlign, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
+                        ctx.XatlasBilinear, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
                         ctx.XatlasTexelsPerUnit.ToString(c));
                 case 5:
                     return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex, TargetMeshesKey(),
@@ -508,14 +504,9 @@ namespace SashaRX.MeshLab
             {
                 await run();
             }
-            catch (OperationCanceledException)
-            {
-                SetStageOutcome(n, StageStatus.Idle);
-                throw;
-            }
             catch (Exception error)
             {
-                FailStage(n, error);
+                StageStopped(n, error);
                 throw;
             }
             finally

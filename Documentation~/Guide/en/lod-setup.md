@@ -41,7 +41,7 @@ What the tab says until then:
 
 1. Select the model in the **Hierarchy** and open **Model > LOD Setup**.
 2. Look at **LOD Levels**: is every object in its level, is no level empty?
-3. Look at **Names & LOD levels to**. On a prefab, the yellow line "Changes Crate.prefab at once. No Undo." says that moving an object or a level changes every copy. Choose Instance to change only the object in the scene.
+3. Look at **Names & LOD levels to**. On a prefab, the yellow line "Changes Crate.prefab at once. No Undo. The file as it was is kept." says that moving an object or a level changes every copy. Choose Instance to change only the object in the scene.
 4. If an object is in the wrong level, press **▲** or **▼** beside its name.
 5. Drag **Switches below (%)** of each level, then **Hidden below (%)** of the last one.
 6. Move away from the model in the Scene view and watch where it changes. Correct the numbers until you do not notice the change.
@@ -91,7 +91,7 @@ To bring the whole model to one form, press **Normalize**. It does this in one U
 - a mesh on the root moves into a child of its own, named `_LOD0`;
 - children without an ending like `_LOD0` get one. If a mesh of the levels has it, the others get the level they stand in. One that stands in no level keeps its name and is drawn at every distance, except a `Wall` beside a `Wall_LOD1`: it becomes `Wall_LOD0`. If none has it, all are named after the root by the number of triangles: the heaviest becomes `_LOD0`, the next `_LOD1`;
 - position, rotation and scale go into the meshes and their mesh colliders, and every scale becomes 1;
-- the levels of one part come under one object;
+- the levels of one part come under one object. In an instance of a prefab or a model they stay side by side: Unity gives its objects no other parent in the scene. [reStruct](restruct.md) changes the hierarchy inside the FBX;
 - the LODGroup is filled by the names.
 
 Look at the model and at the distances after it. If the number of levels changed, the distances are new: 50, 25, 12.5 % and so on, and the model is hidden below 1 %.
@@ -118,7 +118,7 @@ The fold **Collision** puts a mesh that is already there on the model's root.
 3. Tick **Convex** if the object moves by physics (it has a Rigidbody).
 4. If the collision meshes are seen in the scene, press **Hide Collision Meshes**.
 
-If the model has no collision mesh, make one in [Collision](collision.md). **Use LOD0 as Collider** is for a quick try: physics then counts with the full mesh.
+If the model has no collision mesh, make one in [Collision](collision.md). **Use LOD0 as Collider** is for a quick try: physics then counts with the full mesh. It is off when LOD0 has several meshes, since one collider takes one of them.
 
 ## See edges and faults on the model
 
@@ -128,7 +128,7 @@ If the model has no collision mesh, make one in [Collision](collision.md). **Use
 - Edges: open edges white, UV seams yellow, hard edges blue, edges shared by three or more faces red, edges split although their UVs agree magenta. **Edges Found** counts them for each mesh.
 - Problems: faces without area red, tiny faces orange, short edges magenta, false seams cyan, unused vertices as yellow dots, the rest green. **Problems Found** counts them.
 
-The lines of Edges and the yellow dots are drawn for one level at a time, the one chosen over the canvas (LOD0, LOD1). The numbers are there for every mesh.
+The lines of Edges and the yellow dots are drawn for one level at a time, the one chosen over the canvas (LOD0, LOD1). The numbers are there for every mesh. On a heavy model Edges and Problems take a moment: they work in the background, with their progress and Cancel in the strip at the bottom of the window.
 
 **Open Cleanup** leads to the repairs. Tiny faces and short edges have none: only you know if they are meant.
 
@@ -157,10 +157,10 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | Control | What it does |
 |---|---|
 | **Show on Model** | What the Scene view shows on the model: a channel of its meshes as colours, their edges or their problems. Off puts the materials back. Only a view: nothing is saved. |
-| **Edges Found** | With Edges on: for each mesh, how many edges of each kind it has. A yellow line: edges shared by three or more faces, or split although their UVs agree. |
+| **Edges Found** | With Edges on: for each mesh, how many edges of each kind it has. A yellow line: edges shared by three or more faces. Edges split although their UVs agree are only counted: a hard edge, a lightmap seam or a colour edge needs the split. |
 | **Problems Found** | With Problems on: for each mesh, what was found. |
-| **Tiny face ≤ (m²)** | A face with less area counts as tiny. At first 0.00000001. Raise it to mark more faces. Kept for you in every project. |
-| **Short edge ≤ (m)** | An edge shorter than this counts as short. At first 0.0001, a tenth of a millimetre. Raise it to mark more edges. Kept for you in every project. |
+| **Tiny face ≤ (m²)** | A face with less area counts as tiny. At first 0.00000001. Raise it to mark more faces. Applied when you press Enter or leave the field. Kept for you in every project. |
+| **Short edge ≤ (m)** | An edge shorter than this counts as short. At first 0.0001, a tenth of a millimetre. Raise it to mark more edges. Applied when you press Enter or leave the field. Kept for you in every project. |
 | **Colours** | What each colour on the model means. |
 | **Open Cleanup** | Opens the tab Cleanup with this model, where these faults can be repaired. The same button stands under **Check before Saving**. |
 
@@ -169,7 +169,7 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | Control | What it does |
 |---|---|
 | **LOD Levels** | The levels of the LODGroup: what each holds and when it is shown. |
-| **Names & LOD levels** to | Where a new name, a moved object, an added or a removed level is written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Names & LOD levels → Instance". |
+| **Names & LOD levels** to | Where a new name, a moved object, an added or a removed level is written: the object in the scene (Instance) or one of its prefabs. A prefab is saved at once, without Undo, and the file as it was is kept. Your choice is kept. For an FBX placed in the scene there is nothing to choose, and it is a line: "Names & LOD levels → Instance". |
 | **Open Prefab** | Opens the prefab on its own in Unity's Prefab Mode, with this tab on it. Every change there has Undo. Only for a copy of a prefab. |
 | **Back to Scene** | Leaves the prefab and returns to the scene. Unity asks to save the prefab if it has to. |
 | **Remake…** | Opens the box in which this level's meshes are made anew from LOD0. LOD0 itself has no such button. |
@@ -208,7 +208,7 @@ A model that gets no baked light needs no lightmap UVs. If yours does, make them
 | **Show collision mesh** | The tick beside a mesh of this list. It shows the mesh in the scene. The mesh is for physics only, so the tick is normally off. One Undo step. |
 | **Assign** | Puts this mesh on the collider of the root. If the root has none, it gets one. |
 | **Add MeshCollider to Root** | Adds a collider with the first mesh of the list. Only while the root has none. |
-| **Use LOD0 as Collider** | Adds a collider with the full mesh. Only while the model has no collision mesh. Slow for physics on a heavy model. |
+| **Use LOD0 as Collider** | Adds a collider with the full mesh. Only while the model has no collision mesh. Off when LOD0 has several meshes: one collider takes one. Slow for physics on a heavy model. |
 | **Hide Collision Meshes** | Stops drawing the collision meshes. The colliders work as before. |
 | **Move Collision to Model Origin in FBX** | For a collision mesh that stands away from the origin of the model: moves its origin there in the FBX, the shape stays in place. Asks first, tries the new file, then replaces the old one. No Undo. |
 | **Move Collision to Model Origin on Import** | The same without touching the FBX: a list beside the file, used at every import. In place of the button above while Sidecar UV2 Mode is on in Project Settings. |
@@ -251,7 +251,7 @@ Keys in the list **Collision Meshes**: Up and Down choose a mesh, Space shows or
 - Two versions of the model are drawn at once: the objects of a removed level went to its neighbour. Delete them, or move them to a level of their own.
 - An object is drawn at every distance: it stands in no level. **Add LODGroup** leaves out a part with fewer levels than the others. Press Ctrl+Z, tick **Repeat the last LOD of parts that have fewer** and add the LODGroup again. Any other such object: check it in [Cleanup](cleanup.md), row **Scene**.
 - Other copies of the prefab did not change: you set distances, and those go only to this copy. See "Change the prefab, not only this copy".
-- All copies of the prefab changed, and you wanted one: **Names & LOD levels to** stood on the prefab. Undo does not help. Change it back by hand or take the file from version control.
+- All copies of the prefab changed, and you wanted one: **Names & LOD levels to** stood on the prefab. Undo does not help. Press **Show Backup** under that setting: the folder holds the prefab as it was before the last change, and its README.txt says how to put it back. The copies of the changes before stand beside that folder. After Unity was closed the button is gone and the copies stay: look in `Library/MeshLab/PrefabBackups` of the project, each folder is named by its time and the prefab.
 - **Remake This Level** changed nothing: read the Console. "no renderer shares a name with a LOD0 mesh" means that the names do not match, for example `Wall_LOD2` without a `Wall_LOD0`.
 - **Normalize** is off, "'Lamp' stands under 'Wall' and would move when that object's placement goes into its mesh": drag Lamp directly under the root in the **Hierarchy**.
 - **Normalize** is off, "The root's scale cannot go into 'Lights'": set the scale of the root to 1 in the Inspector first.

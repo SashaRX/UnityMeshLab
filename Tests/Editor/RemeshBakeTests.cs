@@ -2050,7 +2050,8 @@ namespace SashaRX.MeshLab.Tests
                 }
                 CollectionAssert.AreEqual(mesh.uv, source.uv);
                 CollectionAssert.AreEqual(before, TransferMeshSnapshot.Capture(mesh));
-                Assert.IsTrue(source.warnings.Any(w => w.Contains("quad submesh(es) triangulated")));
+                Assert.AreEqual(1, source.warnings.Length, "only the submesh of lines is left out; quads are read, with nothing to warn of");
+                StringAssert.Contains("1 non-triangle submesh(es) skipped", source.warnings[0]);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); UnityEngine.Object.DestroyImmediate(mesh);
                 UnityEngine.Object.DestroyImmediate(first); UnityEngine.Object.DestroyImmediate(second); }

@@ -68,7 +68,7 @@ namespace SashaRX.MeshLab
         public void Apply(PrepareContext context, PrepareReport report)
         {
             // One call in the editor would hold it while the levels are made: seconds a model.
-            if (make == null && !Application.isBatchMode)
+            if (PrepareMaking.NeedsAJob(make))
             {
                 string model = context.Target.ModelPath;
                 if (Needed(context, report, false))
@@ -77,8 +77,7 @@ namespace SashaRX.MeshLab
                         + "Apply from the Prepare tab or Tools ▸ Mesh Lab ▸ Prepare ▸ Apply, which make them in the background, or in a batch run");
                 return;
             }
-            using var steps = Run(context, report, false);
-            while (steps.MoveNext()) { /* one call: nothing draws between the steps */ }
+            UiJob.RunToEnd(Run(context, report, false));
         }
 
         public IEnumerator<float> ApplySteps(PrepareContext context, PrepareReport report) => Run(context, report, true);
@@ -117,24 +116,14 @@ namespace SashaRX.MeshLab
             context.Target.Remember();
             var maker = make ?? ModelLods.Make;
             ModelLods made = null;
-            bool over = false;
-            try
+            void Stopped()
             {
-                using (var steps = maker(model, ModelLods.Options(count), sliced, result => made = result))
-                    while (steps.MoveNext())
-                        if (sliced) yield return steps.Current;
-                over = true;
+                Renamed(model, made, report);
+                report.Add(PrepareLevel.Warning, Subject(model), Check,
+                    $"the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, {Otherwise(made)}");
             }
-            finally
-            {
-                if (!over)
-                {
-                    Renamed(model, made, report);
-                    report.Add(PrepareLevel.Warning, Subject(model), Check,
-                        "the making stopped before its end (Cancel, or an error in the Console); unless the Console says the FBX was written, "
-                        + (made == null || made.renamed.Count == 0 ? "the model is as it was" : "only its source nodes were renamed"));
-                }
-            }
+            using (var steps = PrepareMaking.Steps(() => maker(model, ModelLods.Options(count), sliced, result => made = result), sliced, Stopped))
+                while (steps.MoveNext()) yield return steps.Current;
             Report(model, made, report);
         }
 
@@ -153,8 +142,7 @@ namespace SashaRX.MeshLab
                 report.Add(PrepareLevel.Changed, Subject(model), Check,
                     $"{MeshValidation.Plural(levels, "LOD", "LODs")} made as LOD Gen does and written into the FBX", lines);
             else
-                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs were written: {made.refusal ?? "see the Console"}; "
-                    + (made.renamed.Count == 0 ? "the model is as it was" : $"only its source nodes were renamed ({string.Join(", ", made.renamed)})"), lines);
+                report.Add(PrepareLevel.Warning, Subject(model), Check, $"no LODs were written: {made.refusal ?? "see the Console"}; {Otherwise(made)}", lines);
             if (made.written && made.ungrouped)
                 report.Add(PrepareLevel.Warning, Subject(model), Check,
                     "the FBX holds the LODs, but LOD0's node has not taken its _LOD0 name yet (see the Console: an open scene that uses the model "
@@ -163,6 +151,11 @@ namespace SashaRX.MeshLab
                 report.Add(PrepareLevel.Warning, $"'{level.meshName}'", Check, level.reductionNote);
         }
 
+        // What stands in the model when no level was written: made is null while nothing was done yet.
+        static string Otherwise(ModelLods made)
+            => made == null || made.renamed.Count == 0 ? "the model is as it was" : $"only its source nodes were renamed ({string.Join(", ", made.renamed)})";
+
+        // A change of its own, whatever became of the levels: the file was written and the scenes and prefabs that use it follow.
         static void Renamed(string model, ModelLods made, PrepareReport report)
         {
             if (made == null || made.renamed.Count == 0) return;

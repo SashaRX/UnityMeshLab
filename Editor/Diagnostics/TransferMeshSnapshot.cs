@@ -196,34 +196,52 @@ namespace SashaRX.MeshLab
         {
             readonly SHA256 sha = SHA256.Create();
             readonly byte[] buffer = new byte[1 << 16];
-            readonly List<Vector4> uvs = new List<Vector4>();
             int count;
 
-            internal void Add(Mesh mesh)
+            /// <summary>
+            /// <see cref="Add(Mesh)"/> in two halves: the mesh is read here, on the main thread, and the returned work
+            /// hashes what was read. That work holds plain arrays alone and may run on a worker, after everything added
+            /// before it.
+            /// </summary>
+            internal Action Adding(Mesh mesh)
             {
-                var positions = mesh.vertices; Add(positions.Length);
-                foreach (var value in positions) { Add(value.x); Add(value.y); Add(value.z); }
-                var normals = mesh.normals; Add(normals.Length);
-                foreach (var value in normals) { Add(value.x); Add(value.y); Add(value.z); }
-                var tangents = mesh.tangents; Add(tangents.Length);
-                foreach (var value in tangents) { Add(value.x); Add(value.y); Add(value.z); Add(value.w); }
-                var colors = mesh.colors; Add(colors.Length);
-                foreach (var value in colors) { Add(value.r); Add(value.g); Add(value.b); Add(value.a); }
+                var positions = mesh.vertices; var normals = mesh.normals;
+                var tangents = mesh.tangents; var colors = mesh.colors;
+                var uvs = new List<Vector4>[8]; var dimensions = new int[8];
                 for (int channel = 0; channel < 8; ++channel)
                 {
-                    uvs.Clear(); mesh.GetUVs(channel, uvs);
-                    Add(uvs.Count == 0 ? 0 : mesh.GetVertexAttributeDimension((VertexAttribute)((int)VertexAttribute.TexCoord0 + channel)));
-                    Add(uvs.Count);
-                    foreach (var value in uvs) { Add(value.x); Add(value.y); Add(value.z); Add(value.w); }
+                    uvs[channel] = new List<Vector4>(); mesh.GetUVs(channel, uvs[channel]);
+                    if (uvs[channel].Count > 0)
+                        dimensions[channel] = mesh.GetVertexAttributeDimension((VertexAttribute)((int)VertexAttribute.TexCoord0 + channel));
                 }
-                Add(mesh.subMeshCount);
-                for (int sub = 0; sub < mesh.subMeshCount; ++sub)
+                var submeshes = new (int topology, int[] indices)[mesh.subMeshCount];
+                for (int sub = 0; sub < submeshes.Length; ++sub) submeshes[sub] = ((int)mesh.GetTopology(sub), mesh.GetIndices(sub));
+                return () =>
                 {
-                    Add((int)mesh.GetTopology(sub));
-                    var indices = mesh.GetIndices(sub); Add(indices.Length);
-                    foreach (int index in indices) Add(index);
-                }
+                    Add(positions.Length);
+                    foreach (var value in positions) { Add(value.x); Add(value.y); Add(value.z); }
+                    Add(normals.Length);
+                    foreach (var value in normals) { Add(value.x); Add(value.y); Add(value.z); }
+                    Add(tangents.Length);
+                    foreach (var value in tangents) { Add(value.x); Add(value.y); Add(value.z); Add(value.w); }
+                    Add(colors.Length);
+                    foreach (var value in colors) { Add(value.r); Add(value.g); Add(value.b); Add(value.a); }
+                    for (int channel = 0; channel < 8; ++channel)
+                    {
+                        Add(dimensions[channel]);
+                        Add(uvs[channel].Count);
+                        foreach (var value in uvs[channel]) { Add(value.x); Add(value.y); Add(value.z); Add(value.w); }
+                    }
+                    Add(submeshes.Length);
+                    foreach (var (topology, indices) in submeshes)
+                    {
+                        Add(topology); Add(indices.Length);
+                        foreach (int index in indices) Add(index);
+                    }
+                };
             }
+
+            internal void Add(Mesh mesh) => Adding(mesh)();
 
             internal void Add(float value) => Add(BitConverter.SingleToInt32Bits(value));
 

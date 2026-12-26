@@ -896,6 +896,39 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2, FilesUnder(Path.GetDirectoryName(target)).Length, "the next save writes the file and its map");
         }
 
+        // The steps a caller puts before the replacement run once the new file is written; what refuses there leaves the target.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void WhatIsAskedBeforeTheReplacementIsAskedOnceTheNewFileIsWritten(bool refused)
+        {
+            string source = Source(true), target = Path.Combine(folder, "output.fbx");
+            byte[] before = File.ReadAllBytes(source);
+            File.WriteAllBytes(target, before);
+            var order = new List<string>();
+            IEnumerator<float> Before()
+            {
+                order.Add(File.Exists(target + FbxExport.TemporaryExtension) ? "steps" : "too early");
+                yield return 0f;
+                order.Add("steps over");
+            }
+            using (var document = FbxSourceDocument.Load(source))
+            {
+                document.BeforeReplaceSteps = Before;
+                document.BeforeReplace = () =>
+                {
+                    order.Add("look");
+                    if (refused) throw new InvalidOperationException("changed meanwhile");
+                };
+                using var steps = document.SaveAtomicSteps(target, null, sliced: true);
+                void Run() { while (steps.MoveNext()) CollectionAssert.AreEqual(before, File.ReadAllBytes(target)); }
+                if (refused) Assert.AreEqual("changed meanwhile", Assert.Throws<InvalidOperationException>(Run).Message);
+                else Run();
+            }
+            CollectionAssert.AreEqual(new[] { "steps", "steps over", "look" }, order);
+            Assert.AreEqual(refused, before.SequenceEqual(File.ReadAllBytes(target)));
+            Assert.IsFalse(File.Exists(target + FbxExport.TemporaryExtension));
+        }
+
         [Test]
         public void ExternalizedMapsAreImportedBeforeTheSavedModel()
         {

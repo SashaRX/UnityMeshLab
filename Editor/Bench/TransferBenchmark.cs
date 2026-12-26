@@ -347,7 +347,7 @@ namespace SashaRX.MeshLab
         {
             if (!mesh.isReadable) throw new InvalidDataException("Benchmark meshes must be readable snapshots.");
             for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                if (mesh.GetTopology(sub) != MeshTopology.Triangles) throw new InvalidDataException("Transfer benchmark requires triangle topology.");
+                if (!MeshFaces.Is(mesh.GetTopology(sub))) throw new InvalidDataException("Transfer benchmark requires triangles or quads.");
             if (mesh.triangles.Length == 0) throw new InvalidDataException("Input has no triangles.");
             if (Array.Exists(mesh.vertices, vertex => !Finite(vertex.x) || !Finite(vertex.y) || !Finite(vertex.z)))
                 throw new InvalidDataException("Non-finite position.");

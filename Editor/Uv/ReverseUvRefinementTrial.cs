@@ -123,25 +123,23 @@ namespace SashaRX.MeshLab
             finally {candidate?.Dispose();}
         }
 
-        static Options TrialOptions(Options options, bool split) => new Options {
-            performance = options.performance,
-            cachePackingFootprints = options.cachePackingFootprints,
-                    cacheNativeCharts = options.cacheNativeCharts,
-            indexFootprintSearch = options.indexFootprintSearch,
-            cacheCollisionRows = options.cacheCollisionRows,
-            nativeFootprintSearch = options.nativeFootprintSearch,
-            reuseOccupancySnapshots = options.reuseOccupancySnapshots,
-            burstFootprintRaster = options.burstFootprintRaster,
-            footprintSearchApi = options.footprintSearchApi,
-            seedResolution = options.seedResolution, padding = options.padding, maxAtlasSize = options.maxAtlasSize,
-            projectionReach = options.projectionReach, normalDot = options.normalDot, maxAnisotropy = options.maxAnisotropy,
-            boundaryToleranceTexels = options.boundaryToleranceTexels, relativeStretchTolerance = options.relativeStretchTolerance,
-            preserveProjectedOverlap = options.preserveProjectedOverlap, cutNarrowJunctions = split && options.cutNarrowJunctions,
-            fillAtlasVacancies = options.fillAtlasVacancies, splitDonorSeams = split, comparisonBudget = options.comparisonBudget,
-            repackFinalAtlas = options.repackFinalAtlas, fillFinalAtlas = options.fillFinalAtlas,
-                rotateCharts = options.rotateCharts, rotateChartsToAxis = options.rotateChartsToAxis,seedDensity=options.seedDensity,
-            newChartParameterizations=options.newChartParameterizations,
-            seamCutExclusions = new Dictionary<(int, int), HashSet<int>>() };
+        // One trial of the run's options. The final packing is no part of a trial: it reads the
+        // run's own options, once the topology is chosen.
+        static Options TrialOptions(Options options, bool split)
+        {
+            var trial = options.Copy();
+            trial.splitDonorSeams = split;
+            trial.cutNarrowJunctions = split && options.cutNarrowJunctions;
+            // What a trial finds out is its own; newChartParameterizations is shared on purpose,
+            // so that every trial starts from the same new charts.
+            trial.seamCutExclusions = new Dictionary<(int, int), HashSet<int>>();
+            trial.validateCutsIncrementally = false;
+            trial.overlapPriority = null;
+            trial.inheritedPriority = null;
+            trial.frozenPlacement = null;
+            trial.repairTrace = null;
+            return trial;
+        }
 
         static bool ProtectDonorAncestors(Result baseline, Result candidate, Options trial, CancellationToken token)
         {

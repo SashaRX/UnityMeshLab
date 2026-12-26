@@ -58,15 +58,6 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void ALevelHeldToItsSourceIsToldApartFromOneAskedToStayDense()
-        {
-            Assert.IsTrue(LodGenerationTool.NearlyUnreduced(.993f, .5f), "2026 of 2040 triangles for a 50% target.");
-            Assert.IsTrue(LodGenerationTool.NearlyUnreduced(1f, .25f));
-            Assert.IsFalse(LodGenerationTool.NearlyUnreduced(.81f, .5f));
-            Assert.IsFalse(LodGenerationTool.NearlyUnreduced(.96f, .95f), "A level asked to keep 95% is not a failed reduction.");
-        }
-
-        [Test]
         public void ALevelIsSizedAtTheHeightOfTheLevelBeforeItInTheGroupTheRunEndsWith()
         {
             // LOD0 at 0.25 and LOD1 at 0.01, one level appended: LOD2 starts to show at LOD1's new
@@ -79,6 +70,17 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1f, LodPipelineOps.EntryHeight(planned, 0), "The first level shows at any size.");
             // A run that replaces existing slots appends nothing: their heights stand.
             AssertHeights(new[] { .25f, .01f }, LodPipelineOps.PlannedTransitions(existing, .01f, 1, 1));
+        }
+
+        [Test]
+        public void ACorrectedHeightLeavesTheLevelItsCrossFade()
+        {
+            LOD Level(float height, float fade) => new LOD(height, null) { fadeTransitionWidth = fade };
+            // The first above the screen's height, one as high as the level before it, the last never culled.
+            var levels = LodGroupUtility.NormalizeTransitions(new[] { Level(2f, .1f), Level(.5f, .2f), Level(.5f, .3f), Level(0f, .4f) });
+
+            AssertHeights(new[] { 1f, .5f, .25f, .001f }, System.Array.ConvertAll(levels, level => level.screenRelativeTransitionHeight));
+            AssertHeights(new[] { .1f, .2f, .3f, .4f }, System.Array.ConvertAll(levels, level => level.fadeTransitionWidth));
         }
 
         [Test]

@@ -80,6 +80,11 @@ namespace SashaRX.MeshLab
         {
             /// <summary>The node's path below the imported root (CollisionHierarchyAnalyzer.RelativePath).</summary>
             public string path;
+            /// <summary>
+            /// The node is the imported root itself, whose place in the file is the model's: it stays, and the
+            /// children in <see cref="kept"/> take the move back, as the points of its own mesh do.
+            /// </summary>
+            public bool ofRoot;
             public Vector3 pivot;
             /// <summary>The node's placement in the imported root's space.</summary>
             public Matrix4x4 rootFromNode;
@@ -127,8 +132,8 @@ namespace SashaRX.MeshLab
         {
             public string name;
             public Mesh mesh;
-            /// <summary>The source's submesh the part holds.</summary>
-            public int submesh;
+            /// <summary>The source's submeshes the part holds, all of one material slot of the file (<see cref="MeshSplitRecords.Record.Submeshes"/>).</summary>
+            public int[] submeshes = { 0 };
             /// <summary>The part renderer's material where it differs from the submesh's at the split; null when it does not.</summary>
             public Material material, replaced;
             /// <summary>The part's mesh is the split's own, untouched since: its node takes the source's polygons as the file has them.</summary>
@@ -337,7 +342,7 @@ namespace SashaRX.MeshLab
         static void RequireEveryPart(FbxStructurePlan plan, FbxStructurePlan.Split split)
         {
             // By submesh: two parts of one material carry one name, and one of them alone must not pass for both.
-            var missing = MeshSplitRecords.PartsOf(split.splitId).Where(r => !split.parts.Exists(p => p.submesh == r.submesh)).Select(r => $"'{r.name}'").Distinct().ToList();
+            var missing = MeshSplitRecords.PartsOf(split.splitId).Where(r => !split.parts.Exists(p => p.submeshes[0] == r.submesh)).Select(r => $"'{r.name}'").Distinct().ToList();
             if (missing.Count > 0)
                 plan.refusals.Add($"'{split.source.nodeName}' was split, but its part(s) {string.Join(", ", missing)} are not in this save " +
                     "(left out, or their objects deleted); save every part of a split together, or Undo the split");
@@ -414,6 +419,10 @@ namespace SashaRX.MeshLab
                 else model = counterparts[0].sharedMaterials;
             }
             materials = WithoutStrayPreviews(materials, model, entry.renderer.name);
+            // Merged quads and triangles of one material are two submeshes here and one slot of the kept node.
+            if (mergeKept != null)
+                while (materials.Length > model.Length && Array.IndexOf(materials, materials[materials.Length - 1]) < materials.Length - 1)
+                    Array.Resize(ref materials, materials.Length - 1);
             if (materials.SequenceEqual(model)) return null;
             return new FbxStructurePlan.MaterialEdit
                 // A prefab instance's child may be renamed, at any level of nested prefabs: its
@@ -698,18 +707,20 @@ namespace SashaRX.MeshLab
                 plan.refusals.Add($"'{record.source.nodeName}' was split into two parts named '{record.name}' (two submeshes of one material); the file needs one name per node");
                 return;
             }
-            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submesh = record.submesh, exact = result == record.part && record.Untouched(result) };
+            var part = new FbxStructurePlan.SplitPart { name = record.name, mesh = result, submeshes = record.Submeshes, exact = result == record.part && record.Untouched(result) };
             if (entry.renderer != null && ImportsMaterials(record.fbxPath))
             {
                 // Against the model's own material of the submesh: one given the renderer before
                 // the split is as much the renderer's as one given its part after it.
                 var original = ModelSubmeshMaterial(record) ?? record.material;
                 var materials = PreviewMaterials.Original(entry.renderer, forAssetWrite: true);
-                var now = WithoutStrayPreviews(materials, new[] { original }, entry.renderer.name);
+                var now = WithoutStrayPreviews(materials, Enumerable.Repeat(original, materials.Length).ToArray(), entry.renderer.name);
                 if (now.Length > 0 && now[0] != original) { part.material = now[0]; part.replaced = original; }
                 // A cleared material has no slot to write: the part would keep the source's.
                 if (now.Length > 0 && now[0] == null && original != null)
                     plan.refusals.Add($"'{record.name}': the part has no material; the FBX cannot hold an empty slot, so give it one first");
+                else if (now.Take(result.subMeshCount).Any(m => m != now[0]))
+                    plan.refusals.Add($"'{record.name}': its quads and its triangles share one material slot of the FBX and were given different materials; give them one");
             }
             split.parts.Add(part);
         }
@@ -1088,6 +1099,8 @@ namespace SashaRX.MeshLab
             /// a source's set there is still written (its set count is kept) but is no UV1 write.
             /// </summary>
             public bool uv1Regenerated;
+            /// <summary>The import keeps quads (Keep Quads): a level or a reduced mesh made from one of quads is written as quads too.</summary>
+            public bool keepsQuads;
             /// <summary>Set by <see cref="Apply"/>: some mesh got the UV set Unity imports as UV1.</summary>
             public bool uv1Written;
             /// <summary>Filled by <see cref="Apply"/>: the FBX meshes it wrote whole (generated LODs, replaced geometry).</summary>
@@ -1149,6 +1162,8 @@ namespace SashaRX.MeshLab
             public bool instanceResolved;
             /// <summary>Node material index per Unity submesh; null when the node has no materials.</summary>
             public int[] submeshMaterials;
+            /// <summary>Of a split's source, the Unity submesh each polygon was imported into; -1 for one Unity shows no face of.</summary>
+            public int[] polygonSubmeshes;
             public int uvSets;
             /// <summary>The file's names of those sets; null when they could not be read.</summary>
             public List<string> uvNames;
@@ -1164,8 +1179,7 @@ namespace SashaRX.MeshLab
             FbxStructurePlan plan, Options options, List<string> log)
         {
             int changes = 0;
-            using var steps = ApplySteps(document, tagged, plan, options, log, false, made => changes = made);
-            while (steps.MoveNext()) { /* one call: each step right after the last */ }
+            UiJob.RunToEnd(ApplySteps(document, tagged, plan, options, log, false, made => changes = made));
             return changes;
         }
 
@@ -1321,8 +1335,13 @@ namespace SashaRX.MeshLab
                 int removed = RemoveNamed(r.node.GetParent(), lod.name);
                 float progress = Met();
                 var read = SourceOf(lod.mesh, r, options);
+                bool quads = QuadsAgain(r, options);
                 FbxMeshData data = null;
-                using (var building = document.Work($"Building '{lod.name}'", () => data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials), progress, sliced))
+                using (var building = document.Work($"Building '{lod.name}'", () =>
+                    {
+                        if (quads) read.PairIntoQuads();
+                        data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials);
+                    }, progress, sliced))
                     while (building.MoveNext()) yield return building.Current;
                 var node = FbxStructureEdit.AddSibling(r.node, lod.name, true);
                 FbxStructureEdit.AddMaterials(node, r.node, Enumerable.Range(0, r.node.GetMaterialCount()));
@@ -1379,8 +1398,10 @@ namespace SashaRX.MeshLab
                 if (replacement == null)
                 {
                     var read = SourceOf(mesh, r, options);
+                    bool quads = LodSourceReductions.FullOf(mesh) != null && QuadsAgain(r, options);
                     void FromUnitysMesh()
                     {
+                        if (quads) read.PairIntoQuads();
                         var data = FbxMeshData.FromTriangles(read, r.fit, r.reverse, r.submeshMaterials);
                         NoteTriangulation(options, name, r.mesh, data);
                         replacement = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName(), data);
@@ -1512,7 +1533,7 @@ namespace SashaRX.MeshLab
                 throw new FbxStructureRefusalException("a pivot move is saved on its own, not with a merge or a split of nodes");
             foreach (var move in plan.nodeMoves)
             {
-                var node = NodeAtImportedPath(document, move.path, preserveHierarchy)
+                var node = (move.ofRoot ? FbxNodeRename.ImportRoot(document.Scene, preserveHierarchy) : NodeAtImportedPath(document, move.path, preserveHierarchy))
                     ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(move.path)}' is not a node of the FBX");
                 string name = node.GetName();
                 for (var at = node; at != null; at = at.GetParent())
@@ -1530,7 +1551,8 @@ namespace SashaRX.MeshLab
                 foreach (var (path, _) in move.kept)
                     target.kept.Add(NodeAtImportedPath(document, path, preserveHierarchy)
                         ?? throw new FbxStructureRefusalException($"'{CollisionHierarchyAnalyzer.NodeName(path)}' is not a node of the FBX"));
-                for (int i = 0; i < node.GetChildCount(); i++)
+                // Under the root nothing moves that is not named: a camera Unity leaves out of the import stays as it is.
+                for (int i = 0; i < node.GetChildCount() && !move.ofRoot; i++)
                 {
                     var child = node.GetChild(i);
                     if (target.kept.Contains(child)) continue;
@@ -1544,15 +1566,21 @@ namespace SashaRX.MeshLab
                     if (FbxStructureEdit.HasTransformCurves(child))
                         throw new FbxStructureRefusalException($"'{child.GetName()}' has transform curves, which would put its old place back when they play");
                 }
-                if (FbxStructureEdit.HasTransformCurves(node))
+                if (!move.ofRoot && FbxStructureEdit.HasTransformCurves(node))
                     throw new FbxStructureRefusalException($"'{name}' has transform curves, which would put its old place back when they play");
                 var reference = resolve(move.referenceMesh);
                 var global = SceneVector(move, reference);
                 var nodeLinear = FbxPolygonCopy.Affine.Of(node.EvaluateGlobalTransform()).linear;
-                var parent = node.GetParent();
-                var parentLinear = parent != null ? FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()).linear : FbxPolygonCopy.Affine.Identity().linear;
                 target.back = Solve3(nodeLinear, global)
                     ?? throw new FbxStructureRefusalException($"'{name}' is scaled to zero in the FBX");
+                if (move.ofRoot)
+                {
+                    target.translation = new double[3];
+                    targets.Add(target);
+                    continue;
+                }
+                var parent = node.GetParent();
+                var parentLinear = parent != null ? FbxPolygonCopy.Affine.Of(parent.EvaluateGlobalTransform()).linear : FbxPolygonCopy.Affine.Identity().linear;
                 target.translation = Solve3(parentLinear, global)
                     ?? throw new FbxStructureRefusalException($"'{name}': its parent is scaled to zero in the FBX");
                 targets.Add(target);
@@ -1635,6 +1663,16 @@ namespace SashaRX.MeshLab
                     "(Unity's import triangulates them; quads stay with Keep Quads on the importer, n-gons never do)");
         }
 
+        // The same for a mesh that keeps the file's polygons beside its changed faces: the quads the
+        // change left out, as far as triangles stand in their place (faces only taken away leave none).
+        static void NoteChangedQuads(Options options, Reference r, List<int> kept, List<int> changedSizes)
+        {
+            int lost = FbxPolygonChecks.LargePolygons(r.mesh).quads - kept.Count(p => r.mesh.GetPolygonSize(p) == 4) - changedSizes.Count(size => size == 4);
+            string quads = FbxPolygonChecks.Triangulated(Math.Min(lost, changedSizes.Count(size => size == 3) / 2), 0, 0, 0);
+            if (quads != null)
+                options.warnings.Add($"'{r.name}': up to {quads} whose faces were changed are triangles in the file now (quads stay with Keep Quads on the importer)");
+        }
+
         // ── Split ──
 
         // Every split's source node, resolved and checked before the document changes: a node of the
@@ -1652,6 +1690,7 @@ namespace SashaRX.MeshLab
                 RequireSplitAlone(split, node, plan, keptNodes, mergeRemovals, sources);
                 var source = Resolve(document, tagged, split.source.meshName, node: node);
                 RequireSplitRoom(document, split, source, preserveHierarchy);
+                source.polygonSubmeshes = PolygonSubmeshes(source.mesh, tagged[split.source.meshName]);
                 sources.Add((split, source));
             }
             return sources;
@@ -1728,7 +1767,7 @@ namespace SashaRX.MeshLab
         static void WriteSplitPart(FbxScene scene, FbxStructurePlan.Split split, FbxStructurePlan.SplitPart part, SplitRead read, Options options, List<string> log)
         {
             var r = read.source;
-            int slot = r.submeshMaterials != null && part.submesh < r.submeshMaterials.Length ? r.submeshMaterials[part.submesh] : -1;
+            int slot = r.submeshMaterials != null && part.submeshes[0] < r.submeshMaterials.Length ? r.submeshMaterials[part.submeshes[0]] : -1;
             int[] slots = slot >= 0 ? new[] { 0 } : null;
             // An untouched part takes the source's polygons of its material as the file has them.
             var mesh = part.exact && slot >= 0 ? ExactSplitPart(scene, part, read, slot, 0, options) : null;
@@ -1746,7 +1785,7 @@ namespace SashaRX.MeshLab
                 ? ReplaceSlots(scene, node, r.mesh.GetName(), slots, new[] { part.material }, new[] { part.replaced }, options) : 0;
             node.SetNodeAttribute(mesh);
             options.wholeMeshes.Add(mesh);
-            log.Add($"'{part.name}': {mesh.GetPolygonCount()} polygon(s) of '{split.source.nodeName}' (submesh {part.submesh}, {how}) " +
+            log.Add($"'{part.name}': {mesh.GetPolygonCount()} polygon(s) of '{split.source.nodeName}' (submesh {string.Join(" and ", part.submeshes)}, {how}) " +
                 (split.underSource ? "under it" : "next to it") + (own > 0 ? ", with the renderer's material" : ""));
         }
 
@@ -1775,11 +1814,13 @@ namespace SashaRX.MeshLab
         // ── Polygons copied as the file has them ──
 
         // A split part's polygons: the source mesh's of the part's material slot, on the part
-        // node's own slot.
+        // node's own slot. Under Keep Quads the slot's quads and its triangles are two submeshes, two
+        // parts where the renderer showed them in two materials: each takes the polygons of its own,
+        // and one Unity shows no face of goes with the slot's first.
         static FbxMesh ExactSplitPart(FbxScene scene, FbxStructurePlan.SplitPart part, SplitRead read, int slot, int partSlot, Options options)
         {
             using var shared = read.Share();
-            return Exact(scene, part.name, new List<FbxPolygonCopy.Piece> { read.PieceOf(slot) }, partSlot, part.mesh, read.source, options);
+            return Exact(scene, part.name, new List<FbxPolygonCopy.Piece> { read.PieceOf(part, slot) }, partSlot, part.mesh, read.source, options);
         }
 
         // What the parts of one split take from the mesh they were in, read once for all of them: its topology and
@@ -1803,7 +1844,7 @@ namespace SashaRX.MeshLab
             // Open around the building of one part: the parts are written a step each, and other work runs between them.
             internal IDisposable Share() => reads.Share();
 
-            internal FbxPolygonCopy.Piece PieceOf(int slot)
+            internal FbxPolygonCopy.Piece PieceOf(FbxStructurePlan.SplitPart part, int slot)
             {
                 if (materials == null)
                 {
@@ -1811,7 +1852,10 @@ namespace SashaRX.MeshLab
                     uvNames = options.uvSetNamesOf?.Invoke(source.mesh.GetName());
                     ngon = options.ngonCut?.Invoke(source.mesh);
                 }
-                return new FbxPolygonCopy.Piece { mesh = source.mesh, polygons = FbxPolygonCopy.PolygonsOfMaterial(materials, slot), uvNames = uvNames, ngon = ngon };
+                int first = Array.IndexOf(source.submeshMaterials, slot);
+                var polygons = FbxPolygonCopy.PolygonsOfMaterial(materials, slot)
+                    .FindAll(p => Array.IndexOf(part.submeshes, source.polygonSubmeshes[p] < 0 ? first : source.polygonSubmeshes[p]) >= 0);
+                return new FbxPolygonCopy.Piece { mesh = source.mesh, polygons = polygons, uvNames = uvNames, ngon = ngon };
             }
         }
 
@@ -1943,7 +1987,7 @@ namespace SashaRX.MeshLab
                 if (!keys.SameChannels) return null;
                 var topology = new FbxLayerChannels.Topology(r.mesh);
                 var resultFaces = ResultFaces(readable, keys, out var pool);
-                var polygonFaces = ImportFaces(tag, topology, keys, out var split);
+                var polygonFaces = ImportFaces(tag, topology, keys, readable, out var split);
                 if (polygonFaces == null) return null;
                 var used = new bool[resultFaces.Count];
                 var kept = Unchanged(topology, polygonFaces, split, pool, used);
@@ -1956,7 +2000,9 @@ namespace SashaRX.MeshLab
                 if (changedFaces > 0 && FbxLayerChannels.NormalElement(r.mesh) == null && NormalsEdited(tag, readable, topology, used.Length - changedFaces))
                     return null;
                 if (changedFaces > 0) temporary = ChangedFaces(scene, r, result, options, resultFaces, used, pieces);
-                return BuildKept(scene, r, result, options, pieces);
+                var made = BuildKept(scene, r, result, options, pieces);
+                if (made != null) NoteChangedQuads(options, r, kept, resultFaces.Where((_, i) => !used[i]).Select(f => f.vertices.Length).ToList());
+                return made;
             }
             finally
             {
@@ -1976,7 +2022,7 @@ namespace SashaRX.MeshLab
         {
             var keys = new FaceKeys(tag, readable, withNormals: false);
             var resultFaces = ResultFaces(readable, keys, out var pool);
-            var polygonFaces = ImportFaces(tag, topology, keys, out var split);
+            var polygonFaces = ImportFaces(tag, topology, keys, readable, out var split);
             if (polygonFaces == null) return true;
             var used = new bool[resultFaces.Count];
             Unchanged(topology, polygonFaces, split, pool, used);
@@ -2008,8 +2054,10 @@ namespace SashaRX.MeshLab
         }
 
         // The import's faces of each polygon of the file; a polygon whose faces mix corners of
-        // others is split. Null when the tags name corners the file does not have.
-        static Dictionary<int, List<(int, long, long, long, long)>> ImportFaces(FbxChannelWrite.Tagged tag, FbxLayerChannels.Topology topology, FaceKeys keys, out HashSet<int> split)
+        // others is split. Null when the tags name corners the file does not have. A quad (Keep Quads)
+        // in a submesh the edit left as triangles is Unity's two triangles of it: one edited quad
+        // makes its whole submesh triangles, and the others are kept by their halves.
+        static Dictionary<int, List<(int, long, long, long, long)>> ImportFaces(FbxChannelWrite.Tagged tag, FbxLayerChannels.Topology topology, FaceKeys keys, Mesh result, out HashSet<int> split)
         {
             var polygonFaces = new Dictionary<int, List<(int, long, long, long, long)>>();
             split = new HashSet<int>();
@@ -2017,6 +2065,7 @@ namespace SashaRX.MeshLab
             {
                 int size = tag.submeshFaceSizes[s];
                 var corners = tag.submeshCorners[s];
+                bool byHalves = size == 4 && s < result.subMeshCount && result.GetTopology(s) == MeshTopology.Triangles;
                 for (int f = 0; f + size <= corners.Length; f += size)
                 {
                     var face = new int[size];
@@ -2025,7 +2074,12 @@ namespace SashaRX.MeshLab
                     if (MixesPolygons(face, topology, split)) continue;
                     int p = topology.cornerPolygon[face[0]];
                     if (!polygonFaces.TryGetValue(p, out var list)) polygonFaces[p] = list = new List<(int, long, long, long, long)>();
-                    list.Add(keys.FileFace(s, face));
+                    if (byHalves)
+                    {
+                        list.Add(keys.FileFace(s, new[] { face[0], face[1], face[2] }));
+                        list.Add(keys.FileFace(s, new[] { face[0], face[2], face[3] }));
+                    }
+                    else list.Add(keys.FileFace(s, face));
                 }
             }
             return polygonFaces;
@@ -2104,6 +2158,7 @@ namespace SashaRX.MeshLab
                     if (!used[i] && resultFaces[i].submesh == s) left.AddRange(resultFaces[i].vertices);
                 source.submeshTriangles[s] = left.ToArray();
             }
+            if (LodSourceReductions.FullOf(result) != null && QuadsAgain(r, options)) source.PairIntoQuads();
             var changed = FbxMeshData.FromTriangles(source, r.fit, r.reverse, r.submeshMaterials);
             if (changed.polygonSizes.Length == 0) return null;
             var temporary = FbxStructureEdit.CreateMesh(scene, r.mesh.GetName() + "__changed", changed);
@@ -2633,9 +2688,11 @@ namespace SashaRX.MeshLab
         }
 
         // The node of the mesh at a path of the document, as ImportedCollisionDocumentPath gave it when the collision was saved.
+        // A path that no node of the import has is one in the file's own names, as sidecars of older versions hold it.
         static FbxNode CollisionNode(FbxSourceDocument document, FbxMesh mesh, string path)
         {
-            var node = FbxNodeRename.FbxNodeAt(document.Scene.GetRootNode(), path);
+            var root = document.Scene.GetRootNode();
+            var node = FbxNodeRename.FbxNodeAt(root, path) ?? FbxNodeRename.FbxNodeAt(root, path, fileNames: true);
             return node != null && node.GetMesh() == mesh ? node
                 : throw new FbxStructureRefusalException($"collision path '{path}' has no source node in the FBX");
         }
@@ -2709,6 +2766,18 @@ namespace SashaRX.MeshLab
                 slots[s] = material >= 0 && material < node.GetMaterialCount() ? material : -1;
             }
             return slots;
+        }
+
+        // The Unity submesh each polygon was imported into; -1 for one Unity shows no face of.
+        static int[] PolygonSubmeshes(FbxMesh mesh, FbxChannelWrite.Tagged tag)
+        {
+            var topology = new FbxLayerChannels.Topology(mesh);
+            var submeshes = new int[topology.polygonSizes.Length];
+            Array.Fill(submeshes, -1);
+            for (int s = 0; s < tag.submeshCorners.Length; s++)
+                foreach (int c in tag.submeshCorners[s])
+                    if (c >= 0 && c < topology.CornerCount && submeshes[topology.cornerPolygon[c]] < 0) submeshes[topology.cornerPolygon[c]] = s;
+            return submeshes;
         }
 
         // The mesh a sidecar collision entry was made from: the mesh of that name, else the one
@@ -2817,7 +2886,9 @@ namespace SashaRX.MeshLab
             return nodes.Count;
         }
 
-        static FbxMeshData.Source SourceOf(Mesh mesh, Reference reference, Options options)
+        // Positions, normals and faces: triangles and quads (Keep Quads imports) both go in as
+        // polygons of their own size.
+        static FbxMeshData.Source ShapeOf(Mesh mesh)
         {
             var source = new FbxMeshData.Source
             {
@@ -2825,16 +2896,25 @@ namespace SashaRX.MeshLab
                 submeshTriangles = new int[mesh.subMeshCount][],
                 submeshFaceSizes = new int[mesh.subMeshCount],
             };
-            // Triangles and quads (Keep Quads imports) both go in as polygons of their own size.
             for (int s = 0; s < mesh.subMeshCount; s++)
             {
                 var topology = mesh.GetTopology(s);
-                bool faces = topology == MeshTopology.Triangles || topology == MeshTopology.Quads;
-                source.submeshTriangles[s] = faces ? mesh.GetIndices(s) : null;
+                source.submeshTriangles[s] = MeshFaces.Is(topology) ? mesh.GetIndices(s) : null;
                 source.submeshFaceSizes[s] = topology == MeshTopology.Quads ? 4 : 3;
             }
             var normals = mesh.normals;
             if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
+            return source;
+        }
+
+        // Whether a mesh LOD Gen made from this one goes into the file as quads: the reducer works on triangles, and the
+        // file's author works on quads that the import keeps. A model imported as triangles gets back the triangles
+        // that were looked at, never a quad for the import to cut along the other diagonal.
+        static bool QuadsAgain(Reference source, Options options) => options.keepsQuads && FbxPolygonChecks.LargePolygons(source.mesh).quads > 0;
+
+        static FbxMeshData.Source SourceOf(Mesh mesh, Reference reference, Options options)
+        {
+            var source = ShapeOf(mesh);
             // Unity reads a tangent frame from the file only when the importer imports tangents.
             var tangents = options.writeTangents ? mesh.tangents : null;
             if (tangents != null && tangents.Length == mesh.vertexCount)
@@ -3033,14 +3113,8 @@ namespace SashaRX.MeshLab
             return 1;
         }
 
-        // Positions, triangles and normals only.
-        static FbxMeshData CollisionData(Mesh mesh, Reference r)
-        {
-            var source = new FbxMeshData.Source { positions = Flatten(mesh.vertices), submeshTriangles = new[] { mesh.triangles } };
-            var normals = mesh.normals;
-            if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
-            return FbxMeshData.FromTriangles(source, r.fit, r.reverse, null);
-        }
+        // Positions, faces and normals only.
+        static FbxMeshData CollisionData(Mesh mesh, Reference r) => FbxMeshData.FromTriangles(ShapeOf(mesh), r.fit, r.reverse, null);
 
         // The file already holds this collision: same node layout, same triangles on the same
         // points (within the precision an import round trip leaves).

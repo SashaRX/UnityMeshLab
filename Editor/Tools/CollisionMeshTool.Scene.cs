@@ -24,7 +24,7 @@ namespace SashaRX.MeshLab
         /// <summary>Picks the row of an object of the model shown and brings it into view; an object of no row picks none.</summary>
         internal void PickNode(Transform node)
         {
-            if (node == null || ctx?.LodGroup == null || !node.IsChildOf(ctx.LodGroup.transform)) return;
+            if (node == null || ModelObject == null || !node.IsChildOf(ModelObject.transform)) return;
             ReadRowsWhenStale();
             var row = RowOf(node);
             if (row == null) return;
@@ -45,7 +45,7 @@ namespace SashaRX.MeshLab
         // else the first row above it.
         PartRow RowOf(Transform node)
         {
-            var root = ctx.LodGroup.transform;
+            var root = ModelObject.transform;
             for (var at = node; at != null; at = at != root ? at.parent : null)
             {
                 var row = RowAt(root, at);
@@ -105,7 +105,7 @@ namespace SashaRX.MeshLab
             var lit = LitRows(pieces);
             foreach (var piece in pieces)
                 using (new Handles.DrawingScope(ColourOf(piece, lit),
-                           piece.source != null ? piece.source.localToWorldMatrix : ctx.LodGroup.transform.localToWorldMatrix))
+                           piece.source != null ? piece.source.localToWorldMatrix : ModelObject.transform.localToWorldMatrix))
                     Handles.DrawLines(piece.lines);
             return true;
         }
@@ -156,7 +156,7 @@ namespace SashaRX.MeshLab
         void DrawPickedElementInScene()
         {
             if (!PickedElement(out var list, out int element)) return;
-            var matrix = list.node != null ? list.node.localToWorldMatrix : ctx.LodGroup.transform.localToWorldMatrix;
+            var matrix = list.node != null ? list.node.localToWorldMatrix : ModelObject.transform.localToWorldMatrix;
             using (new Handles.DrawingScope(UiTheme.TreePicked(true), matrix))
                 Handles.DrawWireCube((list.min[element] + list.max[element]) * .5f, list.max[element] - list.min[element]);
         }
@@ -204,7 +204,7 @@ namespace SashaRX.MeshLab
 
         public bool Get3DContent(List<MeshViewport3D.Item> items)
         {
-            if (ctx?.LodGroup == null) return false;
+            if (ModelObject == null) return false;
             // Under the preview's lines stands the source LOD, before the first Generate too: the result's surfaces
             // are of the plan before, and the window's own choice of level and group is not what the parts are made of.
             bool previewed = PreviewShown;
@@ -234,7 +234,7 @@ namespace SashaRX.MeshLab
             // The toolbar's choice is for this view alone: it stands there from the next pass on.
             if (!drawnIn3D && !toolbarIn3D) Repaint();
             drawnIn3D = true;
-            if (ctx?.LodGroup == null) return;
+            if (ModelObject == null) return;
             // Over the model the edges are drawn twice: faintly through it first, then in full where nothing stands before
             // them. With the collision alone on screen, or X-Ray on, once is enough.
             bool xray = view.XRay;
@@ -266,7 +266,7 @@ namespace SashaRX.MeshLab
 
         public override void OnSceneGUI(SceneView sv)
         {
-            if (ctx?.LodGroup == null || Event.current.type != EventType.Repaint) return;
+            if (ModelObject == null || Event.current.type != EventType.Repaint) return;
             DrawPickedElementInScene();
             if (DrawPiecesInScene()) return;
             if (generatedMeshes.Count == 0) return;
@@ -287,7 +287,7 @@ namespace SashaRX.MeshLab
         {
             if (Event.current.type == EventType.Layout) toolbarIn3D = drawnIn3D;
             else if (Event.current.type == EventType.Repaint) drawnIn3D = false;
-            if (!toolbarIn3D || ctx?.LodGroup == null) return;
+            if (!toolbarIn3D || ModelObject == null) return;
             bool previewed = PreviewShown;
             string blocked = previewed ? "The preview is drawn on the model" : generatedMeshes.Count == 0 ? "Nothing is made yet: press Generate" : null;
             bool model = previewed || previewSource;

@@ -172,6 +172,41 @@ namespace SashaRX.MeshLab.Tests
             return fbxPath;
         }
 
+        // SM_Block.fbx: a mesh on the file's only node, which Unity imports as the model's root.
+        string ExportBlock()
+        {
+            var root = new GameObject("SM_Block"); owned.Add(root);
+            var material = new Material(Shader.Find("Standard")) { name = "M_Block" }; owned.Add(material);
+            root.AddComponent<MeshFilter>().sharedMesh = Box("SM_Block");
+            root.AddComponent<MeshRenderer>().sharedMaterial = material;
+            string fbxPath = $"{folder}/SM_Block.fbx";
+            FbxExport.Write(fbxPath, root);
+            AssetDatabase.ImportAsset(fbxPath, ImportAssetOptions.ForceSynchronousImport);
+            return fbxPath;
+        }
+
+        [Test]
+        public void AMeshOnTheModelsRoot_IsAWarningInThePreview_AndNothingIsMade()
+        {
+            string fbxPath = ExportBlock();
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath).GetComponent<MeshFilter>(), "the mesh is on the root");
+            var making = new Making();
+            var steps = new IPrepareStep[] { new CollisionStep(make: making.Make, savedPlan: _ => null) };
+
+            var plan = PrepareRunner.Preview(PrepareTarget.ForAsset(fbxPath), steps);
+            Assert.IsFalse(plan.Changes, plan.ToString());
+            Assert.AreEqual(PrepareLevel.Warning, plan.Steps[0].Report.Level);
+            StringAssert.Contains("none can be made: its mesh is on the model's root", plan.Steps[0].Report.Lines.Single().message);
+
+            Assert.IsFalse(PrepareRunner.Apply(PrepareTarget.ForAsset(fbxPath), steps).Changes);
+            CollectionAssert.IsEmpty(making.asked, "the run keeps to what the preview said");
+
+            var none = new CollisionPlan.Model();
+            CollisionPlan.Edit(none, "").method = CollisionPlan.Method.None;
+            Assert.IsNull(ModelCollision.Refusal(fbxPath, none), "no node is written for a part that gets no collider");
+            Assert.IsNull(ModelCollision.Refusal(fbxPath, new CollisionPlan.Model(), rootMeshGetsNode: true), "Preserve Hierarchy gives the mesh a node");
+        }
+
         // A making that writes nothing and answers as told, noting what it was asked.
         sealed class Making
         {

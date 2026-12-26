@@ -157,11 +157,11 @@ namespace SashaRX.MeshLab
                 using (var reading = run.Read())
                     while (reading.MoveNext())
                         if (sliced) yield return .1f + .05f * reading.Current;
-                using (var reducing = OnWorkerIf(sliced, "Making the LOD levels of " + file, token =>
+                using (var reducing = UiJob.WaitIf(sliced, "Making the LOD levels of " + file, token =>
                 {
                     run.Reduce(token, (fraction, words) => { });
                     return true;
-                }, .15f))
+                }, _ => { }, .15f))
                     while (reducing.MoveNext()) yield return reducing.Current;
                 using (var building = run.Build())
                     while (building.MoveNext())
@@ -202,12 +202,7 @@ namespace SashaRX.MeshLab
                     context.GeneratedLodMeshes.Clear();
                     context.GeneratedLodObjects.Clear();
                 }
-                if (root != null)
-                    foreach (var part in root.GetComponentsInChildren<Transform>(true))
-                    {
-                        Undo.ClearUndo(part.gameObject);
-                        foreach (var component in part.GetComponents<Component>()) if (component != null) Undo.ClearUndo(component);
-                    }
+                ModelInstance.ClearUndo(root);
                 EditorSceneManager.ClosePreviewScene(scene);
             }
 #endif
@@ -225,8 +220,8 @@ namespace SashaRX.MeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (SourceRenames(asset, out string named, rootMeshGetsNode) == null) return named;
 #endif
-            Sources(asset, out _, out string refusal, "levels");
-            return refusal;
+            var own = ModelInstance.Sources(asset, "levels", out _, out var leftOut, out string refusal);
+            return refusal ?? NotHeld(own, leftOut, "levels");
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -263,19 +258,6 @@ namespace SashaRX.MeshLab
         }
 #endif
 
-        // Work off the main thread where the steps are a job's (the job waits for it, the editor drawing meanwhile), in
-        // the call that drains them else.
-        static IEnumerator<float> OnWorkerIf(bool sliced, string phase, Func<System.Threading.CancellationToken, bool> work, float progress)
-        {
-            if (!sliced)
-            {
-                work(System.Threading.CancellationToken.None);
-                yield break;
-            }
-            using var waiting = UiJob.Wait(phase, work, _ => { }, progress);
-            while (waiting.MoveNext()) yield return waiting.Current;
-        }
-
         /// <summary>
         /// The LOD group the levels are made in, on the instance alone. A model with none: one made here of every mesh
         /// that is no collision mesh, as its one level. A model with one level in one group: that group. Anything else
@@ -283,44 +265,12 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static LODGroup Group(GameObject root, out string refusal, string what = "levels")
         {
-            var own = Sources(root, out var meshes, out refusal, what);
-            if (refusal != null || own != null) return own;
-            var made = root.AddComponent<LODGroup>();
-            made.SetLODs(new[] { new LOD(.01f, meshes.ToArray()) });
-            return made;
+            var own = ModelInstance.Group(root, what, out var leftOut, out refusal);
+            refusal ??= NotHeld(own, leftOut, what);
+            return refusal == null ? own : null;
         }
 
-        // What the levels are made of, changing nothing: the meshes, and the one LOD group that holds them (null: there is
-        // none yet), or the refusal.
-        static LODGroup Sources(GameObject root, out List<Renderer> meshes, out string refusal, string what)
-        {
-            refusal = null;
-            meshes = root.GetComponentsInChildren<MeshFilter>(true)
-                .Where(filter => filter.sharedMesh != null && !MeshNaming.IsCollision(filter.name))
-                .Select(filter => filter.GetComponent<MeshRenderer>()).Where(renderer => renderer != null)
-                .Cast<Renderer>().ToList();
-            if (meshes.Count == 0)
-            {
-                refusal = $"the model has no mesh to make {what} of";
-                return null;
-            }
-            var groups = root.GetComponentsInChildren<LODGroup>(true);
-            if (groups.Length == 0) return null;
-            if (groups.Length > 1)
-            {
-                refusal = $"the model has {groups.Length} LOD groups; a batch makes {what} of a model with one or none";
-                return null;
-            }
-            var own = groups[0];
-            var levels = own.GetLODs();
-            var held = new HashSet<Renderer>(levels.SelectMany(level => level.renderers ?? Array.Empty<Renderer>()).Where(renderer => renderer != null));
-            var leftOut = meshes.FirstOrDefault(renderer => !held.Contains(renderer));
-            if (leftOut != null)
-            {
-                refusal = $"the model's LOD group ('{own.name}') does not hold '{leftOut.name}'; a batch makes {what} of a model whose meshes its one LOD group holds";
-                return null;
-            }
-            return own;
-        }
+        static string NotHeld(LODGroup own, List<Renderer> leftOut, string what) => own == null || leftOut.Count == 0 ? null
+            : $"the model's LOD group ('{own.name}') does not hold '{leftOut[0].name}'; a batch makes {what} of a model whose meshes its one LOD group holds";
     }
 }

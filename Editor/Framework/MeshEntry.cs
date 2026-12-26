@@ -135,6 +135,24 @@ namespace SashaRX.MeshLab
         public GroupedShellTransfer.TransferResult shellTransferResult;
         public TransferValidator.ValidationReport validationReport;
 
+        /// <summary>
+        /// Everything Repack, Transfer and Reverse UV left on the entry goes: the meshes with the new UV2, the atlas they
+        /// were packed for, how the shells were matched and what the check found. The working mesh and what the weld and
+        /// the symmetry split did to it stay (<see cref="originalMesh"/>).
+        /// </summary>
+        internal void DropUv2Results()
+        {
+            if (transferredMesh != null) Object.DestroyImmediate(transferredMesh);
+            if (repackedMesh != null) Object.DestroyImmediate(repackedMesh);
+            transferredMesh = repackedMesh = null;
+            repackedAtlasWidth = repackedAtlasHeight = 0;
+            diagnosticPackedAtlasWidth = diagnosticPackedAtlasHeight = 0;
+            shellTransferResult = null;
+            validationReport = null;
+            reverseTransferJson = null;
+            forwardUvReference = null;
+        }
+
         public bool hasExistingUv2;
         /// <summary>
         /// Name with LOD/COL suffixes stripped — used to isolate source/target

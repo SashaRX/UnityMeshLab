@@ -23,6 +23,7 @@ namespace SashaRX.MeshLab.Tests
         static bool NativeAvailable()
         {
             if (s_nativeProbed) return s_nativeAvailable;
+            if (!XatlasRepack.TryAcquireNativeSession()) return false;
             s_nativeProbed = true;
             try
             {
@@ -38,6 +39,7 @@ namespace SashaRX.MeshLab.Tests
             {
                 s_nativeAvailable = false;
             }
+            finally { XatlasRepack.ReleaseNativeSession(); }
             return s_nativeAvailable;
         }
 

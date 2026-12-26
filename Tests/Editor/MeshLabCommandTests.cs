@@ -274,7 +274,7 @@ namespace SashaRX.MeshLab.Tests
                 outcome => r.Answer("came half way", null, ok: outcome == UiJobOutcome.Done))), "");
             runs.Add(run.Id);
 
-            MeshLabAgent.Cancel(run.Id);
+            StringAssert.Contains("asked to stop", (string)JsonText.ParseObject(MeshLabAgent.Cancel(run.Id))["next"], "the stop was heard");
             CollisionGenerateJobTests.Pump(UiJob.Current);
 
             var over = JsonText.ParseObject(MeshLabAgent.Status(run.Id));
@@ -466,9 +466,11 @@ namespace SashaRX.MeshLab.Tests
 
             var answer = JsonText.ParseObject(MeshLabAgent.Status(run.Id));
             Assert.AreEqual(10, ((List<object>)answer["log"]).Count);
-            Assert.AreEqual(5L, answer["log_left_out"]);
+            // A loaded computer may add the job's own line about a slow step to the fifteen.
+            var whole = (List<object>)CommandRuns.Record(run.Id)["log"];
+            Assert.AreEqual(15, whole.Count(line => JsonText.Write(line).Contains("warning ")));
+            Assert.AreEqual((long)whole.Count - 10, answer["log_left_out"]);
             Assert.Less(answer.Keys.ToList().IndexOf("file"), answer.Keys.ToList().IndexOf("log"), "the file is named before what may be cut off");
-            Assert.AreEqual(15, ((List<object>)CommandRuns.Record(run.Id)["log"]).Count);
             StringAssert.DoesNotContain("the answer says it", Said(CommandRuns.Record(run.Id)));
         }
 
@@ -693,7 +695,7 @@ namespace SashaRX.MeshLab.Tests
             owned.Add(mesh);
             mesh.SetIndices(new[] { 0, 3, 2, 1 }, MeshTopology.Quads, 0);
 
-            Assert.AreEqual(2, MeshValidation.TriangleCount(mesh));
+            Assert.AreEqual(2, MeshFaces.TriangleCount(mesh));
         }
 
         // ── The instructions ──

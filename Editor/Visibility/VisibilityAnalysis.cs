@@ -43,14 +43,14 @@ namespace SashaRX.MeshLab
         public long blockerHits, hiddenRays;
         // Seconds spent rendering the views and casting the rays.
         public double renderSeconds, castSeconds;
-        // Seconds spent building the tree of the blocking triangles (Embree's scene or TriangleBvh).
+        // Seconds spent building the tree of the blocking triangles (the plugin's scene or TriangleBvh).
         public double buildSeconds;
         // Objects whose lines ran in the Burst kernel, and those where it fell back to its managed copy (an object with no line
         // in reach is in neither).
         public int burstObjects, burstManaged;
-        // Whether the run's lines ran in Embree (the meshlab-rays plugin), else whether it had the Burst kernel (com.unity.burst
+        // Whether the run's lines ran in the meshlab-rays plugin, else whether it had the Burst kernel (com.unity.burst
         // in the project, its compilation on).
-        public bool embreeOn, burstOn;
+        public bool nativeOn, burstOn;
         // Objects no rendered view showed, confirmed hidden by checking every eye in reach.
         public int byRender;
         // Of those, the ones called hidden from their nearest eyes alone (VisibilitySettings.trustViews).
@@ -71,7 +71,7 @@ namespace SashaRX.MeshLab
             Func<Vector3[], CancellationToken, VisibilitySeen> render = null)
         {
             progress.stage = "Indexing the scene's triangles";
-            // Embree (meshlab-rays) when the plugin loads, else TriangleBvh for the Burst kernel or the C# loop.
+            // The meshlab-rays plugin when it loads, else TriangleBvh for the Burst kernel or the C# loop.
             // Released when the run ends: Parallel.For returns (or throws) only after every query is over.
             var buildClock = System.Diagnostics.Stopwatch.StartNew();
             using var bvh = TriangleRays.Build(scene.vertices, scene.occluders, scene.clip, cancel);
@@ -97,7 +97,7 @@ namespace SashaRX.MeshLab
             }
 
             progress.stage = "Casting rays";
-            progress.embreeOn = bvh.Native;
+            progress.nativeOn = bvh.Native;
             progress.burstOn = !bvh.Native && VisibilityRayAcceleration.Kernel != null;
             progress.done = 0;
             progress.total = scene.targets.Count;
@@ -417,7 +417,7 @@ namespace SashaRX.MeshLab
             return false;
         }
 
-        // Sees, its lines in Embree: the same eyes in the same order, each line one occlusion query (no recent blockers: the
+        // Sees, its lines in the plugin: the same eyes in the same order, each line one occlusion query (no recent blockers: the
         // plugin's tree answers a blocked line about as fast as a cache of them would).
         static bool SeesNative(Vector3 p, Vector3 n, Vector3[] eyes, int[] sorted, float maxDistance, bool backFaces, TriangleRays bvh,
             CancellationToken cancel, ref long rays, ref float nearest, Sightings from)

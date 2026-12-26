@@ -141,6 +141,37 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator ASceneWithoutTheModelChangedAfterTheFbxIsWrittenIsNotSaved()
+        {
+            var scene = ReferenceScene(ReferenceKind.Filter, out _, out _);
+            byte[] sceneBefore = File.ReadAllBytes(scene.path);
+            byte[] fbxBefore = File.ReadAllBytes(model);
+            yield return ReferenceFrames(2);
+            FbxNodeRename.Outcome outcome = null;
+            using (var run = FbxNodeRename.Steps(model, "Late unrelated change",
+                () => FbxNodeRename.ApplyHierarchy(model, RemoveHolder(), null, true), value => outcome = value, true))
+            {
+                bool written = false;
+                while (!written && run.MoveNext())
+                {
+                    written = !File.ReadAllBytes(model).SequenceEqual(fbxBefore);
+                    yield return null;
+                }
+                Assert.IsTrue(written, "The write stops between the file saved and its import.");
+                Assert.IsNull(outcome, "What follows the import is still to come.");
+                // A new object drops what the write knew of the scene, which must then be read again, not taken as a user.
+                Undo.RegisterCreatedObjectUndo(new GameObject("Unsaved work"), "Create unsaved work");
+                yield return ReferenceFrames(2);
+                yield return FinishReferenceRun(run);
+            }
+            Assert.IsNotNull(outcome);
+            Assert.IsTrue(outcome.Done, outcome.refusal);
+            Assert.IsTrue(scene.isDirty, "The unsaved work of a scene without the model stays the user's to save.");
+            CollectionAssert.AreEqual(sceneBefore, File.ReadAllBytes(scene.path));
+            Assert.IsFalse(outcome.warnings.Any(warning => warning.Contains(scene.path)), string.Join("\n", outcome.warnings));
+        }
+
+        [UnityTest]
         public IEnumerator AReferenceRemovedOnlyInMemoryStillAsksToSaveTheSceneWhoseFileNamesTheModel()
         {
             var scene = ReferenceScene(ReferenceKind.Filter, out var component, out string property);

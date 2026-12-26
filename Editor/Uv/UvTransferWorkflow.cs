@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -19,9 +20,10 @@ namespace SashaRX.MeshLab
         UvCanvasView canvas;
 
         // Surface-area scans materialize mesh vertex/index data and are far too
-        // expensive to run on every OnGUI repaint. Cache the result keyed by the
-        // exact mesh references it was computed from, and recompute only when
-        // that set changes (or when an actual repack refreshes it).
+        // expensive to run on every OnGUI repaint. The sum last drawn stands while
+        // the meshes and the context's version do; after that it is added up again
+        // from each mesh's own area, which is measured once (areas).
+        readonly MeshAreas areas = new MeshAreas();
         readonly List<Mesh> _areaPreviewMeshes = new List<Mesh>();
         double _areaPreview;
         bool _hasAreaPreview;
@@ -116,16 +118,16 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Cached total 3D surface area of the source-LOD meshes. Recomputed only
-        /// when the mesh set changes, so a repaint no longer copies every vertex
-        /// and index array. Draws no controls — the IMGUI control count must not
+        /// Total 3D surface area of the source-LOD meshes. A mesh is measured once,
+        /// so neither a repaint nor a tick or a transferred target copies vertex and
+        /// index arrays again. Draws no controls — the IMGUI control count must not
         /// depend on cache state.
         /// </summary>
         double GetSourceAreaPreview()
         {
             var meshes = GetRepackSourceMeshes();
             if (TryGetAreaPreview(meshes, out double area)) return area;
-            return CacheAreaPreview(meshes, MeshAreaHelper.ComputeTotal3DAreaMeters(meshes));
+            return CacheAreaPreview(meshes, areas.Total(meshes));
         }
 
         // ── Sweep / benchmark host (Editor/Bench): the runners drive this tab's pipeline ──
@@ -246,10 +248,40 @@ namespace SashaRX.MeshLab
         /// </summary>
         void ThrowIfDropped(IEnumerable<MeshEntry> entries)
         {
-            foreach (var entry in entries)
-                if (!ctx.MeshEntries.Contains(entry))
-                    throw new System.OperationCanceledException("The model in Mesh Lab changed while the operation ran; its results were discarded.");
+            var held = new HashSet<MeshEntry>(ctx.MeshEntries);
+            if (!entries.All(held.Contains)) throw ModelChanged();
         }
+
+        // The entries the full pipeline started with, while it runs. Its stages look the meshes up in the context anew: after
+        // an Undo that read the model again they would go on with others, not welded, not split, the copies and the unticked
+        // meshes among them, and end as complete.
+        MeshEntry[] startedWith;
+
+        /// <summary>The full pipeline goes on after a wait only with the model it started on (<see cref="ThrowIfDropped"/>).</summary>
+        void ThrowIfReadAgain()
+        {
+            if (startedWith != null) ThrowIfDropped(startedWith);
+        }
+
+        /// <summary>
+        /// After a mesh was worked on by a worker: the result is of the mesh that was read, so it goes to the entry only
+        /// while that is the context's (<see cref="ThrowIfDropped"/>) and still holds that mesh.
+        /// </summary>
+        void ThrowIfReplaced(MeshEntry entry, Mesh read)
+        {
+            if (read == null || entry.originalMesh != read || !ctx.MeshEntries.Contains(entry)) throw ModelChanged();
+        }
+
+        // A cancellation nobody asked for: said in the log and under the run button, which would say "Cancelled".
+        OperationCanceledException ModelChanged(Exception cause = null)
+        {
+            UvtLog.Warn("[Pipeline] " + StoppedByReadModel);
+            runProblem = StoppedByReadModel;
+            return new OperationCanceledException(StoppedByReadModel, cause);
+        }
+
+        internal const string StoppedByReadModel =
+            "The model was read again while the run worked on it (an Undo does that), so the run stopped. Start it again.";
 
         internal void RunCapturedPipeline()
         {
@@ -372,6 +404,10 @@ namespace SashaRX.MeshLab
         readonly Dictionary<(MeshEntry source, string meshGroupKey), CrossLodHintState> crossLodHints =
             new Dictionary<(MeshEntry, string), CrossLodHintState>();
 
+        // What the running transfer worked out from its sources: every LOD of a model takes
+        // the same ones. Null outside a run.
+        GroupedShellTransfer.TransferSourceCache transferSources;
+
         // Aggregate defects of the running auto-tune attempt's transfer stage
         // (see AutoTuneScore). Only that stage collects them; ordinary Transfer
         // runs neither measure nor retain anything for scoring.
@@ -379,38 +415,12 @@ namespace SashaRX.MeshLab
         bool scoringAttempt;
         // Whether the last full pipeline stopped at a cancel request rather than a failure.
         bool fullPipelineCancelled;
-        // The run was given up by whoever started it (a job that was cancelled), whatever operation is in flight.
-        bool stopAsked;
-        bool StopAsked => stopAsked || UvProgress.CancelRequested;
-
-        // ── Preview ──
-        // Three mutually-exclusive preview modes. Only one should be active at a time.
-        // lightmapBackups stores original renderer materials for restoration when
-        // lightmap preview is active.
-        Material lightmapPreviewMat;
-        bool lightmapPreviewActive;
-        readonly Dictionary<Renderer, Material[]> lightmapBackups = new Dictionary<Renderer, Material[]>();
-
-        /// <summary>Appends this workflow's lightmap preview layer for the renderer, if one exists.</summary>
-        /// <param name="renderer">The renderer whose preview backup is requested.</param>
-        /// <param name="layers">The destination list; existing entries are retained.</param>
-        /// <exception cref="System.ArgumentNullException"><paramref name="renderer"/> is null.</exception>
-        internal void CollectLightmapMaterialLayers(
-            Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
-        {
-            if (lightmapBackups.TryGetValue(renderer, out var materials))
-                layers.Add(new PreviewSafetyGuard.MaterialLayer(lightmapPreviewMat, materials));
-        }
 
         // ── Scene ──
         double sceneSpotLastRaycastTime;
         const double sceneSpotThrottleSec = 0.033;
-        // Per-hover triangle budget for the SceneView pick. Sized to cover a typical
-        // 20-50k tri LOD0 game mesh (and a few of them) so hover keeps working on
-        // real assets, while still bounding the per-mousemove cost.
-        const int sceneSpotTriangleBudget = 100000;
-        double sceneSpotLastBudgetWarnTime;
-        const double sceneSpotBudgetWarnIntervalSec = 5.0;
+        // The ray under the mouse while the tree of a mesh on it is built on a worker: asked again once it is ready.
+        Ray? sceneSpotAwaited;
 
         // ════════════════════════════════════════════════════════════
         //  Lifecycle
@@ -421,6 +431,8 @@ namespace SashaRX.MeshLab
             this.ctx = ctx;
             this.canvas = canvas;
             canvas.OnDoubleClickShell = FocusSceneViewOnSpot;
+            canvas.PreviewReady -= PickAwaitedSceneSpot;
+            canvas.PreviewReady += PickAwaitedSceneSpot;
             importChangesRead = false;
             UpdateSelectedSidecar();
             ReadSettings();
@@ -435,11 +447,16 @@ namespace SashaRX.MeshLab
             LeaveOwnSettings();
             RestoreAllPreviews();
             DestroySpotMaterials();
+            fillData.Stop();
+            sceneSpotAwaited = null;
+            if (canvas != null) canvas.PreviewReady -= PickAwaitedSceneSpot;
         }
 
         internal void InvalidateTransferSource(Mesh mesh)
         {
             if (!mesh) return;
+            areas.Drop(mesh);
+            fillData.Drop(new[] { mesh });
             if(ctx?.MeshEntries!=null) foreach(var entry in ctx.MeshEntries) entry.forwardUvReference=null;
             var keys = crossLodHints.Where(kv => kv.Value.sourceMesh == mesh).Select(kv => kv.Key).ToArray();
             foreach (var key in keys) crossLodHints.Remove(key);
@@ -449,8 +466,10 @@ namespace SashaRX.MeshLab
         internal void InvalidateTransferSources(IReadOnlyCollection<Mesh> meshes)
         {
             if (meshes.Count == 0) return;
+            foreach (var mesh in meshes) areas.Drop(mesh);
             if(ctx?.MeshEntries!=null) foreach(var entry in ctx.MeshEntries) entry.forwardUvReference=null;
             var gone = new HashSet<Mesh>(meshes);
+            fillData.Drop(gone);
             var keys = crossLodHints.Where(kv => !ReferenceEquals(kv.Value.sourceMesh, null) && gone.Contains(kv.Value.sourceMesh)).Select(kv => kv.Key).ToArray();
             foreach (var key in keys) crossLodHints.Remove(key);
         }
@@ -473,6 +492,7 @@ namespace SashaRX.MeshLab
             setupStandaloneSelectionId = -1;
             cachedSetupDetectedLods.Clear();
             fillData.Clear();
+            areas.Clear();
             importChangesRead = false;
             TryRestoreShellMatchFromSidecar();
             UpdateSelectedSidecar();
@@ -514,7 +534,9 @@ namespace SashaRX.MeshLab
         }
 
         // What Status and Validation paint, kept per entry until its data or UV changes.
-        readonly UvFillData.Cache fillData = new UvFillData.Cache();
+        readonly UvFillData.Cache fillData;
+
+        public UvTransferWorkflow() => fillData = new UvFillData.Cache(() => { canvas?.FillArrived(); RequestRepaint?.Invoke(); });
 
         void DrawFillStatus(UvCanvasView cv, float cx, float cy, float sz, Mesh mesh, MeshEntry entry)
         {
@@ -532,7 +554,7 @@ namespace SashaRX.MeshLab
             var tri = cv.GetTrianglesCached(mesh);
             if (uvs == null || tri == null) return;
             if (entry.shellTransferResult?.vertexToSourceShell == null) return;
-            cv.GlFillShellMatch(cx, cy, sz, uvs, tri, tri.Length / 3, uvs.Length, entry.shellTransferResult.vertexToSourceShell);
+            cv.GlFillShellMatch(cx, cy, sz, cv.DisplayUvs(ctx, entry, uvs), tri, tri.Length / 3, uvs.Length, entry.shellTransferResult.vertexToSourceShell);
         }
 
         void DrawFillValidation(UvCanvasView cv, float cx, float cy, float sz, Mesh mesh, MeshEntry entry)
@@ -551,7 +573,7 @@ namespace SashaRX.MeshLab
 
         void ExecAnalyzeUv0() => DrainSteps(AnalyzeUv0Steps());
 
-        // Analyze UV0 a mesh a step: Run Full Pipeline gives the editor its frame between them.
+        // Analyze UV0 a mesh at a time, each read here and analysed as work on arrays (RunSteps).
         IEnumerable<object> AnalyzeUv0Steps()
         {
             if (!HasModel) yield break;
@@ -561,8 +583,13 @@ namespace SashaRX.MeshLab
             {
                 if (!e.include || e.originalMesh == null) continue;
                 EnsureTransferWorkingMesh(e);
-                var report = Uv0Analyzer.Analyze(e.originalMesh);
-                uv0Reports[e.originalMesh.GetInstanceID()] = report;
+                ReportMesh(e);
+                var read = e.originalMesh;
+                var analyze = Uv0Analyzer.Analyzing(read);
+                Uv0Report report = default;
+                yield return (Action)(() => report = analyze());
+                ThrowIfReplaced(e, read);
+                uv0Reports[read.GetInstanceID()] = report;
                 yield return null;
             }
             uv0Analyzed = true;
@@ -573,24 +600,66 @@ namespace SashaRX.MeshLab
         static void DrainSteps(IEnumerable<object> steps)
         {
             using var step = steps.GetEnumerator();
-            bool more = true;
-            while (more) more = step.MoveNext();
+            while (step.MoveNext()) InTheCall(step.Current);
         }
 
-        // A stage's steps in the pipeline: with useAsync the editor gets its frame after each one (a mesh's
-        // work), so a run never holds Unity's main thread for the whole stage; else run through in the call.
-        // A Cancel asked for (inside the run's cancelable operation) stops the stage before its next mesh.
-        // True when every step ran; false when a Cancel stopped the stage part-way.
-        async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync)
+        static void InTheCall(object step)
         {
-            foreach (var _ in steps)
-            {
-                if (!useAsync) continue;
-                await Task.Yield();
-                if (StopAsked) return false;
-            }
-            return true;
+            if (step is Action<CancellationToken> cancelable) cancelable(CancellationToken.None);
+            else (step as Action)?.Invoke();
         }
+
+        // A stage's steps in the pipeline: with useAsync the editor gets its frame whenever one step's time is over
+        // (UiJob.SliceSeconds), so a run never holds Unity's main thread for the whole stage; else run through in the call.
+        // A step that yields an Action hands over work on arrays alone, with no Unity object in it: with useAsync it runs
+        // on a worker, and the steps go on once it is done. An Action with a token is such work too, of more than a moment
+        // for one mesh: a Cancel is heard in the middle of it.
+        // A Cancel asked for (inside the run's cancelable operation) stops the stage before its next step, the first
+        // one included: a stage after the one that was cancelled does nothing. toTheEnd: steps that put meshes back, which
+        // a Cancel never stops half way. resumed: called whenever the steps go on after a wait, before the next one.
+        // True when every step ran; false when a Cancel stopped the stage part-way.
+        internal static async Task<bool> RunSteps(IEnumerable<object> steps, bool useAsync, bool toTheEnd = false, Action resumed = null)
+        {
+            using var step = steps.GetEnumerator();
+            var slice = System.Diagnostics.Stopwatch.StartNew();
+            while (!useAsync || toTheEnd || !UvProgress.CancelRequested)
+            {
+                if (!step.MoveNext()) return true;
+                if (!useAsync) InTheCall(step.Current);
+                else if (step.Current is Action || step.Current is Action<CancellationToken>)
+                {
+                    if (!await RunWork(step.Current, toTheEnd)) return false;
+                    resumed?.Invoke();
+                    slice.Restart();
+                }
+                else if (slice.Elapsed.TotalSeconds > UiJob.SliceSeconds)
+                {
+                    await Task.Yield();
+                    resumed?.Invoke();
+                    slice.Restart();
+                }
+            }
+            return false;
+        }
+
+        // The work a step handed over, on a worker. False when a Cancel stopped it half way.
+        static async Task<bool> RunWork(object work, bool toTheEnd)
+        {
+            if (toTheEnd || !(work is Action<CancellationToken> cancelable))
+            {
+                await Task.Run(() => InTheCall(work));
+                return true;
+            }
+            try { return await ReverseUvTransfer.RunForwardCpuWork(token => { cancelable(token); return true; }, true, CancellationToken.None); }
+            catch (OperationCanceledException) when (UvProgress.CancelRequested) { return false; }
+        }
+
+        // The steps of a stage of the full pipeline, stopped when the model was read again under them.
+        Task<bool> RunStageSteps(IEnumerable<object> steps, bool useAsync) => RunSteps(steps, useAsync, resumed: ThrowIfReadAgain);
+
+        // The mesh a stage is at, for the strip, and the sign that the run goes on: many meshes in a row that say
+        // nothing are a run that hangs to the watchdog (UvProgress).
+        static void ReportMesh(MeshEntry e) => UvProgress.Report(-1f, $"'{e.originalMesh.name}' LOD{e.lodIndex}");
 
         // A stage a Cancel stopped part-way is not shown done: it goes back to not run.
         static StageStatus Ran(bool completed) => completed ? StageStatus.Success : StageStatus.Idle;
@@ -616,21 +685,23 @@ namespace SashaRX.MeshLab
                 foreach (var e in ctx.MeshEntries.ToArray())
                 {
                     if (!e.include || e.originalMesh == null) continue;
-                    if (e.originalMesh == e.Baseline)
-                    {
-                        e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
-                        e.originalMesh.name = e.fbxMesh.name + "_wc";
-                    }
-                    if (!MeshInspection.HasOnlyTriangles(e.originalMesh))
+                    EnsureTransferWorkingMesh(e);
+                    ReportMesh(e);
+                    var read = e.originalMesh;
+                    if (!MeshInspection.HasOnlyTriangles(read))
                     {
                         // The order of triangles is for the GPU's cache only: the UV2 is made without it.
-                        UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: face order left as imported (quads, lines or points)");
+                        UvtLog.Info($"[MeshOpt] '{read.name}' LOD{e.lodIndex}: face order left as imported (quads, lines or points)");
                         yield return null;
                         continue;
                     }
-                    var optResult = MeshOptimizer.OptimizeUvTriangleOrder(e.originalMesh);
+                    var order = MeshOptimizer.ReadUvTriangles(read);
+                    var optResult = new MeshOptimizer.OptimizeResult();
+                    yield return (Action)(() => optResult = MeshOptimizer.OrderUvTriangles(order));
+                    ThrowIfReplaced(e, read);
                     if (optResult.ok)
                     {
+                        MeshOptimizer.WriteUvTriangles(read, order);
                         UvtLog.Info($"[MeshOpt] '{e.originalMesh.name}' LOD{e.lodIndex}: "
                             + $"triangle order optimized ({optResult.originalVertexCount} verts, UV seams preserved)");
                     }
@@ -685,16 +756,17 @@ namespace SashaRX.MeshLab
                     }
                     // Materialise a working copy if we skipped meshopt (which
                     // is what normally clones the baseline).
-                    if (e.originalMesh == e.Baseline)
-                    {
-                        e.originalMesh = MeshAccess.ReadableCopy(e.Baseline);
-                        e.originalMesh.name = e.fbxMesh.name + "_wc";
-                    }
-                    var welded = Uv0Analyzer.UvEdgeWeld(e.originalMesh);
-                    if (welded != null && welded != e.originalMesh)
+                    EnsureTransferWorkingMesh(e);
+                    ReportMesh(e);
+                    var read = e.originalMesh;
+                    var source = Uv0Analyzer.ReadEdgeWeld(read);
+                    EdgeWelded welded = null;
+                    if (source != null) yield return (Action)(() => welded = Uv0Analyzer.WeldEdges(source));
+                    ThrowIfReplaced(e, read);
+                    if (welded != null)
                     {
                         DestroyWorkingMesh(ref e.originalMesh);
-                        e.originalMesh = welded;
+                        e.originalMesh = welded.ToMesh();
                         e.wasEdgeWelded = true;
                         UvtLog.Info($"[EdgeWeld] '{e.originalMesh.name}' LOD{e.lodIndex}: edge welded");
                     }
@@ -731,14 +803,16 @@ namespace SashaRX.MeshLab
                 foreach (var e in ctx.MeshEntries.ToArray())
                 {
                     if (!e.include || e.lodIndex != ctx.SourceLodIndex) continue;
-                    SplitSourceSymmetry(e, separationThreshold, splitParamsByGroup);
+                    foreach (var step in SplitSourceSymmetry(e, separationThreshold, splitParamsByGroup))
+                        yield return step;
                     yield return null;
                 }
                 if (includeTargets)
                     foreach (var e in ctx.MeshEntries.ToArray())
                     {
                         if (!e.include || e.lodIndex == ctx.SourceLodIndex) continue;
-                        SplitTargetSymmetry(e, separationThreshold, splitParamsByGroup);
+                        foreach (var step in SplitTargetSymmetry(e, separationThreshold, splitParamsByGroup))
+                            yield return step;
                         yield return null;
                     }
             }
@@ -749,23 +823,37 @@ namespace SashaRX.MeshLab
             }
         }
 
-        void SplitSourceSymmetry(MeshEntry e, float separationThreshold,
-            Dictionary<string, List<SymmetrySplitShells.SplitParams>> splitParamsByGroup)
+        // Cuts the UV0 shells of a mesh apart: it is read here, its shells are found and cut as work on arrays (RunSteps), and
+        // the cuts are written back and said here. The cut is of a working copy, and nothing is done for a mesh with nothing
+        // to cut.
+        IEnumerable<object> CutShells(MeshEntry e, Func<SymmetrySplitMesh, List<UvShell>, CancellationToken, int> cutShells, Action<int> done)
         {
             EnsureTransferWorkingMesh(e);
-            var uv0 = e.originalMesh.uv;
-            if (uv0 == null || uv0.Length == 0) return;
-            var shells = UvShellExtractor.Extract(uv0, e.originalMesh.triangles);
-            int split = SymmetrySplitShells.Split(e.originalMesh, shells, out var splitParams, separationThreshold);
-            if (split > 0)
-            {
-                e.wasSymmetrySplit = true;
-                lastSymmetrySplitLods.Add(e.lodIndex);
-                UvtLog.Info($"[SymSplit] '{e.originalMesh.name}' LOD{e.lodIndex}: {split} shells split");
-                // Store params keyed by mesh group for target LOD propagation
-                string key = e.meshGroupKey ?? e.renderer.name;
-                splitParamsByGroup[key] = splitParams;
-            }
+            var read = e.originalMesh;
+            var cut = SymmetrySplitMesh.Read(read);
+            if (cut == null) yield break;
+            cut.Mode = SymmetrySplitMode;
+            int split = 0;
+            yield return (Action<CancellationToken>)(token => split = cutShells(cut, UvShellExtractor.Extract(cut.Uv0, cut.Triangles), token));
+            ThrowIfReplaced(e, read);
+            cut.Write(read);
+            if (split <= 0) yield break;
+            e.wasSymmetrySplit = true;
+            lastSymmetrySplitLods.Add(e.lodIndex);
+            done(split);
+        }
+
+        IEnumerable<object> SplitSourceSymmetry(MeshEntry e, float separationThreshold,
+            Dictionary<string, List<SymmetrySplitShells.SplitParams>> splitParamsByGroup)
+        {
+            var splitParams = new List<SymmetrySplitShells.SplitParams>();
+            return CutShells(e, (cut, shells, token) => SymmetrySplitShells.Split(cut, shells, splitParams, separationThreshold, token),
+                split =>
+                {
+                    UvtLog.Info($"[SymSplit] '{e.originalMesh.name}' LOD{e.lodIndex}: {split} shells split");
+                    // Store params keyed by mesh group for target LOD propagation
+                    splitParamsByGroup[e.meshGroupKey ?? e.renderer.name] = splitParams;
+                });
         }
 
         static void EnsureTransferWorkingMesh(MeshEntry entry)
@@ -775,31 +863,16 @@ namespace SashaRX.MeshLab
             entry.originalMesh.name = entry.fbxMesh.name + "_wc";
         }
 
-        void SplitTargetSymmetry(MeshEntry e, float separationThreshold,
+        // With the cuts of the source LOD's mesh of the same part where it has any, else by what the mesh itself shows.
+        IEnumerable<object> SplitTargetSymmetry(MeshEntry e, float separationThreshold,
             Dictionary<string, List<SymmetrySplitShells.SplitParams>> splitParamsByGroup)
         {
-            EnsureTransferWorkingMesh(e);
-            var uv0 = e.originalMesh.uv;
-            if (uv0 == null || uv0.Length == 0) return;
-            var shells = UvShellExtractor.Extract(uv0, e.originalMesh.triangles);
-
-            // Try coordinated split with source LOD parameters
-            string key = e.meshGroupKey ?? e.renderer.name;
-            int split = 0;
-            if (splitParamsByGroup.TryGetValue(key, out var prescribed) && prescribed.Count > 0)
-            {
-                split = SymmetrySplitShells.SplitWithParams(e.originalMesh, shells, prescribed);
-                if (split > 0)
-                    UvtLog.Info($"[SymSplit] '{e.originalMesh.name}' LOD{e.lodIndex}: {split} shells split (coordinated)");
-            }
-            // Fallback to independent detection if no prescribed params
-            if (split == 0)
-            {
-                split = SymmetrySplitShells.Split(e.originalMesh, shells, separationThreshold);
-                if (split > 0)
-                    UvtLog.Info($"[SymSplit] '{e.originalMesh.name}' LOD{e.lodIndex}: {split} shells split (independent)");
-            }
-            if (split > 0) { e.wasSymmetrySplit = true; lastSymmetrySplitLods.Add(e.lodIndex); }
+            bool coordinated = splitParamsByGroup.TryGetValue(e.meshGroupKey ?? e.renderer.name, out var prescribed) && prescribed.Count > 0;
+            return CutShells(e, (cut, shells, token) => coordinated
+                    ? SymmetrySplitShells.SplitWithParams(cut, shells, prescribed, separationThreshold, token)
+                    : SymmetrySplitShells.Split(cut, shells, separationThreshold, token),
+                split => UvtLog.Info($"[SymSplit] '{e.originalMesh.name}' LOD{e.lodIndex}: {split} shells split "
+                    + (coordinated ? "(by the source LOD's cuts)" : "(independent)")));
         }
 
         // Async entry — button-click path; editor main thread stays responsive.
@@ -892,6 +965,8 @@ namespace SashaRX.MeshLab
             try { UvTransferInputPreparation.Reimport(ctx.MeshEntries, paths); }
             finally
             {
+                // An import keeps a mesh's identity and may move its points.
+                areas.Clear();
                 ctx.ClearAllCaches();
                 RequestRepaint?.Invoke();
             }
@@ -946,6 +1021,7 @@ namespace SashaRX.MeshLab
                     finally
                     {
                         batch?.Dispose();
+                        areas.Clear();
                         ctx.ClearAllCaches();
                         previewChange?.Dispose();
                         RequestRepaint?.Invoke();
@@ -983,39 +1059,8 @@ namespace SashaRX.MeshLab
                 // A run over one mesh (RegenerateMeshGroup) keeps the other meshes' results.
                 if (e == null || (!everything && !InPipelineScope(e))) continue;
 
-                e.forwardUvReference=null;
-                // Drop derived meshes produced by an earlier run.
-                if (e.transferredMesh != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(e.transferredMesh);
-                    e.transferredMesh = null;
-                }
-                if (e.repackedMesh != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(e.repackedMesh);
-                    e.repackedMesh = null;
-                }
-                e.repackedAtlasWidth = 0;
-                e.repackedAtlasHeight = 0;
-                e.diagnosticPackedAtlasWidth = e.diagnosticPackedAtlasHeight = 0;
-                e.shellTransferResult = null;
-                e.validationReport = null;
-                e.reverseTransferJson = null;
-
-                // Rewind the working mesh to its baseline: the scene edit when there is
-                // one, else the imported fbx asset. The stale working clone (weld /
-                // sym-split product) is destroyed — it is ours, never the asset (owned by
-                // the AssetDatabase) and never the scene edit (owned by Undo).
-                if (e.Baseline != null)
-                {
-                    if (e.originalMesh != null && e.originalMesh != e.fbxMesh && e.originalMesh != e.sceneEditMesh)
-                        UnityEngine.Object.DestroyImmediate(e.originalMesh);
-                    e.originalMesh = e.Baseline;
-                }
-
-                e.wasWelded = false;
-                e.wasEdgeWelded = false;
-                e.wasSymmetrySplit = false;
+                e.DropUv2Results();
+                RewindWorkingMesh(e);
             }
 
             ctx.ClearAllCaches();
@@ -1023,6 +1068,21 @@ namespace SashaRX.MeshLab
             ctx.HasRepack = false;
             ctx.HasTransfer = false;
             uv0Welded = false;
+        }
+
+        /// <summary>
+        /// The entry works from its baseline again: the scene edit when there is one, else the imported mesh. The working
+        /// clone (the weld's, the symmetry split's) is the tool's and goes; the imported mesh belongs to the asset
+        /// database and the scene edit to Undo, so neither is ever destroyed here.
+        /// </summary>
+        static void RewindWorkingMesh(MeshEntry entry)
+        {
+            if (entry.Baseline != null)
+            {
+                if (entry.originalMesh != entry.fbxMesh && entry.originalMesh != entry.sceneEditMesh) DestroyWorkingMesh(ref entry.originalMesh);
+                entry.originalMesh = entry.Baseline;
+            }
+            entry.wasWelded = entry.wasEdgeWelded = entry.wasSymmetrySplit = false;
         }
 
         /// <summary>
@@ -1152,49 +1212,50 @@ namespace SashaRX.MeshLab
                 stageSettingsAtRun[i] = StageSettings(i);
             }
 
-            // Idempotency: rewind every working mesh to the pristine fbx asset
-            // before stage 1. Without this each re-run welds/sym-splits on top
-            // of the PREVIOUS run's already-mutated working mesh — meshopt
-            // re-dedups, weld re-merges, and sym-split re-cuts an already-cut
-            // shell, so identical settings produce a different (degrading)
-            // result every time. Resetting here makes a full-pipeline run a
-            // pure function of (fbxMesh, settings).
-            ResetWorkingMeshesToFbx();
-            ctx.DiagnosticCapture?.StageSafe(this, "imported");
-            if (useAsync) await Task.Yield();
-
-            await RunInitialPipelineStages(useAsync);
-            if (StopAsked)
-            {
-                // Analyze / Weld stopped between meshes: some are welded and some not, so every working
-                // mesh goes back to the file's, as the run found it.
-                ResetWorkingMeshesToFbx();
-                fullPipelineCancelled = true;
-                UvtLog.Warn("[Pipeline] Cancelled by user; the working meshes are the file's again.");
-                RequestRepaint?.Invoke();
-                return false;
-            }
-            ctx.DiagnosticCapture?.StageSafe(this, "after-analyze-weld");
-
-            // ── Auto-tune: try multiple SymSplit configs, pick best ──
-            // Save working copies so we can restore between attempts.
-            var savedMeshes = new Dictionary<MeshEntry, Mesh>();
-            using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming))
-                foreach (var e in ctx.MeshEntries)
-                    if (e.originalMesh != null && InPipelineScope(e))
-                        savedMeshes[e] = UnityEngine.Object.Instantiate(e.originalMesh);
-
             float[] separationConfigs = { 0.10f, 0.05f, 0.20f };
-            bool hasTransferTargets = HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex);
-            if (!hasTransferTargets)
-                UvtLog.Warn("[Pipeline] No included target LOD meshes; running source repack only and skipping transfer/auto-tune.");
-
+            // The analyzed and welded meshes, for each retry of the auto-tune to start from.
+            var savedMeshes = new Dictionary<MeshEntry, Mesh>();
             using var best = new AutoTuneChoice();
 
             bool aborted = false, ranThrough = false;
+            startedWith = ctx.MeshEntries.ToArray();
+            // Open before the first stage: Cancel and the strip are there from the start, and neither a save nor
+            // another tab's job begins on meshes that are half welded.
             UvProgress.Begin("Make Lightmap UVs", cancelable: true);
             try
             {
+                // Idempotency: rewind every working mesh to the pristine fbx asset
+                // before stage 1. Without this each re-run welds/sym-splits on top
+                // of the PREVIOUS run's already-mutated working mesh — meshopt
+                // re-dedups, weld re-merges, and sym-split re-cuts an already-cut
+                // shell, so identical settings produce a different (degrading)
+                // result every time. Resetting here makes a full-pipeline run a
+                // pure function of (fbxMesh, settings).
+                ResetWorkingMeshesToFbx();
+                ctx.DiagnosticCapture?.StageSafe(this, "imported");
+                if (useAsync) await Task.Yield();
+                ThrowIfReadAgain();
+
+                await RunInitialPipelineStages(useAsync);
+                if (UvProgress.CancelRequested)
+                {
+                    // Analyze / Weld stopped between meshes: some are welded and some not, so every working
+                    // mesh goes back to the file's, as the run found it.
+                    ResetWorkingMeshesToFbx();
+                    UvtLog.Warn("[Pipeline] Cancelled by user; the working meshes are the file's again.");
+                    RequestRepaint?.Invoke();
+                    return false;
+                }
+                ctx.DiagnosticCapture?.StageSafe(this, "after-analyze-weld");
+
+                // ── Auto-tune: try multiple SymSplit configs, pick best ──
+                // Save working copies so we can restore between attempts.
+                using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) await RunStageSteps(SaveStartingMeshesSteps(savedMeshes), useAsync);
+
+                bool hasTransferTargets = HasIncludedTransferTargets(ctx.MeshEntries, ctx.SourceLodIndex);
+                if (!hasTransferTargets)
+                    UvtLog.Warn("[Pipeline] No included target LOD meshes; running source repack only and skipping transfer/auto-tune.");
+
                 aborted = await RunAutoTuneAttempts(separationConfigs, savedMeshes, best, hasTransferTargets, useAsync);
                 if (best.Meshes.Count > 0 && !aborted)
                     using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneChoice(best);
@@ -1203,8 +1264,9 @@ namespace SashaRX.MeshLab
             }
             finally
             {
-                // Recorded before Cancel: ending the last open operation clears the request.
+                // Recorded before the end: ending the last open operation clears the request.
                 fullPipelineCancelled = UvProgress.CancelRequested;
+                startedWith = null;
                 EndProgress(ranThrough && !AnyStageFailed);
                 foreach (var m in savedMeshes.Values) UnityEngine.Object.DestroyImmediate(m);
             }
@@ -1220,6 +1282,15 @@ namespace SashaRX.MeshLab
 
             UvtLog.Info($"[Pipeline] Complete in {clock.Elapsed.TotalSeconds:F1} s.");
             RequestRepaint?.Invoke();
+            return true;
+        }
+
+        // The operation of a run that stands on its own, with its Cancel. False inside one that is open already: that one shows
+        // the progress and hears the Cancel, and whoever began it ends it.
+        static bool BeginProgress(string title)
+        {
+            if (UvProgress.IsActive) return false;
+            UvProgress.Begin(title, cancelable: true);
             return true;
         }
 
@@ -1239,11 +1310,12 @@ namespace SashaRX.MeshLab
             if (stageRunAnalyzeUv0)
             {
                 stageOutcome[1] = StageStatus.Running;
+                UvProgress.SetPhase(StageTitles[1], -1f);
                 try
                 {
-                    using (ForwardPerformance?.Measure("Forward analyze UV0")) stageOutcome[1] = Ran(await RunSteps(AnalyzeUv0Steps(), useAsync));
+                    using (ForwardPerformance?.Measure("Forward analyze UV0")) stageOutcome[1] = Ran(await RunStageSteps(AnalyzeUv0Steps(), useAsync));
                 }
-                catch (Exception error) { FailStage(1, error); throw; }
+                catch (Exception error) { StageStopped(1, error); throw; }
             }
             else
             {
@@ -1255,11 +1327,12 @@ namespace SashaRX.MeshLab
             if (stageRunWeldUv0)
             {
                 stageOutcome[2] = StageStatus.Running;
+                UvProgress.SetPhase(StageTitles[2], -1f);
                 try
                 {
-                    using (ForwardPerformance?.Measure("Forward weld UV0")) stageOutcome[2] = Ran(await RunSteps(WeldUv0Steps(stageWeldRunMeshopt), useAsync));
+                    using (ForwardPerformance?.Measure("Forward weld UV0")) stageOutcome[2] = Ran(await RunStageSteps(WeldUv0Steps(stageWeldRunMeshopt), useAsync));
                 }
-                catch (Exception error) { FailStage(2, error); throw; }
+                catch (Exception error) { StageStopped(2, error); throw; }
             }
             else
             {
@@ -1275,8 +1348,8 @@ namespace SashaRX.MeshLab
             if (!skipSymmetrySplitStep)
             {
                 stageOutcome[3] = StageStatus.Running;
-                try { stageOutcome[3] = Ran(await RunSteps(SymmetrySplitSteps(splitTargetsInSymmetryStep, sepThresh), useAsync)); }
-                catch (Exception error) { FailStage(3, error); throw; }
+                try { stageOutcome[3] = Ran(await RunStageSteps(SymmetrySplitSteps(splitTargetsInSymmetryStep, sepThresh), useAsync)); }
+                catch (Exception error) { StageStopped(3, error); throw; }
             }
             else
             {
@@ -1304,7 +1377,7 @@ namespace SashaRX.MeshLab
                     else                   await ExecRepackImpl(src, useAsync);
                     stageOutcome[4] = src.Count > 0 && src.All(e => e.repackedMesh != null) ? StageStatus.Success : StoppedOrFailed;
                 }
-                catch (Exception error) { FailStage(4, error); throw; }
+                catch (Exception error) { StageStopped(4, error); throw; }
             }
             else
             {
@@ -1327,9 +1400,10 @@ namespace SashaRX.MeshLab
                 try
                 {
                     await ExecTransferAllImpl(useAsync);
-                    stageOutcome[5] = ctx.HasTransfer ? StageStatus.Success : StoppedOrFailed;
+                    // A cancelled transfer may have made some of its LODs: what it made is held, and it is not done.
+                    stageOutcome[5] = ctx.HasTransfer && !UvProgress.CancelRequested ? StageStatus.Success : StoppedOrFailed;
                 }
-                catch (Exception error) { FailStage(5, error); throw; }
+                catch (Exception error) { StageStopped(5, error); throw; }
                 finally { scoringAttempt = false; }
             }
             else if (hasSource)
@@ -1348,12 +1422,36 @@ namespace SashaRX.MeshLab
 
         }
 
-        void RestoreAutoTuneStartingMeshes(Dictionary<MeshEntry, Mesh> savedMeshes)
+        // A mesh a step. A mesh that is not ticked is none of the stages': it needs no copy and gets none back.
+        IEnumerable<object> SaveStartingMeshesSteps(Dictionary<MeshEntry, Mesh> savedMeshes)
         {
-            // Restore saved meshes
+            foreach (var e in ctx.MeshEntries.ToArray())
+            {
+                if (!e.include || e.originalMesh == null || !InPipelineScope(e)) continue;
+                savedMeshes[e] = UnityEngine.Object.Instantiate(e.originalMesh);
+                yield return null;
+            }
+        }
+
+        // Puts every mesh back to how the auto-tune found it, however far the try before came.
+        async Task RestoreAutoTuneStartingMeshes(Dictionary<MeshEntry, Mesh> savedMeshes, bool useAsync)
+        {
+            using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming))
+                await RunSteps(RestoreStartingMeshesSteps(savedMeshes), useAsync, toTheEnd: true);
+            ThrowIfReadAgain();
+        }
+
+        IEnumerable<object> RestoreStartingMeshesSteps(Dictionary<MeshEntry, Mesh> savedMeshes)
+        {
+            // Before the first mesh goes: the editor may draw between two of them.
+            ctx.HasRepack = false;
+            ctx.HasTransfer = false;
+            lastSymmetrySplitLods.Clear();
             foreach (var kv in savedMeshes)
             {
+                yield return null;
                 ReleaseAttemptMeshes(kv.Key);
+                kv.Key.DropUv2Results();
                 // An entry the context dropped while the run awaited is released by nothing any
                 // more: its attempt meshes go, and it gets no working copy back.
                 if (!ctx.MeshEntries.Contains(kv.Key))
@@ -1364,16 +1462,9 @@ namespace SashaRX.MeshLab
                 kv.Key.originalMesh = UnityEngine.Object.Instantiate(kv.Value);
                 kv.Key.originalMesh.name = kv.Value.name;
                 kv.Key.wasSymmetrySplit = false;
-                kv.Key.repackedMesh = null;
-                kv.Key.repackedAtlasWidth = 0;
-                kv.Key.repackedAtlasHeight = 0;
-                kv.Key.transferredMesh = null;
-                kv.Key.shellTransferResult = null;
             }
             ctx.ClearAllCaches();
             crossLodHints.Clear();
-            ctx.HasRepack = false;
-            ctx.HasTransfer = false;
         }
 
         sealed class AutoTuneChoice : IDisposable
@@ -1427,25 +1518,59 @@ namespace SashaRX.MeshLab
         /// logs. Unreadable meshes cannot have been split and contribute a fixed
         /// marker. Returns null, so the attempt simply runs, if hashing fails.
         /// </summary>
-        string AutoTuneInputSignature()
+        async Task<string> AutoTuneInputSignature(bool useAsync)
         {
-            try
-            {
-                using var hash = new TransferMeshSnapshot.ContentHash();
-                foreach (var e in ctx.MeshEntries)
-                {
-                    if (!e.include) continue;
-                    hash.Add(e.wasSymmetrySplit ? 1 : 0);
-                    if (e.originalMesh != null && e.originalMesh.isReadable) hash.Add(e.originalMesh);
-                    else hash.Add(-1);
-                }
-                return hash.Finish();
-            }
-            catch (Exception error)
+            string signature = null;
+            try { await RunStageSteps(AutoTuneInputSteps(value => signature = value), useAsync); }
+            catch (Exception error) when (!(error is OperationCanceledException))
             {
                 UvtLog.Warn($"[Pipeline] Auto-tune input could not be fingerprinted; the attempt runs in full: {error.Message}");
-                return null;
             }
+            return signature;
+        }
+
+        // Vertices read before they are hashed: small meshes together, so each does not cost the editor's frame.
+        const int SignatureBatchVertices = 250000;
+
+        // The arrays are read here a mesh a step, and hashed as work of their own in the same order.
+        IEnumerable<object> AutoTuneInputSteps(Action<string> over)
+        {
+            using var hash = new TransferMeshSnapshot.ContentHash();
+            var read = new List<Action>();
+            int vertices = 0;
+            foreach (var e in ctx.MeshEntries.ToArray())
+            {
+                if (!e.include) continue;
+                int split = e.wasSymmetrySplit ? 1 : 0;
+                var mesh = e.originalMesh;
+                read.Add(() => hash.Add(split));
+                if (mesh != null && mesh.isReadable)
+                {
+                    read.Add(hash.Adding(mesh));
+                    vertices += mesh.vertexCount;
+                }
+                else read.Add(() => hash.Add(-1));
+                if (vertices < SignatureBatchVertices)
+                {
+                    yield return null;
+                    continue;
+                }
+                yield return HashAll(read);
+                read = new List<Action>();
+                vertices = 0;
+            }
+            yield return HashAll(read);
+            over(hash.Finish());
+
+            static Action HashAll(List<Action> all) => () => all.ForEach(add => add());
+        }
+
+        // A Cancel asked for since the last look: said in the log, once, where the run ends on it.
+        static bool AutoTuneCancelled()
+        {
+            if (!UvProgress.CancelRequested) return false;
+            UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
+            return true;
         }
 
         async Task<bool> RunAutoTuneAttempts(float[] separationConfigs, Dictionary<MeshEntry, Mesh> savedMeshes,
@@ -1456,33 +1581,28 @@ namespace SashaRX.MeshLab
             {
                 float sepThresh = separationConfigs[ci];
 
-                UvProgress.Report(
-                    (float)ci / separationConfigs.Length,
+                // The phase of the stage the try begins with: the one before it is the last try's.
+                UvProgress.SetPhase(skipSymmetrySplitStep ? null : StageTitles[3], (float)ci / separationConfigs.Length,
                     $"Try {ci + 1} of {separationConfigs.Length}: mirrored halves {UiNumber.Of(100.0 * sepThresh, "0")} % of an island apart");
-                if (UvProgress.CancelRequested)
-                {
-                    UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
-                    return true;
-                }
+                if (AutoTuneCancelled()) return true;
 
                 if (ci > 0)
                 {
                     UvtLog.Info($"[Pipeline] Auto-tune retry #{ci} (separation={sepThresh:P0})...");
-                    using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneStartingMeshes(savedMeshes);
+                    await RestoreAutoTuneStartingMeshes(savedMeshes, useAsync);
                 }
 
                 using (ForwardPerformance?.Accumulated("Forward symmetry split")) await RunSymmetryStage(sepThresh, useAsync);
                 ctx.DiagnosticCapture?.StageSafe(this, $"attempt-{ci}-symmetry-separation-{sepThresh:R}");
-                if (UvProgress.CancelRequested)
+                if (AutoTuneCancelled())
                 {
                     // The split may have stopped between meshes: every mesh goes back to how the stage found it.
-                    using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) RestoreAutoTuneStartingMeshes(savedMeshes);
-                    UvtLog.Warn("[Pipeline] Auto-tune cancelled by user.");
+                    await RestoreAutoTuneStartingMeshes(savedMeshes, useAsync);
                     return true;
                 }
                 string inputs = null;
                 if (reuseIdenticalAutoTuneAttempts && hasTransferTargets && separationConfigs.Length > 1)
-                    using (ForwardPerformance?.Accumulated("Forward auto-tune input signature")) inputs = AutoTuneInputSignature();
+                    using (ForwardPerformance?.Accumulated("Forward auto-tune input signature")) inputs = await AutoTuneInputSignature(useAsync);
                 int repeated = inputs == null ? -1 : attempts.FindIndex(a => a.inputs == inputs);
                 if (repeated >= 0)
                 {
@@ -1494,34 +1614,38 @@ namespace SashaRX.MeshLab
                     attempts.Add(same);
                     UvtLog.Info($"[Pipeline] Config #{ci} (sep={sepThresh:P0}) repeats config #{repeated}'s " +
                         "symmetry split; its repack, transfer and evaluation are reused.");
-                    if (UvProgress.CancelRequested) return true;
+                    if (AutoTuneCancelled()) return true;
                     continue;
                 }
                 using (ForwardPerformance?.Accumulated("Forward repack")) await RunRepackStage(useAsync);
                 ctx.DiagnosticCapture?.StageSafe(this, $"attempt-{ci}-repack");
-                if (UvProgress.CancelRequested) return true;
+                if (AutoTuneCancelled()) return true;
                 if (stageOutcome[4] == StageStatus.Failed)
                 {
-                    RestoreAutoTuneStartingMeshes(savedMeshes);
+                    await RestoreAutoTuneStartingMeshes(savedMeshes, useAsync);
                     stageOutcome[5] = StageStatus.Skipped;
                     UvtLog.Error("[Pipeline] Repack failed for one or more included source meshes; transfer and auto-tune stopped.");
                     return true;
                 }
                 using (ForwardPerformance?.Accumulated("Forward transfer")) await RunTransferStage(useAsync, hasTransferTargets);
                 ctx.DiagnosticCapture?.StageSafe(this, $"attempt-{ci}-transfer");
+                // Judged by the LODs it reached, a try stopped part-way would seem better than a whole one.
+                if (AutoTuneCancelled()) return true;
                 attempts.Add(new AutoTuneAttempt(inputs, ctx.HasRepack, ctx.HasTransfer, stageOutcome[4], stageOutcome[5]));
 
                 if (!hasTransferTargets)
                     break;
 
                 bool perfect;
-                using (ForwardPerformance?.Accumulated("Forward auto-tune evaluation")) perfect = EvaluateAutoTuneChoice(best, ci, sepThresh);
+                using (ForwardPerformance?.Accumulated("Forward auto-tune evaluation")) perfect = await EvaluateAutoTuneChoice(best, ci, sepThresh, useAsync);
+                // The copies of the best try may have stopped between meshes: there is no whole choice to put back.
+                if (AutoTuneCancelled()) return true;
                 if (perfect) break;
             }
             return false;
         }
 
-        bool EvaluateAutoTuneChoice(AutoTuneChoice best, int ci, float sepThresh)
+        async Task<bool> EvaluateAutoTuneChoice(AutoTuneChoice best, int ci, float sepThresh, bool useAsync)
         {
             // Judge the attempt by the defects its targets actually carry: collapsed
             // and invalid UV faces and overlap area from each target's final
@@ -1537,22 +1661,21 @@ namespace SashaRX.MeshLab
             {
                 best.Score = score;
                 best.ConfigIndex = ci;
-                using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) CaptureAutoTuneChoice(best);
+                using (ForwardPerformance?.Accumulated(AutoTuneMeshCopiesTiming)) await RunStageSteps(CaptureAutoTuneChoiceSteps(best), useAsync);
             }
-
 
             if (!score.Perfect) return false;
             if (ci > 0) UvtLog.Info($"[Pipeline] Perfect result on config #{ci}, stopping.");
             return true;
         }
 
-        void CaptureAutoTuneChoice(AutoTuneChoice best)
+        // The ticked meshes as the best try left them, a mesh a step.
+        IEnumerable<object> CaptureAutoTuneChoiceSteps(AutoTuneChoice best)
         {
-            // Save best meshes
             best.Dispose();
-            foreach (var e in ctx.MeshEntries)
+            foreach (var e in ctx.MeshEntries.ToArray())
             {
-                if (!InPipelineScope(e)) continue;
+                if (!e.include || !InPipelineScope(e)) continue;
                 if (e.originalMesh != null)
                     best.Meshes[e] = UnityEngine.Object.Instantiate(e.originalMesh);
                 if (e.repackedMesh != null)
@@ -1562,6 +1685,7 @@ namespace SashaRX.MeshLab
                 if (e.transferredMesh != null)
                     best.Transfers[e] = (UnityEngine.Object.Instantiate(e.transferredMesh),
                         e.shellTransferResult);
+                yield return null;
             }
         }
 
@@ -1622,10 +1746,7 @@ namespace SashaRX.MeshLab
             using var _bench = BenchmarkRecorder.NewRun(ctx, "Repack",
                 splitTargetsInSymmetryStep, SymmetrySplitMode);
             bool ownsSession = _bench is BenchmarkRecorder;
-            bool ownsProgress = !UvProgress.IsActive;
-            if (ownsProgress)
-                UvProgress.Begin($"{StageTitles[4]} ({entries.Count} mesh{(entries.Count == 1 ? "" : "es")})",
-                                 cancelable: true);
+            bool ownsProgress = BeginProgress(RepackTitle(entries.Count));
             BenchmarkRecorder.Current?.StageBegin("repack");
             bool ran = false;
             try
@@ -1643,6 +1764,8 @@ namespace SashaRX.MeshLab
             }
         }
 
+        static string RepackTitle(int meshes) => $"{StageTitles[4]} ({meshes} mesh{(meshes == 1 ? "" : "es")})";
+
         // Interactive work yields to the editor. Sweep/benchmark runs use an already
         // completed task so their synchronous host never waits on the editor context.
         static Task<RepackResult[]> RepackMeshes(Mesh[] meshes, RepackOptions options, bool useAsync)
@@ -1650,6 +1773,14 @@ namespace SashaRX.MeshLab
             if (useAsync) return XatlasRepack.RepackMultiAsync(meshes, options);
             return Task.FromResult(XatlasRepack.RepackMulti(meshes, options));
         }
+
+        // The collapsed shells of a mesh this small are looked for within a step; on a worker each mesh would cost a frame more.
+        const int CutsInStepVertices = 1024;
+        const string PreparingIslands = "Preparing the islands";
+
+        // What a pack gives back when a Cancel came before it began: a result a mesh, none of them a failure.
+        static RepackResult[] CancelledRepack(int count) =>
+            Enumerable.Repeat(new RepackResult { cancelled = true, error = "cancelled" }, count).ToArray();
 
         async Task ExecRepackCoreImpl(List<MeshEntry> entries, bool useAsync)
         {
@@ -1659,8 +1790,7 @@ namespace SashaRX.MeshLab
             {
                 var areaMeshes = entries.Where(e => e.originalMesh != null)
                                         .Select(e => e.originalMesh).ToList();
-                double area = CacheAreaPreview(
-                    areaMeshes, MeshAreaHelper.ComputeTotal3DAreaMeters(areaMeshes));
+                double area = CacheAreaPreview(areaMeshes, areas.Total(areaMeshes));
                 densityResolution = MeshAreaHelper.DensityResolution(area, ctx.LightmapDensity, ctx.TargetUvCoverage);
                 resolvedResolution = MeshAreaHelper.PowerOfTwoResolution(densityResolution);
                 // Charts that overflow this side with their padding are packed at the requested
@@ -1689,6 +1819,13 @@ namespace SashaRX.MeshLab
                 {
                     ProblemOf(e, NoTextureUv);
                     UvtLog.Warn("[Repack] " + e.renderer.name + ": no UV0");
+                    continue;
+                }
+                // Handed to the shared pack, a mesh with no face at all fails it for every other mesh, or crashes it.
+                if (!SubmeshTopology.HasFaces(e.originalMesh))
+                {
+                    ProblemOf(e, NoFaces);
+                    UvtLog.Warn($"[Repack] {e.renderer.name}: {NoFaces}. It is left out of the lightmap.");
                     continue;
                 }
                 var cp = UnityEngine.Object.Instantiate(e.originalMesh);
@@ -1720,7 +1857,6 @@ namespace SashaRX.MeshLab
             opts.maxChartSize = ctx.XatlasMaxChartSize;
             opts.bilinear = ctx.XatlasBilinear;
             opts.blockAlign = ctx.XatlasBlockAlign;
-            opts.blockSize = ctx.XatlasBlockSize;
             opts.texelsPerUnit = ctx.XatlasTexelsPerUnit;
             opts.densityResolution = (float)densityResolution;
 
@@ -1732,7 +1868,13 @@ namespace SashaRX.MeshLab
                 try {
                     for (int i = 0; i < meshCopies.Count; ++i) {
                         // A mesh's cuts and joins a step: the editor gets its frame between meshes.
-                        if (useAsync && i > 0) await Task.Yield();
+                        if (useAsync && i > 0)
+                        {
+                            await Task.Yield();
+                            ThrowIfDropped(validEntries);
+                        }
+                        if (UvProgress.CancelRequested) break;
+                        UvProgress.SetPhase(PreparingIslands, (float)i / meshCopies.Count, meshCopies[i].name);
                         var metric = SourceTextureUvMetric.Resolve(validEntries[i].renderer, validEntries[i].previewTexture, meshCopies[i]);
                         if (ctx.CorrectSourceTextureAspect && metric.conflictingAspects)
                             UvtLog.Warn(UvtLog.Category.Repack, $"[TextureAspect] '{meshCopies[i].name}': {metric.reason}");
@@ -1742,7 +1884,8 @@ namespace SashaRX.MeshLab
                         // A collapsed UV0 shell that faces more than one way (the walls of a hole), and a
                         // collapsed strip extruded from a chart (a door frame's lip), are cut into pieces
                         // that each face one way before anything reads its charts.
-                        var collapsed = UvCollapsedShellCuts.CopyForRepack(meshCopies[i]);
+                        var collapsed = await UvCollapsedShellCuts.CopyForRepackAsync(meshCopies[i],
+                            useAsync && meshCopies[i].vertexCount > CutsInStepVertices);
                         if (collapsed)
                         {
                             UnityEngine.Object.DestroyImmediate(meshCopies[i]);
@@ -1755,7 +1898,7 @@ namespace SashaRX.MeshLab
                         if (joins != 0)
                         {
                             // Narrow junctions are cut in the joined layout: sewn pieces show them only once they are one island.
-                            unfolded = UvMirrorUnfold.CopyForRepack(meshCopies[i], scale, joins, ctx.CutNarrowUvJunctions);
+                            unfolded = await UvMirrorUnfold.CopyForRepack(meshCopies[i], scale, joins, ctx.CutNarrowUvJunctions, useAsync);
                             if (unfolded != null)
                             {
                                 // The mesh the copy stands in for waits for its lightmap; with mirror lines welded, that is the copy made so.
@@ -1767,7 +1910,7 @@ namespace SashaRX.MeshLab
                         }
                         if (unfolded == null && ctx.CutNarrowUvJunctions)
                         {
-                            var cut = UvJunctionCuts.CopyForRepack(meshCopies[i], scale);
+                            var cut = await UvJunctionCuts.CopyForRepackAsync(meshCopies[i], scale, useAsync);
                             if (cut)
                             {
                                 UnityEngine.Object.DestroyImmediate(meshCopies[i]);
@@ -1783,8 +1926,14 @@ namespace SashaRX.MeshLab
                             meshCopies[i].uv = unfolded.uv;
                         }
                     }
-                    results = await RepackMeshes(meshCopies.ToArray(), opts, useAsync);
+                    // Asked again after the last mesh: a Cancel that came while it was prepared starts no pack.
+                    results = UvProgress.CancelRequested ? CancelledRepack(meshCopies.Count) : await RepackMeshes(meshCopies.ToArray(), opts, useAsync);
                     ThrowIfDropped(validEntries);
+                }
+                catch (OperationCanceledException) when (UvProgress.CancelRequested && validEntries.TrueForAll(ctx.MeshEntries.Contains))
+                {
+                    // A Cancel while a mesh's cuts or joins are looked for ends as one during the pack does: no mesh has a result.
+                    results = CancelledRepack(meshCopies.Count);
                 }
                 finally {
                     for (int i = 0; i < originalUv0.Count; ++i)
@@ -1810,10 +1959,18 @@ namespace SashaRX.MeshLab
             uint packedResolution = 0;
             // Copies below this index belong to an entry or are destroyed; the rest are still this method's.
             int handedOver = 0;
+            var slice = System.Diagnostics.Stopwatch.StartNew();
             try
             {
                 for (int i = 0; i < validEntries.Count; i++)
                 {
+                    // Each mesh is finished whole or not begun: the editor gets its frame between two of them.
+                    if (useAsync && slice.Elapsed.TotalSeconds > UiJob.SliceSeconds)
+                    {
+                        await Task.Yield();
+                        ThrowIfDropped(validEntries);
+                        slice.Restart();
+                    }
                     if (!results[i].ok)
                     {
                         // A cancel request is the user's choice, not a failure of the pack.
@@ -1866,6 +2023,7 @@ namespace SashaRX.MeshLab
 
         async Task ExecRepackPerMeshImpl(List<MeshEntry> entries, bool useAsync)
         {
+            if (entries.Count == 0) return;
             if (useAsync) await PrepareTransferInputsAsync();
             PrepareTransferInputs();
             var groups = new Dictionary<string, List<MeshEntry>>();
@@ -1875,11 +2033,22 @@ namespace SashaRX.MeshLab
                 if (!groups.ContainsKey(key)) groups[key] = new List<MeshEntry>();
                 groups[key].Add(e);
             }
-            foreach (var kv in groups)
+            // One operation around all the packs: a pack that ended its own would take the Cancel with it, and the next would
+            // start as if none had been asked. Open only now: with one open, the inputs are not prepared as a job.
+            bool ownsProgress = BeginProgress(RepackTitle(entries.Count)), ran = false;
+            try
             {
-                // After Cancel no further mesh starts its repack, and none keeps an earlier run's.
-                if (UvProgress.CancelRequested) { DropRepackResults(kv.Value); continue; }
-                await ExecRepackImpl(kv.Value, useAsync);
+                foreach (var kv in groups)
+                {
+                    // After Cancel no further mesh starts its repack, and none keeps an earlier run's.
+                    if (UvProgress.CancelRequested) { DropRepackResults(kv.Value); continue; }
+                    await ExecRepackImpl(kv.Value, useAsync);
+                }
+                ran = true;
+            }
+            finally
+            {
+                if (ownsProgress) EndProgress(ran && entries.All(e => e.repackedMesh != null));
             }
         }
 
@@ -1993,7 +2162,7 @@ namespace SashaRX.MeshLab
             var meshes=ctx.ForLod(ctx.SourceLodIndex)
                 .Where(e=>e.originalMesh!=null && (!ctx.RepackPerMesh || e.meshGroupKey==src.meshGroupKey))
                 .Select(e=>e.originalMesh).ToList();
-            return (int)MeshAreaHelper.ComputeAutoResolution(MeshAreaHelper.ComputeTotal3DAreaMeters(meshes),
+            return (int)MeshAreaHelper.ComputeAutoResolution(areas.Total(meshes),
                 ctx.LightmapDensity,ctx.TargetUvCoverage);
         }
 
@@ -2015,13 +2184,10 @@ namespace SashaRX.MeshLab
             using var _bench = BenchmarkRecorder.NewRun(ctx, "TransferAll",
                 splitTargetsInSymmetryStep, SymmetrySplitMode);
             bool ownsSession = _bench is BenchmarkRecorder;
-            bool ownsProgress = !UvProgress.IsActive;
             int targetLodCount = 0;
             for (int li = 0; li < ctx.LodCount; li++)
                 if (li != ctx.SourceLodIndex) targetLodCount++;
-            if (ownsProgress)
-                UvProgress.Begin($"{TransferToLods} ({targetLodCount} LOD{(targetLodCount == 1 ? "" : "s")})",
-                                 cancelable: true);
+            bool ownsProgress = BeginProgress($"{TransferToLods} ({targetLodCount} LOD{(targetLodCount == 1 ? "" : "s")})");
             BenchmarkRecorder.Current?.StageBegin("transfer");
             // Mirrors the completedSuccessfully guard in ExecFullPipelineImpl:
             // when the transfer loop is cancelled or aborts early, LODs we
@@ -2041,18 +2207,22 @@ namespace SashaRX.MeshLab
                     return;
                 }
 
+                DropTransferResults();
                 crossLodHints.Clear();
+                transferSources = new GroupedShellTransfer.TransferSourceCache();
                 foreach (var source in ctx.ForLod(ctx.SourceLodIndex).Where(e => e.repackedMesh == null && HasOwnUv2(e)))
                     UvtLog.Info($"[Transfer] '{source.originalMesh.name}' LOD{source.lodIndex} has no repacked atlas; Transfer reads its own UV2 "
                         + $"(texel tolerances at {SourceAtlasSide(source)} px)");
                 await TransferTargetLods(useAsync, targetLodCount);
-                // "A transferred mesh exists now", as HasRepack: with none, there is nothing to save.
-                ctx.HasTransfer = !UvProgress.CancelRequested && ctx.MeshEntries.Any(e => e.transferredMesh != null);
                 completedSuccessfully = !UvProgress.CancelRequested;
                 RequestRepaint?.Invoke();
             }
             finally
             {
+                transferSources = null;
+                // "A transferred mesh exists now", as HasRepack: with none, there is nothing to save.
+                // After a Cancel or an error too: the LODs it reached hold theirs.
+                if (!noTargets) ctx.HasTransfer = ctx.MeshEntries.Any(e => e.transferredMesh != null);
                 capture?.Finish(completedSuccessfully);
                 BenchmarkRecorder.Current?.StageEnd("transfer");
                 if (completedSuccessfully && ownsSession) RecordIncludedTransferMeshes();
@@ -2060,23 +2230,66 @@ namespace SashaRX.MeshLab
             }
         }
 
+        /// <summary>
+        /// Drops the UV2 the ticked target meshes took from an earlier layout before a new transfer: a mesh that a cancelled
+        /// or failed run does not reach would keep coordinates of an atlas that is gone, and a save would write them.
+        /// </summary>
+        void DropTransferResults()
+        {
+            bool dropped = false;
+            foreach (var e in ctx.MeshEntries)
+            {
+                if (!e.include || e.lodIndex == ctx.SourceLodIndex || !e.HasNewUv2) continue;
+                dropped = true;
+                // Of a Reverse UV result nothing is left without its mesh; the file may hold one of its own.
+                if (!string.IsNullOrEmpty(e.reverseTransferJson))
+                {
+                    e.DropUv2Results();
+                    SidecarStore.RestoreReverseProvenance(e);
+                    continue;
+                }
+                DestroyWorkingMesh(ref e.transferredMesh);
+                e.shellTransferResult = null; e.validationReport = null; e.forwardUvReference = null;
+            }
+            if (!dropped) return;
+            ctx.HasTransfer = ctx.MeshEntries.Any(e => e.transferredMesh != null);
+            ctx.ClearAllCaches();
+        }
+
         async Task TransferTargetLods(bool useAsync, int targetLodCount)
         {
             int processed = 0;
-            for (int li = 0; li < ctx.LodCount; li++)
+            lod0Surfaces = new Dictionary<Mesh, SharedLightmapFallback.Lod0>();
+            try
             {
-                if (li == ctx.SourceLodIndex) continue;
-                if (UvProgress.CancelRequested)
+                for (int li = 0; li < ctx.LodCount; li++)
                 {
-                    UvtLog.Warn("[Transfer] Cancelled by user — stopping after LOD" + li);
-                    break;
+                    if (li == ctx.SourceLodIndex) continue;
+                    if (UvProgress.CancelRequested)
+                    {
+                        UvtLog.Warn("[Transfer] Cancelled by user — stopping after LOD" + li);
+                        break;
+                    }
+                    UvProgress.SetPhase($"Transfer → LOD{li}",
+                                        fraction: targetLodCount > 0 ? (float)processed / targetLodCount : 0f,
+                                        detail: $"LOD{li}");
+                    using (ForwardPerformance?.Accumulated("Forward transfer LOD", li)) await ExecTransferLodImpl(li, useAsync);
+                    processed++;
                 }
-                UvProgress.SetPhase($"Transfer → LOD{li}",
-                                    fraction: targetLodCount > 0 ? (float)processed / targetLodCount : 0f,
-                                    detail: $"LOD{li}");
-                using (ForwardPerformance?.Accumulated("Forward transfer LOD", li)) await ExecTransferLodImpl(li, useAsync);
-                processed++;
             }
+            finally { lod0Surfaces = null; }
+        }
+
+        // The LOD0 meshes as the shared-lightmap fallback searches them, kept while a run goes through the LODs: every target
+        // of a source asks the same surface. Null outside a run.
+        Dictionary<Mesh, SharedLightmapFallback.Lod0> lod0Surfaces;
+
+        SharedLightmapFallback.Lod0 Lod0Surface(Mesh source)
+        {
+            if (lod0Surfaces != null && lod0Surfaces.TryGetValue(source, out var kept)) return kept;
+            var read = new SharedLightmapFallback.Lod0(source);
+            if (lod0Surfaces != null) lod0Surfaces[source] = read;
+            return read;
         }
 
         void RecordIncludedTransferMeshes()
@@ -2107,11 +2320,65 @@ namespace SashaRX.MeshLab
         static Task<GroupedShellTransfer.TransferResult> TransferMesh(Mesh target, Mesh source,
             List<GroupedShellTransfer.OverlapSourceHint> overlapHints,
             List<GroupedShellTransfer.CrossLodMatchHint> matchHints, int atlasWidth, int atlasHeight, bool useAsync,
-            TransferMatchTrace trace,float boundaryToleranceTexels,Vector2[] atlasNeighbours)
+            TransferMatchTrace trace,float boundaryToleranceTexels,Vector2[] atlasNeighbours,GroupedShellTransfer.TransferSourceCache sources)
         {
             if (useAsync)
-                return GroupedShellTransfer.TransferAsyncWithDiagnostics(target, source, overlapHints, matchHints, atlasWidth, atlasHeight, trace,boundaryToleranceTexels,atlasNeighbours);
-            return Task.FromResult(GroupedShellTransfer.TransferWithDiagnostics(target, source, overlapHints, matchHints, atlasWidth, atlasHeight, trace,boundaryToleranceTexels,atlasNeighbours));
+                return GroupedShellTransfer.TransferAsyncWithDiagnostics(target, source, overlapHints, matchHints, atlasWidth, atlasHeight, trace,boundaryToleranceTexels,atlasNeighbours,sources);
+            return Task.FromResult(GroupedShellTransfer.TransferWithDiagnostics(target, source, overlapHints, matchHints, atlasWidth, atlasHeight, trace,boundaryToleranceTexels,atlasNeighbours,sources));
+        }
+
+        // Fewer than this are joined here: the wait for a worker costs the run a frame of the editor, and this less.
+        const int WorkerCorners = 300000;
+
+        /// <summary>A target with fewer faces is checked in a millisecond or two: done in the call for the same reason. The tests lower it.</summary>
+        internal static int WorkerFaces { get; set; } = 1000;
+
+        /// <summary>A target's arrays as what judges its result reads them: the mesh is read once for all of it, on the main thread.</summary>
+        internal sealed class TargetArrays
+        {
+            internal readonly Mesh mesh;
+            internal readonly Vector3[] positions;
+            internal readonly int[] triangles;
+            internal readonly Vector2[] uv0;
+
+            internal TargetArrays(Mesh mesh) { this.mesh = mesh; positions = mesh.vertices; triangles = mesh.triangles; uv0 = mesh.uv; }
+
+            internal bool Large => triangles.Length / 3 >= WorkerFaces;
+        }
+
+        // The quality of a layout on a target, and how many of its faces have no area in any layout.
+        static Task<(TransferUvQuality quality, int flatFaces)> MeasureTarget(TargetArrays target, Vector2[] uv2, Matrix4x4 frame, bool useAsync) =>
+            OnWorker(() => (TransferUvQuality.Measure(target.positions, target.triangles, uv2, Vector2.one, frame),
+                AutoTuneScore.GeometryDegenerateFaces(target.positions, target.triangles, frame)), useAsync && target.Large);
+
+        static Task<int> FlatFaces(TargetArrays target, Matrix4x4 frame, bool useAsync) =>
+            OnWorker(() => AutoTuneScore.GeometryDegenerateFaces(target.positions, target.triangles, frame), useAsync && target.Large);
+
+        static Task<int> CollapsedFaces(TargetArrays target, Vector2[] uv2, bool useAsync) =>
+            OnWorker(() => SharedLightmapFallback.CollapsedFaceCount(target.triangles, target.positions, uv2), useAsync && target.Large);
+
+        static Task<SharedLightmapFallback.Placement> FindLod0Places(SharedLightmapFallback.Lod0 source, TargetArrays target,
+            GroupedShellTransfer.TransferResult tr, SharedLightmapFallback.Report report, bool useAsync)
+        {
+            var halves = SubmeshTopology.OtherHalves(target.mesh);
+            return OnWorker(() => SharedLightmapFallback.Find(source, target.positions, target.triangles, halves, tr.uv2, tr.vertexToSourceShell,
+                report), useAsync && (target.Large || source.Faces >= WorkerFaces));
+        }
+
+        // Work on arrays alone, with no Unity object in it: a worker's where the editor is to stay free, else done in the call.
+        static Task<T> OnWorker<T>(Func<T> work, bool worker) => worker ? Task.Run(work) : Task.FromResult(work());
+
+        /// <summary>The corners of several meshes in one array, in the order of the meshes.</summary>
+        internal static Vector2[] JoinCorners(IReadOnlyList<Vector2[]> meshes)
+        {
+            var joined = new Vector2[meshes.Sum(corners => corners.Length)];
+            int at = 0;
+            foreach (var corners in meshes)
+            {
+                Array.Copy(corners, 0, joined, at, corners.Length);
+                at += corners.Length;
+            }
+            return joined;
         }
 
         async Task ExecTransferLodImpl(int tLod, bool useAsync)
@@ -2151,7 +2418,10 @@ namespace SashaRX.MeshLab
             foreach (var tgt in targets)
             {
                 if (UvProgress.CancelRequested) break;
-                await TransferTargetMesh(tgt, sources, tLod, useAsync, atlasFaces, pendingTargets);
+                try { await TransferTargetMesh(tgt, sources, tLod, useAsync, atlasFaces, pendingTargets); }
+                // A step that found its mesh destroyed under it: the run is stopped by what read the model, not by the mesh.
+                catch (Exception error) when (!(error is OperationCanceledException) && !ctx.MeshEntries.Contains(tgt)) { throw ModelChanged(error); }
+                ThrowIfDropped(new[] { tgt });
             }
         }
 
@@ -2211,28 +2481,37 @@ namespace SashaRX.MeshLab
             int atlasHeight = srcEntry.repackedAtlasHeight > 0 ? (int)srcEntry.repackedAtlasHeight : atlasWidth;
             var pair = ctx.DiagnosticCapture?.BeforePair(srcEntry, tgt, srcMesh, tgtMesh, hintState.overlapHints, hintState.matchHints, TransferBoundaryToleranceTexels,
                 atlasNeighbours: neighbours?.Select(f => f.mesh).ToList(), atlas: (atlasWidth, atlasHeight));
-            Vector2[] atlasNeighbours = neighbours?.SelectMany(f => f.corners).ToArray();
+            Vector2[] atlasNeighbours = null;
+            if (neighbours != null)
+            {
+                var corners = neighbours.ConvertAll(f => f.corners);
+                atlasNeighbours = await OnWorker(() => JoinCorners(corners), useAsync && corners.Sum(mesh => (long)mesh.Length) >= WorkerCorners);
+                ThrowIfDropped(new[] { tgt, srcEntry });
+            }
             GroupedShellTransfer.TransferResult tr;
             using (ForwardPerformance?.Accumulated("Forward shell transfer"))
                 tr = await TransferMesh(tgtMesh, srcMesh,
                     hintState.overlapHints.Count > 0 ? hintState.overlapHints : null,
                     hintState.matchHints.Count > 0 ? hintState.matchHints : null,
                     atlasWidth, atlasHeight, useAsync, pair?.trace,TransferBoundaryToleranceTexels,
-                    atlasNeighbours);
+                    atlasNeighbours, transferSources);
             if (tr.uv2 == null) {
                 if (scoringAttempt) ++attemptScore.failedTargets;
                 ctx.DiagnosticCapture?.AfterPair(pair, tgt, tr);
                 ProblemOf(tgt, tgtMesh.HasVertexAttribute(VertexAttribute.TexCoord0) ? $"no island of it matches LOD{ctx.SourceLodIndex}" : NoTextureUv);
                 UvtLog.Warn($"[Transfer] Failed for '{tgt.renderer.name}'"); return;
             }
+            ThrowIfDropped(new[] { tgt, srcEntry });
 
             var renderedFrame=ctx.PreviewMatrix(tgt.renderer ? tgt.renderer.transform : null);
             tgt.forwardUvReference=null;
-            TransferUvQuality beforeQuality;
+            var target=new TargetArrays(tgtMesh);
+            TransferUvQuality beforeQuality;int flatFaces;
             using (ForwardPerformance?.Accumulated("Forward quality measure"))
-                beforeQuality=TransferUvQuality.Measure(tgtMesh,tr.uv2,Vector2.one,renderedFrame);
+                (beforeQuality,flatFaces)=await MeasureTarget(target,tr.uv2,renderedFrame,useAsync);
+            ThrowIfDropped(new[] { tgt, srcEntry });
             var finalQuality=beforeQuality;
-            bool seamTrial=NeedsDonorSeamTrial(beforeQuality,AutoTuneScore.GeometryDegenerateFaces(tgtMesh,renderedFrame));
+            bool seamTrial=NeedsDonorSeamTrial(beforeQuality,flatFaces);
             // New faces at donor seams are edges the asset never had, and a skinned or
             // blend-shape target would lose its deformation with them (the FBX takes no
             // new faces on a deformed mesh): the trial keeps the target's triangles and
@@ -2270,6 +2549,7 @@ namespace SashaRX.MeshLab
                             boundaryToleranceTexels:TransferBoundaryToleranceTexels,targetLocalToWorld:renderedFrame,performance:ForwardPerformance,captureReference:value=>selectedReference=value,
                             legacyQuality:beforeQuality,captureQuality:value=>preparedQuality=value);
                     prepared=projection.mesh;var projectedSources=projection.sources;
+                    ThrowIfDropped(new[] { tgt, srcEntry });
                     if (prepared)
                     {
                         var quality=preparedQuality??TransferUvQuality.Measure(prepared,prepared.uv2,Vector2.one,renderedFrame);
@@ -2277,10 +2557,14 @@ namespace SashaRX.MeshLab
                         if (TrialImproves(quality,beforeQuality,keepFaces))
                         {
                             var supersededResult = tr;
+                            // Awaited before the target changes: a Cancel here leaves it as it was.
+                            var described=await ReverseUvTransfer.DescribeForwardProjectionAsync(prepared,srcMesh,projectedSources,useAsync);
+                            // The model may have been read anew meanwhile: a mesh given to an entry it no longer has is never released.
+                            ThrowIfDropped(new[] { tgt, srcEntry });
                             if(tgt.originalMesh!=tgt.fbxMesh) DestroyWorkingMesh(ref tgt.originalMesh);
                             tgt.originalMesh=prepared;prepared=null;
                             tgt.forwardUvReference=selectedReference;finalQuality=quality;
-                            tgtMesh=tgt.originalMesh;tr=ReverseUvTransfer.DescribeForwardProjection(tgtMesh,srcMesh,projectedSources);
+                            tgtMesh=tgt.originalMesh;tr=described;
                             hintState.overlapHints.Clear();hintState.matchHints.Clear();
                             pair=ctx.DiagnosticCapture?.ReplacePair(pair,srcEntry,tgt,srcMesh,tgtMesh,supersededResult,TransferBoundaryToleranceTexels,projectedSources);
                             UvtLog.Info($"[Transfer] '{tgt.renderer.name}': surface projection{(keepFaces?" (faces kept)":"")}: overlaps {beforeQuality.overlapPairs} → {quality.overlapPairs}, collapsed faces {beforeQuality.degenerateFaces} → {quality.degenerateFaces}, average stretch {beforeQuality.areaWeightedAnisotropy:G5} → {quality.areaWeightedAnisotropy:G5}{(rescue!=null?"; "+rescue.Faces():string.Empty)}.");
@@ -2305,6 +2589,9 @@ namespace SashaRX.MeshLab
                     UvtLog.Warn($"[Transfer] '{tgt.renderer.name}': retained existing topology after donor seam trial: {error.Message}");
                 }
                 finally {if(prepared) UnityEngine.Object.DestroyImmediate(prepared);}
+                ThrowIfDropped(new[] { tgt, srcEntry });
+                // The trial's mesh in the place of the transferred one.
+                if (target.mesh!=tgtMesh) {target=new TargetArrays(tgtMesh);flatFaces=-1;}
             }
 
             // Under a shared LOD0 lightmap a face reads the light of the LOD0 surface its UV2
@@ -2314,30 +2601,48 @@ namespace SashaRX.MeshLab
             if (ctx.LodsShareLod0Lightmap)
             {
                 var fallback=new SharedLightmapFallback.Report();
+                SharedLightmapFallback.Placement placement;
                 (Mesh mesh,int[] sources) placed;
+                bool onlyFaces=SubmeshTopology.OnlyFaces(tgtMesh);
+                if (!onlyFaces)
+                    UvtLog.Warn($"[Transfer] '{tgt.renderer.name}' has a submesh of lines or points: faces without lightmap area stay as they were transferred.");
                 using (ForwardPerformance?.Accumulated("Forward shared-lightmap fallback"))
-                    placed=SharedLightmapFallback.Apply(srcMesh,tgtMesh,tr.uv2,tr.vertexToSourceShell,fallback);
+                {
+                    placement=onlyFaces ? await FindLod0Places(Lod0Surface(srcMesh),target,tr,fallback,useAsync) : null;
+                    ThrowIfDropped(new[] { tgt, srcEntry });
+                    placed=placement?.ToMesh(tgtMesh) ?? default;
+                }
                 if (placed.mesh)
                 {
+                    GroupedShellTransfer.TransferResult described;
+                    try
+                    {
+                        described=await ReverseUvTransfer.DescribeForwardProjectionAsync(placed.mesh,srcMesh,placed.sources,useAsync);
+                        ThrowIfDropped(new[] { tgt, srcEntry });
+                    }
+                    catch { UnityEngine.Object.DestroyImmediate(placed.mesh); throw; }
                     // Counted as the fallback finds them: a shell thinner than its extent has UV2 area.
-                    int collapsed=SharedLightmapFallback.CollapsedFaceCount(tgtMesh,tr.uv2);
+                    int collapsed=placement.collapsedBefore;
                     var supersededResult=tr;
                     if(tgt.originalMesh!=tgt.fbxMesh) DestroyWorkingMesh(ref tgt.originalMesh);
                     tgt.originalMesh=placed.mesh;tgtMesh=placed.mesh;
                     // The reference records the rescue's corners, which the split no longer matches.
                     tgt.forwardUvReference=null;
-                    tr=ReverseUvTransfer.DescribeForwardProjection(tgtMesh,srcMesh,placed.sources);
+                    tr=described;
                     // Only collapsed shells and faces across charts moved: the next LOD keeps this one's matches, and the
                     // published result keeps the matching's counters. Rejected shells now have UV2;
                     // those still unplaced count with the shells collapsed to a point.
                     tr.overlapHints=supersededResult.overlapHints;tr.matchHints=supersededResult.matchHints;
                     KeepMatchingCounters(tr,supersededResult);
                     pair=ctx.DiagnosticCapture?.ReplacePair(pair,srcEntry,tgt,srcMesh,tgtMesh,supersededResult,TransferBoundaryToleranceTexels,placed.sources);
+                    target=new TargetArrays(tgtMesh);
                     TransferUvQuality placedQuality;
                     using (ForwardPerformance?.Accumulated("Forward quality measure"))
-                        placedQuality=TransferUvQuality.Measure(tgtMesh,tr.uv2,Vector2.one,renderedFrame);
+                        (placedQuality,flatFaces)=await MeasureTarget(target,tr.uv2,renderedFrame,useAsync);
+                    int collapsedLeft=await CollapsedFaces(target,tr.uv2,useAsync);
+                    ThrowIfDropped(new[] { tgt, srcEntry });
                     UvtLog.Info($"[Transfer] '{tgt.renderer.name}': shared LOD0 lightmap: {fallback}; collapsed faces {collapsed} → "
-                        + $"{SharedLightmapFallback.CollapsedFaceCount(tgtMesh,tr.uv2)}, overlaps {finalQuality.overlapPairs} → {placedQuality.overlapPairs}.");
+                        + $"{collapsedLeft}, overlaps {finalQuality.overlapPairs} → {placedQuality.overlapPairs}.");
                     finalQuality=placedQuality;
                 }
                 else if (fallback.faces>0 || fallback.across>0 || fallback.otherSide>0 || fallback.squashed>0 || fallback.farAway>0 || fallback.farAwayKept>0) UvtLog.Info($"[Transfer] '{tgt.renderer.name}': shared LOD0 lightmap: {fallback}.");
@@ -2353,7 +2658,7 @@ namespace SashaRX.MeshLab
             if (tr.matchHints != null && tr.matchHints.Count > 0)
                 hintState.matchHints.AddRange(tr.matchHints);
 
-            int clamped = ApplyTransferResult(tgt, tgtMesh, tr, tLod, (uint)Math.Max(atlasWidth, atlasHeight));
+            int clamped = await ApplyTransferResult(tgt, target, tr, tLod, (uint)Math.Max(atlasWidth, atlasHeight), useAsync);
             if (atlasFaces != null)
             {
                 atlasFaces.Add((srcEntry, tgt.transferredMesh, GroupedShellTransfer.AtlasCorners(tgt.transferredMesh)));
@@ -2366,11 +2671,11 @@ namespace SashaRX.MeshLab
                 if (clamped > 0)
                 {
                     using (ForwardPerformance?.Accumulated("Forward quality measure"))
-                    {
-                        finalQuality = TransferUvQuality.Measure(tgtMesh, tr.uv2, Vector2.one, renderedFrame);
-                    }
+                        (finalQuality, flatFaces) = await MeasureTarget(target, tr.uv2, renderedFrame, useAsync);
                 }
-                attemptScore.AddTarget(finalQuality, AutoTuneScore.GeometryDegenerateFaces(tgtMesh, renderedFrame));
+                else if (flatFaces < 0) flatFaces = await FlatFaces(target, renderedFrame, useAsync);
+                ThrowIfDropped(new[] { tgt, srcEntry });
+                attemptScore.AddTarget(finalQuality, flatFaces);
             }
             ctx.DiagnosticCapture?.AfterPair(pair, tgt, tr);
         }
@@ -2490,29 +2795,51 @@ namespace SashaRX.MeshLab
             return false;
         }
 
+        // The UV2 as it is published: the cuts it was sewn at closed, then inside [0,1]. How many coordinates the latter moved.
+        static int FitForPublishing(Vector3[] positions, Vector2[] uv2, bool closeCuts, string named, uint atlasSide)
+        {
+            if (closeCuts)
+            {
+                // Sewn pieces arrive each from its own piece of the source: a quarter of a texel apart is one point.
+                int closed = UvMirrorUnfold.CloseCuts(positions, uv2, 0.25f / Mathf.Max(1u, atlasSide));
+                if (closed > 0)
+                    UvtLog.Info(UvtLog.Category.Match, $"[SewCuts] {named}: {closed} vertex(es) at a cut put on the lightmap point of the vertex across it.");
+            }
+            int clamped = XatlasRepack.ClampUvsToUnit(uv2, out float overshoot);
+            if (clamped > 0) XatlasRepack.LogUnitClamp(UvtLog.Category.Match, "[Transfer] " + named, clamped, overshoot, atlasSide);
+            return clamped;
+        }
+
         /// <summary>
         /// Publishes the transfer result, its UV2 inside [0,1]; returns the number of UV2
         /// coordinates the unit clamp moved. <paramref name="atlasSide"/> (the source atlas
         /// side in texels) tells a rounding clamp from one that squashes faces.
         /// </summary>
-        int ApplyTransferResult(MeshEntry tgt, Mesh tgtMesh, GroupedShellTransfer.TransferResult tr, int tLod, uint atlasSide)
+        async Task<int> ApplyTransferResult(MeshEntry tgt, TargetArrays target, GroupedShellTransfer.TransferResult tr, int tLod, uint atlasSide, bool useAsync)
         {
+            var tgtMesh = target.mesh;
+            string named = $"'{tgt.renderer.name}' LOD{tLod}";
+            bool closeCuts = ctx.SewCutUvShells || ctx.UnfoldMirroredUvShells;
+            int clamped = 0;
+            TransferValidator.ValidationReport validation;
+            // Before anything is published: a run that stops here leaves the mesh without a result, not with one unchecked.
+            BenchmarkRecorder.Current?.StageBegin("validate");
+            using (ForwardPerformance?.Accumulated("Forward validation"))
+                validation = await OnWorker(() =>
+                {
+                    clamped = FitForPublishing(target.positions, tr.uv2, closeCuts, named, atlasSide);
+                    var report = TransferValidator.Validate(target.triangles, target.positions, target.uv0, tr.uv2, tr);
+                    // Overlaps of charts from different source charts: the lightmap bleeds across them.
+                    TransferValidator.DetectUv2Overlaps(target.triangles, tr.uv2, report, tr, log: true, CancellationToken.None);
+                    return report;
+                }, useAsync && target.Large);
+            BenchmarkRecorder.Current?.StageEnd("validate");
+            ThrowIfDropped(new[] { tgt });
+
             // Build output mesh with UV2 applied
             var om = UnityEngine.Object.Instantiate(tgtMesh);
             om.name = tgtMesh.name + "_uvTransfer";
-            if (ctx.SewCutUvShells || ctx.UnfoldMirroredUvShells)
-            {
-                // Sewn pieces arrive each from its own piece of the source: a quarter of a texel apart is one point.
-                int closed = UvMirrorUnfold.CloseCuts(tgtMesh.vertices, tr.uv2, 0.25f / Mathf.Max(1u, atlasSide));
-                if (closed > 0)
-                    UvtLog.Info(UvtLog.Category.Match, $"[SewCuts] '{tgt.renderer.name}' LOD{tLod}: {closed} vertex(es) at a cut put on the lightmap point of the vertex across it.");
-            }
-            int clamped = XatlasRepack.ClampUvsToUnit(tr.uv2, out float overshoot);
-            if (clamped > 0)
-            {
-                tgt.forwardUvReference=tgt.forwardUvReference?.ClampPublishedCoordinates(tgtMesh);
-                XatlasRepack.LogUnitClamp(UvtLog.Category.Match, $"[Transfer] '{tgt.renderer.name}' LOD{tLod}", clamped, overshoot, atlasSide);
-            }
+            if (clamped > 0) tgt.forwardUvReference=tgt.forwardUvReference?.ClampPublishedCoordinates(tgtMesh);
             om.SetUVs(1, new List<Vector2>(tr.uv2));
             DestroyWorkingMesh(ref tgt.transferredMesh);
             tgt.transferredMesh = om;
@@ -2520,24 +2847,14 @@ namespace SashaRX.MeshLab
             if (!string.IsNullOrEmpty(tgt.reverseTransferJson)) DestroyWorkingMesh(ref tgt.repackedMesh);
             tgt.reverseTransferJson = null;
             tgt.shellTransferResult = tr;
-
-            // Validation
-            BenchmarkRecorder.Current?.StageBegin("validate");
-            using (ForwardPerformance?.Accumulated("Forward validation"))
-            {
-                tgt.validationReport = TransferValidator.Validate(tgtMesh, tr.uv2, tr);
-                // Overlaps of charts from different source charts: the lightmap bleeds across them.
-                TransferValidator.DetectUv2Overlaps(tgtMesh, tr.uv2, tgt.validationReport, tr);
-            }
-            BenchmarkRecorder.Current?.StageEnd("validate");
+            tgt.validationReport = validation;
 
             float pct = tr.verticesTotal > 0 ? tr.verticesTransferred * 100f / tr.verticesTotal : 0;
-            UvtLog.Info($"[Transfer] '{tgt.renderer.name}' LOD{tLod}: {tr.shellsMatched} shells, {pct:F0}% vertex coverage");
+            UvtLog.Info($"[Transfer] {named}: {tr.shellsMatched} shells, {pct:F0}% vertex coverage");
             ctx.ClearAllCaches();
             return clamped;
         }
 
-        void ApplyUv2ToFbx() => ctx.Assets.ApplyUv2Public();
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public void ExportFbxPublic(bool overwriteSource) => ctx.Assets.ExportFbxPublic(overwriteSource);
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
@@ -2651,14 +2968,10 @@ namespace SashaRX.MeshLab
                     Undo.RecordObject(e.meshFilter, "Reset Working Copies");
                     e.meshFilter.sharedMesh = e.Baseline;
                 }
-                DestroyWorkingMesh(ref e.transferredMesh);
-                DestroyWorkingMesh(ref e.repackedMesh);
-                e.repackedAtlasWidth = 0;
-                e.repackedAtlasHeight = 0;
-                if (e.originalMesh != null && e.originalMesh != e.fbxMesh && e.originalMesh != e.sceneEditMesh) DestroyWorkingMesh(ref e.originalMesh);
-                if (e.Baseline != null) e.originalMesh = e.Baseline;
-                e.shellTransferResult = null;
-                e.wasWelded = e.wasEdgeWelded = e.wasSymmetrySplit = false;
+                e.DropUv2Results();
+                RewindWorkingMesh(e);
+                // The file may hold a UV2 Reverse UV made: its record is the file's, not the result dropped here.
+                SidecarStore.RestoreReverseProvenance(e);
             }
             ctx.HasRepack = ctx.HasTransfer = false;
             uv0Analyzed = uv0Welded = false;
@@ -2678,8 +2991,8 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Restores all three preview systems (checker, shell color, lightmap)
-        /// and resets their flags. Safe to call even if no preview is active.
+        /// Restores the checker and the shell colours and resets their flags. Safe to call even if no preview is
+        /// active. The lightmap preview's materials and meshes are the window's own (UvToolHub).
         /// </summary>
         void RestoreAllPreviews()
         {
@@ -2691,17 +3004,7 @@ namespace SashaRX.MeshLab
                 canvas.CheckerEnabled = false;
             }
             if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Shells3D) ShellColorModelPreview.Restore();
-            if (lightmapPreviewActive) RestoreLightmapPreview();
             canvas.CurrentPreviewMode = UvCanvasView.PreviewMode.Off;
-        }
-
-        void RestoreLightmapPreview()
-        {
-            foreach (var kv in lightmapBackups)
-                if (kv.Key != null) kv.Key.sharedMaterials = kv.Value;
-            lightmapBackups.Clear();
-            lightmapPreviewActive = false;
-            if (lightmapPreviewMat != null) { UnityEngine.Object.DestroyImmediate(lightmapPreviewMat); lightmapPreviewMat = null; }
         }
 
         // ════════════════════════════════════════════════════════════
@@ -2758,6 +3061,7 @@ namespace SashaRX.MeshLab
         {
             if (!canvas.SpotMode || sv == null)
             {
+                sceneSpotAwaited = null;
                 if (canvas.HoverHitValid) canvas.ClearHoverState();
                 return;
             }
@@ -2783,11 +3087,13 @@ namespace SashaRX.MeshLab
                 if (now - sceneSpotLastRaycastTime >= sceneSpotThrottleSec)
                 {
                     sceneSpotLastRaycastTime = now;
-                    RefreshSceneSpotHit(sv, e.mousePosition);
+                    RefreshSceneSpotHit(HandleUtility.GUIPointToWorldRay(e.mousePosition));
+                    sv.Repaint();
                 }
             }
-            else if (e.type == EventType.MouseLeaveWindow && canvas.HoverHitValid)
+            else if (e.type == EventType.MouseLeaveWindow && (canvas.HoverHitValid || sceneSpotAwaited != null))
             {
+                sceneSpotAwaited = null;
                 canvas.HoverHitValid = false;
                 canvas.HoveredShellId = -1;
                 sceneSpotCachedEntry = null;
@@ -2796,9 +3102,15 @@ namespace SashaRX.MeshLab
 
         }
 
-        void RefreshSceneSpotHit(SceneView sv, Vector2 mousePosition)
+        void PickAwaitedSceneSpot()
         {
-            var ray = HandleUtility.GUIPointToWorldRay(mousePosition);
+            if (!(sceneSpotAwaited is Ray ray) || !canvas.SpotMode) return;
+            RefreshSceneSpotHit(ray);
+            SceneView.RepaintAll();
+        }
+
+        void RefreshSceneSpotHit(Ray ray)
+        {
             bool hadHit = canvas.HoverHitValid;
             int prevShell = canvas.HoveredShellId;
 
@@ -2818,7 +3130,6 @@ namespace SashaRX.MeshLab
 
             if (canvas.HoverHitValid != hadHit || canvas.HoveredShellId != prevShell)
                 RequestRepaint?.Invoke();
-            sv.Repaint();
         }
 
         void DrawSceneSpotProjection()
@@ -2892,13 +3203,14 @@ namespace SashaRX.MeshLab
             spotMat.SetVector("_SpotUv", new Vector4(projUv.x, projUv.y, 0f, 0f));
             spotMat.SetFloat("_SpotRadius", 0.012f);
             spotMat.SetColor("_SpotColor", new Color32(0xFF, 0xBC, 0x51, 0xFF));
-            spotMat.SetFloat("_UseUv2", ctx.PreviewUvChannel == 1 ? 1f : 0f);
+            spotMat.SetFloat("_UVChannel", ctx.PreviewUvChannel);
 
             foreach (var entry in ctx.ForLod(ctx.PreviewLod))
             {
                 if (limitEntry != null && entry != limitEntry) continue;
                 var mesh = ctx.DMesh(entry);
-                if (mesh == null) continue;
+                // A mesh without the channel is read as (0, 0) all over: a spot near there would cover it whole.
+                if (mesh == null || !UvTopology.HasUv(mesh, ctx.PreviewUvChannel)) continue;
                 if (entry.renderer == null) continue;
                 spotMat.SetPass(0);
                 Graphics.DrawMeshNow(mesh, entry.renderer.localToWorldMatrix);
@@ -2982,130 +3294,55 @@ namespace SashaRX.MeshLab
             public MeshEntry meshEntry;
         }
 
-        // Hover runs every ~33 ms, so the skip notice is rate-limited — but it must
-        // not be silent: a skipped mesh simply stops responding to SceneView hover.
-        void WarnHoverBudgetSkip(Mesh mesh)
-        {
-            double now = EditorApplication.timeSinceStartup;
-            if (now - sceneSpotLastBudgetWarnTime < sceneSpotBudgetWarnIntervalSec) return;
-            sceneSpotLastBudgetWarnTime = now;
-            UvtLog.Warn($"[SceneSpot] Hover pick skipped '{(mesh != null ? mesh.name : "<null>")}' — " +
-                        $"exceeds the {sceneSpotTriangleBudget} triangle budget per hover. " +
-                        "Use the UV canvas or a lower preview LOD to inspect it.");
-        }
-
+        // The nearest triangle under the mouse, through the trees the previews are drawn from: the canvas builds them on a
+        // worker, one mesh at a time, and only for the meshes the ray comes near.
         bool TryRaycastPreview(Ray ray, out SceneHit bestHit)
         {
             bestHit = default;
-            bestHit.distance = float.PositiveInfinity;
-            bool found = false;
-            int remainingTriangleBudget = sceneSpotTriangleBudget;
+            bestHit.distance = float.MaxValue;
+            bool found = false, waits = false, treeMissing = false;
+            int channel = ctx.PreviewUvChannel;
 
             foreach (var entry in ctx.ForLod(ctx.PreviewLod))
             {
                 Mesh mesh = ctx.DMesh(entry);
-                if (mesh == null || entry.renderer == null) continue;
+                if (mesh == null || entry.renderer == null || !SubmeshTopology.OnlyFaces(mesh) || !UvTopology.HasUv(mesh, channel)) continue;
 
-                Matrix4x4 l2w = entry.renderer.localToWorldMatrix;
-                Bounds wb = TransformBounds(mesh.bounds, l2w);
+                Bounds wb = MeshGeometry.TransformBounds(mesh.bounds, entry.renderer.localToWorldMatrix);
                 if (!wb.IntersectRay(ray, out float aabbDist) || aabbDist > bestHit.distance) continue;
 
-                if (!FitsSceneTriangleBudget(mesh, remainingTriangleBudget))
-                {
-                    WarnHoverBudgetSkip(mesh);
-                    continue;
-                }
-
-                found |= RaycastPreviewMesh(entry, mesh, l2w, ray, ref remainingTriangleBudget, ref bestHit);
+                var tree = canvas.GetPreviewBvh(ctx, mesh, channel);
+                var islands = canvas.GetPreviewShellCache(ctx, mesh, channel);
+                waits |= islands == null;
+                treeMissing |= tree == null;
+                if (tree != null) found |= RaycastPreviewMesh(entry, mesh, tree, islands, ray, ref bestHit);
             }
-            return found;
+            sceneSpotAwaited = waits || treeMissing ? ray : (Ray?)null;
+            // A mesh not ready yet may stand before what was hit.
+            return found && !treeMissing;
         }
 
-        static bool FitsSceneTriangleBudget(Mesh mesh, int remainingTriangleBudget)
+        bool RaycastPreviewMesh(MeshEntry entry, Mesh mesh, TriangleBvh tree, PreviewShellData islands, Ray ray, ref SceneHit bestHit)
         {
-            // Inspect index metadata before reading mesh arrays: those properties make
-            // full managed copies and shell extraction is linear in the face count.
-            // Skip a mesh rather than partially testing it, which could report a false hit.
-            ulong meshIndexCount = 0;
-            for (int subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
-            {
-                ulong indexCount = mesh.GetIndexCount(subMesh);
-                if (indexCount > (ulong)remainingTriangleBudget * 3UL - meshIndexCount)
-                {
-                    meshIndexCount = ulong.MaxValue;
-                    break;
-                }
-                meshIndexCount += indexCount;
-            }
-            return meshIndexCount != ulong.MaxValue;
-        }
+            // The ray as the mesh lies. Its direction keeps the mesh's scale, so a distance along it is one of the scene.
+            var toLocal = entry.renderer.worldToLocalMatrix;
+            Vector3 direction = toLocal.MultiplyVector(ray.direction);
+            if (!(direction.sqrMagnitude > 0f)) return false;
+            var hit = tree.Raycast(toLocal.MultiplyPoint3x4(ray.origin), direction, bestHit.distance);
+            if (hit.triangleIndex < 0) return false;
 
-        bool RaycastPreviewMesh(MeshEntry entry, Mesh mesh, Matrix4x4 l2w, Ray ray,
-            ref int remainingTriangleBudget, ref SceneHit bestHit)
-        {
-            bool found = false;
-            var v = mesh.vertices;
             var tri = canvas.GetTrianglesCached(mesh);
             var uv = canvas.RdUvCached(mesh, ctx.PreviewUvChannel);
-            if (v == null || tri == null || uv == null) return false;
-            if (tri.Length / 3 > remainingTriangleBudget)
-            {
-                WarnHoverBudgetSkip(mesh);
-                return false;
-            }
-            remainingTriangleBudget -= tri.Length / 3;
-            int[] faceToShell = ctx.UvPreviewShellCache.GetFaceToShell(mesh, ctx.PreviewUvChannel, uv, tri);
-
-            for (int f = 0; f + 2 < tri.Length; f += 3)
-            {
-                int i0 = tri[f], i1 = tri[f + 1], i2 = tri[f + 2];
-                if (i0 >= uv.Length || i1 >= uv.Length || i2 >= uv.Length) continue;
-                if (!RaycastSceneTriangle(ray, l2w, v, tri, f, out float t, out var barycentric)) continue;
-                if (t < 0f || t >= bestHit.distance) continue;
-
-                bestHit.distance = t;
-                bestHit.worldPos = ray.origin + ray.direction * t;
-                bestHit.uv = uv[i0] * barycentric.x + uv[i1] * barycentric.y + uv[i2] * barycentric.z;
-                bestHit.shellId = (faceToShell != null && f / 3 < faceToShell.Length) ? faceToShell[f / 3] : -1;
-                bestHit.meshEntry = entry;
-                found = true;
-            }
-            return found;
-        }
-
-        static bool RaycastSceneTriangle(Ray ray, Matrix4x4 l2w, Vector3[] v, int[] tri, int f,
-            out float t, out Vector3 barycentric)
-        {
-            t = 0; barycentric = default;
+            int f = hit.triangleIndex * 3;
+            if (uv == null || f + 2 >= tri.Length) return false;
             int i0 = tri[f], i1 = tri[f + 1], i2 = tri[f + 2];
-            if (i0 >= v.Length || i1 >= v.Length || i2 >= v.Length) return false;
+            if (i0 >= uv.Length || i1 >= uv.Length || i2 >= uv.Length) return false;
 
-            Vector3 p0 = l2w.MultiplyPoint3x4(v[i0]);
-            Vector3 p1 = l2w.MultiplyPoint3x4(v[i1]);
-            Vector3 p2 = l2w.MultiplyPoint3x4(v[i2]);
-
-            if (!RayTriMT(ray, p0, p1, p2, out t, out float b1, out float b2)) return false;
-            barycentric = new Vector3(1f - b1 - b2, b1, b2);
-            return true;
-        }
-
-        static Bounds TransformBounds(Bounds b, Matrix4x4 m) => MeshGeometry.TransformBounds(b, m);
-
-        static bool RayTriMT(Ray ray, Vector3 v0, Vector3 v1, Vector3 v2, out float t, out float u, out float v)
-        {
-            t = u = v = 0f;
-            Vector3 e1 = v1 - v0, e2 = v2 - v0;
-            Vector3 p = Vector3.Cross(ray.direction, e2);
-            float det = Vector3.Dot(e1, p);
-            if (Mathf.Abs(det) < 1e-7f) return false;
-            float inv = 1f / det;
-            Vector3 s = ray.origin - v0;
-            u = Vector3.Dot(s, p) * inv;
-            if (u < 0f || u > 1f) return false;
-            Vector3 q = Vector3.Cross(s, e1);
-            v = Vector3.Dot(ray.direction, q) * inv;
-            if (v < 0f || u + v > 1f) return false;
-            t = Vector3.Dot(e2, q) * inv;
+            bestHit.distance = hit.t;
+            bestHit.worldPos = ray.origin + ray.direction * hit.t;
+            bestHit.uv = uv[i0] * hit.barycentric.x + uv[i1] * hit.barycentric.y + uv[i2] * hit.barycentric.z;
+            bestHit.shellId = islands != null && islands.faceToShell.TryGetValue(hit.triangleIndex, out int shell) ? shell : -1;
+            bestHit.meshEntry = entry;
             return true;
         }
 
@@ -3220,11 +3457,20 @@ namespace SashaRX.MeshLab
         // The colours the canvas shows now, each with its word and how many faces have it.
         void DrawValidationLegend()
         {
-            var (faces, found) = UvTransferQuality.Found(ShownReports());
+            var (reports, checking) = ShownReports();
+            var (faces, found) = UvTransferQuality.Found(reports);
             UiStatus.Swatch(UvCanvasView.cValClean, UvTransferQuality.Good, UvTransferQuality.GoodHelp, small: true);
             foreach (var (issue, count) in found)
                 UiStatus.Swatch(IssueColour(issue), UvTransferQuality.Name(issue) + " " + count, UvTransferQuality.Help(issue), small: true);
+            if (checking > 0)
+            {
+                StatusNote(reports.Count > 1 ? $"Checking… {reports.Count - checking} of {reports.Count} meshes" : "Checking…",
+                    "The lightmap UV (UV2) of the meshes shown is checked in the background. A mesh takes its colours when its check is in.");
+                return;
+            }
             if (faces == 0) return;
+            if (reports.Exists(report => report?.overlapScanUnfinished == true))
+                StatusNote("not all overlaps", "So many faces lie on one another that not every pair of them was looked at: there may be more overlaps than shown.");
             StatusNote((found.Count == 0 ? "in " : "of ") + faces + " faces", "The lightmap UV (UV2) of the meshes shown. A LOD that took its "
                 + "UV from the source LOD shows the check made then, any other mesh a check of the UV2 it has.");
         }
@@ -3251,17 +3497,20 @@ namespace SashaRX.MeshLab
             GUILayout.Label(content, EditorStyles.miniLabel, GUILayout.Width(EditorStyles.miniLabel.CalcSize(content).x));
         }
 
-        // The checks of what the canvas shows, the isolated group only (each mesh is checked once, then kept).
-        List<TransferValidator.ValidationReport> ShownReports()
+        // The checks of what the canvas shows, the isolated group only (each mesh is checked once, then kept), and how many of
+        // them are not in yet.
+        (List<TransferValidator.ValidationReport> reports, int checking) ShownReports()
         {
             var reports = new List<TransferValidator.ValidationReport>();
+            int checking = 0;
             foreach (var e in canvas.FilteredEntries(ctx))
             {
                 var m = canvas.DisplayMesh(ctx, e);
                 if (m == null) continue;
                 reports.Add(fillData.Validation(e, m, canvas.RdUvCached(m, 1), canvas.GetTrianglesCached(m)));
+                if (fillData.IsChecking(e)) checking++;
             }
-            return reports;
+            return (reports, checking);
         }
 
         bool AnyStatusShown()

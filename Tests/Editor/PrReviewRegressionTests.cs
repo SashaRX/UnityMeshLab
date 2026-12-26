@@ -316,6 +316,23 @@ namespace SashaRX.MeshLab.Tests
             finally { Directory.Delete(directory, true); }
         }
 
+        [Test]
+        public void ARestoreWritesOnlyOverAFileThatDiffers()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "MeshLab-review-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try {
+                string path = Path.Combine(directory, "Source.fbx");
+                var before = new DateTime(2020, 1, 2, 3, 4, 6, DateTimeKind.Utc);
+                foreach (string file in new[] { path, path + ".meta" }) { File.WriteAllText(file, "original"); File.SetLastWriteTimeUtc(file, before); }
+                foreach (string file in new[] { "Backup.bak", "Backup.meta.bak" }) File.WriteAllText(Path.Combine(directory, file), "original");
+                Assert.IsTrue(MeshAssetOperations.RestoreHierarchyBackup(directory, "Backup", path, null, written: false));
+                foreach (string file in new[] { path, path + ".meta" }) Assert.AreEqual(before, File.GetLastWriteTimeUtc(file), Path.GetFileName(file));
+                CollectionAssert.AreEquivalent(new[] { path, path + ".meta" }, Directory.GetFiles(directory), "No backup and no temporary file is left.");
+            }
+            finally { Directory.Delete(directory, true); }
+        }
+
 #endif
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -354,7 +371,7 @@ namespace SashaRX.MeshLab.Tests
                 if (overwrite) CollectionAssert.AreEqual(metadata, File.ReadAllBytes(path + ".meta"));
                 Assert.IsFalse(((ModelImporter)AssetImporter.GetAtPath(path)).isReadable);
                 Assert.IsEmpty(batch.OverwrittenFbxPaths); Assert.IsEmpty(batch.TransientReplayEntriesByPath);
-                Assert.IsFalse(Uv2AssetPostprocessor.transientReplayPaths.Contains(path));
+                Assert.IsFalse(Uv2ForOneImport.Waits(path));
                 Assert.IsFalse(Uv2AssetPostprocessor.bypassPaths.Contains(path));
             }
             finally { Directory.Delete(directory, true); }
@@ -393,7 +410,7 @@ namespace SashaRX.MeshLab.Tests
             finally {
                 Directory.Delete(directory, true);
                 Uv2AssetPostprocessor.managedImportPaths.Remove(path);
-                Uv2AssetPostprocessor.transientReplayPaths.Remove(path);
+                Uv2ForOneImport.Give(path, null);
                 Uv2AssetPostprocessor.bypassPaths.Remove(path);
             }
         }
@@ -535,7 +552,7 @@ namespace SashaRX.MeshLab.Tests
                 lods[li] = new LOD(.5f / (li + 1), new Renderer[] { child.AddComponent<MeshRenderer>() });
             }
             var group = root.AddComponent<LODGroup>(); group.SetLODs(lods);
-            var options = HierarchicalRepack.Options.Default; options.atlasResolutionPx = 64;
+            var options = HierarchicalRepack.Options.Default; options.atlasResolutionPx = 64; options.diagnosticLayouts = true;
             UvProgress.Begin("Review in-flight cancellation", true);
             try {
                 var task = HierarchicalRepack.BuildAsync(group, options);
@@ -561,10 +578,11 @@ namespace SashaRX.MeshLab.Tests
                 lods[li] = new LOD(.5f / (li + 1), new Renderer[] { child.AddComponent<MeshRenderer>() });
             }
             var group = root.AddComponent<LODGroup>(); group.SetLODs(lods);
+            var options = HierarchicalRepack.Options.Default; options.diagnosticLayouts = true;
             UvProgress.Begin("Review cancellation", true);
             try {
                 UvProgress.RequestCancel();
-                var result = HierarchicalRepack.Build(group, HierarchicalRepack.Options.Default);
+                var result = HierarchicalRepack.Build(group, options);
                 Assert.AreEqual("Cancelled", result.error);
                 Assert.IsNull(result.proxyUv2Clean); Assert.IsNull(result.proxyUv2Auto); Assert.IsNull(result.domainAtlasUv);
             }
@@ -588,10 +606,11 @@ namespace SashaRX.MeshLab.Tests
                     var group = root.AddComponent<LODGroup>();
                     group.SetLODs(new[] { new LOD(.5f, new Renderer[] { renderer }) });
                     result = new HierarchicalRepack.Result {
+                        source = HierarchicalRepack.ReadSourceAsync("test", group.GetLODs(), false).Result,
                         groups = new[] { new HierarchicalRepack.LightingDomainGroup { groupId = 0, canonicalLod = 0, canonicalShellId = 0 } },
                         perLodShells = new[] { new[] { new HierarchicalRepack.Shell3D { faceIndices = new List<int> { 0, 1 }, totalArea = 1 } } }
                     };
-                    args = new object[] { group, HierarchicalRepack.Options.Default, 1f, result, false };
+                    args = new object[] { HierarchicalRepack.Options.Default, result, false };
                 }
                 var task = (System.Threading.Tasks.Task)method.Invoke(null, args);
                 if (result == null) Assert.Throws<InvalidOperationException>(() => task.GetAwaiter().GetResult());

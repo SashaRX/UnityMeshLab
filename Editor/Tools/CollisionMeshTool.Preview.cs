@@ -67,7 +67,7 @@ namespace SashaRX.MeshLab
         internal bool PreviewBusy => previewRead != null || previewTask != null;
 
         /// <summary>The preview was made for the plan and the meshes as they are now.</summary>
-        internal bool PreviewCurrent => preview != null && ctx?.LodGroup != null && preview.key == PreviewKey();
+        internal bool PreviewCurrent => preview != null && ModelObject != null && preview.key == PreviewKey();
 
         // The key as of the last look (PreviewStep, ten times a second): what drawing compares the result with, so
         // that a pass of drawing makes no key. Null before the first look at a model.
@@ -120,7 +120,7 @@ namespace SashaRX.MeshLab
             // Every level's meshes, not the source level's alone: a part made as a LOD is another level's mesh. And
             // where each stands against the model: meshes joined into a part are put together by their placement,
             // and a node moved is no change of the hierarchy.
-            var toModel = ctx.LodGroup.transform.worldToLocalMatrix;
+            var toModel = ModelObject.transform.worldToLocalMatrix;
             if (ctx.MeshEntries != null)
                 foreach (var entry in ctx.MeshEntries)
                 {
@@ -137,12 +137,12 @@ namespace SashaRX.MeshLab
         // after a hierarchy changed.
         ulong ModelNodes()
         {
-            int model = ctx.LodGroup.GetInstanceID();
+            int model = ModelObject.GetInstanceID();
             if (previewNodesAt == previewHierarchy && previewNodesOf == model) return previewNodes;
             ulong hash = 14695981039346656037UL;
             unchecked
             {
-                foreach (var node in ctx.LodGroup.GetComponentsInChildren<Transform>(true))
+                foreach (var node in ModelObject.GetComponentsInChildren<Transform>(true))
                 {
                     if (CollisionHierarchyAnalyzer.InstanceMesh(node.name) != null) continue;
                     foreach (char letter in node.name) hash = (hash ^ letter) * 1099511628211UL;
@@ -182,7 +182,7 @@ namespace SashaRX.MeshLab
                 Repaint();
                 SceneView.RepaintAll();
             }
-            if (!IsActive || !livePreview || mode != CollisionMode.Parts || ctx?.LodGroup == null)
+            if (!IsActive || !livePreview || mode != CollisionMode.Parts || ModelObject == null)
             {
                 if (PreviewBusy) StopPreview();
                 return;

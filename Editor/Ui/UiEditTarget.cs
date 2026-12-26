@@ -51,7 +51,7 @@ namespace SashaRX.MeshLab
                 return null;
             }
             string tooltip = $"{operation.Name} writes to {Describe(target)}.\n{KindTooltip(target)}"
-                + (SavesPrefab(target) ? "\nThe prefab is saved: Undo does not take it back." : "");
+                + (SavesPrefab(target) ? "\nThe prefab is saved: Undo does not take it back, a copy of the file as it was does." : "");
             if (choices.Count == 1)
             {
                 // Where a button writes, not what it did: a tick here would read as done before the press.
@@ -74,12 +74,24 @@ namespace SashaRX.MeshLab
             return target;
         }
 
-        // Said where the button is, not only in the popup's tooltip: Ctrl+Z after the press brings nothing back.
+        // Said where the button is, not only in the popup's tooltip: Ctrl+Z after the press brings nothing back. After an edit
+        // the way back stands under it.
         static void WarnSaved(EditTargetLink target)
         {
-            if (SavesPrefab(target))
-                UiStatus.Line(UiState.Warning, $"Changes {target.Name} at once. No Undo.",
-                    "Every copy of the prefab changes. Choose Instance to change only the object in the scene, with Undo.");
+            if (!SavesPrefab(target)) return;
+            UiStatus.Line(UiState.Warning, $"Changes {target.Name} at once. No Undo. The file as it was is kept.",
+                "Every copy of the prefab changes. Choose Instance to change only the object in the scene, with Undo.\n\n" +
+                "Before each save the prefab is copied to a folder of its own under Library/MeshLab/PrefabBackups; the newest 30 stay.");
+            string backup = EditTargetWrite.BackupOf(target.AssetPath);
+            if (backup == null) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Row("Show Backup", $"Opens the folder with {target.Name} as it was before the last change made here. " +
+                        "README.txt in the folder says how to put it back.\n\n" + backup, UiTheme.RowWideButtonWidth,
+                        blockedBy: System.IO.Directory.Exists(backup) ? null : "The backup's folder is gone"))
+                    EditorUtility.RevealInFinder(System.IO.Path.Combine(backup, "README.txt"));
+                UiStatus.Note($"{target.Name} before the last change");
+            }
         }
 
         /// <summary>An edit at this level saves a prefab file, which Undo does not take back; one open in Prefab Mode is edited with Undo.</summary>
@@ -88,7 +100,7 @@ namespace SashaRX.MeshLab
 
         /// <summary>How an edit at this level can be taken back, the last sentence of its button's tooltip.</summary>
         internal static string UndoWords(EditTargetLink target) => SavesPrefab(target)
-            ? $"Saves {target.Name}: every copy of it changes, and Ctrl+Z does not bring it back."
+            ? $"Saves {target.Name}: every copy of it changes, and Ctrl+Z does not bring it back. The file as it was is kept (Show Backup)."
             : "One Undo step.";
 
         /// <summary>A level in a few words: "Instance (2 overrides)", "Variant Barrier_Red.prefab", "Model Barrier.fbx".</summary>

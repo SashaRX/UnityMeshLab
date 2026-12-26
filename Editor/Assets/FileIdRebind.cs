@@ -10,6 +10,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
+using System.Threading;
 using UnityEditor;
 
 namespace SashaRX.MeshLab
@@ -22,13 +23,22 @@ namespace SashaRX.MeshLab
         // A scene of hundreds of megabytes is read in seconds; a match that runs this long is a fault.
         static readonly TimeSpan Timeout = TimeSpan.FromMinutes(1);
 
-        // Up to the GUID: a project that does not write inline mappings on one line has the type on the next.
-        static readonly Regex Referenced = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32})(?=,)", RegexOptions.Compiled, Timeout);
+        // A reference into another file, on one line. Unity breaks it before "type" where the line passes 80 columns, as a
+        // model object's long ID makes it (unless the project keeps inline mappings on one line): then up to the line's end.
+        static readonly Regex Referenced = new Regex(@"\{fileID: (-?\d+), guid: ([0-9a-f]{32}),(?: type: \d+\}|\s*$)", RegexOptions.Compiled, Timeout);
+        // The line such a reference goes on in.
+        static readonly Regex Continued = new Regex(@"^\s+type: \d+\}\s*$", RegexOptions.Compiled, Timeout);
+        // The same reference behind a key so long that the break comes before "guid" already, and the line it goes on in.
+        static readonly Regex Opened = new Regex(@"\{fileID: (-?\d+),\s*$", RegexOptions.Compiled, Timeout);
+        static readonly Regex AssetBelow = new Regex(@"^\s+guid: ([0-9a-f]{32}), type: \d+\}\s*$", RegexOptions.Compiled, Timeout);
         static readonly Regex Local = new Regex(@"\{fileID: (-?\d+)\}", RegexOptions.Compiled, Timeout);
         static readonly Regex Header = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline, Timeout);
-        static readonly Regex SourcePrefab = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}), type: \d+\}\r?$", RegexOptions.Compiled, Timeout);
+        const string SourcePrefabField = "  m_SourcePrefab: {";
+        static readonly Regex SourcePrefab = new Regex(@"^  m_SourcePrefab: \{fileID: -?\d+, guid: ([0-9a-f]{32}),", RegexOptions.Compiled, Timeout);
 
-        static readonly string[] TextExtensions = { ".prefab", ".unity", ".asset", ".mat", ".controller", ".overrideController", ".playable", ".anim" };
+        static readonly string[] TextExtensions = { ".prefab", ".unity", ".asset", ".mat", ".controller", ".overrideController", ".playable", ".anim", ".preset" };
+
+        static bool IsPrefab(string file) => file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>Whether the project writes its assets as text, which the rebind reads and writes.</summary>
         internal static bool ProjectIsText => EditorSettings.serializationMode == SerializationMode.ForceText;
@@ -58,21 +68,36 @@ namespace SashaRX.MeshLab
             bool moving = moved != null && moved.Count > 0;
             if (string.IsNullOrEmpty(guid) || !(moving || dropping)) return new List<string>();
             // The project as read before the change, brought up to date: only the files changed since are read again.
-            var read = For(guid);
-            read?.Refresh();
-            if (read != null && !read.Covers(guid)) read = null;
-            var files = read?.Users ?? TextAssets();
-            // Only the files that name an asset in question are kept in memory.
+            var read = FilesNow(guid);
+            var known = dropping ? KnownBefore(guid, dropped.ids, moved) : null;
+            var passes = new Passes(read, g => ObjectIdsOf(g, known), read.ahead, CancellationToken.None);
+            read.ahead = null;
+            passes.Make(guid, dropped, moved);
             var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            if (read != null)
-                foreach (string file in files) texts[file] = read.Text(file);
             var changed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var lost = dropping ? DropAll(guid, dropped, moved, files, texts, changed, read) : null;
-            if (moving) RebindAll(guid, moved, files, texts, changed, read);
-            if (skip != null)
-                foreach (string file in skip)
-                    if (changed.Remove(file)) skipped?.Add(file);
-            return WriteChanged(changed, texts, failed, lost, droppedWords);
+            foreach (var (file, text) in passes.Changed)
+            {
+                if (skip != null && skip.Contains(file))
+                {
+                    skipped?.Add(file);
+                    continue;
+                }
+                changed.Add(file);
+                texts[file] = text;
+            }
+            return WriteChanged(changed, texts, failed, passes.lost, droppedWords);
+        }
+
+        // The objects of the assets a drop asks about, beginning with the edited one's. It is imported already, while an
+        // instance of it saved in the files names its objects by the old IDs: its objects now, the moved ones as they were
+        // and the removed ones.
+        static Dictionary<string, HashSet<long>> KnownBefore(string guid, ICollection<long> dropped, IReadOnlyDictionary<long, long> moved)
+        {
+            var known = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+            var before = ObjectIdsOf(guid, known);
+            if (moved != null) before.UnionWith(moved.Keys);
+            before.UnionWith(dropped);
+            return known;
         }
 
         // What each file lost, said only of the files written; one left as it was still refers to the removed objects.
@@ -83,20 +108,6 @@ namespace SashaRX.MeshLab
                 words.Add(done.Contains(pair.Key)
                     ? $"'{pair.Key}' lost what it set on the removed nodes: {pair.Value.Words()}"
                     : $"'{pair.Key}' was not written: cleanup was not applied; references and overrides of the removed objects remain");
-        }
-
-        static void RebindAll(string guid, IReadOnlyDictionary<long, long> moved, List<string> files, Dictionary<string, string> texts,
-            HashSet<string> changed, ProjectFiles read)
-        {
-            var pending = new Queue<(string guid, IReadOnlyDictionary<long, long> moved)>();
-            pending.Enqueue((guid, moved));
-            // A prefab never holds itself, so each step goes one level up the nesting and the queue ends.
-            while (pending.Count > 0)
-            {
-                var (source, map) = pending.Dequeue();
-                foreach (string file in files)
-                    RewriteFile(file, source, map, texts, changed, pending, read);
-            }
         }
 
         // Keep the write and its report together: planned losses are not evidence that a file was changed.
@@ -115,65 +126,9 @@ namespace SashaRX.MeshLab
                     failed.Add($"'{file}' could not be written ({ex.Message}); its reference changes were not applied");
                 }
             }
+            if (written.Count > 0) ReferenceIndex.Saved();
             if (lost != null && droppedWords != null) DropWords(lost, written, droppedWords);
             return written;
-        }
-
-        // Drop through every file, then through the files built on a prefab that lost objects, one nesting level a step.
-        static Dictionary<string, Dropped> DropAll(string guid, Removal dropped, IReadOnlyDictionary<long, long> moved,
-            List<string> files, Dictionary<string, string> texts,
-            HashSet<string> changed, ProjectFiles read)
-        {
-            var lost = new Dictionary<string, Dropped>(StringComparer.OrdinalIgnoreCase);
-            var pending = new Queue<(string guid, Removal removal)>();
-            pending.Enqueue((guid, new Removal(dropped.ids, dropped.standIns, dropped.followedBy)));
-            var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
-            var known = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
-            // The edited asset is imported already: an instance of it saved in the files names its objects by the old
-            // IDs, which are its objects now, the moved ones as they were and the removed ones.
-            var before = ObjectIdsOf(guid, known);
-            if (moved != null) before.UnionWith(moved.Keys);
-            before.UnionWith(dropped.ids);
-            Func<string, ICollection<long>> objectsOf = g => ObjectIdsOf(g, known);
-            string TextOf(string file) => texts.TryGetValue(file, out string text) ? text : File.ReadAllText(file);
-            var setByNumber = new LevelsSetByNumber(() => files.Select(TextOf), PrefabText);
-            while (pending.Count > 0)
-            {
-                var (source, removal) = pending.Dequeue();
-                var ids = removal.ids;
-                if (!visited.TryGetValue(source, out var seen)) visited[source] = seen = new HashSet<long>();
-                ids.ExceptWith(seen);
-                if (ids.Count == 0) continue;
-                seen.UnionWith(ids);
-                foreach (string file in files)
-                    DropFile(file, source, removal, texts, changed, lost, pending, read, objectsOf, setByNumber);
-            }
-            return lost;
-        }
-
-        static void DropFile(string file, string source, Removal removal, Dictionary<string, string> texts, HashSet<string> changed,
-            Dictionary<string, Dropped> lost, Queue<(string guid, Removal removal)> pending, ProjectFiles read,
-            Func<string, ICollection<long>> objectsOf, LevelsSetByNumber setByNumber)
-        {
-            if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
-            if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) return;
-            // Only a prefab has files built on it.
-            string fileGuid = !file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) ? null : read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file);
-            bool builtOn = !string.IsNullOrEmpty(fileGuid);
-            if (!lost.TryGetValue(file, out var count)) lost[file] = count = new Dropped();
-            string after = Drop(text, source, removal, count, objectsOf, out Removal inner, builtOn ? id => setByNumber.Contains(fileGuid, id) : null);
-            texts[file] = after;
-            if (after != text) changed.Add(file);
-            if (builtOn && inner.ids.Count > 0) pending.Enqueue((fileGuid, inner));
-        }
-
-        // The prefab of that GUID as its file has it; null for another asset, or one saved as binary.
-        static string PrefabText(string guid)
-        {
-            string path = AssetDatabase.GUIDToAssetPath(guid);
-            if (string.IsNullOrEmpty(path) || !path.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || !File.Exists(path)) return null;
-            string text = File.ReadAllText(path);
-            return IsText(text) ? text : null;
         }
 
         // Every object the asset with GUID guid holds, by the IDs it names them by: a prefab's documents and, through each
@@ -188,16 +143,15 @@ namespace SashaRX.MeshLab
             string path = AssetDatabase.GUIDToAssetPath(guid);
             if (string.IsNullOrEmpty(path) || !File.Exists(path)) return ids;
             // From disk: the files are written only after every drop, so this is the text the instances' IDs were made of.
-            string text = PrefabText(guid);
-            if (text != null)
+            string text = IsPrefab(path) ? File.ReadAllText(path) : null;
+            if (text != null && IsText(text))
             {
-                var lines = new YamlLines(text);
-                var inString = StringLines(lines);
-                foreach (var doc in ReadDocs(lines, inString))
+                var lines = new TextLines(text);
+                foreach (var doc in ReadDocs(lines))
                 {
                     ids.Add(doc.id);
                     if (doc.type != PrefabInstanceClass) continue;
-                    string nested = NestedSource(lines, inString, doc);
+                    string nested = NestedSource(lines, doc);
                     if (nested == null) continue;
                     foreach (long id in ObjectIdsOf(nested, known)) ids.Add((doc.id ^ id) & InstanceMask);
                 }
@@ -211,18 +165,6 @@ namespace SashaRX.MeshLab
             return ids;
         }
 
-        static void RewriteFile(string file, string source, IReadOnlyDictionary<long, long> map, Dictionary<string, string> texts,
-            HashSet<string> changed, Queue<(string guid, IReadOnlyDictionary<long, long> moved)> pending, ProjectFiles read)
-        {
-            if (!texts.TryGetValue(file, out string text)) text = File.ReadAllText(file);
-            if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) return;
-            texts[file] = text;
-            string rewritten = Rewrite(text, source, map, out var inner);
-            if (rewritten != text) { texts[file] = rewritten; changed.Add(file); }
-            if (inner.Count > 0 && file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
-                pending.Enqueue((read?.GuidOf(file) ?? AssetDatabase.AssetPathToGUID(file), inner));
-        }
-
         static bool IsText(string text) => text.StartsWith("%YAML", StringComparison.Ordinal);
 
         /// <summary>
@@ -231,16 +173,12 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static List<string> BinaryDependents(string modelPath)
         {
-            var found = new List<string>();
-            var read = For(AssetDatabase.AssetPathToGUID(modelPath));
-            // The project read for the model knows its binary users from the index; only a binary file the index has
-            // not read the dependencies of (none after ReadBinaryNames) is asked about by itself.
-            if (read != null) found.AddRange(read.BinaryUsers);
-            foreach (string file in read != null ? read.BinaryUnread.ToList() : TextAssets())
-            {
-                if (read == null && StartsAsText(file)) continue;
+            var read = FilesOf(AssetDatabase.AssetPathToGUID(modelPath));
+            // The index knows the binary users; only a binary file it has not read the dependencies of (none after
+            // ReadBinaryNames) is asked about by itself.
+            var found = read.BinaryUsers.ToList();
+            foreach (string file in read.BinaryUnread)
                 if (AssetDatabase.GetDependencies(file, true).Contains(modelPath, StringComparer.OrdinalIgnoreCase)) found.Add(file);
-            }
             found.Sort(StringComparer.Ordinal);
             return found.Distinct(StringComparer.Ordinal).ToList();
         }
@@ -271,73 +209,93 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static string Rewrite(string text, string source, IReadOnlyDictionary<long, long> moved, out Dictionary<long, long> inner)
         {
-            var lines = new YamlLines(text);
-            var inString = StringLines(lines);
-            inner = InstanceIds(lines, inString, source, moved);
-            var local = inner;
-            Func<long, bool> movedHere = local.ContainsKey, movedThere = moved.ContainsKey;
+            var lines = new TextLines(text);
+            inner = Rebind(lines, source, moved, out bool changed);
+            return changed ? lines.Text : text;
+        }
+
+        // As Rewrite, over a file's lines, which take the new IDs; answers what moved inside the file.
+        static Dictionary<long, long> Rebind(TextLines text, string source, IReadOnlyDictionary<long, long> moved, out bool changed)
+        {
+            var lines = text.lines;
+            var inner = InstanceIds(text, source, moved);
+            Func<long, bool> movedHere = inner.ContainsKey, movedThere = moved.ContainsKey;
+            changed = false;
             for (int i = 0; i < lines.Count; i++)
             {
                 // The drop and the subsequent rebind must agree about strings: a kept override's text is never an ID.
-                if (inString[i]) continue;
-                bool header = local.Count > 0 && HeaderAt(lines.At(i), out _, out long own) && local.ContainsKey(own);
-                if (!header && !(lines.HoldsBrace(i) && MayName(lines.At(i), source, movedHere, movedThere))) continue;
-                string line = Referenced.Replace(lines[i], m =>
-                    IsValue(m) && m.Groups[2].Value == source && long.TryParse(m.Groups[1].Value, out long id) && moved.TryGetValue(id, out long now)
-                        ? $"{{fileID: {now}, guid: {source}" : m.Value);
-                if (local.Count > 0)
-                {
-                    line = Header.Replace(line, m =>
-                        long.TryParse(m.Groups[2].Value, out long id) && local.TryGetValue(id, out long now) ? $"--- !u!{m.Groups[1].Value} &{now}" : m.Value);
-                    line = Local.Replace(line, m =>
-                        IsValue(m) && long.TryParse(m.Groups[1].Value, out long id) && local.TryGetValue(id, out long now) ? $"{{fileID: {now}}}" : m.Value);
-                }
+                if (text.inString[i]) continue;
+                bool header = inner.Count > 0 && HeaderAt(lines.At(i), out _, out long own) && inner.ContainsKey(own);
+                if (!header && !(lines.HoldsBrace(i) && MayName(lines, i, source, movedHere, movedThere))) continue;
+                string had = lines[i], line = header
+                    ? Header.Replace(had, m =>
+                        long.TryParse(m.Groups[2].Value, out long id) && inner.TryGetValue(id, out long now) ? $"--- !u!{m.Groups[1].Value} &{now}" : m.Value)
+                    : Local.Replace(EachReference(lines, i, had, source, (m, id) => moved.TryGetValue(id, out long now) ? WithId(m, now) : m.Value), m =>
+                        IsValue(m) && long.TryParse(m.Groups[1].Value, out long id) && inner.TryGetValue(id, out long now) ? $"{{fileID: {now}}}" : m.Value);
+                if (string.Equals(line, had, StringComparison.Ordinal)) continue;
                 lines[i] = line;
-            }
-            return lines.Text();
-        }
-
-        // The IDs this file gives the moved objects of each instance of source it holds, old to new.
-        static Dictionary<long, long> InstanceIds(string text, string source, IReadOnlyDictionary<long, long> moved)
-        {
-            var lines = new YamlLines(text);
-            return InstanceIds(lines, StringLines(lines), source, moved);
-        }
-
-        static Dictionary<long, long> InstanceIds(YamlLines lines, bool[] inString, string source, IReadOnlyDictionary<long, long> moved)
-        {
-            var inner = new Dictionary<long, long>();
-            long instance = 0;
-            bool prefab = false;
-            for (int i = 0; i < lines.Count; i++)
-            {
-                if (inString[i]) continue;
-                if (HeaderAt(lines.At(i), out int type, out long id))
-                {
-                    prefab = type == PrefabInstanceClass;
-                    instance = id;
-                    continue;
-                }
-                if (!prefab || !lines.HoldsBrace(i) || !lines.At(i).Has(0, SourcePrefabField)) continue;
-                var asset = SourcePrefab.Match(lines[i]);
-                if (!asset.Success || asset.Groups[1].Value != source) continue;
-                foreach (var pair in moved)
-                    inner[(instance ^ pair.Key) & InstanceMask] = (instance ^ pair.Value) & InstanceMask;
-                prefab = false;
+                changed = true;
             }
             return inner;
         }
 
+        // Line i (as it stands by now in `line`) with each reference to an object of the source as `becomes` makes it.
+        static string EachReference(YamlLines lines, int i, string line, string source, Func<Match, long, string> becomes)
+        {
+            bool below = GoesOn(lines.At(i)) && i + 1 < lines.Count && AssetBelow.Match(lines[i + 1]).Groups[1].Value == source;
+            if (!below && line.IndexOf(source, StringComparison.Ordinal) < 0) return line;
+            return (below ? Opened : Referenced).Replace(line, m =>
+                IsValue(m) && (below || m.Groups[2].Value == source) && long.TryParse(m.Groups[1].Value, out long id) ? becomes(m, id) : m.Value);
+        }
+
+        // The matched reference with another ID, broken over two lines where it was.
+        static string WithId(Match m, long id)
+        {
+            var had = m.Groups[1];
+            int at = had.Index - m.Index;
+            return m.Value.Substring(0, at) + id.ToString(CultureInfo.InvariantCulture) + m.Value.Substring(at + had.Length);
+        }
+
+        // The IDs this file gives the moved objects of each instance of source it holds, old to new.
+        static Dictionary<long, long> InstanceIds(TextLines text, string source, IReadOnlyDictionary<long, long> moved)
+        {
+            var inner = new Dictionary<long, long>();
+            foreach (var (instance, of) in InstancesIn(text))
+            {
+                if (of != source) continue;
+                foreach (var pair in moved)
+                    inner[(instance ^ pair.Key) & InstanceMask] = (instance ^ pair.Value) & InstanceMask;
+            }
+            return inner;
+        }
+
+        // The prefab instances of a file: each one's own ID and the GUID of the asset it is an instance of.
+        static IEnumerable<(long id, string source)> InstancesIn(TextLines text)
+        {
+            var lines = text.lines;
+            long instance = 0;
+            bool open = false;
+            for (int i = 0; i < lines.Count; i++)
+            {
+                if (text.inString[i]) continue;
+                if (HeaderAt(lines.At(i), out int type, out long id))
+                {
+                    open = type == PrefabInstanceClass;
+                    instance = id;
+                    continue;
+                }
+                if (!open || !lines.HoldsBrace(i) || !lines.At(i).Has(0, SourcePrefabField)) continue;
+                var asset = SourcePrefab.Match(lines[i]);
+                if (!asset.Success) continue;
+                yield return (instance, asset.Groups[1].Value);
+                open = false;
+            }
+        }
+
+        // Unity may break the line before "type", here and in the patterns below.
         static readonly Regex PlacementOverride = new Regex(
             @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s*\r?\n\s*propertyPath: m_Local(Position|Rotation|Scale)\b",
             RegexOptions.Compiled, Timeout);
-
-        /// <summary>The IDs of <paramref name="guid"/>'s objects whose local position, rotation or scale <paramref name="text"/> overrides.</summary>
-        internal static IEnumerable<long> PlacementOverrideIds(string text, string guid)
-        {
-            foreach (Match m in PlacementOverride.Matches(text))
-                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
-        }
 
         /// <summary>
         /// The text assets under Assets/ that override the local position, rotation or scale of one of
@@ -346,31 +304,6 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static List<string> PlacementOverrides(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Placement);
 
-        /// <summary>The IDs of <paramref name="guid"/>'s objects that <paramref name="text"/> names: an override's target, a reference, an object added to one.</summary>
-        internal static IEnumerable<long> ReferencedIds(string text, string guid)
-        {
-            // Search for the wanted GUID, not every fileID in a level (tens of thousands of unrelated references).
-            if (guid == null || guid.Length != 32 || !IsGuid(guid, 0)) yield break;
-            const string prefix = "fileID: ";
-            string needle = ", guid: " + guid;
-            int at = 0;
-            while ((at = text.IndexOf(needle, at, StringComparison.Ordinal)) >= 0)
-            {
-                int end = at;
-                int start = end;
-                while (start > 0 && text[start - 1] >= '0' && text[start - 1] <= '9') start--;
-                if (start < end)
-                {
-                    if (start > 0 && text[start - 1] == '-') start--;
-                    int before = start - prefix.Length;
-                    if (before >= 0 && string.CompareOrdinal(text, before, prefix, 0, prefix.Length) == 0
-                        && long.TryParse(text.Substring(start, end - start), out long id))
-                        yield return id;
-                }
-                at += needle.Length;
-            }
-        }
-
         /// <summary>
         /// The text assets under Assets/ that name one of <paramref name="ids"/> (objects of the asset
         /// <paramref name="guid"/>): override it, refer to it or add to it, directly or through a prefab
@@ -378,20 +311,40 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static List<string> References(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Reference);
 
-        static readonly Regex ScaleOverride = new Regex(
-            @"target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\b",
+        /// <summary>
+        /// As <see cref="References(string, IEnumerable{long})"/>, for each of <paramref name="sets"/> by itself, in one pass
+        /// over the files: the answer at a set's place is what asking for that set alone gives.
+        /// </summary>
+        internal static List<string>[] References(string guid, IReadOnlyList<IEnumerable<long>> sets) => Using(guid, sets, Naming.Reference);
+
+        // The value an override sets on a property of an object: the text before it, the object, its asset, the value.
+        static Regex OverrideOf(string property) => new Regex(
+            @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s*\r?\n\s*propertyPath: (?:" + property + @")\s*\r?\n\s*value: )([^\r\n]*)",
             RegexOptions.Compiled, Timeout);
 
-        /// <summary>The IDs of <paramref name="guid"/>'s objects whose local scale <paramref name="text"/> overrides.</summary>
-        internal static IEnumerable<long> ScaleOverrideIds(string text, string guid)
+        static readonly Regex ScaleValue = OverrideOf(@"m_LocalScale\.[xyz]");
+        static readonly Regex LodGroupValue = OverrideOf(@"m_Size|m_LocalReferencePoint\.[xyz]");
+
+        // A change of the numbers that overrides set on some objects: of which property, what each number becomes, and how a
+        // warning names it and says what is left to do by hand.
+        sealed class ValueChange
         {
-            foreach (Match m in ScaleOverride.Matches(text))
-                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
-        }
+            internal Regex property;
+            internal Func<float, float> becomes;
+            internal string what, byHand;
 
-        static readonly Regex ScaleValue = new Regex(
-            @"(target: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s*\r?\n\s*propertyPath: m_LocalScale\.[xyz]\s*\r?\n\s*value: )([^\r\n]*)",
-            RegexOptions.Compiled, Timeout);
+            internal static ValueChange DividedScale(float factor) => new ValueChange
+            {
+                property = ScaleValue, becomes = v => v / factor, what = "the model's scale",
+                byHand = "divide the model's scale set there by the factor baked by hand",
+            };
+
+            internal static ValueChange GrownLodGroup(float factor) => new ValueChange
+            {
+                property = LodGroupValue, becomes = v => v * factor, what = "the size of the model's LODGroup",
+                byHand = "Recalculate Bounds of the model's LODGroup there by hand",
+            };
+        }
 
         /// <summary>
         /// <paramref name="text"/> with every override of the local scale of one of <paramref name="ids"/> (objects of the
@@ -399,17 +352,39 @@ namespace SashaRX.MeshLab
         /// is no number, left as it is.
         /// </summary>
         internal static string DivideScaleValues(string text, string guid, ICollection<long> ids, float factor, List<string> unread)
-            => ScaleValue.Replace(text, m =>
+            => ChangeValues(text, guid, ids, ValueChange.DividedScale(factor), unread);
+
+        /// <summary>
+        /// As <see cref="DivideScaleValues"/>, for the size and the reference point of LODGroups, multiplied by the factor.
+        /// </summary>
+        internal static string GrowLodGroupValues(string text, string guid, ICollection<long> ids, float factor, List<string> unread)
+            => ChangeValues(text, guid, ids, ValueChange.GrownLodGroup(factor), unread);
+
+        static string ChangeValues(string text, string guid, ICollection<long> ids, ValueChange change, List<string> unread)
+        {
+            // The lines, once an override of these objects is met; the matches come in the order of the text.
+            TextLines lines = null;
+            int line = 0, at = 0;
+            return change.property.Replace(text, m =>
             {
                 if (m.Groups[3].Value != guid || !long.TryParse(m.Groups[2].Value, out long id) || !ids.Contains(id)) return m.Value;
+                lines ??= new TextLines(text);
+                for (int next = text.IndexOf('\n', at, m.Index - at); next >= 0; next = text.IndexOf('\n', at, m.Index - at))
+                {
+                    line++;
+                    at = next + 1;
+                }
+                // Text that reads like an override, inside a string.
+                if (lines.inString[line]) return m.Value;
                 string value = m.Groups[4].Value.Trim();
-                if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float scale))
+                if (!float.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out float number))
                 {
                     unread?.Add(value);
                     return m.Value;
                 }
-                return m.Groups[1].Value + FloatText(scale / factor);
+                return m.Groups[1].Value + FloatText(change.becomes(number));
             });
+        }
 
         // A float as Unity writes it: the shortest text that reads back to the same bits.
         static string FloatText(float value)
@@ -428,14 +403,22 @@ namespace SashaRX.MeshLab
         /// each whole or not at all; a file that could not be written goes to <paramref name="failed"/>, the rest still are.
         /// </summary>
         internal static List<string> DivideScaleOverrides(string guid, IEnumerable<long> ids, float factor, ICollection<string> skip, List<string> failed)
+            => factor > 0 ? ChangeOverrides(guid, ids, ValueChange.DividedScale(factor), skip, failed) : new List<string>();
+
+        /// <summary>
+        /// As <see cref="DivideScaleOverrides"/>, for the size and the reference point set again on the LODGroups
+        /// <paramref name="ids"/> of the asset, multiplied by the factor: they are lengths in the model's own space, which grew.
+        /// </summary>
+        internal static List<string> GrowLodGroupOverrides(string guid, IEnumerable<long> ids, float factor, ICollection<string> skip, List<string> failed)
+            => factor > 0 ? ChangeOverrides(guid, ids, ValueChange.GrownLodGroup(factor), skip, failed) : new List<string>();
+
+        static List<string> ChangeOverrides(string guid, IEnumerable<long> ids, ValueChange change, ICollection<string> skip, List<string> failed)
         {
             var written = new List<string>();
-            if (string.IsNullOrEmpty(guid) || factor <= 0) return written;
+            if (string.IsNullOrEmpty(guid)) return written;
             // The project as read before the change, brought up to date: the holder was saved since.
-            var read = For(guid);
-            read?.Refresh();
-            if (read != null && !read.Covers(guid)) read = null;
-            var files = read?.Users ?? TextAssets();
+            var read = FilesNow(guid);
+            var files = read.Users;
             var texts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             var changed = new SortedSet<string>(StringComparer.Ordinal);
             var unread = new List<string>();
@@ -451,20 +434,17 @@ namespace SashaRX.MeshLab
                 seen.UnionWith(watched);
                 foreach (string file in files)
                 {
-                    if (!texts.TryGetValue(file, out string text)) text = read != null ? read.Text(file) : File.ReadAllText(file);
-                    if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
+                    if (!read.Names(file, source)) continue;
+                    if (!texts.TryGetValue(file, out string text)) text = read.Text(file);
                     if (skip == null || !skip.Contains(file))
                     {
                         int before = unread.Count;
-                        string divided = DivideScaleValues(text, source, watched, factor, unread);
-                        if (unread.Count > before) failed?.Add($"'{file}' sets the model's scale to '{unread[before]}', which is no number: left as it is");
-                        if (divided != text) { text = divided; changed.Add(file); }
+                        string after = ChangeValues(text, source, watched, change, unread);
+                        if (unread.Count > before) failed?.Add($"'{file}' sets {change.what} to '{unread[before]}', which is no number: left as it is");
+                        if (after != text) { text = after; changed.Add(file); }
                     }
                     texts[file] = text;
-                    if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
-                    var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
-                    string fileGuid = read != null ? read.GuidOf(file) : AssetDatabase.AssetPathToGUID(file);
-                    if (inner.Count > 0 && !string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, new HashSet<long>(inner.Keys)));
+                    if (BuiltOn(read, file, source, watched) is (string prefab, HashSet<long> inner)) pending.Enqueue((prefab, inner));
                 }
             }
             foreach (string file in changed)
@@ -474,9 +454,10 @@ namespace SashaRX.MeshLab
                 try { WholeFile.WriteAllText(file, texts[file]); written.Add(file); }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    failed?.Add($"'{file}' could not be written ({ex.Message}): divide the model's scale set there by the factor baked by hand");
+                    failed?.Add($"'{file}' could not be written ({ex.Message}): {change.byHand}");
                 }
             }
+            if (written.Count > 0) ReferenceIndex.Saved();
             return written;
         }
 
@@ -485,28 +466,16 @@ namespace SashaRX.MeshLab
             RegexOptions.Compiled, Timeout);
 
         /// <summary>
-        /// The IDs of <paramref name="guid"/>'s objects that <paramref name="text"/> adds to: a child object or a
-        /// component added on an instance (its m_AddedGameObjects / m_AddedComponents entry names the target).
-        /// </summary>
-        internal static IEnumerable<long> AddedToIds(string text, string guid)
-        {
-            foreach (Match m in Added.Matches(text))
-                if (m.Groups[2].Value == guid && long.TryParse(m.Groups[1].Value, out long id)) yield return id;
-        }
-
-        /// <summary>
         /// The text assets under Assets/ that add to one of <paramref name="ids"/> (objects of the asset
         /// <paramref name="guid"/>) on an instance of it, directly or through a prefab built on one.
         /// </summary>
         internal static List<string> AddedTo(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.Added);
 
         // As a PrefabInstance lists what it adds (m_AddedGameObjects, m_AddedComponents): the object of the asset it is added to,
-        // and the file's own object that is added. Unity may break the line before "type".
+        // and the file's own object that is added.
         static readonly Regex Addition = new Regex(
             @"targetCorrespondingSourceObject: \{fileID: (-?\d+), guid: ([0-9a-f]{32}),\s+type: \d+\}\s+(?:insertIndex: -?\d+\s+)?addedObject: \{fileID: (-?\d+)\}",
             RegexOptions.Compiled, Timeout);
-
-        static readonly Regex ObjectHeader = new Regex(@"^--- !u!(\d+) &(-?\d+)", RegexOptions.Compiled | RegexOptions.Multiline, Timeout);
 
         const int BoxColliderClass = 65, SphereColliderClass = 135, CapsuleColliderClass = 136, LodGroupClass = 205;
 
@@ -524,7 +493,7 @@ namespace SashaRX.MeshLab
                 if (classes == null)
                 {
                     classes = new Dictionary<long, int>();
-                    foreach (Match header in ObjectHeader.Matches(text))
+                    foreach (Match header in Header.Matches(text))
                         if (int.TryParse(header.Groups[1].Value, out int type) && long.TryParse(header.Groups[2].Value, out long own)) classes[own] = type;
                 }
                 if (!classes.TryGetValue(added, out int kind) || StandByAPoint.Contains(kind)) yield return (m.Groups[2].Value, id);
@@ -538,42 +507,25 @@ namespace SashaRX.MeshLab
         internal static List<string> AddedAtPoint(string guid, IEnumerable<long> ids) => Using(guid, ids, Naming.AddedAtPoint);
 
         /// <summary>
-        /// The scenes and prefabs under Assets/ that use the asset at <paramref name="path"/>, with GUID <paramref name="guid"/>,
-        /// themselves, not through another asset. Touches no Unity object where the project read in use covers the asset
-        /// (a worker's check of a staged change).
+        /// The scenes and prefabs under Assets/ saved as text that use the asset <paramref name="guid"/> themselves, not
+        /// through another asset. Touches no Unity object (a worker's check of a staged change).
         /// </summary>
-        internal static List<string> DirectUsers(string path, string guid)
+        internal static List<string> DirectUsers(string guid)
         {
-            // Read before: a file uses the asset itself when it names its GUID.
-            var read = For(guid);
-            if (read != null)
-                return read.Users.Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
-                        && read.Text(f).IndexOf(guid, StringComparison.Ordinal) >= 0)
-                    .ToList();
-            return TextAssets().Where(f => (f.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
-                    && AssetDatabase.GetDependencies(f, false).Contains(path, StringComparer.OrdinalIgnoreCase))
+            // A file uses the asset itself when it names its GUID.
+            var read = FilesOf(guid);
+            return read.Users.Where(f => (IsPrefab(f) || f.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                    && read.Text(f).IndexOf(guid, StringComparison.Ordinal) >= 0)
                 .ToList();
         }
 
         /// <summary>How a file names an asset's objects, as <see cref="Using"/> looks for them.</summary>
-        internal enum Naming { Reference, Placement, Scale, Added, AddedAtPoint }
+        internal enum Naming { Reference, Placement, Added, AddedAtPoint }
 
         internal const int Namings = (int)Naming.AddedAtPoint + 1;
 
-        internal static IEnumerable<long> IdsIn(Naming naming, string text, string guid)
-        {
-            switch (naming)
-            {
-                case Naming.Placement: return PlacementOverrideIds(text, guid);
-                case Naming.Scale: return ScaleOverrideIds(text, guid);
-                case Naming.Added: return AddedToIds(text, guid);
-                case Naming.AddedAtPoint: return AddedAtPointIn(text).Where(added => added.guid == guid).Select(added => added.id);
-                default: return ReferencedIds(text, guid);
-            }
-        }
-
         /// <summary>The IDs every asset's objects are named by in <paramref name="text"/>, by the asset's GUID, in one pass
-        /// over it: what <see cref="IdsIn"/> answers for each GUID alone.</summary>
+        /// over it.</summary>
         internal static Dictionary<string, long[]> AllIdsIn(Naming naming, string text)
         {
             var all = new Dictionary<string, List<long>>(StringComparer.Ordinal);
@@ -588,13 +540,17 @@ namespace SashaRX.MeshLab
             }
             if (naming == Naming.Reference)
             {
-                const string prefix = "fileID: ", needle = ", guid: ";
+                const string prefix = "fileID: ", needle = "guid: ";
                 int at = 0;
                 while ((at = text.IndexOf(needle, at, StringComparison.Ordinal)) >= 0)
                 {
-                    int end = at, start = at, after = at + needle.Length;
+                    int found = at, after = at + needle.Length;
                     at = after;
-                    if (after + 32 > text.Length || !IsGuid(text, after)) continue;
+                    // The ID ends at the comma before it, on the same line or, behind a long key, on the one above.
+                    int end = found - 1;
+                    while (end >= 0 && (text[end] == ' ' || text[end] == '\n' || text[end] == '\r')) end--;
+                    if (end < 0 || end == found - 1 || text[end] != ',' || after + 32 > text.Length || !IsGuid(text, after)) continue;
+                    int start = end;
                     while (start > 0 && text[start - 1] >= '0' && text[start - 1] <= '9') start--;
                     if (start >= end) continue;
                     if (start > 0 && text[start - 1] == '-') start--;
@@ -610,61 +566,97 @@ namespace SashaRX.MeshLab
             }
             else
             {
-                var regex = naming == Naming.Placement ? PlacementOverride : naming == Naming.Scale ? ScaleOverride : Added;
+                var regex = naming == Naming.Placement ? PlacementOverride : Added;
                 foreach (Match m in regex.Matches(text))
                     if (long.TryParse(m.Groups[1].Value, out long id)) Add(m.Groups[2].Value, id);
             }
             return all.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray(), StringComparer.Ordinal);
         }
 
-        static List<string> Using(string guid, IEnumerable<long> ids, Naming naming)
+        static List<string> Using(string guid, IEnumerable<long> ids, Naming naming) => Using(guid, new[] { ids }, naming)[0];
+
+        // The files using an object of each set, in one pass. An object goes along with the sets it is of, by their places in
+        // the list: one array shared by all that are of the same sets.
+        static List<string>[] Using(string guid, IReadOnlyList<IEnumerable<long>> sets, Naming naming)
         {
-            var found = new SortedSet<string>(StringComparer.Ordinal);
-            var read = For(guid);
-            var files = read?.Users ?? TextAssets();
-            var pending = new Queue<(string guid, HashSet<long> ids)>();
-            pending.Enqueue((guid, new HashSet<long>(ids)));
-            var visited = new Dictionary<string, HashSet<long>>(StringComparer.Ordinal);
+            var found = sets.Select(_ => new SortedSet<string>(StringComparer.Ordinal)).ToArray();
+            var read = FilesOf(guid);
+            var files = read.Users;
+            var asked = new Dictionary<long, int[]>();
+            for (int set = 0; set < sets.Count; set++)
+            {
+                var of = new[] { set };
+                foreach (long id in sets[set]) Join(asked, id, of);
+            }
+            var pending = new Queue<(string guid, Dictionary<long, int[]> ids)>();
+            pending.Enqueue((guid, asked));
+            var visited = new Dictionary<string, Dictionary<long, int[]>>(StringComparer.Ordinal);
+            var named = new HashSet<int>();
             while (pending.Count > 0)
             {
-                var (source, watched) = pending.Dequeue();
+                var (source, reached) = pending.Dequeue();
                 // Several nested prefab paths can reach the same source IDs. Their direct and instance references
                 // have already been checked; only propagate the newly reached IDs.
-                if (!visited.TryGetValue(source, out var seen)) visited[source] = seen = new HashSet<long>();
-                watched.ExceptWith(seen);
+                if (!visited.TryGetValue(source, out var seen)) visited[source] = seen = new Dictionary<long, int[]>();
+                var watched = new Dictionary<long, int[]>();
+                foreach (var pair in reached)
+                    if (Join(seen, pair.Key, pair.Value)) watched.Add(pair.Key, pair.Value);
                 if (watched.Count == 0) continue;
-                seen.UnionWith(watched);
                 foreach (string file in files)
                 {
-                    string text = read != null ? read.Text(file) : File.ReadAllText(file);
-                    IEnumerable<long> named;
-                    if (read != null)
+                    // What the file names, worked out once per text (on the worker that read the project, ahead of
+                    // the plan): a level's scene searched again by each check held a main-thread step 60 ms.
+                    if (!read.Names(file, source)) continue;
+                    named.Clear();
+                    foreach (long id in read.NamedIds(naming, file, source))
                     {
-                        // What the file names, worked out once per text (on the worker that read the project, ahead of
-                        // the plan): a level's scene searched again by each check held a main-thread step 60 ms.
-                        if (!read.Names(file, source)) continue;
-                        named = read.NamedIds(naming, file, source);
+                        if (!watched.TryGetValue(id, out var of)) continue;
+                        named.UnionWith(of);
+                        if (named.Count == sets.Count) break;
                     }
-                    else
-                    {
-                        if (text.IndexOf(source, StringComparison.Ordinal) < 0 || !IsText(text)) continue;
-                        named = IdsIn(naming, text, source);
-                    }
-                    if (named.Any(watched.Contains)) found.Add(file);
-                    if (!file.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase)) continue;
-                    var inner = InstanceIds(text, source, watched.ToDictionary(id => id, id => id));
-                    // A file read through the project read has its GUID from there (no Unity call: a worker may ask).
-                    string fileGuid = read != null ? read.GuidOf(file) : AssetDatabase.AssetPathToGUID(file);
-                    if (inner.Count > 0 && !string.IsNullOrEmpty(fileGuid)) pending.Enqueue((fileGuid, new HashSet<long>(inner.Keys)));
+                    foreach (int set in named) found[set].Add(file);
+                    var instances = InstancesOf(read, file, source, out string prefab);
+                    if (instances.Count == 0) continue;
+                    var inner = new Dictionary<long, int[]>();
+                    foreach (long instance in instances)
+                        foreach (var pair in watched) Join(inner, (instance ^ pair.Key) & InstanceMask, pair.Value);
+                    pending.Enqueue((prefab, inner));
                 }
             }
-            return found.ToList();
+            return found.Select(f => f.ToList()).ToArray();
         }
 
-        static List<string> TextAssets()
-            => Directory.EnumerateFiles("Assets", "*", SearchOption.AllDirectories)
-                .Where(f => TextExtensions.Any(e => f.EndsWith(e, StringComparison.OrdinalIgnoreCase)))
-                .Select(f => f.Replace('\\', '/'))
-                .ToList();
+        // Notes that the object is of these sets too; false when that was known.
+        static bool Join(Dictionary<long, int[]> ids, long id, int[] of)
+        {
+            if (!ids.TryGetValue(id, out var had))
+            {
+                ids.Add(id, of);
+                return true;
+            }
+            if (ReferenceEquals(had, of) || of.All(had.Contains)) return false;
+            ids[id] = had.Union(of).ToArray();
+            return true;
+        }
+
+        // The objects ids of source as the files built on this prefab name them, with the prefab's GUID; null for a file
+        // that is no prefab or holds no instance of source.
+        static (string guid, HashSet<long> ids)? BuiltOn(ProjectFiles read, string file, string source, HashSet<long> ids)
+        {
+            var instances = InstancesOf(read, file, source, out string guid);
+            if (instances.Count == 0 || ids.Count == 0) return null;
+            var inner = new HashSet<long>();
+            foreach (long instance in instances) inner.UnionWith(ids.Select(id => (instance ^ id) & InstanceMask));
+            return (guid, inner);
+        }
+
+        // The instances of source a prefab holds, with the prefab's GUID; none for a file that is no prefab, or whose GUID
+        // is not known, so that no other file can be built on it.
+        static List<long> InstancesOf(ProjectFiles read, string file, string source, out string guid)
+        {
+            guid = IsPrefab(file) ? read.GuidOf(file) : null;
+            return string.IsNullOrEmpty(guid) ? new List<long>()
+                : read.Instances(file).Where(i => i.source == source).Select(i => i.id).ToList();
+        }
     }
 }

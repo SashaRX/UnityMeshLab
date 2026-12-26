@@ -7,7 +7,7 @@ What holds for the whole project: which tabs are shown, how files are saved, the
 
 Press **Settings** at the top right of the Mesh Lab window, or open **Edit > Project Settings > Mesh Lab**.
 
-The page has nine parts. The header of a closed part says what is set in it. When a tab opens the page (for example with **Edit Recipes…** in Prepare), the part it is about is open and the others are closed. Click a header to open a part.
+The page has ten parts. The header of a closed part says what is set in it. When a tab opens the page (for example with **Edit Recipes…** in Prepare), the part it is about is open and the others are closed. Click a header to open a part.
 
 A change is saved at once, into `ProjectSettings/MeshLabSettings.asset`. There is no Save button and no Undo. The file belongs to the project: commit it, and the whole team works by the same settings. Two of them, **Log Level** and **Fast Ray Queries**, are yours alone.
 
@@ -60,7 +60,8 @@ Under a ticked tab may stand "Not shown:" with a reason: a library it needs is o
 | Control | What it does |
 |---|---|
 | **FBX Format** | How Mesh Lab writes every FBX. Binary (at first) is smaller and loads faster. ASCII is text: larger, but version control can compare two versions. |
-| **Sidecar UV2 Mode** | Off at first. On: the lightmap UV of UV2 Transfer is also kept in a file beside the model, its name with `_uv2data` at the end, and is put back at every import. It outlives a new export from the 3D program. Off: a lightmap UV that is not saved into the FBX is gone after the next import. Commit the sidecars together with the models. |
+| **Sidecar UV2 Mode** | Off at first. On: the lightmap UV of UV2 Transfer is also kept in a file beside the model, its name with `_uv2data` at the end, and is put back at every import. It outlives a new export from the 3D program. Off: a lightmap UV that is not saved into the FBX is gone after the next import. Adding or removing the import step reimports all models. When the step stays for collision, Mesh Lab asks to reimport only FBX files with saved UVs. This ends temporary previews on those files. Commit the sidecars together with the models, and the ProjectSettings folder with them. |
+| **Take Mesh Lab out of the Import** | Shown only with **Sidecar UV2 Mode** off, while Mesh Lab still takes part in the import of the models. Sidecars that keep collision at the model's origin need that. When none does any more, press it. Unity then imports every model again, once. It asks first. |
 
 ### Defaults
 
@@ -97,6 +98,10 @@ Both tabs work without any names. A new project has example names from another o
 | **Reference Root** | The top object of probes placed by hand, marked by sphere colliders, to compare a result with. Not needed for ordinary work. At first `Probs`. |
 | **Player Layer** | The layer of the player's body. What does not collide with it does not stop the player. Layer 3 at first, so check it before the first run: with a wrong layer walls may not stop the player. |
 
+### Player
+
+The player of your game, whose eyes [Visibility](visibility.md) looks through: how high the camera is, how high a jump goes, how far the player sees. The numbers are those of the box Player in that tab and are explained there. Whoever opens the project starts from them, so a level gives the whole team the same result. Numbers typed in the tab itself stay on that computer until **Set for the Project** is pressed there.
+
 ### Prepare: Recipes
 
 First what stands around the recipes and at the head of each:
@@ -117,9 +122,10 @@ The nine steps:
 | Control | What it does |
 |---|---|
 | **1 Validate** | Checks the model against the **Requirements** below. |
-| **2 Fix** | Repairs the FBX file, with the next two settings. |
+| **2 Fix** | Repairs the FBX file, with the next three settings. |
+| **Convert to Metres** | On. A file exported in centimetres or another unit is converted to metres. In Unity nothing changes: size, objects, colliders, LODs, lightmap UVs of the file, animation and the prefabs made of the model. Mesh Lab imports the file both ways first and compares; if anything differs, the file is left alone and the result says why. On a model with Mesh Compression the shading may change a little, within what the compression changed already. A lightmap UV that Unity generates may be laid out anew: the result warns of it, and the light has to be baked again. No Undo. |
 | **Move UVs Within** | How far a lightmap UV may stick out of its square and still be moved onto the edge. 0.02 at first, two hundredths of the lightmap. Farther out it stays an error, since its faces would be squashed. |
-| **Scene Cleanup** | What is taken out of the FBX: Cameras And Lights, Hidden Objects, Empty Dummies, Animation, Embedded Media (textures packed inside that also lie beside the file). At first all but hidden objects and animation. Add Animation to them only for models that never move. What a scene or a prefab uses stays. |
+| **Scene Cleanup** | What is taken out of the FBX: Cameras And Lights, Hidden Objects, Empty Dummies, Animation, Embedded Media (textures packed inside that also lie beside the file). At first all but hidden objects and animation. Add Animation to them only for models that never move. What a scene or a prefab uses stays, and so does what an animation moves, as long as the animation stays. |
 | **3 Preset** | Gives the model the import settings of a preset. |
 | **Importer Preset** | The preset. Empty: the step does nothing. |
 | **Apply LOD Percentages** | Also takes from the preset how large the model is on the screen when a LOD switches. Off (at first): each model keeps its own. |
@@ -163,7 +169,7 @@ The fold under **1 Validate**. Each check is Off, Warning or Error. A model with
 | **Missing lightmap UV** | Warning. Turn it Off when the project bakes no light. |
 | **Lightmap UV outside [0,1]** | Error. The lightmap UV sticks out of its square and takes the light of other objects. |
 | **Import scale** | Error. Scale Factor is not 1, or Convert Units is off, in the model's import settings. |
-| **Units** | Warning. The file is not in metres. The size in Unity is right all the same. |
+| **Units** | Warning. The file is not in metres. The size in Unity is right all the same. The step Fix converts it. |
 | **Node scale** | Error. An object of the model is scaled or mirrored. Apply the scale in the 3D program. |
 | **Size** | Warning. The model is smaller than 0.01 m or larger than 200 m: usually wrong units. |
 | **Smoothing groups** | Warning. The FBX was exported without them. |
@@ -210,7 +216,7 @@ For an AI agent that works in the project, such as Codex or Claude Code. The pag
 |---|---|
 | **Show Debug UI** | Off at first. Shows the tab Diagnostics and more folds in other tabs, and makes the menu **Tools > Mesh Lab > Diagnostics** work. Made for the work on Mesh Lab itself. |
 | **Log Level** | How much Mesh Lab writes to the Console, Info at first. Choose Verbose before you repeat a problem you want to report. The same as **Log** in the window. Yours alone. |
-| **Fast Ray Queries** | On at first. Visibility, Light Probes, Baking and the shadows of the 3D view ask what is hidden, near or in shadow. With this on, that search goes 7 to 16 times faster. Turn it off only to compare; what is loaded already keeps its way until it is loaded again. The line below says whether it works on this computer; on macOS it does not, and the slower way is used. Yours alone. |
+| **Fast Ray Queries** | On at first. Visibility, Light Probes, Baking and the shadows of the 3D view ask what is hidden, near or in shadow. With this on, that search goes many times faster. Turn it off only to compare; what is loaded already keeps its way until it is loaded again. The line below says whether it works on this computer. Yours alone. |
 | **Shared Libraries** | The inner parts of Mesh Lab. Leave them on: one that is off takes away every tab that needs it. |
 | **Delete All Sidecars** | Deletes every `_uv2data` file of the project. It counts them and asks first. Lost with them: lightmap UVs and collision that were not saved into the FBX, and the settings kept for each model. The FBX files stay, and so does **Sidecar UV2 Mode**: a new sidecar is made when a lightmap UV is saved again. No Undo. |
 | **Reset to Defaults** | Puts this page back to what a new project has, all but **Log Level** and **Fast Ray Queries**. Your recipes, scene names, surfaces and hidden tabs are lost. Models, sidecars and scenes stay. It asks. No Undo. |

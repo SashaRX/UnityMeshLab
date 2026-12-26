@@ -6,6 +6,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using UnityEditor;
 using UnityEngine;
 
@@ -13,7 +14,7 @@ namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Persistence of <see cref="Uv2DataAsset"/> sidecars. Nothing here touches the
-    /// scene or an importer; the postprocessor's replay sets are armed only by
+    /// scene or an importer; a UV2 for one import alone is handed over by
     /// <see cref="ArmTransientReplay"/>, which the export calls when sidecar mode is off.
     /// </summary>
     internal static class SidecarStore
@@ -76,12 +77,15 @@ namespace SashaRX.MeshLab
             return names.Count == 0 ? null : names.Count == 1 && !string.IsNullOrEmpty(names[0]) ? $"'{names[0]}'" : MeshValidation.Plural(names.Count, "mesh", "meshes");
         }
 
-        /// <summary>Marks the sidecar dirty and writes every pending asset change.</summary>
+        /// <summary>
+        /// Writes the sidecar to its file, and nothing else: materials, prefabs or a scene's lighting the user has changed
+        /// and not saved stay unsaved.
+        /// </summary>
         internal static void Save(Uv2DataAsset data)
         {
             if (data == null) return;
             EditorUtility.SetDirty(data);
-            AssetDatabase.SaveAssets();
+            AssetDatabase.SaveAssetIfDirty(data);
         }
 
         // ── FBX paths behind a selection ──
@@ -187,34 +191,28 @@ namespace SashaRX.MeshLab
         // ── UV2 entries ──
 
         /// <summary>
-        /// Adds or replaces <paramref name="entries"/> in the sidecar next to
-        /// <paramref name="fbxPath"/>, creating it when needed. Returns the number stored.
+        /// Adds or replaces <paramref name="entries"/> in the sidecar next to <paramref name="fbxPath"/>, creating it
+        /// when there is an entry to store. Returns the number stored.
         /// </summary>
         internal static int SaveEntries(string fbxPath, IEnumerable<MeshUv2Entry> entries)
-        {
-            if (string.IsNullOrEmpty(fbxPath) || entries == null) return 0;
-            var data = LoadOrCreate(fbxPath);
-            int saved = 0;
-            foreach (var entry in entries)
-            {
-                if (entry == null) continue;
-                data.Set(entry);
-                saved++;
-            }
-            if (saved > 0) Save(data);
-            return saved;
-        }
+            => UpdateEntries(fbxPath, null, entries).saved;
 
-        /// <summary>Drops the UV2 entries of the named meshes from the sidecar behind <paramref name="fbxPath"/>; returns how many went.</summary>
-        internal static int RemoveEntries(string fbxPath, IEnumerable<string> meshNames)
+        /// <summary>
+        /// Drops the UV2 entries of the meshes named in <paramref name="dropped"/>, then stores <paramref name="entries"/>
+        /// as <see cref="SaveEntries"/> does, in one write of the file; none when neither changes anything.
+        /// </summary>
+        internal static (int removed, int saved) UpdateEntries(string fbxPath, IEnumerable<string> dropped, IEnumerable<MeshUv2Entry> entries)
         {
-            var data = Load(fbxPath);
-            if (data == null || meshNames == null) return 0;
+            if (string.IsNullOrEmpty(fbxPath)) return (0, 0);
+            var stored = entries == null ? new List<MeshUv2Entry>() : entries.Where(entry => entry != null).ToList();
+            var data = stored.Count > 0 ? LoadOrCreate(fbxPath) : Load(fbxPath);
+            if (data == null) return (0, 0);
             int removed = 0;
-            foreach (string name in meshNames)
+            foreach (string name in dropped ?? Enumerable.Empty<string>())
                 if (data.Remove(name)) removed++;
-            if (removed > 0) Save(data);
-            return removed;
+            foreach (var entry in stored) data.Set(entry);
+            if (removed + stored.Count > 0) Save(data);
+            return (removed, stored.Count);
         }
 
         /// <summary>
@@ -238,10 +236,9 @@ namespace SashaRX.MeshLab
 
                 data.entries.Clear();
                 cleared++;
-                if (!IsEmpty(data)) EditorUtility.SetDirty(data);
-                else AssetDatabase.DeleteAsset(sidecarPath);
+                if (IsEmpty(data)) AssetDatabase.DeleteAsset(sidecarPath);
+                else Save(data);
             }
-            if (cleared > 0) AssetDatabase.SaveAssets();
             return cleared;
         }
 
@@ -305,46 +302,28 @@ namespace SashaRX.MeshLab
             else Save(data);
         }
 
-        /// <summary>Deletes the sidecars behind <paramref name="fbxPaths"/>. Returns how many existed.</summary>
-        internal static int Delete(IEnumerable<string> fbxPaths)
-        {
-            int deleted = 0;
-            if (fbxPaths == null) return 0;
-            foreach (string fbx in fbxPaths)
-            {
-                if (string.IsNullOrEmpty(fbx)) continue;
-                string sp = PathFor(fbx);
-                if (AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(sp) == null) continue;
-                AssetDatabase.DeleteAsset(sp);
-                deleted++;
-            }
-            return deleted;
-        }
-
         /// <summary>
-        /// Hands <paramref name="entries"/> to the postprocessor for the next import of
-        /// <paramref name="fbxPath"/> only (sidecar mode off): the UV2 is replayed once and
-        /// nothing is written to disk.
+        /// Puts <paramref name="entries"/> on the next import of <paramref name="fbxPath"/> only
+        /// (sidecar mode off, <see cref="Uv2ForOneImport"/>): nothing is written to disk.
         /// </summary>
         internal static void ArmTransientReplay(string fbxPath, List<MeshUv2Entry> entries)
         {
             if (string.IsNullOrEmpty(fbxPath) || entries == null || entries.Count == 0) return;
-            Uv2AssetPostprocessor.SetTransientReplayEntries(fbxPath, entries);
-            Uv2AssetPostprocessor.managedImportPaths.Add(fbxPath);
-            Uv2AssetPostprocessor.transientReplayPaths.Add(fbxPath);
+            Uv2ForOneImport.Give(fbxPath, entries, byName: false);
         }
 
         /// <summary>
         /// Stores <paramref name="entries"/> for <paramref name="fbxPath"/> the way the
-        /// current sidecar mode wants: on disk when it is on, as a one-shot replay when
-        /// it is off. Either way the postprocessor treats the next import as managed.
+        /// current sidecar mode wants: on disk when it is on, for the next import alone when
+        /// it is off. Either way that import may take the settings that keep the UV2 as it is
+        /// (<see cref="Uv2AssetPostprocessor.PrepareImportSettings"/>).
         /// </summary>
-        internal static void StoreForImport(string fbxPath, List<MeshUv2Entry> entries, bool persistent)
+        internal static Uv2ForOneImport.Request StoreForImport(string fbxPath, List<MeshUv2Entry> entries, bool persistent)
         {
-            if (persistent) SaveEntries(fbxPath, entries);
-            else Uv2AssetPostprocessor.SetTransientReplayEntries(fbxPath, entries);
+            if (!persistent) return Uv2ForOneImport.Give(fbxPath, entries);
+            SaveEntries(fbxPath, entries);
             Uv2AssetPostprocessor.managedImportPaths.Add(fbxPath);
-            if (!persistent) Uv2AssetPostprocessor.transientReplayPaths.Add(fbxPath);
+            return null;
         }
 
         // ── Entry construction ──
@@ -488,6 +467,19 @@ namespace SashaRX.MeshLab
             }
         }
 
+        /// <summary>What the check of a mesh against its saved Reverse UV record came to, for the contents both had then.</summary>
+        sealed class ReverseRestore
+        {
+            internal Hash128 contents;
+            internal string json;   // null: the record does not describe the mesh
+            internal int atlasSize;
+        }
+
+        // A model is read again on each selection, Undo and edit of its LODs, and parsing a record and comparing it with a
+        // large mesh takes a tenth of a second and more. Kept by the contents of both, not by the objects or their dirty
+        // counts: an edit of a UV or a face in place has to be seen. Goes with the mesh.
+        static readonly ConditionalWeakTable<Mesh, ReverseRestore> reverseRestores = new ConditionalWeakTable<Mesh, ReverseRestore>();
+
         internal static void RestoreReverseProvenance(MeshEntry entry)
         {
             var raw = entry.fbxMesh;
@@ -505,26 +497,58 @@ namespace SashaRX.MeshLab
             // the record describes, and the save must still write it.
             var current = entry.Baseline;
             if (!raw || !current) return;
-            if (saved == null || saved.targetUvChannel != 1 || string.IsNullOrEmpty(saved.reverseTransferJson)) return;
+            if (saved == null || saved.targetUvChannel != 1 || string.IsNullOrEmpty(saved.reverseTransferJson)
+                || !ReverseCountsMatch(current, saved)) return;
+            var contents = ReverseContents(raw.name, current, saved);
+            var kept = reverseRestores.GetOrCreateValue(current);
+            if (kept.contents != contents)
+            {
+                (kept.json, kept.atlasSize) = CheckedReverseRecord(raw.name, current, saved);
+                kept.contents = contents;
+            }
+            if (kept.json == null) return;
+            entry.reverseTransferJson = kept.json;
+            entry.repackedAtlasWidth = entry.repackedAtlasHeight = (uint)kept.atlasSize;
+        }
+
+        // The record as the entry carries it and the side of its atlas; no record where it does not describe the mesh.
+        static (string json, int atlasSize) CheckedReverseRecord(string meshName, Mesh current, MeshUv2Entry saved)
+        {
             var provenance = ReverseUvAudit.ParseProvenance(saved.reverseTransferJson, out bool upgraded);
-            if (provenance == null || provenance.key != raw.name || saved.optimizedTriangles == null
-                || !provenance.Describes(saved.optimizedTriangles.Length / 3)
-                || provenance.atlasSize <= 0 || !ReverseTopologyMatches(current, saved, verifyLayout: true)) return;
+            if (provenance == null || provenance.key != meshName || !provenance.Describes(saved.optimizedTriangles.Length / 3)
+                || provenance.atlasSize <= 0 || !ReverseTopologyMatches(current, saved, verifyLayout: true)) return (null, 0);
             // A record in the earlier whole-report schema carries on in the compact one.
-            entry.reverseTransferJson = upgraded ? JsonUtility.ToJson(provenance) : saved.reverseTransferJson;
-            entry.repackedAtlasWidth = entry.repackedAtlasHeight = (uint)provenance.atlasSize;
+            return (upgraded ? JsonUtility.ToJson(provenance) : saved.reverseTransferJson, provenance.atlasSize);
+        }
+
+        // Everything the check reads: the mesh's own buffers, and the record.
+        static Hash128 ReverseContents(string meshName, Mesh current, MeshUv2Entry saved)
+        {
+            var hash = FoliageTargetSnapshot.ContentFingerprint(current);
+            hash.Append(meshName);
+            hash.Append(saved.reverseTransferJson);
+            hash.Append(saved.uv2);
+            hash.Append(saved.vertPositions);
+            hash.Append(saved.vertUv0);
+            hash.Append(saved.optimizedTriangles);
+            hash.Append(saved.submeshTriangleCounts);
+            return hash;
         }
 
         internal static bool ReverseLegacyTopologySafe(Mesh raw, MeshUv2Entry entry)
             => ReverseTopologyMatches(raw, entry, verifyLayout: false);
 
+        // Whether the record is whole and of as many vertices and submeshes as the mesh.
+        static bool ReverseCountsMatch(Mesh raw, MeshUv2Entry entry)
+            => raw && entry != null && entry.uv2 != null && entry.uv2.Length == raw.vertexCount
+                && entry.vertPositions != null && entry.vertPositions.Length == raw.vertexCount
+                && entry.vertUv0 != null && entry.vertUv0.Length == raw.vertexCount
+                && entry.optimizedTriangles != null && entry.submeshTriangleCounts != null
+                && entry.submeshTriangleCounts.Length == raw.subMeshCount;
+
         static bool ReverseTopologyMatches(Mesh raw, MeshUv2Entry entry, bool verifyLayout)
         {
-            if (!raw || entry == null || entry.uv2 == null || entry.uv2.Length != raw.vertexCount
-                || entry.vertPositions == null || entry.vertPositions.Length != raw.vertexCount
-                || entry.vertUv0 == null || entry.vertUv0.Length != raw.vertexCount
-                || entry.optimizedTriangles == null || entry.submeshTriangleCounts == null
-                || entry.submeshTriangleCounts.Length != raw.subMeshCount) return false;
+            if (!ReverseCountsMatch(raw, entry)) return false;
             Mesh readable = null;
             try {
                 if (!raw.isReadable) readable = MeshAccess.ReadableCopy(raw);
@@ -607,7 +631,7 @@ namespace SashaRX.MeshLab
             for (int submesh = 0; submesh < current.subMeshCount; ++submesh) {
                 int count = entry.submeshTriangleCounts[submesh];
                 if (count < 0 || count % 3 != 0 || count > entry.optimizedTriangles.Length - offset
-                    || !SubmeshTopology.IsFaces(current.GetTopology(submesh))) return false;
+                    || !MeshFaces.Is(current.GetTopology(submesh))) return false;
                 var actual = current.GetTriangles(submesh);
                 if (actual.Length != count) return false;
                 var expected = new Dictionary<(int,int,int), int>();
@@ -712,12 +736,9 @@ namespace SashaRX.MeshLab
                         for (int i = 0; i < tris.Length; i++) tris[i] -= posStart;
                     }
 
-                    var mesh = new Mesh();
-                    mesh.name = isConvex ? $"{entry.meshGroupKey}_COL_Hull{h}" : $"{entry.meshGroupKey}_COL";
-                    mesh.SetVertices(verts);
-                    mesh.SetTriangles(tris, 0);
+                    // Built as the generators build theirs: the indices of a large collider need 32 bits.
+                    var mesh = CollisionMeshBuilder.CreateMesh(isConvex ? $"{entry.meshGroupKey}_COL_Hull{h}" : $"{entry.meshGroupKey}_COL", verts, tris);
                     mesh.RecalculateNormals();
-                    mesh.RecalculateBounds();
                     meshes.Add(mesh);
                 }
                 result.Add((entry.meshGroupKey, meshes, isConvex));

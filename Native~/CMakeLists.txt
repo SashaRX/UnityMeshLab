@@ -1,5 +1,4 @@
 cmake_minimum_required(VERSION 3.20)
-# meshlab-rays on Linux links Embree's archives as a group: $<LINK_GROUP> needs CMake 3.24 there.
 project(xatlas-unity-bridge LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -17,25 +16,35 @@ set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 FetchContent_MakeAvailable(meshoptimizer)
 
-# CoACD (MIT; its CDT submodule is MPL-2.0), pinned. Only its sources are compiled, into an
-# object library baked into our shared lib: its own CMake project (OpenVDB, Boost, spdlog, a
-# command-line tool) is never configured. Without OpenVDB there is no voxel preprocessing, so
-# CoACD takes closed meshes only; the bridge answers anything else as not manifold.
+# CoACD (MIT), pinned. Only its sources are compiled, into an object library baked into our
+# shared lib: its own CMake project (OpenVDB, Boost, spdlog, a command-line tool) is never
+# configured. Without OpenVDB there is no voxel preprocessing, so CoACD takes closed meshes
+# only; the bridge answers anything else as not manifold.
+#
+# Two parts of it are ours (src/coacd): the triangulation of a cut, for which CoACD takes the
+# CDT library (MPL-2.0), and the spread points of its sobol.cpp (GNU LGPL). So the package holds
+# no code whose licence asks for its source to be passed on. CDT is not downloaded; the sources
+# are copied without sobol.*, so CoACD's own includes find the files of these names in src/coacd.
 FetchContent_Declare(
     coacd
     GIT_REPOSITORY https://github.com/SarahWeiii/CoACD.git
     GIT_TAG        841fcd66e8720722db48abf633f59172dba5d2f8 # main, 2026-12-02
-    GIT_SUBMODULES "3rd/cdt"
+    GIT_SUBMODULES ""
     SOURCE_SUBDIR  "no-cmake-project"
 )
 FetchContent_MakeAvailable(coacd)
-file(GLOB_RECURSE COACD_SOURCES "${coacd_SOURCE_DIR}/src/*.cpp" "${coacd_SOURCE_DIR}/src/*.cc")
-list(FILTER COACD_SOURCES EXCLUDE REGEX ".*preprocess.*")
-add_library(meshlab-coacd OBJECT ${COACD_SOURCES} "${coacd_SOURCE_DIR}/public/coacd.cpp")
+set(COACD_COPY "${CMAKE_BINARY_DIR}/coacd-sources")
+file(REMOVE_RECURSE "${COACD_COPY}")
+file(COPY "${coacd_SOURCE_DIR}/src" "${coacd_SOURCE_DIR}/public" DESTINATION "${COACD_COPY}"
+    PATTERN "sobol.*" EXCLUDE
+    PATTERN "preprocess.cpp" EXCLUDE)
+file(GLOB_RECURSE COACD_SOURCES "${COACD_COPY}/src/*.cpp" "${COACD_COPY}/src/*.cc")
+add_library(meshlab-coacd OBJECT ${COACD_SOURCES} "${COACD_COPY}/public/coacd.cpp"
+    src/coacd/cut_triangulation.cpp src/coacd/sobol.cpp)
 target_compile_features(meshlab-coacd PUBLIC cxx_std_20)
 target_include_directories(meshlab-coacd
-    PUBLIC "${coacd_SOURCE_DIR}/public"
-    PRIVATE "${coacd_SOURCE_DIR}/3rd/cdt/CDT/include")
+    PUBLIC "${COACD_COPY}/public"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/coacd")
 target_compile_definitions(meshlab-coacd PUBLIC COACD_STATIC
     PRIVATE WITH_3RD_PARTY_LIBS=0 DISABLE_SPDLOG WITH_STD_THREADS=1 _USE_MATH_DEFINES)
 target_compile_options(meshlab-coacd PRIVATE
@@ -135,55 +144,21 @@ else()
 endif()
 
 option(MESHLAB_COPY_PLUGINS "Copy built libraries into package Plugins (CI publication)" ON)
-# ── meshlab-rays: triangle ray queries through Intel Embree (Apache-2.0), Editor/Core/TriangleRays.cs ──
-# A library of its own beside xatlas-unity: without it the editor walks TriangleBvh in C#. Embree is built from its
-# pinned sources and linked in statically with its own task scheduler, so the library needs no TBB or other runtime.
-# Triangles only, no packets, SSE2 / SSE4.2 / AVX / AVX2 kernels picked at run time. macOS stays on the managed path
-# until a universal (x86_64 + arm64) Embree build is set up.
-if(APPLE)
-    set(MESHLAB_RAYS_DEFAULT OFF)
-else()
-    set(MESHLAB_RAYS_DEFAULT ON)
-endif()
-option(MESHLAB_RAYS "Build meshlab-rays (Embree ray queries)" ${MESHLAB_RAYS_DEFAULT})
+# ── meshlab-rays: triangle ray queries through the package's own kernel (src/rays), Editor/Core/TriangleRays.cs ──
+# A library of its own beside xatlas-unity: without it the editor walks TriangleBvh in C#. It needs nothing but the
+# compiler's runtime, and only instructions every x86-64 and arm64 processor has.
+option(MESHLAB_RAYS "Build meshlab-rays (ray queries)" ON)
 if(MESHLAB_RAYS)
-    enable_language(C)
-    FetchContent_Declare(
-        embree
-        GIT_REPOSITORY https://github.com/RenderKit/embree.git
-        GIT_TAG        5730b150471602d6dc02d9b7d8a4a6ce9ceffe16 # v4.3.3
-        GIT_SHALLOW    FALSE
-    )
-    foreach(off EMBREE_ISPC_SUPPORT EMBREE_TUTORIALS EMBREE_TUTORIALS_GLFW EMBREE_STAT_COUNTERS EMBREE_RAY_PACKETS
-            EMBREE_GEOMETRY_GRID EMBREE_GEOMETRY_POINT EMBREE_GEOMETRY_QUAD EMBREE_GEOMETRY_SUBDIVISION
-            EMBREE_GEOMETRY_USER EMBREE_GEOMETRY_INSTANCE EMBREE_GEOMETRY_INSTANCE_ARRAY EMBREE_ISA_AVX512
-            EMBREE_INSTALL_DEPENDENCIES EMBREE_ZIP_MODE EMBREE_BACKFACE_CULLING)
-        set(${off} OFF CACHE BOOL "" FORCE)
-    endforeach()
-    # Curves stay on: the static library's BVH factories reference them whatever else is off.
-    foreach(on EMBREE_STATIC_LIB EMBREE_GEOMETRY_TRIANGLE EMBREE_GEOMETRY_CURVE EMBREE_FILTER_FUNCTION
-            EMBREE_ISA_SSE2 EMBREE_ISA_SSE42 EMBREE_ISA_AVX EMBREE_ISA_AVX2)
-        set(${on} ON CACHE BOOL "" FORCE)
-    endforeach()
-    set(EMBREE_MAX_ISA NONE CACHE STRING "" FORCE)
-    set(EMBREE_TASKING_SYSTEM INTERNAL CACHE STRING "" FORCE)
-    FetchContent_MakeAvailable(embree)
-    add_library(meshlab-rays SHARED src/meshlab_rays.cpp)
-    # Embree's static archives call one another both ways (the ISA kernels call back into libembree4's BVH code, the
-    # BVH factories into the kernels): on GNU ld they go into one group the linker reads until nothing new resolves.
-    set(MESHLAB_EMBREE_ARCHIVES embree embree_sse42 embree_avx embree_avx2 simd lexers sys math tasking)
-    if(UNIX AND NOT APPLE)
-        target_link_libraries(meshlab-rays PRIVATE "$<LINK_GROUP:RESCAN,${MESHLAB_EMBREE_ARCHIVES}>" ${CMAKE_DL_LIBS})
-    else()
-        target_link_libraries(meshlab-rays PRIVATE embree)
-    endif()
+    add_library(meshlab-rays SHARED src/meshlab_rays.cpp src/rays/build.cpp src/rays/tree.cpp)
+    target_link_libraries(meshlab-rays PRIVATE Threads::Threads)
     set_target_properties(meshlab-rays PROPERTIES OUTPUT_NAME "meshlab-rays" CXX_VISIBILITY_PRESET hidden)
     if(WIN32)
         set_target_properties(meshlab-rays PROPERTIES PREFIX "")
     endif()
+    # No fused multiply-add: a shared edge must give both its triangles the same number, or rays slip between them.
     target_compile_options(meshlab-rays PRIVATE
-        $<$<CXX_COMPILER_ID:MSVC>:/O2 /DNDEBUG>
-        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2 -DNDEBUG>)
+        $<$<CXX_COMPILER_ID:MSVC>:/O2 /DNDEBUG /fp:precise>
+        $<$<NOT:$<CXX_COMPILER_ID:MSVC>>:-O2 -DNDEBUG -ffp-contract=off>)
     if(UNIX AND NOT APPLE)
         target_link_options(meshlab-rays PRIVATE -Wl,--no-undefined -s)
     endif()
@@ -232,6 +207,10 @@ if(MESHLAB_BUILD_TESTS)
     add_executable(meshlab-coacd-test tests/coacd_test.cpp)
     target_link_libraries(meshlab-coacd-test PRIVATE xatlas-unity)
     add_test(NAME coacd COMMAND meshlab-coacd-test)
+    add_executable(meshlab-cut-triangulation-test tests/cut_triangulation_test.cpp
+        src/coacd/cut_triangulation.cpp src/coacd/sobol.cpp)
+    target_include_directories(meshlab-cut-triangulation-test PRIVATE src)
+    add_test(NAME cut-triangulation COMMAND meshlab-cut-triangulation-test)
     add_executable(meshlab-filter-faces-test tests/filter_faces_test.cpp)
     target_link_libraries(meshlab-filter-faces-test PRIVATE xatlas-unity)
     add_test(NAME filter-faces COMMAND meshlab-filter-faces-test)
@@ -253,6 +232,9 @@ if(MESHLAB_BUILD_TESTS)
         add_executable(meshlab-rays-test tests/rays_test.cpp)
         target_link_libraries(meshlab-rays-test PRIVATE meshlab-rays)
         add_test(NAME rays COMMAND meshlab-rays-test)
+        add_executable(meshlab-rays-tree-test tests/rays_tree_test.cpp)
+        target_link_libraries(meshlab-rays-tree-test PRIVATE meshlab-rays Threads::Threads)
+        add_test(NAME rays-tree COMMAND meshlab-rays-tree-test)
     endif()
     add_executable(meshlab-packing-replay tests/packing_replay.cpp)
     target_link_libraries(meshlab-packing-replay PRIVATE xatlas-unity)

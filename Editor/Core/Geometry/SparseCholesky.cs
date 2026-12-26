@@ -38,8 +38,6 @@ namespace SashaRX.MeshLab
             this.n = n; this.order = order; this.first = first; this.start = start; this.lower = lower; this.pivots = pivots;
         }
 
-        internal int Size => n;
-
         /// <summary>Entries the factor holds below its diagonal.</summary>
         internal long Entries => lower.LongLength;
 

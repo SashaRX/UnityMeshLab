@@ -172,8 +172,10 @@ may, each with its reason; the list only shrinks. Work put off past the current 
 4. **Saving UV2 without the FBX.** With Sidecar UV2 Mode on, UV2 Transfer's **Save UV2 (Sidecar)** stores the result in the
    sidecar, `<model>_uv2data.asset` beside the FBX (`SidecarStore`, `Uv2DataAsset`), and reimports. `Uv2AssetPostprocessor`
    puts the UV2 on the imported mesh, on this and on every later import. The sidecar also holds collision hulls, collision
-   placed at the root and tool settings. With the mode off the tab saves into the FBX, and **Try UV2 on the Model** arms the
-   replay for one import only.
+   placed at the root and tool settings. That class is compiled only with the define that turning the mode on puts into the
+   Player Settings (`PostprocessorDefineManager`), so a project without sidecars has nothing of ours in its models' import.
+   With the mode off the tab saves into the FBX, and **Try UV2 on the Model** puts the UV2 on the meshes after one import
+   (`Uv2ForOneImport`).
 5. **Saving into the FBX.** The footer's **Overwrite FBX** and **Export New FBX** go through `MeshAssetOperations` to
    `FbxExport`. The FBX document itself is edited through the FBX SDK: `FbxChannelWrite` for UVs, normals and colours,
    `FbxStructureWrite` for LOD levels, collision and changed faces. What was not edited stays as it was in the file. A
@@ -189,7 +191,7 @@ Tabs never call `ModelExporter` and never open a `Uv2DataAsset` themselves.
 | Library | Source | Called by |
 |---|---|---|
 | `xatlas-unity` | `Native~/xatlas-unity-bridge.cpp`, `Native~/src/` | `XatlasNative` (pack and unwrap: one session at a time in the process), `MeshoptNative` (simplify, optimise), `MeshSimplifier` (simplify bare geometry, for Remesh & Bake), `ConvexDecompNative` (CoACD, V-HACD), `RemeshNative` (voxel remesh, unwrap), `ReverseUvOccupancySearch`, `MeshGeometry` |
-| `meshlab-rays` | `Native~/src/meshlab_rays.cpp` (Embree) | `TriangleRays` ([EMBREE_RAYS](Native/EMBREE_RAYS.md)); Windows and Linux, elsewhere `TriangleBvh` |
+| `meshlab-rays` | `Native~/src/meshlab_rays.cpp`, `Native~/src/rays/` | `TriangleRays` ([NATIVE_RAYS](Native/NATIVE_RAYS.md)); `TriangleBvh` where it does not load |
 | `meshlab_foil` | `Native~/foil/` (Rust) | `FoilNative`, for the Foil unwrap of Remesh & Bake |
 
 What happens with a binary that is missing or older than the code differs by the caller:
@@ -221,8 +223,8 @@ What is left open of the December 2026 audit of the code, checked again on 23 De
   must keep its own meaning when they are joined. `ShellFillSeams` welds positions by value, `MeshGeometry.WeldPositions`
   by bits, which tells -0 from +0. `VisibilityCellHashes` has its own `Finite`. `"_LOD" + n` is put together by hand in a
   few places beside `MeshNaming.LodName`.
-- **Drawing.** The mesh checks of Cleanup build their line lists on every repaint (`CleanupTool.MeshChecks.cs`, `OnDraw3D`).
-  `UvToolHub.cs` still has colours of its own for the strip at the bottom, the dividers and the switches in the canvas.
+- **Drawing.** `UvToolHub.cs` still has colours of its own for the strip at the bottom, the dividers and the switches in the
+  canvas.
 
 One result of that audit is worth remembering: Unity's hash of a `Vector3` collides on lattices. 100,000 points on a 0.5 m
 lattice gave 4,620 distinct hashes, and the comparer `ExactVector3Comparer` took a weld from 405 ms to 77 ms (.NET 8). Every
