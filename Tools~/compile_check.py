@@ -99,6 +99,8 @@ SHIMS = [
      "AssetDatabase.SaveAssetIfDirty is absent from the 2021.1 references; SaveAssets is the 2021.1 equivalent, for every asset."),
     ("**/PostprocessorDefineManager.cs", r"PlayerSettings\.(Get|Set)ScriptingDefineSymbols\(", r"NamedBuildTarget.\1ScriptingDefineSymbols(",
      "NamedBuildTarget and the define lists by it are 2021.2+; the shim struct below stands in for both."),
+    ("**/*.cs", r"AssetDatabase\.ActiveRefreshImportMode\b", "EditorSettingsShim.refreshImportMode",
+     "AssetDatabase.ActiveRefreshImportMode is 2021.2+; the same shim stands in for the session's mode."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
      "NamedBuildTarget is 2021.2+; the 2021.1 GetNormalMapEncoding overload takes BuildTargetGroup."),
 ]

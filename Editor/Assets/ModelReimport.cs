@@ -1,7 +1,8 @@
 // ModelReimport.cs — models reimported after their sidecar or import settings changed, as a job: the models
 // imported together, in one pass of the asset database (StartAssetEditing .. StopAssetEditing), which with
-// Parallel Import on imports them side by side in Unity's import workers. Unity's import cannot be split:
-// that step holds the editor for as long as the pass runs, and a Cancel waits for its end.
+// Parallel Import on imports them side by side in Unity's import workers (one alone in the editor itself, see
+// ModelImportPass). Unity's import cannot be split: that step holds the editor for as long as the pass runs, and a
+// Cancel waits for its end.
 
 using System;
 using System.Collections.Generic;
@@ -64,7 +65,7 @@ namespace SashaRX.MeshLab
         {
             Exception first = null;
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            using (new AssetDatabase.AssetEditingScope())
+            ModelImportPass.Run(paths.Count == 1 ? "Unity's import of the model" : $"Unity's import of {paths.Count} models", paths.Count, () =>
             {
                 foreach (string path in paths)
                 {
@@ -75,7 +76,7 @@ namespace SashaRX.MeshLab
                         first ??= error;
                     }
                 }
-            }
+            });
             if (paths.Count > 1) UvtLog.Info(FormattableString.Invariant($"[{title}] {paths.Count} models imported together in {clock.Elapsed.TotalSeconds:F2} s."));
             if (first != null) throw new InvalidOperationException($"[{title}] a model failed to import: {first.Message}", first);
         }

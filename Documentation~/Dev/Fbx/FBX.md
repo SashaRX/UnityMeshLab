@@ -18,10 +18,11 @@ the user changed.
 |---|---|
 | The document: load a copy, save it with the source's FBX version in the project's format | `FbxSourceDocument` in `FbxDocumentEdit.cs`, `FbxWriteSettings` |
 | UV sets, vertex colours, normals, tangents, corner by corner | `FbxChannelWrite` |
-| Which Unity vertex a corner became | `FbxCornerMatch`, from a throwaway import (`FbxTempImport`, `FbxImportCache`) |
+| Which Unity vertex a corner became | `FbxCornerMatch`, from a throwaway import (`FbxTempImport`, `FbxTempFolder`, `FbxImportCache`) |
 | Generated LODs, collision, edited faces, welds, merges, splits, materials, pivots, LOD0 names | `FbxStructureWrite` (the plan), `FbxStructureEdit` (the SDK half) |
 | Geometry made in Unity, back in the file's space | `FbxSpaceFit`, `FbxMeshData`; polygons copied from the file value for value: `FbxPolygonCopy` |
 | Edits the SDK's C# wrapper cannot express: local polygon splits, smoothing, cleanup | `FbxPolygonSplit`, `FbxPolygonSplitFile` (the binary file's records) |
+| Whether a UV of a working mesh is an edit | `FbxUvCompare`, from the same import |
 | Names of UV sets, whether a mesh has smoothing | `FbxUvSetNames`, read from the file: the wrapper exposes neither |
 | Geometry faults and what a game model does not take | `FbxGeometryCleanup`, `FbxSceneCleanup`, on the records, nothing exported again |
 | Names, hierarchy, scale, pivots of nodes (reStruct) | `FbxNodeRename`, `FbxNodeAlign`, `FbxNodeScale`, `FbxModelScale`, with `FileIdRebind` for the scenes and prefabs |
@@ -268,7 +269,9 @@ Read this before changing any code that writes an FBX.
     leave them. Its order (10000) is after Bakery's, so the sidecar's UV2 wins.
 19. Sidecar UV2 Mode on: the sidecar is replayed on every import. Off: the UV2 is put on the imported meshes once, right
     after the import, on the main thread (`Uv2ForOneImport`); it is in the editor's memory and not in Unity's import
-    cache. UV2 stays in the sidecar after an overwrite, since Bakery may unwrap the model again.
+    cache. UV2 stays in the sidecar after an overwrite, since Bakery may unwrap the model again. A new FBX
+    written over an earlier one shows its own UV1, not that of the sidecar left there, unless a mesh without any gets one
+    from the sidecar.
 
 **The hierarchy.**
 
@@ -281,6 +284,21 @@ Read this before changing any code that writes an FBX.
     positions, triangles, normals, nothing else.
 23. A collision node's offset is baked into the mesh only after a trial import has shown the surface where it was
     (`FbxCollisionPlacement`), and the objects that use the mesh are kept in place (`CollisionConsumers`).
+
+**The passes of the asset database.**
+
+24. Every call that changes a file of the project (an import, a deletion, a new folder) ends in a refresh of its own, and
+    in a large project a refresh with nothing to import holds the editor for over half a second. A save has two: the
+    tagged copy's import, and the written file's, in which the copy goes too (`ModelImportPass`, `FbxTempFolder`). The
+    copy's folder is made on disk and comes in with the copy.
+25. Whether a UV of a working mesh is an edit is read from the tagged copy (`FbxUvCompare`). An untagged copy is imported
+    for that only where the tags cannot tell: a value within 0.004 of the file's that is not equal to it, which may be
+    two that Unity joined (rule 9); lightmap UVs that Unity generates, which are in no file; a UV of the import that the
+    file has no set for, or whose values are not the file's, which a postprocessor of the project may make on every
+    import; and faces on one another that differ in that UV and not in UV0. A model with Mesh Compression is never asked
+    of the tags: Unity rounds all UV sets of a mesh by one range, and the tags, one of them, widen it.
+26. One model is imported in the editor's own process, also with Parallel Import on: the editor waits for the import
+    worker either way. Several models go to the workers together.
 
 **Refusing.** A write that cannot prove its result refuses the file before anything is written and names the node. What
 it refuses, so that nobody "fixes" one of these into a silent guess:

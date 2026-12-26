@@ -262,6 +262,12 @@ namespace SashaRX.MeshLab.Tests
     {
         internal static string Path;
         internal static int Count;
-        void OnPostprocessModel(GameObject root) { if (assetPath == Path) ++Count; }
+        // What a project's own postprocessor would do to every model, while a test sets it.
+        internal static System.Action<GameObject> EveryModel;
+        void OnPostprocessModel(GameObject root)
+        {
+            if (assetPath == Path) ++Count;
+            EveryModel?.Invoke(root);
+        }
     }
 }

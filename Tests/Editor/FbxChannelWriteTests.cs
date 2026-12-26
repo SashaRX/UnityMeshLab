@@ -1740,8 +1740,175 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // Two values of a lightmap seam nearer than Unity's import tells apart stand on points of their own. A Weld joins those
+        // points: the seam gets them back, also with no lightmap UV written, or with those of another mesh alone. Two values that
+        // are one to Unity, apart in a double's last digits alone, are no seam.
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_AWeldKeepsANearbyLightmapSeamApart(bool anotherIsEdited)
+        {
+            string assetFolder = "Assets/MeshLabWeldSeam_" + Guid.NewGuid().ToString("N");
+            string source = assetFolder + "/source.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            Mesh working = null;
+            try
+            {
+                var lightmap = new[] { .1,.1, .4,.1, .4,.4, .101,.1, (float).4,.4, .1,.4 };
+                WriteSplitAndWeld(source, lightmap);
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.generateSecondaryUV = false;
+                importer.SaveAndReimport();
+                var entries = new List<MeshEntry>();
+                if (anotherIsEdited)
+                {
+                    var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single(m => m.name == "Split");
+                    working = UnityEngine.Object.Instantiate(imported);
+                    working.uv2 = working.uv.Select(uv => uv * .5f).ToArray();
+                    entries.Add(new MeshEntry { fbxMesh = imported, originalMesh = working });
+                }
+                var weld = new FbxChannelWrite.WeldWriteReport();
+                using var written = WrittenVariant(source, entries, FbxExportIntent.UV1, plan => plan.joins.Add("Weld"), false, weld);
+                Assert.AreEqual(2, weld.joined["Weld"], "The two points repeated at the shared edge are joined.");
+                var mesh = written.Meshes.Single(m => m.GetName() == "Weld");
+                Assert.AreEqual(5, mesh.GetControlPointsCount(), "Each side of the seam has its point; the other point stays joined.");
+                var topology = new FbxLayerChannels.Topology(mesh);
+                CollectionAssert.AreEqual(lightmap, FbxLayerChannels.ReadUv(FbxLayerChannels.UvElements(mesh)[1], topology));
+            }
+            finally
+            {
+                if (working != null) UnityEngine.Object.DestroyImmediate(working);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        // The copy with the corner tags shows other lightmap UVs than an import of the file itself: Mesh Compression rounds
+        // them by the range of all UVs, the tags among them, which grow with the mesh's place in the file. A mesh whose
+        // colours alone were edited keeps the file's, also on other vertices (a Weld, a seam split).
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_AColourEditOfACompressedModelLeavesItsUvsInTheFile(bool otherVertices)
+            => AssertAColourEditLeavesTheUvs(parts: 14, ModelImporterMeshCompression.High, otherVertices);
+
+        // The same for a postprocessor of the project that makes the lightmap UVs anew for the vertices of every import.
+        [Test]
+        public void ChannelWrite_LightmapUvsThatAPostprocessorMakesOnEveryImportAreNoEdit()
+        {
+            MeshAccessImportWatch.EveryModel = root =>
+            {
+                foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    int count = filter.sharedMesh.vertexCount;
+                    filter.sharedMesh.uv2 = Enumerable.Range(0, count).Select(v => new Vector2(10f + (float)v / count, count)).ToArray();
+                }
+            };
+            try { AssertAColourEditLeavesTheUvs(parts: 1, ModelImporterMeshCompression.Off); }
+            finally { MeshAccessImportWatch.EveryModel = null; }
+        }
+
+        // The colours of the last of the meshes are edited, the one mesh saved; the UVs in the file stay its own to the last bit.
+        static void AssertAColourEditLeavesTheUvs(int parts, ModelImporterMeshCompression compression, bool otherVertices = false)
+        {
+            string assetFolder = "Assets/MeshLabKeptUvs_" + Guid.NewGuid().ToString("N");
+            string source = assetFolder + "/source.fbx";
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            Mesh edited = null, renumbered = null;
+            try
+            {
+                var grids = Enumerable.Range(0, parts).Select(i => (name: "Part" + i, data: LightmappedGrid(i))).ToArray();
+                WriteMeshes(source, grids);
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.generateSecondaryUV = false;
+                importer.meshCompression = compression;
+                importer.SaveAndReimport();
+                string last = "Part" + (parts - 1);
+                var imported = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single(m => m.name == last);
+                edited = UnityEngine.Object.Instantiate(imported);
+                edited.colors = Enumerable.Repeat(Color.red, edited.vertexCount).ToArray();
+                if (otherVertices) renumbered = WithItsFirstVertexTwice(edited);
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = otherVertices ? renumbered : edited };
+
+                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(source, new[] { entry },
+                    FbxExportIntent.UV1 | FbxExportIntent.VertexColors, null, null));
+
+                using (var document = FbxSourceDocument.Load(Path.GetFullPath(source)))
+                    foreach (var (name, data) in grids)
+                    {
+                        var mesh = document.Meshes.Single(m => m.GetName() == name);
+                        var topology = new FbxLayerChannels.Topology(mesh);
+                        var sets = FbxLayerChannels.UvElements(mesh);
+                        Assert.AreEqual(2, sets.Count, name);
+                        for (int set = 0; set < 2; set++) CollectionAssert.AreEqual(data.uvs[set], FbxLayerChannels.ReadUv(sets[set], topology), $"{name}, UV{set}");
+                    }
+                var saved = AssetDatabase.LoadAllAssetsAtPath(source).OfType<Mesh>().Single(m => m.name == last);
+                Assert.IsTrue(saved.colors.Length > 0 && saved.colors.All(color => color == Color.red));
+            }
+            finally
+            {
+                if (edited != null) UnityEngine.Object.DestroyImmediate(edited);
+                if (renumbered != null) UnityEngine.Object.DestroyImmediate(renumbered);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        // 12 by 12 quads that share their points, with lightmap UVs that are neither UV0 nor round numbers.
+        static FbxMeshData LightmappedGrid(int part)
+        {
+            const int size = 12, side = size + 1;
+            var corners = Enumerable.Range(0, size * size).SelectMany(q => new[] { q, q + 1, q + side + 1, q + side }.Select(p => p + q / size)).ToArray();
+            double[] ByCorner(Func<int, int, (double u, double v)> value)
+                => corners.SelectMany(p => { var (u, v) = value(p % side, p / side); return new[] { u, v }; }).ToArray();
+            var data = new FbxMeshData {
+                controlPoints = Enumerable.Range(0, side * side).SelectMany(p => new double[] { p % side * 10 + part * 200, p / side * 10, 0 }).ToArray(),
+                polygonSizes = Enumerable.Repeat(4, size * size).ToArray(), polygonVertices = corners
+            };
+            data.uvNames.Add("map1"); data.uvs.Add(ByCorner((x, y) => (x / 7.0, y / 7.0)));
+            data.uvNames.Add("lightmap"); data.uvs.Add(ByCorner((x, y) => (.013 + x / 13.7, .017 + y / 14.3)));
+            return data;
+        }
+
+        // The sidecar of an FBX written earlier under the new file's name holds lightmap UVs of then: a file that has its own
+        // shows those, one that has none shows the sidecar's, as on every import. A mesh renamed since is found by its geometry.
+        [TestCase(true, false)] [TestCase(true, true)] [TestCase(false, false)]
+        public void ChannelWrite_ANewFileShowsItsOwnLightmapUvsBeforeAnOldSidecars(bool ownUvs, bool renamed)
+        {
+            using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            if (ownUvs) Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
+            using var asset = new PreviewMaterialAsset(first.Path);
+            var working = asset.entry.originalMesh;
+            if (!ownUvs)
+            {
+                working.uv2 = null;
+                working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            }
+            FbxWriteOutcome Export() => FbxChannelWrite.WriteOutcome(asset.Path, new[] { asset.entry },
+                FbxExportIntent.UV1 | FbxExportIntent.VertexColors, asset.Output, null);
+            Mesh Exported() => AssetDatabase.LoadAllAssetsAtPath(asset.Output).OfType<Mesh>().Single();
+            Assert.AreEqual(FbxWriteOutcome.Written, Export());
+            bool before = PostprocessorDefineManager.IsEnabled();
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(true);
+                var old = asset.Own(UnityEngine.Object.Instantiate(Exported()));
+                old.uv2 = old.vertices.Select(TransferredUv).ToArray();
+                Assert.IsTrue(SidecarStore.TryBuildEntry(new MeshEntry { fbxMesh = Exported(), originalMesh = Exported(), transferredMesh = old },
+                    old, false, default, out var entry));
+                if (renamed) entry.meshName = "Another name";
+                SidecarStore.SaveEntries(asset.Output, new[] { entry });
+                AssetDatabase.ImportAsset(asset.Output, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                var replayed = Exported().uv2;
+                Assert.IsNotEmpty(replayed);
+                CollectionAssert.AreNotEqual(working.uv2, replayed, "The sidecar is replayed on an import of its own.");
+
+                Assert.AreEqual(FbxWriteOutcome.Written, Export());
+                CollectionAssert.AreEqual(ownUvs ? working.uv2 : replayed, Exported().uv2);
+            }
+            finally { PostprocessorDefineManager.SetEnabled(before); }
+        }
+
         // A quad for a seam of UV1 to run through, and two triangles that repeat the points of their shared edge.
-        static void WriteSplitAndWeld(string path)
+        static void WriteSplitAndWeld(string path, double[] weldLightmap = null)
         {
             var split = new FbxMeshData {
                 controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,100,0 },
@@ -1752,6 +1919,11 @@ namespace SashaRX.MeshLab.Tests
                 controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,0,0, 100,100,0, 0,100,0 },
                 polygonSizes = new[] { 3, 3 }, polygonVertices = new[] { 0, 1, 2, 3, 4, 5 }
             };
+            if (weldLightmap != null)
+            {
+                weld.uvNames.Add("map1"); weld.uvs.Add(new double[] { 0,0, 1,0, 1,1, 0,0, 1,1, 0,1 });
+                weld.uvNames.Add("lightmap"); weld.uvs.Add(weldLightmap);
+            }
             WriteMeshes(path, ("Split", split), ("Weld", weld));
         }
 
@@ -1943,25 +2115,36 @@ namespace SashaRX.MeshLab.Tests
             document.ExportScene(document.Scene, Path.GetFullPath(target), new FbxWriteSettings(true, true).WriterFormat(document.Manager), io);
         }
 
-        // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them.
-        [Test]
-        public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder()
+        // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them, also
+        // one that was written and not imported yet, which the asset database does not know.
+        [TestCase(true)] [TestCase(false)]
+        public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder(bool known)
         {
             const string leftFolder = "Assets/__MeshLabTemp";
             string left = leftFolder + "/corner_tags_left.mat";
             using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
-            if (!AssetDatabase.IsValidFolder(leftFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(leftFolder));
-            AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")), left);
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            if (known)
+            {
+                if (!AssetDatabase.IsValidFolder(leftFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(leftFolder));
+                AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")), left);
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            }
             var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
             var working = asset.Own(UnityEngine.Object.Instantiate(imported));
             working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            if (!known)
+            {
+                Directory.CreateDirectory(Path.GetFullPath(leftFolder));
+                File.WriteAllText(Path.GetFullPath(left), "a copy that was never imported");
+                Assert.IsFalse(AssetDatabase.IsValidFolder(leftFolder));
+            }
 
             Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
                 new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxExportIntent.VertexColors, null, null));
 
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<Material>(left));
             Assert.IsFalse(AssetDatabase.IsValidFolder(leftFolder));
+            Assert.IsFalse(Directory.Exists(Path.GetFullPath(leftFolder)));
         }
 
         [Test]
@@ -1998,6 +2181,125 @@ namespace SashaRX.MeshLab.Tests
             var saved = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
             for (int v = 0; v < saved.vertexCount; v++)
                 Assert.AreEqual(saved.uv2[v].x < .5f ? Color.red : Color.blue, saved.colors[v]);
+        }
+
+        // Whether the lightmap UVs of a working mesh are an edit is read from the tagged copy, with no import for that alone; the
+        // copy goes with the model's import, not in a pass of the asset database of its own.
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_ImportsOneCopyAndDeletesItWithTheModelsImport(bool editedUv)
+        {
+            using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path, new[] { asset.entry }, FbxExportIntent.UV1, null, null),
+                "The file has lightmap UVs of its own from here on.");
+            var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+            working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+            if (editedUv) working.uv2 = working.uv2.Select(uv => uv + new Vector2(.05f, 0)).ToArray();
+            FbxImportCache.Clear();
+
+            List<(string[] imported, string[] deleted)> passes;
+            using (var watch = ImportPassWatch.Begin())
+            {
+                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
+                    new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxExportIntent.UV1 | FbxExportIntent.VertexColors, null, null));
+                passes = watch.passes;
+            }
+
+            var copies = passes.SelectMany(pass => pass.imported).Where(path => FbxTempFolder.Contains(path) && path != FbxTempFolder.Folder).ToArray();
+            Assert.AreEqual(1, copies.Length, string.Join(", ", copies));
+            StringAssert.StartsWith(FbxTempFolder.Folder + "/corner_tags_", copies[0]);
+            var touching = passes.Where(pass => pass.imported.Concat(pass.deleted).Any(FbxTempFolder.Contains)).ToArray();
+            Assert.AreEqual(2, touching.Length, "The copy comes in one pass and goes in another.");
+            CollectionAssert.Contains(touching[1].imported, asset.Path, "It goes in the pass that imports the model.");
+            Assert.AreEqual(1, passes.Count(pass => pass.imported.Contains(asset.Path)));
+            Assert.IsFalse(AssetDatabase.IsValidFolder(FbxTempFolder.Folder));
+            Assert.IsFalse(Directory.Exists(Path.GetFullPath(FbxTempFolder.Folder)));
+
+            var saved = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+            Assert.IsTrue(saved.colors.All(color => color == Color.red));
+            Assert.AreEqual(working.vertexCount, saved.vertexCount);
+            for (int v = 0; v < saved.vertexCount; v++)
+                Assert.IsTrue(Enumerable.Range(0, working.vertexCount).Any(w =>
+                    Vector3.Distance(working.vertices[w], saved.vertices[v]) < 1e-5f && Vector2.Distance(working.uv[w], saved.uv[v]) < 1e-5f
+                    && Vector2.Distance(working.uv2[w], saved.uv2[v]) < 1e-5f), $"{v}: {saved.uv2[v]}");
+        }
+
+        // UVs that are all the file's own leave the source as it is, and a file asked for beside it is made all the same.
+        // Of a model with Mesh Compression too, whose UVs are held against an import of the file, not against the corner tags.
+        [TestCase(false, false)] [TestCase(true, false)] [TestCase(true, true)]
+        public void ChannelWrite_TheFilesOwnUvsAreNoEditAndStillMakeANewFile(bool newFile, bool compressed)
+        {
+            using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
+            // A file never saved in this session, whose lightmap UVs are those of its working mesh.
+            using var asset = new PreviewMaterialAsset(first.Path);
+            if (compressed)
+            {
+                var importer = (ModelImporter)AssetImporter.GetAtPath(asset.Path);
+                importer.meshCompression = ModelImporterMeshCompression.High;
+                importer.SaveAndReimport();
+                asset.entry.fbxMesh = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
+                asset.entry.originalMesh = asset.Own(UnityEngine.Object.Instantiate(asset.entry.fbxMesh));
+            }
+            var before = File.ReadAllBytes(asset.Path);
+            Assert.AreEqual(newFile ? FbxWriteOutcome.Written : FbxWriteOutcome.Unchanged, FbxChannelWrite.WriteOutcome(asset.Path,
+                new[] { asset.entry }, FbxExportIntent.UV1, newFile ? asset.Output : null, null));
+            CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path));
+            Assert.AreEqual(newFile, File.Exists(asset.Output));
+            if (newFile) CollectionAssert.AreEqual(asset.entry.originalMesh.uv2, AssetDatabase.LoadAllAssetsAtPath(asset.Output).OfType<Mesh>().Single().uv2);
+        }
+
+        // A project's own postprocessor gives every import a UV3 that is in no file. A mesh with another vertex count cannot be
+        // held against its import vertex by vertex: only an untagged copy, which gets that UV3 too, shows it is no edit.
+        [Test]
+        public void ChannelWrite_AUvThatAPostprocessorAddsIsNoEditOfAWeldedMesh()
+        {
+            using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
+            MeshAccessImportWatch.EveryModel = root =>
+            {
+                foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true)) filter.sharedMesh.SetUVs(3, filter.sharedMesh.uv);
+            };
+            try
+            {
+                using var asset = new PreviewMaterialAsset(first.Path);
+                var imported = asset.entry.fbxMesh;
+                Assert.IsTrue(imported.HasVertexAttribute(VertexAttribute.TexCoord3));
+                var working = asset.Own(WithItsFirstVertexTwice(imported));
+                working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+
+                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
+                    new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxChannelWrite.ChannelsOnly, null, null));
+
+                using var document = FbxSourceDocument.Load(Path.GetFullPath(asset.Path));
+                Assert.AreEqual(2, FbxLayerChannels.UvElements(document.Meshes.Single()).Count, "UV0 and the lightmap UVs, nothing of the postprocessor's.");
+                Assert.IsTrue(AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single().colors.All(color => color == Color.red));
+            }
+            finally { MeshAccessImportWatch.EveryModel = null; }
+        }
+
+        // The mesh with a copy of its first corner's vertex for that corner alone: the same faces, another vertex count.
+        static Mesh WithItsFirstVertexTwice(Mesh source)
+        {
+            var mesh = UnityEngine.Object.Instantiate(source);
+            mesh.name = source.name;
+            var triangles = source.triangles;
+            int twice = triangles[0], count = source.vertexCount;
+            T[] And<T>(T[] values) => values.Append(values[twice]).ToArray();
+            var uvs = Enumerable.Range(0, 4).Select(ch =>
+            {
+                var uv = new List<Vector2>();
+                source.GetUVs(ch, uv);
+                return uv.Count == count ? And(uv.ToArray()) : null;
+            }).ToArray();
+            mesh.vertices = And(source.vertices);
+            mesh.normals = And(source.normals);
+            mesh.tangents = And(source.tangents);
+            mesh.colors = And(source.colors);
+            for (int ch = 0; ch < uvs.Length; ch++) if (uvs[ch] != null) mesh.SetUVs(ch, uvs[ch]);
+            triangles[0] = count;
+            mesh.triangles = triangles;
+            return mesh;
         }
 
         static void AssertPersistentMaterial(Material expected, Material actual)

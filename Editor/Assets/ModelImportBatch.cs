@@ -158,14 +158,17 @@ namespace SashaRX.MeshLab
                 if (t.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Add(t.path);
             ReleaseAutoRefresh();
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            AssetDatabase.StartAssetEditing();
             try
             {
-                foreach (var t in due) Import(t);
+                ModelImportPass.Run(due.Count == 1 ? "Unity's import of the written FBX" : $"Unity's import of {due.Count} written FBX files", due.Count, () =>
+                {
+                    // The copies the writes read go in this pass, not in a refresh of their own.
+                    FbxTempFolder.DeleteSpent();
+                    foreach (var t in due) Import(t);
+                });
             }
             finally
             {
-                AssetDatabase.StopAssetEditing();
                 foreach (var t in due)
                 {
                     if (t.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Remove(t.path);

@@ -245,6 +245,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes: a result says what was found with its number, and leaves out what was not; with no rooms listed, the result has the whole pane. A remark about a room shows where the room is and says what to do.
 - Visibility: a missing AI module is said with where to turn it on.
 - FBX save: matching, seams, welds, smoothing, new levels and collision, and the writing of the file no longer hold the editor for seconds on a large model, and Cancel works until the new file is put in place.
+- FBX save: Unity imports one temporary copy of the model instead of two when lightmap UVs are saved, and a save no longer has Unity look through the project once more for each copy it deletes. In a large project each of these held the editor for half a second to two seconds.
+- FBX save and Prepare UV input: a single model is imported by the editor itself, also with Parallel Import on; it was handed to an import worker and waited for.
 - FBX save: the corners of each mesh are matched once instead of twice, meshes that are not loaded and need new lightmap UVs are split in one pass over the file, and files with many maps, many collision parts or meshes split into many materials are saved quicker.
 - Cleanup writes a fixed FBX in the background, so Cancel works meanwhile, and checks an FBX in less time and memory.
 - A model with a saved Projection UV2 is selected, undone and edited without a pause of 0.1 to 0.2 s for each 100,000 triangles; only the first read after a change checks its record.
@@ -679,6 +681,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: a mesh repaired for a model that was read again meanwhile no longer stays in memory; the run ends there.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
+- Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.
