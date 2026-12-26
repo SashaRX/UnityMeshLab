@@ -60,11 +60,12 @@ namespace SashaRX.MeshLab
         /// two per corner, NaN for none), not ones that a postprocessor of the project put in their place.
         /// </summary>
         internal static bool ShowsOwnValues(Side file, double[] own)
-            => Array.TrueForAll(file.faces, c => double.IsNaN(own[c * 2]) || double.IsNaN(own[c * 2 + 1])
-                || Near(file.values[c], new Vector2((float)own[c * 2], (float)own[c * 2 + 1])));
+            // Far bounds the search for a welded neighbour. It cannot authenticate a tagged value.
+            => Array.TrueForAll(file.faces, c => file.values[c].x == (float)own[c * 2]
+                && file.values[c].y == (float)own[c * 2 + 1]);
 
         // The same faces, as many times each, in whatever order: a corner is its place, its UV0 and its value. A face with
-        // two corners the same has no area, and an untagged import may leave it out: such faces do not count.
+        // fewer than three distinct corners has no area and may be left out on import.
         static bool SameFaces(Side mesh, Side file)
         {
             if ((mesh.uv0 == null) != (file.uv0 == null)) return false;
@@ -73,7 +74,7 @@ namespace SashaRX.MeshLab
             foreach (var face in Faces(mesh, v => corners.TryGetValue(new Corner(mesh, v), out int id) ? id : Unknown))
             {
                 // A corner the file does not have comes first: the smallest of the ids.
-                if (face.Item1 != Unknown && Repeats(face)) continue;
+                if (face.Item1 != Unknown && TooFewCorners(face)) continue;
                 if (!left.TryGetValue(face, out int n) || n == 0) return false;
                 left[face] = n - 1;
                 count--;
@@ -88,7 +89,7 @@ namespace SashaRX.MeshLab
             count = 0;
             foreach (var face in Faces(file, v => IdOf(corners, new Corner(file, v))))
             {
-                if (Repeats(face)) continue;
+                if (TooFewCorners(face)) continue;
                 times[face] = times.TryGetValue(face, out int n) ? n + 1 : 1;
                 count++;
             }
@@ -113,8 +114,13 @@ namespace SashaRX.MeshLab
         // The id of a corner of the mesh that the file does not have.
         const int Unknown = -1;
 
-        static bool Repeats((int a, int b, int c, int d) face)
-            => face.a == face.b || face.b == face.c || face.c == face.a || (face.d != Triangle && (face.d == face.a || face.d == face.b || face.d == face.c));
+        static bool TooFewCorners((int a, int b, int c, int d) face)
+        {
+            if (face.a != face.b && face.b != face.c && face.c != face.a) return false;
+            // A quad with three distinct corners still spans a triangle.
+            return face.d == Triangle || (face.a == face.b && face.b == face.c)
+                || face.d == face.a || face.d == face.b || face.d == face.c;
+        }
 
         static int IdOf(Dictionary<Corner, int> corners, Corner corner)
         {

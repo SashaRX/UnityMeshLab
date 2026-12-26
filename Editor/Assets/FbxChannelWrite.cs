@@ -98,6 +98,7 @@ namespace SashaRX.MeshLab
             public readonly bool[] removedUvs = new bool[8];
             /// <summary>UV channels the import has; a channel it lacks was added after the import.</summary>
             public readonly bool[] importedUvs = new bool[8];
+            public bool mayBeImportedUv1, checkStoredUvs;
             public bool removedColors, removedNormals, removedTangents;
             /// <summary>The channels a tool says it wrote: edits whatever they hold.</summary>
             public FbxExportIntent written;
@@ -434,6 +435,8 @@ namespace SashaRX.MeshLab
                         continue;
                     }
                     int corners;
+                    // A fallback or explicit edit must not be discarded by comparing with the same suspect tags again.
+                    donor.checkStoredUvs = againstTags && (capture.uv1Baseline != null || donor.written != FbxExportIntent.None);
                     try { corners = WriteMesh(mesh, donor, tag, swapUv, document.HasSmoothing(mesh.GetName()) == false, channelsWritten); }
                     catch (CornerPairingException ex) when (unloaded.Contains(donor.name))
                     {
@@ -1264,11 +1267,9 @@ namespace SashaRX.MeshLab
             ICollection<string> skip, Dictionary<string, Tagged> tagged, List<Donor> donors, bool sliced, Action<List<Donor>> take)
         {
             bool swapUv = AssetImporter.GetAtPath(sourceFbxPath) is ModelImporter { swapUVChannels: true };
-            // What the sidecar replays, while it does: with its mode off a UV1 the file lacks came from elsewhere.
-            var replayed = PostprocessorDefineManager.IsEnabled() ? capture.replayed : null;
             string unsure = null;
             using (var compare = document.Work("Comparing the UVs with " + Path.GetFileName(sourceFbxPath),
-                () => unsure = LeaveOutKeptUvs(document, donors, tagged, swapUv, replayed), 0.49f, sliced))
+                () => unsure = LeaveOutKeptUvs(document, donors, tagged, swapUv), 0.49f, sliced))
                 while (compare.MoveNext()) yield return compare.Current;
             FbxSavePhases.Mark("comparing the UVs");
             if (unsure == null)
@@ -1283,7 +1284,7 @@ namespace SashaRX.MeshLab
 
         // Takes out of the donors the UVs that are the file's, and the donors left with nothing to write. The first UV that
         // the tags cannot tell, in words, and the donors as they were; else null. No Unity object: safe on a worker.
-        static string LeaveOutKeptUvs(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged, bool swapUv, ICollection<string> replayed)
+        static string LeaveOutKeptUvs(FbxSourceDocument document, List<Donor> donors, Dictionary<string, Tagged> tagged, bool swapUv)
         {
             var kept = new List<(Donor donor, int channel)>();
             foreach (var donor in donors)
@@ -1291,7 +1292,7 @@ namespace SashaRX.MeshLab
                 // A channel the tool says it wrote is an edit, whatever the file holds.
                 foreach (int ch in Enumerable.Range(0, 8).Where(c => donor.uvs[c] != null && !donor.written.IncludesUv(c)))
                 {
-                    var answer = AgainstTags(document, donor, ch, tagged, swapUv, replayed);
+                    var answer = AgainstTags(document, donor, ch, tagged, swapUv);
                     if (answer == FbxUvCompare.Answer.Unsure) return $"'{donor.name}': UV{ch} cannot be told from the file's by the corner tags";
                     if (answer == FbxUvCompare.Answer.Kept) kept.Add((donor, ch));
                 }
@@ -1311,28 +1312,28 @@ namespace SashaRX.MeshLab
             donors.RemoveAll(d => Channels(d) == FbxExportIntent.None);
         }
 
-        static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv, ICollection<string> replayed)
+        static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv)
         {
             if (!tagged.TryGetValue(donor.name, out var tag) || tag.ambiguous) return FbxUvCompare.Answer.Unsure;
             var fbxMesh = document.Meshes[tag.ordinal];
             var sets = FbxLayerChannels.UvElements(fbxMesh);
             int set = FbxUvSet(ch, swapUv);
+            // Even a matching sidecar name proves neither which channel it targets nor that replay succeeded.
             if (set >= sets.Count)
-            {
-                // A set the file does not have was added in Unity: an edit, unless the project's own postprocessor gives it
-                // to every import. A sidecar's UV1 is known to be none of the file's.
-                bool fromSidecar = ch == 1 && replayed != null && replayed.Contains(donor.name);
-                return donor.importedUvs[ch] && !fromSidecar ? FbxUvCompare.Answer.Unsure : FbxUvCompare.Answer.Edited;
-            }
+                return donor.importedUvs[ch] ? FbxUvCompare.Answer.Unsure : FbxUvCompare.Answer.Edited;
             var mesh = new FbxUvCompare.Side
             {
                 positions = donor.positions, faces = donor.faces, faceSizes = donor.faceSizes,
                 uv0 = ch == 0 ? null : donor.uvs[0] ?? donor.signatureUvs[0], values = donor.uvs[ch],
             };
             var file = tag.UvSide(ch);
+            // UV0 and the channel being tested may have moved together between coincident faces.
+            if (donor.uvs[0] != null) mesh.uv0 = file.uv0 = null;
             var answer = FbxUvCompare.Compare(mesh, file);
-            if (answer != FbxUvCompare.Answer.Edited) return answer;
-            // Values that a project's postprocessor makes for the vertices of each import are others on the tagged copy.
+            if (answer == FbxUvCompare.Answer.Unsure) return answer;
+            // A postprocessor can run only on untagged imports, or only on the tagged one.
+            if (ch == 1 && donor.mayBeImportedUv1 && answer == FbxUvCompare.Answer.Edited)
+                return FbxUvCompare.Answer.Unsure;
             return FbxUvCompare.ShowsOwnValues(file, FbxLayerChannels.ReadUv(sets[set], new FbxLayerChannels.Topology(fbxMesh)))
                 ? answer : FbxUvCompare.Answer.Unsure;
         }
@@ -1617,6 +1618,15 @@ namespace SashaRX.MeshLab
                 // the same settings, including Unity's generation, but no sidecar.
                 else if (ch == 1)
                 {
+                    if (capture.uv1Baseline == null && !capture.bakeUv1)
+                    {
+                        donor.mayBeImportedUv1 = donor.importedUvs[1];
+                        if (imported != null)
+                        {
+                            imported.GetUVs(ch, importedList);
+                            donor.mayBeImportedUv1 = importedList.SequenceEqual(list);
+                        }
+                    }
                     if (!capture.bakeUv1 && capture.uv1Baseline != null
                         && capture.uv1Baseline.TryGetValue(donor.name, out var baseline)
                         && baseline != null && baseline.Matches(mesh, list))
@@ -2033,9 +2043,9 @@ namespace SashaRX.MeshLab
 
             var tagged = new Dictionary<string, Tagged>(StringComparer.Ordinal);
             var importedNames = new HashSet<string>(StringComparer.Ordinal);
-            Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
             try
             {
+                Uv2AssetPostprocessor.bypassPaths.Add(tempPath);
                 // Same settings as the source so vertices land where the working meshes'
                 // are; nothing else is needed from this import.
                 FbxSavePhases.Mark("tagging the copy");
@@ -2375,14 +2385,16 @@ namespace SashaRX.MeshLab
             var cornerToVertex = PairCorners(donor, tag, topology);
 
             int written = 0;
-            int existingUvSets = FbxLayerChannels.UvElements(mesh).Count;
+            var existingUvSets = FbxLayerChannels.UvElements(mesh);
             // In FBX set order: with 'Swap UVs', Unity UV0 is set 1, and set 0 must exist first.
             foreach (int ch in Enumerable.Range(0, 8).OrderBy(c => FbxUvSet(c, swapUv)))
             {
                 if (donor.uvs[ch] == null) continue;
                 int set = FbxUvSet(ch, swapUv);
-                bool exists = set < existingUvSets;
+                bool exists = set < existingUvSets.Count;
                 var stored = exists ? tag.uvs[ch] : null;
+                if (exists && donor.checkStoredUvs)
+                    stored = PerCornerUvs(FbxLayerChannels.ReadUv(existingUvSets[set], topology), topology.CornerCount);
                 if (exists && stored == null)
                     UvtLog.Verbose($"[FBX Export] '{donor.name}': UV{ch} cannot be compared with the stored set (the tagged copy used that channel); it is written whole.");
                 int uvCorners = WriteChannel(donor.name, $"UV{ch}", topology, cornerToVertex, !exists, 2,

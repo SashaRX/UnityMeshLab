@@ -61,6 +61,27 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(FbxUvCompare.Answer.Unsure, FbxUvCompare.Compare(mesh, File()));
         }
 
+        [TestCase(.003999f, false)]
+        [TestCase(.004f, false)]
+        [TestCase(.004001f, true)]
+        public void FarIsInclusiveOnEachAxis(float offset, bool edited)
+        {
+            var mesh = Mesh();
+            var file = File();
+            file.values[1] = Vector2.zero;
+            mesh.values[6] = new Vector2(-offset, offset);
+            Assert.AreEqual(edited ? FbxUvCompare.Answer.Edited : FbxUvCompare.Answer.Unsure,
+                FbxUvCompare.Compare(mesh, file));
+        }
+
+        [Test]
+        public void ReplacingOneFaceByADuplicateIsNotKept()
+        {
+            var mesh = Mesh();
+            System.Array.Copy(mesh.faces, 0, mesh.faces, 3, 3);
+            Assert.AreEqual(FbxUvCompare.Answer.Unsure, FbxUvCompare.Compare(mesh, File()));
+        }
+
         // The two values of the diagonal exchanged between its triangles: each is a value the file has at that point.
         [Test]
         public void ValuesOfOnePointGivenToEachOthersFacesAreNotKept()
@@ -122,6 +143,18 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AQuadWithThreeDistinctCornersCanStillCarryAnEdit()
+        {
+            var file = File();
+            var mesh = File();
+            file.faces = file.faces.Concat(new[] { 0, 1, 2, 0 }).ToArray();
+            mesh.faces = mesh.faces.Concat(new[] { 3, 1, 2, 3 }).ToArray();
+            file.faceSizes = mesh.faceSizes = new[] { 3, 3, 4 };
+            Assert.AreEqual(FbxUvCompare.Answer.Unsure, FbxUvCompare.Compare(mesh, file));
+            Assert.IsFalse(FbxUvCompare.Keeps(mesh, file));
+        }
+
+        [Test]
         public void QuadsAreComparedByTheirFourCorners()
         {
             FbxUvCompare.Side Quad(params int[] face) => new FbxUvCompare.Side
@@ -153,15 +186,18 @@ namespace SashaRX.MeshLab.Tests
         }
 
         // What an import shows of the file's values: a postprocessor's own in their place are told from them, a corner that has
-        // none in the file, and one in no face, are not asked.
+        // none cannot confirm a match. Corners outside the faces do not count.
         [Test]
         public void AnImportWithOtherValuesThanTheFilesIsTold()
         {
             var import = File();
             var own = import.values.SelectMany(uv => new double[] { uv.x, uv.y }).ToArray();
             Assert.IsTrue(FbxUvCompare.ShowsOwnValues(import, own));
+            own[2] += 1e-5;
+            Assert.IsFalse(FbxUvCompare.ShowsOwnValues(import, own), "A postprocessor can move UVs by less than Far.");
             own[2] = double.NaN;
-            Assert.IsTrue(FbxUvCompare.ShowsOwnValues(import, own));
+            Assert.IsFalse(FbxUvCompare.ShowsOwnValues(import, own));
+            own[2] = import.values[1].x;
             own[8] += 2 * FbxUvCompare.Far;
             Assert.IsFalse(FbxUvCompare.ShowsOwnValues(import, own));
             import.faces = import.faces.Where(c => c != 4).ToArray();

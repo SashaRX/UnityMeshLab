@@ -33,14 +33,45 @@ namespace SashaRX.MeshLab
         /// <summary>Keeps the folder, and the copies already read, until disposed: a save imports several one after another.</summary>
         internal static IDisposable Hold()
         {
-            // With no save at work, what stands in the folder was left by an editor that ended during one: nobody comes back for it.
-            if (holds == 0)
+            // Claim the hold before deleting assets, since their callbacks may start a nested save.
+            if (++holds == 1)
             {
-                spent.Clear();
-                DeleteFolder();
+                try { SweepInterruptedSave(); }
+                catch { holds--; throw; }
             }
-            holds++;
             return new Held();
+        }
+
+        static void SweepInterruptedSave()
+        {
+            string full = Path.GetFullPath(Folder);
+            if (!Directory.Exists(full)) return;
+            OnDisk(() =>
+            {
+                foreach (string file in Directory.EnumerateFiles(full))
+                {
+                    string name = CopyName(file);
+                    if (IsCopy(name)) spent.Add(Folder + "/" + name);
+                }
+            });
+            DeleteSpent();
+        }
+
+        static string CopyName(string file)
+        {
+            string name = Path.GetFileName(file);
+            return name.EndsWith(MetaSuffix, StringComparison.OrdinalIgnoreCase)
+                ? name.Substring(0, name.Length - MetaSuffix.Length) : name;
+        }
+
+        // A crashed editor can leave a copy or just its meta. An unrelated asset is never ours to remove.
+        static bool IsCopy(string name)
+        {
+            if (!name.EndsWith(".fbx", StringComparison.Ordinal)) return false;
+            string stem = Path.GetFileNameWithoutExtension(name);
+            int cut = stem.LastIndexOf('_');
+            return cut > 0 && (stem.Substring(0, cut) is "corner_tags" or "uv1_baseline" or "edited_copy" or "trial")
+                && Guid.TryParseExact(stem.Substring(cut + 1), "N", out _);
         }
 
         sealed class Held : IDisposable
@@ -74,9 +105,9 @@ namespace SashaRX.MeshLab
         internal static void DeleteSpent()
         {
             if (HoldsOnlySpent()) DeleteFolder();
-            else foreach (string path in spent) Delete(path);
+            else foreach (string path in spent.ToArray()) Delete(path);
             // One that could not be deleted is tried again with the next import.
-            spent.RemoveWhere(path => !File.Exists(Path.GetFullPath(path)));
+            spent.RemoveWhere(path => !File.Exists(path) && !File.Exists(path + MetaSuffix));
         }
 
         // Nothing in the folder but copies already read and their .meta files; true for an empty one or none.
@@ -88,9 +119,8 @@ namespace SashaRX.MeshLab
             bool only = false;
             OnDisk(() => only = Directory.EnumerateFileSystemEntries(full).All(file =>
             {
-                string name = Path.GetFileName(file);
-                if (name.EndsWith(MetaSuffix, StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - MetaSuffix.Length);
-                return spent.Contains(Folder + "/" + name);
+                if (Directory.Exists(file)) return false;
+                return spent.Contains(Folder + "/" + CopyName(file));
             }));
             return only;
         }

@@ -16,6 +16,15 @@ using UnityEngine.Rendering;
 
 namespace SashaRX.MeshLab.Tests
 {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+    internal sealed class Bench1035Watch : AssetPostprocessor
+    {
+        internal static List<string[]> Record;
+        static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] from)
+            => Record?.Add(imported);
+    }
+#endif
+
     public class FbxChannelWriteTests
     {
         static float[] Positions(params (float x, float y)[] points) => points.SelectMany(p => new[] { p.x, p.y, 0f }).ToArray();
@@ -241,6 +250,126 @@ namespace SashaRX.MeshLab.Tests
             var settings = MeshLabProjectSettings.Instance;
             settings.fbxFormat = previousFormat;
             if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
+
+        // Same fixture and timed region on both revisions. Every run starts from the same untouched FBX.
+        [Test, Explicit("Run by name in an isolated Unity project")]
+        public void Benchmark1035Save()
+        {
+            const string temp = "Assets/__MeshLabTemp";
+            Assert.IsFalse(Directory.Exists(temp) || AssetDatabase.IsValidFolder(temp), "Use an empty scratch project.");
+            string results = Path.GetFullPath("Library/MeshLab1035_" + Guid.NewGuid().ToString("N") + ".csv");
+            bool cache = FbxImportCache.Enabled;
+            var mode = AssetDatabase.ActiveRefreshImportMode;
+            var project = EditorSettings.refreshImportMode;
+            string source = Path.Combine(folder, "grid.fbx");
+            var grid = BenchmarkGrid();
+            WriteMeshes(source, ("Grid", grid));
+            var bytes = File.ReadAllBytes(source);
+            var rows = new List<string> { "unity,batch,project,session,scenario,iteration,ms,passes,tags,baseline,model" };
+            try
+            {
+                FbxImportCache.Enabled = true;
+                foreach (string scenario in new[] { "color", "far", "near", "high" })
+                for (int iteration = -2; iteration < 20; iteration++)
+                {
+                    string dir = "Assets/Bench1035_" + Guid.NewGuid().ToString("N");
+                    string path = dir + "/car.fbx";
+                    Mesh work = null;
+                    try
+                    {
+                        AssetDatabase.CreateFolder("Assets", Path.GetFileName(dir));
+                        File.WriteAllBytes(path, bytes);
+                        AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                        var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                        importer.isReadable = true;
+                        importer.generateSecondaryUV = importer.swapUVChannels = false;
+                        importer.meshCompression = scenario == "high" ? ModelImporterMeshCompression.High : ModelImporterMeshCompression.Off;
+                        importer.SaveAndReimport();
+                        var model = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single();
+                        work = UnityEngine.Object.Instantiate(model);
+                        work.colors = Enumerable.Repeat(Color.red, work.vertexCount).ToArray();
+                        float dx = scenario == "far" ? .03125f : scenario == "near" ? .001f : 0;
+                        if (dx != 0) work.uv2 = work.uv2.Select(v => v + new Vector2(dx, 0)).ToArray();
+                        var entries = new[] { new MeshEntry { fbxMesh = model, originalMesh = work } };
+                        FbxImportCache.Clear();
+                        var passes = new List<string[]>();
+                        Bench1035Watch.Record = passes;
+                        var clock = System.Diagnostics.Stopwatch.StartNew();
+                        var outcome = FbxChannelWrite.WriteOutcome(path, entries, FbxExportIntent.UV1 | FbxExportIntent.VertexColors, null, null);
+                        clock.Stop();
+                        Bench1035Watch.Record = null;
+
+                        Assert.AreEqual(FbxWriteOutcome.Written, outcome);
+                        Assert.AreEqual(mode, AssetDatabase.ActiveRefreshImportMode);
+                        Assert.AreEqual(project, EditorSettings.refreshImportMode);
+                        Assert.IsFalse(Directory.Exists(temp) || AssetDatabase.IsValidFolder(temp));
+                        var saved = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single();
+                        var colors = saved.colors;
+                        Assert.AreEqual(saved.vertexCount, colors.Length);
+                        Assert.IsTrue(colors.All(c => c.r > .95f && c.g < .05f && c.b < .05f));
+                        using var doc = FbxSourceDocument.Load(Path.GetFullPath(path));
+                        var mesh = doc.Meshes.Single();
+                        var topology = new FbxLayerChannels.Topology(mesh);
+                        var sets = FbxLayerChannels.UvElements(mesh);
+                        Assert.AreEqual(3, sets.Count);
+                        foreach (int ch in new[] { 0, 1, 2 })
+                        {
+                            var actual = FbxLayerChannels.ReadUv(sets[ch], topology);
+                            var expected = grid.uvs[ch];
+                            Assert.AreEqual(expected.Length, actual.Length);
+                            for (int i = 0; i < expected.Length; i++)
+                            {
+                                double want = (float)expected[i] + (ch == 1 && i % 2 == 0 ? dx : 0f);
+                                if (actual[i] != want) Assert.Fail($"UV{ch} component {i} expected {want:R}, got {actual[i]:R}");
+                            }
+                        }
+                        var paths = passes.SelectMany(p => p).ToArray();
+                        int tags = paths.Count(p => p.StartsWith(temp + "/corner_tags_", StringComparison.Ordinal));
+                        int baseline = paths.Count(p => p.StartsWith(temp + "/uv1_baseline_", StringComparison.Ordinal));
+                        int written = paths.Count(p => p == path);
+                        Assert.GreaterOrEqual(tags, 1);
+                        Assert.GreaterOrEqual(written, 1);
+                        if (iteration >= 0)
+                            rows.Add(FormattableString.Invariant($"{Application.unityVersion},{Application.isBatchMode},{project},{mode},{scenario},{iteration},{clock.Elapsed.TotalMilliseconds:F4},{passes.Count},{tags},{baseline},{written}"));
+                    }
+                    finally
+                    {
+                        Bench1035Watch.Record = null;
+                        if (work != null) UnityEngine.Object.DestroyImmediate(work);
+                        Assert.IsTrue(AssetDatabase.DeleteAsset(dir));
+                    }
+                }
+                File.WriteAllLines(results, rows);
+                UnityEngine.Debug.Log("MeshLab 1035 CSV " + results);
+            }
+            finally
+            {
+                FbxImportCache.Clear();
+                FbxImportCache.Enabled = cache;
+                AssetDatabase.ActiveRefreshImportMode = mode;
+            }
+        }
+
+        static FbxMeshData BenchmarkGrid()
+        {
+            const int n = 64, side = n + 1;
+            var indices = Enumerable.Range(0, n * n).SelectMany(i =>
+            {
+                int a = i + i / n;
+                return new[] { a, a + 1, a + side + 1, a + side };
+            }).ToArray();
+            var grid = new FbxMeshData
+            {
+                controlPoints = Enumerable.Range(0, side * side).SelectMany(i => new double[] { i % side, i / side, 0 }).ToArray(),
+                polygonSizes = Enumerable.Repeat(4, n * n).ToArray(), polygonVertices = indices
+            };
+            for (int ch = 0; ch < 3; ch++)
+            {
+                grid.uvNames.Add("map" + (ch + 1));
+                grid.uvs.Add(indices.SelectMany(i => new[] { (double)((i % side + ch) / 128f), (double)((i / side + ch) / 128f) }).ToArray());
+            }
+            return grid;
         }
 
         // A quad and a pentagon sharing an edge, UV0 per corner with a seam, colours per corner at full precision.
@@ -1789,6 +1918,86 @@ namespace SashaRX.MeshLab.Tests
         public void ChannelWrite_AColourEditOfACompressedModelLeavesItsUvsInTheFile(bool otherVertices)
             => AssertAColourEditLeavesTheUvs(parts: 14, ModelImporterMeshCompression.High, otherVertices);
 
+        // The extra set is present on exactly one of the imports. A postprocessor can tell them apart.
+        [TestCase(true, false)] [TestCase(true, true)] [TestCase(false, false)]
+        public void ChannelWrite_OnlyOneImportReplacesUv1(bool taggedOnly, bool explicitEdit)
+        {
+            using var mode = ModelImportPass.InEditor();
+            using var seed = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+            Assert.IsTrue(FbxChannelWrite.Write(seed.Path, new[] { seed.entry }, FbxExportIntent.UV1, null, null));
+            var replacement = new Vector2(.71875f, .625f);
+            FbxImportCache.Clear();
+            MeshAccessImportWatch.EveryModel = root =>
+            {
+                foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                {
+                    var mesh = filter.sharedMesh;
+                    if (mesh.HasVertexAttribute(VertexAttribute.TexCoord2) == taggedOnly)
+                        mesh.uv2 = Enumerable.Repeat(replacement, mesh.vertexCount).ToArray();
+                }
+            };
+            try
+            {
+                using var asset = new PreviewMaterialAsset(seed.Path);
+                var imported = asset.entry.fbxMesh;
+                var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+                if (taggedOnly) working.uv2 = Enumerable.Repeat(replacement, working.vertexCount).ToArray();
+                else Assert.IsTrue(imported.uv2.All(v => v.Equals(replacement)));
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+                if (explicitEdit) entry.writtenChannels = FbxExportIntent.UV1;
+                var before = File.ReadAllBytes(asset.Path);
+                var result = FbxChannelWrite.WriteOutcome(asset.Path, new[] { entry }, FbxExportIntent.UV1, null, null);
+                if (!taggedOnly)
+                {
+                    Assert.AreEqual(FbxWriteOutcome.Unchanged, result);
+                    CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path));
+                    return;
+                }
+                Assert.AreEqual(FbxWriteOutcome.Written, result);
+                using var doc = FbxSourceDocument.Load(Path.GetFullPath(asset.Path));
+                var mesh = doc.Meshes.Single();
+                var uv = FbxLayerChannels.ReadUv(FbxLayerChannels.UvElements(mesh)[1], new FbxLayerChannels.Topology(mesh));
+                for (int i = 0; i < uv.Length; i += 2)
+                    Assert.AreEqual(replacement, new Vector2((float)uv[i], (float)uv[i + 1]), $"Corner {i / 2}");
+            }
+            finally { MeshAccessImportWatch.EveryModel = null; FbxImportCache.Clear(); }
+        }
+
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_SidecarForAnotherChannelDoesNotProveUv1Replay(bool enabled)
+        {
+            using var mode = ModelImportPass.InEditor();
+            bool previous = PostprocessorDefineManager.IsEnabled();
+            FbxImportCache.Clear();
+            try
+            {
+                PostprocessorDefineManager.SetEnabled(enabled);
+                MeshAccessImportWatch.EveryModel = root =>
+                {
+                    foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
+                        if (!filter.sharedMesh.HasVertexAttribute(VertexAttribute.TexCoord1))
+                            filter.sharedMesh.uv2 = filter.sharedMesh.uv;
+                };
+                using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+                var imported = asset.entry.fbxMesh;
+                Assert.IsNotEmpty(imported.uv2);
+                var side = new MeshUv2Entry { meshName = imported.name, targetUvChannel = 3, uv2 = imported.uv };
+                Assert.AreEqual(1, SidecarStore.SaveEntries(asset.Path, new[] { side }));
+                var working = asset.Own(UnityEngine.Object.Instantiate(imported));
+                var before = File.ReadAllBytes(asset.Path);
+                var entry = new MeshEntry { fbxMesh = imported, originalMesh = working };
+                Assert.AreEqual(FbxWriteOutcome.Unchanged, FbxChannelWrite.WriteOutcome(asset.Path, new[] { entry },
+                    FbxExportIntent.UV1, null, null));
+                CollectionAssert.AreEqual(before, File.ReadAllBytes(asset.Path));
+            }
+            finally
+            {
+                MeshAccessImportWatch.EveryModel = null;
+                PostprocessorDefineManager.SetEnabled(previous);
+                FbxImportCache.Clear();
+            }
+        }
+
         // The same for a postprocessor of the project that makes the lightmap UVs anew for the vertices of every import.
         [Test]
         public void ChannelWrite_LightmapUvsThatAPostprocessorMakesOnEveryImportAreNoEdit()
@@ -2115,19 +2324,47 @@ namespace SashaRX.MeshLab.Tests
             document.ExportScene(document.Scene, Path.GetFullPath(target), new FbxWriteSettings(true, true).WriterFormat(document.Manager), io);
         }
 
+        [Test]
+        public void AForeignFileAndALiveTrialSurviveANestedSave()
+        {
+            string foreign = FbxTempFolder.Folder + "/" + Guid.NewGuid().ToString("N") + ".txt";
+            string trial = FbxTempFolder.NewPath("trial");
+            FbxTempFolder.MakeOnDisk();
+            try
+            {
+                File.WriteAllText(foreign, "keep");
+                using (FbxTempFolder.Hold())
+                {
+                    Assert.IsTrue(File.Exists(foreign));
+                    File.WriteAllText(trial, "live");
+                    using (FbxTempFolder.Hold()) FbxTempFolder.DeleteSpent();
+                    Assert.IsTrue(File.Exists(trial));
+                    FbxTempFolder.Drop(trial);
+                }
+                Assert.IsFalse(File.Exists(trial));
+                Assert.AreEqual("keep", File.ReadAllText(foreign));
+            }
+            finally
+            {
+                File.Delete(foreign);
+                File.Delete(trial);
+                FbxTempFolder.DeleteSpent();
+            }
+        }
+
         // An editor that ends in the middle of a save leaves its trial copies in the project: the next save removes them, also
         // one that was written and not imported yet, which the asset database does not know.
         [TestCase(true)] [TestCase(false)]
         public void ChannelWrite_ClearsWhatAnInterruptedSaveLeftInTheTemporaryFolder(bool known)
         {
             const string leftFolder = "Assets/__MeshLabTemp";
-            string left = leftFolder + "/corner_tags_left.mat";
+            string left = FbxTempFolder.NewPath("corner_tags");
             using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
             if (known)
             {
                 if (!AssetDatabase.IsValidFolder(leftFolder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(leftFolder));
-                AssetDatabase.CreateAsset(new Material(Shader.Find("Hidden/InternalErrorShader")), left);
-                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+                Assert.IsTrue(AssetDatabase.CopyAsset(asset.Path, left));
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(left));
             }
             var imported = AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single();
             var working = asset.Own(UnityEngine.Object.Instantiate(imported));
@@ -2142,9 +2379,60 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path,
                 new[] { new MeshEntry { fbxMesh = imported, originalMesh = working } }, FbxExportIntent.VertexColors, null, null));
 
-            Assert.IsNull(AssetDatabase.LoadAssetAtPath<Material>(left));
+            Assert.IsFalse(File.Exists(left));
             Assert.IsFalse(AssetDatabase.IsValidFolder(leftFolder));
             Assert.IsFalse(Directory.Exists(Path.GetFullPath(leftFolder)));
+        }
+
+        [Test]
+        public void ChannelWrite_Uv0AndUv1CanMoveTogetherBetweenCoincidentFaces()
+        {
+            string dir = "Assets/Double_" + Guid.NewGuid().ToString("N");
+            string path = dir + "/source.fbx";
+            AssetDatabase.CreateFolder("Assets", Path.GetFileName(dir));
+            Mesh work = null;
+            try
+            {
+                var data = new FbxMeshData {
+                    controlPoints = new double[] { 0,0,0, 10,0,0, 0,10,0 },
+                    polygonSizes = new[] { 3,3 }, polygonVertices = new[] { 0,1,2, 0,1,2 }
+                };
+                for (int ch = 0; ch < 3; ch++)
+                {
+                    data.uvNames.Add("map" + (ch + 1));
+                    data.uvs.Add(new double[] { 0,0, .25,0, 0,.25, .5,0, .75,0, .5,.25 }
+                        .Select(x => x + ch / 16.0).ToArray());
+                }
+                WriteMeshes(path, ("Doubled", data));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(path);
+                importer.isReadable = true;
+                importer.meshOptimizationFlags = 0;
+                importer.generateSecondaryUV = false;
+                importer.SaveAndReimport();
+                var model = AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single();
+                work = UnityEngine.Object.Instantiate(model);
+                Vector2 Exchange(Vector2 v) => new Vector2(v.x < .5f ? v.x + .5f : v.x - .5f, v.y);
+                work.uv = work.uv.Select(Exchange).ToArray();
+                work.uv2 = work.uv2.Select(Exchange).ToArray();
+                var entry = new MeshEntry { fbxMesh = model, originalMesh = work, writtenChannels = FbxExportIntent.UV0 };
+                Assert.IsTrue(FbxChannelWrite.Write(path, new[] { entry }, FbxExportIntent.UV0 | FbxExportIntent.UV1, null, null));
+                using var doc = FbxSourceDocument.Load(Path.GetFullPath(path));
+                var mesh = doc.Meshes.Single();
+                var sets = FbxLayerChannels.UvElements(mesh);
+                for (int ch = 0; ch < 3; ch++)
+                {
+                    var values = FbxLayerChannels.ReadUv(sets[ch], new FbxLayerChannels.Topology(mesh));
+                    var expected = data.uvs[ch];
+                    if (ch != 2) expected = expected.Skip(6).Concat(expected.Take(6)).ToArray();
+                    CollectionAssert.AreEqual(expected, values, $"UV{ch}");
+                }
+            }
+            finally
+            {
+                if (work != null) UnityEngine.Object.DestroyImmediate(work);
+                AssetDatabase.DeleteAsset(dir);
+            }
         }
 
         [Test]

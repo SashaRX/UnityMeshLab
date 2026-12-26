@@ -50,6 +50,20 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AFailedInnerPassDoesNotRestoreWorkersBeforeTheOuterPassEnds()
+        {
+            var project = EditorSettings.refreshImportMode;
+            using (ModelImportPass.InEditor())
+            {
+                Assert.Throws<InvalidOperationException>(() =>
+                    ModelImportPass.Run("inner", 1, () => throw new InvalidOperationException()));
+                Assert.AreEqual(AssetDatabase.RefreshImportMode.InProcess, AssetDatabase.ActiveRefreshImportMode);
+            }
+            Assert.AreEqual(Workers, AssetDatabase.ActiveRefreshImportMode);
+            Assert.AreEqual(project, EditorSettings.refreshImportMode);
+        }
+
+        [Test]
         public void AFailedImportPutsTheModeBackToo()
         {
             Assert.Throws<InvalidOperationException>(() => ModelImportPass.Run("a test", 1, () => throw new InvalidOperationException()));
