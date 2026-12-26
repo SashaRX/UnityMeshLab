@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public class Uv2AssetPostprocessor : AssetPostprocessor
     {

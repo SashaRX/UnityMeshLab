@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class CollisionMeshBuilder
     {

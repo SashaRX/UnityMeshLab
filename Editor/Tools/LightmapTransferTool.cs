@@ -1,5 +1,5 @@
 // LightmapTransferTool.cs — independently discoverable tab backed by the shared UV workflow.
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("uv2_transfer", MeshLabLibraries.UvTransfer, MeshLabLibraries.Assets)]
     public class LightmapTransferTool : UvTransferWorkflow, IUvTool, IUvToolAssetLifecycle, IUvToolWindowPreferences

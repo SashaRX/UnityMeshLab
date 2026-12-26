@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class MeshLabModuleTests
     {
@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void RemovedTabIdInSettingsIsIgnored()
         {
             // UV1 Hierarchy (uv1_hierarchy) was removed with its type; a project that switched it off still names it.
-            Assert.IsNull(typeof(UvToolHub).Assembly.GetType("SashaRX.UnityMeshLab.UvPackHierarchyTool"));
+            Assert.IsNull(typeof(UvToolHub).Assembly.GetType("SashaRX.MeshLab.UvPackHierarchyTool"));
             var plain = new MeshLabModuleRegistry().CreateTools(ToolTypes, null);
             var stale = new MeshLabModuleRegistry(disabledTools: new[] { "uv1_hierarchy" }).CreateTools(ToolTypes, null);
             CollectionAssert.AreEqual(plain.Select(t => t.ToolId).ToList(), stale.Select(t => t.ToolId).ToList());

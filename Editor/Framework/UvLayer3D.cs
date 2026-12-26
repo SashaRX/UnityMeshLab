@@ -10,7 +10,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public sealed class UvLayer3D : IDisposable
     {

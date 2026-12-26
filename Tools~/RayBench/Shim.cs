@@ -38,12 +38,12 @@ namespace UnityEngine
         public static int Clamp(int v, int min, int max) => v < min ? min : v > max ? max : v;
     }
 }
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     using UnityEngine;
     internal static class MeshGeometry { internal static bool TrianglesWithin(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Vector3 e, Vector3 f, float r) => false; }
 }
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class UvtLog { public static void Info(string m) => System.Console.WriteLine("[MeshLab] " + m); }
 }

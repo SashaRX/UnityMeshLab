@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Flat areas of a collision mesh are rebuilt as a constrained Delaunay triangulation.</summary>
     public class CollisionPlanarRegionsTests

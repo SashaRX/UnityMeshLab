@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Run the same row action that the delayed GUI button invokes, on real meshes.
     // In particular, a cached OK result must not authorize a fix discovered by Check.

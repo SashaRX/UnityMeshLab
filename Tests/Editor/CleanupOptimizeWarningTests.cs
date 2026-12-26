@@ -6,7 +6,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Optimize Mesh reorders and merges a mesh's vertices in the scene; a save of an FBX writes
     // channels and keeps the file's own vertices. Cleanup says so for a mesh imported from an

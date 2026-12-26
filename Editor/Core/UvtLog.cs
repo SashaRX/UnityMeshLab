@@ -1,7 +1,7 @@
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Centralized logger with verbosity levels and per-category mute mask.

@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Shared, read-only inspection of the actual displayed mesh. UVs are optional.
     internal sealed class MeshInspection : IDisposable

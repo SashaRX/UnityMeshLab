@@ -6,7 +6,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Linq;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 using static System.FormattableString;
 
 namespace Bench

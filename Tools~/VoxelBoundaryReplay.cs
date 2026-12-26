@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 
 // Run in a dedicated test project. Geometry captures contain two Int32 counts,
 // XYZ float positions, then triangle Int32 indices; no scene or asset is modified.
@@ -18,7 +18,7 @@ using SashaRX.UnityMeshLab;
 public static class VoxelBoundaryReplay
 {
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
-    static readonly Type Native = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshNative");
+    static readonly Type Native = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshNative");
     static object Get(object value, string name) => value.GetType().GetField(name, Flags).GetValue(value);
     static object Read(string file)
     {
@@ -41,7 +41,7 @@ public static class VoxelBoundaryReplay
         writer.Write(p.Length); writer.Write(ix.Length);
         foreach (var point in p) { writer.Write(point.x); writer.Write(point.y); writer.Write(point.z); }
         foreach (int index in ix) writer.Write(index);
-        var topology = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshTopology");
+        var topology = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshTopology");
         var info = topology.GetMethod("Inspect", Flags).Invoke(null, new object[] { p, ix, CancellationToken.None });
         Debug.Log("BOUNDARY_REPLAY " + name + " faces=" + ix.Length / 3 + " " + info.GetType().GetProperty("Description", Flags).GetValue(info));
     }
@@ -52,7 +52,7 @@ public static class VoxelBoundaryReplay
         var originalP = (Vector3[])Get(input, "positions"); var originalIx = (int[])Get(input, "indices");
         if (ix.Length != originalIx.Length) throw new Exception("Unwrap changed face count");
         for (int i = 0; i < ix.Length; i++) if (!p[ix[i]].Equals(originalP[originalIx[i]])) throw new Exception("Unwrap changed a source corner");
-        var diagType = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics");
+        var diagType = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics");
         var diag = diagType.GetMethod("Measure", Flags).Invoke(null, new object[] { geometry, CancellationToken.None, false, 2000000L, false });
         if (!(bool)Get(diag, "complete") || (int)Get(diag, "pairs") != 0 || (int)Get(diag, "invalidFaces") != 0 ||
             (int)Get(diag, "degenerateFaces") != 0 || (int)Get(diag, "outOfBoundsVertices") != 0) throw new Exception("Invalid final UV atlas");
@@ -114,7 +114,7 @@ public static class VoxelBoundaryReplay
                 Save(nativeRaw, "native-before-guard", output);
                 var raw = Native.GetMethod("Voxelize", Flags).Invoke(null, new object[] { p, ix, settings, CancellationToken.None });
                 Save(raw, "raw", output);
-                var trimType = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshTrim");
+                var trimType = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshTrim");
                 var trimMethod = trimType.GetMethod("Trim", Flags, null, new[] { raw.GetType(), typeof(Vector3[]), typeof(int[]), typeof(float), typeof(CancellationToken) }, null);
                 var trim = trimMethod.Invoke(null, new object[] { raw, p, ix, cell * 2, CancellationToken.None });
                 File.WriteAllBytes(Path.Combine(output, "trim-classes.bin"), (byte[])Get(trim, "classes"));
@@ -122,7 +122,7 @@ public static class VoxelBoundaryReplay
                 var input = Get(trim, "mesh"); Save(input, "trim", output);
                 var ordinaryArgs = new object[] { input, settings, CancellationToken.None, 0f };
                 var ordinary = Native.GetMethod("Simplify", Flags).Invoke(null, ordinaryArgs); Save(ordinary, "ordinary", output);
-                var refiner = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshSurfaceRefine");
+                var refiner = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshSurfaceRefine");
                 var refinedArgs = new object[] { input, p, ix, settings, CancellationToken.None, 0f };
                 var refined = refiner.GetMethod("Simplify", Flags).Invoke(null, refinedArgs); Save(refined, "refined", output);
             });

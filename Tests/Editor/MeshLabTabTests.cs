@@ -6,7 +6,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The base of a tab: what a tab gets without writing it.</summary>
     public class MeshLabTabTests

@@ -7,7 +7,7 @@ using System.IO;
 using System.Linq;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class SavedUv2Removal
     {

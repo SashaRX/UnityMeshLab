@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Existing-edge paths from reflex border corners across narrow joins.
     /// UV shape alone proposes cuts; a compactness gate keeps ordinary charts intact.</summary>

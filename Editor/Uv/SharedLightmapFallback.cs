@@ -1,9 +1,9 @@
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// For LODs that share the LOD0 lightmap: a face reads the light of the LOD0

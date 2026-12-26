@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // An exact source vertex is stronger projection evidence than interpolation
     // through a slightly displaced target UV0 point. The selected source shell

@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Read-only material inspection. Per-draw values prevent submeshes from sharing
     // the last material's maps; nothing is assigned to the scene or authored assets.

@@ -7,11 +7,11 @@ using System.Linq;
 using UnityEngine;
 using UnityEditor;
 
-using MaterialIssue = SashaRX.UnityMeshLab.CleanupMaterials.Issue;
-using ColliderIssue = SashaRX.UnityMeshLab.CleanupColliders.Issue;
-using SceneIssue = SashaRX.UnityMeshLab.CleanupScene.Issue;
+using MaterialIssue = SashaRX.MeshLab.CleanupMaterials.Issue;
+using ColliderIssue = SashaRX.MeshLab.CleanupColliders.Issue;
+using SceneIssue = SashaRX.MeshLab.CleanupScene.Issue;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("cleanup", MeshLabLibraries.Geometry, MeshLabLibraries.Simplification, MeshLabLibraries.Assets)]
     public partial class CleanupTool : IUvTool, IUvToolSave

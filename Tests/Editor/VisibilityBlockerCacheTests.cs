@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The recent blockers tried before the scene's tree: the same answers, fewer traversals.
     public sealed class VisibilityBlockerCacheTests

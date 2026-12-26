@@ -9,7 +9,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The Areas view requests a scope without reading the scene from its GUI event. A calculation still reads it afresh.
     public sealed class ProbeAreaUiRegressionTests

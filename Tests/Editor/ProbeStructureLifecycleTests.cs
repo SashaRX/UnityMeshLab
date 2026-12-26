@@ -6,7 +6,7 @@ using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // PR976: calculate orchestration and persisted user intent. These are real scene/UiJob/ProbeRun tests, deliberately
     // separate from PR974's stair geometry, corner and FixLeak quality tests.

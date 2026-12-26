@@ -8,7 +8,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [Serializable]
     internal sealed class UvTransferPipelineSettings

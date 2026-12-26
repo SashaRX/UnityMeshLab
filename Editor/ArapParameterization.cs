@@ -11,14 +11,14 @@
 // One vertex is pinned to (0,0) to kill the rigid-translation nullspace; the
 // global solve is therefore on the free×free sub-block of L.
 //
-// Author: SashaRX.UnityMeshLab
+// Author: SashaRX.MeshLab
 
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class ArapParameterization
     {

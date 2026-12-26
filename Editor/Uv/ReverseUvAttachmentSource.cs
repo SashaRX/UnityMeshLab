@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A per-operation snapshot of the complete ordinary UV surface. It owns no
     // Unity objects and is never cached across a transfer or serialized.

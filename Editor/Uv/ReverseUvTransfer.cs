@@ -5,9 +5,9 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Progressive coarse-to-fine atlas. Intermediate coordinates are texels;
     /// one final square normalization is shared by every LOD.</summary>

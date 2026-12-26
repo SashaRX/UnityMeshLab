@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The same simplification library serves individual meshes, LOD batches and
     // indexed geometry before normals/UVs exist. Scene grouping belongs to LodPipelineOps.

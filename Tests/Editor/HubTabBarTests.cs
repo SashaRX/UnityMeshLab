@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The hub's row of tabs in a window too narrow for all of them (HubTabBar): every tab stays in reach.
     public sealed class HubTabBarTests

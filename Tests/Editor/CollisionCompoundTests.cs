@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A part as a few convex shapes of its own elements: each element whole, a box where a box
     // follows it, the nearest joined down to Max Shapes, small and hidden ones left out, and

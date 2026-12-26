@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The triangles of a submesh (quads split) and how many a mesh has, for the readers that take them.
     internal static class LodMeshData

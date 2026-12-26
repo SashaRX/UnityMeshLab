@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Resolves a selected mesh family without changing LODGroup state or scene meshes.</summary>
     internal static class FoliageLodSelection

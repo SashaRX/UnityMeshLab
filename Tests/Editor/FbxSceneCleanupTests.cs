@@ -17,7 +17,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 #endif
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class FbxSceneCleanupPlanTests
     {

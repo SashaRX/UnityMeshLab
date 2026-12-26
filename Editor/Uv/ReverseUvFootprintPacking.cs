@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Pack the union of every descendant triangle in a family. Empty
     /// space inside a ring or branch is available to unrelated padded families;

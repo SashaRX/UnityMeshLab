@@ -10,7 +10,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A dump of what the open scene's bake holds and what can be seen round its probes, for experiments with placement cues
     // away from the project: the baked light probes' SH with the open sky, the sun, the albedo and the baked lamps round each,

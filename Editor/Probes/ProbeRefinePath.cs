@@ -4,7 +4,7 @@ using System.Threading;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The paths of a single refinement job, in the draft's physics world. A probe may leave the solid it starts in, but
     // that is not permission to cross another wall before the first free sample. Read-only, on the main thread.

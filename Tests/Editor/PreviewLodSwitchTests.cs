@@ -13,7 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     internal sealed class ViewportSpotInputWindow : UnityEditor.EditorWindow
     {

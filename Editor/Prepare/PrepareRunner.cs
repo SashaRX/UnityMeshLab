@@ -34,7 +34,7 @@ using System.Text;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One step's part of a run: its report, or why it was skipped.</summary>
     internal sealed class PrepareStepResult

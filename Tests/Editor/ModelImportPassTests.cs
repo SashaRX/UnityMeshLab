@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>What each pass of the asset database imported and deleted, while one is held.</summary>
     internal sealed class ImportPassWatch : AssetPostprocessor

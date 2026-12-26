@@ -6,7 +6,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Which imported mesh each scene edit (<see cref="MeshEntry.sceneEditMesh"/>) stands for, by

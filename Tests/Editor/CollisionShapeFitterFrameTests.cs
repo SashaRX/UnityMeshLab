@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The frame a part's box is fitted in: its node's axes, or the normals of its largest flat
     // faces; never the principal frame, which detail on one side of the part turns away from it.

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Develop a damaged boundary strip from the unchanged healthy chart. Each
     // new point is fixed by an existing full edge and the triangle's rest metric.

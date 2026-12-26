@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The row report may retain stale counts, but Show must use current geometry and
     // the same mesh/group/channel as the preview. These tests need no GL context.

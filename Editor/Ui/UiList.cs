@@ -18,7 +18,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// What a list is ordered by: a column, named by its title (a list has other columns in a narrow pane than in a wide

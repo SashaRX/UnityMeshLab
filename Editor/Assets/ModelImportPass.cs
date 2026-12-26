@@ -10,7 +10,7 @@
 using System;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class ModelImportPass
     {

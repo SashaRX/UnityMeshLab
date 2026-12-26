@@ -26,7 +26,7 @@ using System.Threading.Tasks;
 using Unity.Pipeline.Commands;
 using CliEffect = Unity.Pipeline.Commands.CommandEffect;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The commands of <see cref="MeshLabAgent"/> as commands of the Unity CLI.</summary>
     public static class UnityCliCommands

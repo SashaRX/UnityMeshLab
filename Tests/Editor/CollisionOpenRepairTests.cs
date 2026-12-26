@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>A part that is not closed made closed before it is decomposed; corners joined by position alone.</summary>
     public class CollisionOpenRepairTests

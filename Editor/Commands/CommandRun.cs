@@ -11,7 +11,7 @@ using System.Diagnostics;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal enum CommandState { Running, Done, Failed, Cancelled, Refused }
 

@@ -1,6 +1,6 @@
 {
   "name": "SashaRX.UnityMeshLab.Tests.Fixtures",
-  "rootNamespace": "SashaRX.UnityMeshLab.Tests",
+  "rootNamespace": "SashaRX.MeshLab.Tests",
   "references": [],
   "includePlatforms": [],
   "excludePlatforms": [],

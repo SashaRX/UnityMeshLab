@@ -5,7 +5,7 @@
 // selected object) has its colour here, in one place.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class VisibilityPalette
     {

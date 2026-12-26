@@ -16,7 +16,7 @@ New-Item -ItemType Directory -Path $benchOutput -Force | Out-Null
 $benchStamp = Get-Date -Format 'yyyyMMdd_HHmmss_fff'
 $benchLog = Join-Path $benchOutput "transfer_batch_$benchStamp.log"
 $benchArgs = @('-batchmode', '-force-d3d11', '-projectPath', $benchProject,
-    '-executeMethod', 'SashaRX.UnityMeshLab.TransferBenchmarkCommands.RunBatch', '-logFile', $benchLog)
+    '-executeMethod', 'SashaRX.MeshLab.TransferBenchmarkCommands.RunBatch', '-logFile', $benchLog)
 if ($ConfigPath) {
     $benchConfig = (Resolve-Path -LiteralPath $ConfigPath).Path
     $benchArgs += @('-meshLabTransferBench', $benchConfig)

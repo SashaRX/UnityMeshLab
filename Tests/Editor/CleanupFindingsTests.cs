@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // What a line of the Cleanup tab says, what its tick does, and what the tab holds of the model shown before.
     public sealed class CleanupFindingsTests

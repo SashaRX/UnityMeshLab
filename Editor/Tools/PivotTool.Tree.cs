@@ -11,13 +11,13 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed partial class PivotTool
     {
         // ── The hierarchy: the model's nodes like the Hierarchy, edited as a draft until Apply ──
 
-        const string DragKey = "SashaRX.UnityMeshLab.PivotNode";
+        const string DragKey = "SashaRX.MeshLab.PivotNode";
 
         List<(string name, int parent, bool hasMesh)> DraftNodes() => target.nodes.Select(n => (n.name, n.parent, n.hasMesh)).ToList();
 

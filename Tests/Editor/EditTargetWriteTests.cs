@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Which level an operation writes to (EditTargetChoice) and the write itself (EditTargetWrite):
     // the instance's overrides with Undo, or a prefab of the chain, loaded, edited and saved.

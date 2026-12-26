@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Only chooses one rigid coordinate frame for the complete family. The
     // largest prepared island on its finest LOD supplies the visible axis.

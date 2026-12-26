@@ -14,7 +14,7 @@ The identity and the fixed facts of this repository. The rules for writing code 
 | Repository | `SashaRX/UnityMeshLab` |
 | Display name | `Mesh Lab` |
 | Package ID | `com.sasharx.unitymeshlab` |
-| Namespace | `SashaRX.UnityMeshLab` (tests: `SashaRX.UnityMeshLab.Tests`) |
+| Namespace | `SashaRX.MeshLab` (tests: `SashaRX.MeshLab.Tests`) |
 | Unity minimum version | `6000.0` (Unity 6); CI runs `6000.2.6f2` |
 | Default branch | `main` |
 
@@ -35,7 +35,7 @@ The package ID, the namespace and the asmdef names have been final since 1.0.0: 
 
 There is no runtime assembly: the package is an editor tool, and no C# of it goes into a game. The import settings of the native libraries (`xatlas-unity`, `meshlab-rays`, `meshlab_foil`) keep them out of player builds too.
 
-The root namespace of every assembly under `Editor/` is `SashaRX.UnityMeshLab`, without `.Editor`. A file in Core, Probes or Visibility never names a type of the main editor assembly; what it needs from there comes through a hook set on load.
+The root namespace of every assembly under `Editor/` is `SashaRX.MeshLab`, without `.Editor`. A file in Core, Probes or Visibility never names a type of the main editor assembly; what it needs from there comes through a hook set on load.
 
 ## CI workflows
 

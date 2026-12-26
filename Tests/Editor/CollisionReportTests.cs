@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The Collision tab's report: a node a source mesh, in words; and its presets.</summary>
     public class CollisionReportTests

@@ -5,7 +5,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The bounds of a number and the step a slider or a knob moves it by.</summary>
     internal readonly struct UiRange

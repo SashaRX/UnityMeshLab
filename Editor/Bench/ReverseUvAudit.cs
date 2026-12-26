@@ -5,7 +5,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Independent audit for progressive atlases; legacy forward-transfer
     /// quality scores do not understand intentional overlap.</summary>

@@ -7,7 +7,7 @@ using System.Threading;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Diagnostics: LOD Gen's level distance (<see cref="LodDistance"/>) measured with the C# walk and with the Burst kernel
@@ -122,7 +122,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         /// <summary>
-        /// Batch mode: <c>Unity -batchmode -projectPath &lt;project&gt; -executeMethod SashaRX.UnityMeshLab.LodDistanceBench.RunBatch
+        /// Batch mode: <c>Unity -batchmode -projectPath &lt;project&gt; -executeMethod SashaRX.MeshLab.LodDistanceBench.RunBatch
         /// [-lodBenchSamples 9] [-lodBenchReport &lt;file&gt;] -logFile -</c>. Measures on the calling thread (no editor to keep
         /// free), logs the report, writes it to the file when given, and exits by <see cref="Result.Failure"/>: 1 when a number
         /// or a level differed, a Burst call ran as its C# stand-in, or a measure (any thread count included) ran no compiled

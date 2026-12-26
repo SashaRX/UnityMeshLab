@@ -2,7 +2,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Retains the old window type so saved layouts can migrate to the Mesh Lab tab.
     public sealed class TextureChannelPackerWindow : EditorWindow

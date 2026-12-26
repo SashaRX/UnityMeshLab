@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Guarded free-boundary distortion proposals for joined UV charts. Works on
     /// compact UV topology so seam/tangent copies remain exactly colocal. Does not

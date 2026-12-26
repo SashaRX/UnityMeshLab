@@ -4,7 +4,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The submeshes of a mesh as weld and symmetry-split passes edit them:

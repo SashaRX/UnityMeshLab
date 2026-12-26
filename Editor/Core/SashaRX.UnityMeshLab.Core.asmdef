@@ -1,6 +1,6 @@
 {
   "name": "SashaRX.UnityMeshLab.Core",
-  "rootNamespace": "SashaRX.UnityMeshLab",
+  "rootNamespace": "SashaRX.MeshLab",
   "references": [],
   "includePlatforms": [
     "Editor"

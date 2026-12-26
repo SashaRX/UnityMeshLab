@@ -4,7 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The region asked for needs more cells than the limit allows: fewer zones at once, or a larger cell.
     internal sealed class ProbeGridTooLargeException : InvalidOperationException

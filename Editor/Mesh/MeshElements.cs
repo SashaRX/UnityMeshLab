@@ -2,7 +2,7 @@
 // (an element as 3ds Max and Maya name it). Pure data, safe on a worker.
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class MeshElements
     {

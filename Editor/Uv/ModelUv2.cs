@@ -5,7 +5,7 @@
 using System.Collections.Generic;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What making a model's lightmap UV came to.</summary>
     internal sealed class ModelUv2

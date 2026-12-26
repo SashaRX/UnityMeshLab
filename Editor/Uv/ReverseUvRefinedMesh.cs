@@ -5,7 +5,7 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Barycentric subdivision of a detached mesh. Original corners keep
     /// their attribute bytes; new corners interpolate every channel in its format.

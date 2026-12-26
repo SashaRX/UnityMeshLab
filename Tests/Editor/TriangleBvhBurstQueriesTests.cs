@@ -2,7 +2,7 @@ using System;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // LOD Gen's level distance through the Burst kernel (TriangleBvhAcceleration) against the C# walk: the same number to
     // the bit, on a whole surface and on one in separate parts (each counting at most its radius). Ignored without

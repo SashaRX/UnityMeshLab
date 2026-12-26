@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The Visibility tab's settings: each box knows whether it is at its defaults, and the player's movement is read from its values.</summary>
     public sealed class VisibilitySettingsTests

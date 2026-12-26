@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Geometric association to synthetic support patches after voxelization
     /// and collapse. Zero is original; -1 is mixed/uncertain; positive IDs are patches.

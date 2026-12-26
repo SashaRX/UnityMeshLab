@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab {
+namespace SashaRX.MeshLab {
     /// <summary>
     /// P/Invoke binding for the foil UV unwrapper bridge (meshlab_foil, built from Native~/foil).
     /// Signatures match Native~/foil/src/lib.rs exactly; change both together and bump the ABI version.

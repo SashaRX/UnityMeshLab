@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // VisibilityWalls: the colliders that stop the player as triangles in a tree, tested on any thread with no physics ray.
     public sealed class VisibilityWallsTests

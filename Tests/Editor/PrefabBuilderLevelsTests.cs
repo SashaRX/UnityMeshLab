@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // LOD Setup's names and LOD levels written at the level Names & LOD levels picks: the
     // instance's overrides, or the prefab the instance comes from, loaded, edited and saved.

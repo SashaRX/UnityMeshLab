@@ -18,7 +18,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A model instance whose pivot can move, as read once for the Pivot tab.</summary>
     internal sealed class PivotTarget

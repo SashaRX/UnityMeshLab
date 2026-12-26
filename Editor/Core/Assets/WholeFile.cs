@@ -16,7 +16,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class WholeFile
     {

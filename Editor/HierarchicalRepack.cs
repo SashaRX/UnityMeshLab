@@ -31,7 +31,7 @@ using System.Text;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class HierarchicalRepack
     {
