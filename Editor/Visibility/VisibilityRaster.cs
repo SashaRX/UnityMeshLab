@@ -102,7 +102,6 @@ namespace SashaRX.MeshLab
             bool there, dropped;
             // The batches given up whose answers are still on their way, of every run.
             internal static int Draining { get; private set; }
-            static void CountDraining(int by) => Draining += by;
 
             internal Flight(Rows rows, int first, int count)
             {
@@ -129,10 +128,10 @@ namespace SashaRX.MeshLab
                 there = true;
                 if (dropped)
                 {
-                    EditorApplication.update -= CheckDropped;
+                    OnUpdate(CheckDropped, false);
                     AssemblyReloadEvents.beforeAssemblyReload -= FinishDropped;
                     EditorApplication.quitting -= FinishDropped;
-                    CountDraining(-1);
+                    Draining--;
                     Rows.seen.Release();
                     return;
                 }
@@ -161,11 +160,18 @@ namespace SashaRX.MeshLab
                 if (dropped) return;
                 dropped = true;
                 if (there) { Rows.seen.Release(); return; }
-                CountDraining(1);
-                EditorApplication.update += CheckDropped;
+                Draining++;
+                OnUpdate(CheckDropped, true);
                 AssemblyReloadEvents.beforeAssemblyReload += FinishDropped;
                 EditorApplication.quitting += FinishDropped;
                 if (shuttingDown) FinishDropped();
+            }
+
+            // The editor's update is a static field, not an event.
+            static void OnUpdate(EditorApplication.CallbackFunction check, bool asked)
+            {
+                if (asked) EditorApplication.update += check;
+                else EditorApplication.update -= check;
             }
 
             void CheckDropped()
