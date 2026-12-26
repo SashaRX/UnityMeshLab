@@ -1,8 +1,14 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.Profiling;
+using UnityEngine.Rendering;
+using UnityEngine.TestTools;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -322,6 +328,200 @@ namespace SashaRX.MeshLab.Tests
             if (sealedOpening) Assert.IsNull(readback.eyes[0], "The sealed wall must hide the target in the actual GPU result.");
             // A miss is deterministic in the injected tests above; raster coverage can differ across graphics APIs.
             if (readback.eyes[0] == null) Assert.AreEqual(8224L, progress.rays);
+        }
+
+        const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+
+        static T Field<T>(VisibilityRaster raster, string name) =>
+            (T)typeof(VisibilityRaster).GetField(name, Private).GetValue(raster);
+
+        // Deliberately omit the callback. Completion of the native request must be enough, even after the tab is gone.
+        [UnityTest]
+        public IEnumerator CancelWithThreeMissingCallbacksReclaimsOnlyCompletedBuffers()
+        {
+            if (!SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires asynchronous readback.");
+            var scene = VisibilityGpuFixture.Scene();
+            var flights = new List<VisibilityRaster.Flight>();
+            using (var raster = VisibilityRaster.TryCreate(scene, scene.ground, VisibilityGpuFixture.Settings(),
+                new VisibilityProgress(), null, true, out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                var queue = Field<Queue<VisibilityRaster.Flight>>(raster, "flying");
+                var free = Field<Stack<VisibilityRaster.Rows>>(raster, "free");
+                Assert.AreEqual(3, free.Count);
+                while (free.Count > 0)
+                {
+                    var rows = free.Pop();
+                    rows.read[0] = 123;
+                    var flight = new VisibilityRaster.Flight(rows, flights.Count, 1);
+                    var request = AsyncGPUReadback.Request(rows.seen, 4, 0);
+                    typeof(VisibilityRaster.Flight).GetField("request", Private).SetValue(flight, request);
+                    flights.Add(flight);
+                    queue.Enqueue(flight);
+                }
+                raster.Dispose();
+                Assert.AreEqual(3, VisibilityRaster.Flight.Draining);
+                foreach (var flight in flights) Assert.IsTrue(flight.Rows.seen.IsValid());
+                using var retry = VisibilityRaster.TryCreate(scene, scene.ground, VisibilityGpuFixture.Settings(),
+                    new VisibilityProgress(), null, true, out string reason);
+                Assert.IsNull(retry);
+                StringAssert.Contains("pending", reason);
+            }
+            double until = EditorApplication.timeSinceStartup + 10;
+            while (VisibilityRaster.Flight.Draining > 0)
+            {
+                Assert.Less(EditorApplication.timeSinceStartup, until, "No callback and no further raster.Step.");
+                yield return null;
+            }
+            foreach (var flight in flights)
+            {
+                Assert.IsFalse(flight.Rows.seen.IsValid());
+                flight.Answer(default); // a late duplicate, after the request data have expired
+                flight.Drop(false);
+                Assert.AreEqual(123u, flight.Rows.read[0]);
+            }
+            Assert.AreEqual(0, VisibilityRaster.Flight.Draining);
+        }
+
+        [Test]
+        public void ShortReadbackCannotPublishOldBitsAndTeardownDrainsTheOtherRequest()
+        {
+            if (!SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires asynchronous readback.");
+            var scene = VisibilityGpuFixture.Scene();
+            var settings = VisibilityGpuFixture.Settings();
+            var pieces = VisibilityPieces.Of(scene, settings.maxDistance);
+            using var raster = VisibilityRaster.TryCreate(scene, scene.ground, settings,
+                new VisibilityProgress(), pieces, true, out string why);
+            Assert.IsNotNull(raster, why);
+            while (pieces.Count > 0) raster.Step(0);
+            var free = Field<Stack<VisibilityRaster.Rows>>(raster, "free");
+            var queue = Field<Queue<VisibilityRaster.Flight>>(raster, "flying");
+            var shortAnswer = new VisibilityRaster.Flight(free.Pop(), 0, 2);
+            shortAnswer.Rows.read[1] = 77;
+            queue.Enqueue(shortAnswer);
+            typeof(VisibilityRaster.Flight).GetField("expected", Private).SetValue(shortAnswer, 2);
+            var request = AsyncGPUReadback.Request(shortAnswer.Rows.seen, 4, 0);
+            request.WaitForCompletion();
+            shortAnswer.Answer(request);
+            Assert.IsFalse(request.hasError);
+            Assert.IsTrue(shortAnswer.There());
+            Assert.IsNotNull(shortAnswer.Error);
+            Assert.Throws<InvalidOperationException>(() => raster.Step(0));
+            var pending = new VisibilityRaster.Flight(free.Pop(), 2, 1);
+            pending.Ask(1);
+            queue.Enqueue(pending);
+            typeof(VisibilityRaster).GetMethod("Shutdown", Private).Invoke(raster, null);
+            Assert.IsFalse(pending.Rows.seen.IsValid());
+            Assert.IsFalse(shortAnswer.Rows.seen.IsValid());
+            Assert.AreEqual(0, VisibilityRaster.Flight.Draining);
+        }
+
+        // Time only the main-thread Step calls. Frames between them and memory sampling are outside that interval.
+        sealed class Steps
+        {
+            readonly List<double> ms = new List<double>();
+            readonly long before = Profiler.GetTotalAllocatedMemoryLong();
+            long peak;
+
+            internal bool Run(VisibilityRaster raster)
+            {
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                bool done = raster.Step(.002);
+                ms.Add((System.Diagnostics.Stopwatch.GetTimestamp() - start) * 1000d / System.Diagnostics.Stopwatch.Frequency);
+                peak = Math.Max(peak, Profiler.GetTotalAllocatedMemoryLong());
+                return done;
+            }
+
+            internal void Report(string mode)
+            {
+                ms.Sort();
+                TestContext.Out.WriteLine($"Visibility {mode} device={SystemInfo.graphicsDeviceName} api={SystemInfo.graphicsDeviceType} " +
+                    $"steps={ms.Count} p95_ms={ms[(int)Math.Ceiling(.95 * ms.Count) - 1]:F3} max_ms={ms[ms.Count - 1]:F3} " +
+                    $"unity_bytes_before={before} sampled_peak={peak} after_dispose={Profiler.GetTotalAllocatedMemoryLong()}");
+            }
+        }
+
+        // The tab takes the answers on a later step than it asks, several batches on their way at once and as large as the
+        // time allows. More eyes see the panel than are kept for an object, and which are kept depends on their order.
+        [UnityTest]
+        public IEnumerator AnswersTakenOnALaterStepAreTheOnesWaitedFor()
+        {
+            if (!SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Requires asynchronous readback.");
+            var scene = VisibilityGpuFixture.Scene();
+            var settings = VisibilityGpuFixture.Settings();
+            scene.ground = new Vector3[400];
+            for (int i = 0; i < scene.ground.Length; i++)
+                scene.ground[i] = new Vector3(-1f + i % 20 * .1f, 1f + i / 20 * .07f - settings.eyeHeight, 3f + i % 7 * .5f);
+            var full = VisibilityGpuFixture.Run(scene, settings, out _);
+            var eyes = scene.eyes;
+            Assert.AreEqual(400, eyes.Length);
+            var sync = new Steps();
+            VisibilitySeen waitedFor, deferred;
+            using (var raster = VisibilityRaster.TryCreate(scene, eyes, settings, new VisibilityProgress(), out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                double until = EditorApplication.timeSinceStartup + 60;
+                while (!sync.Run(raster))
+                {
+                    Assert.Less(EditorApplication.timeSinceStartup, until);
+                    yield return null;
+                }
+                waitedFor = raster.Result();
+            }
+            sync.Report("sync");
+            Assert.IsNotNull(waitedFor.eyes[0], "Every eye stands before the panel.");
+            Assert.GreaterOrEqual(waitedFor.eyes[0].Length, VisibilityRaster.EyesKept);
+
+            // Cancel as soon as an asynchronous batch is queued, independent of GPU speed.
+            List<ComputeBuffer> cancelled;
+            using (var raster = VisibilityRaster.TryCreate(scene, eyes, settings, new VisibilityProgress(), null, true, out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                cancelled = Field<List<VisibilityRaster.Rows>>(raster, "buffers").ConvertAll(row => row.seen);
+                var queue = Field<Queue<VisibilityRaster.Flight>>(raster, "flying");
+                double until = EditorApplication.timeSinceStartup + 60;
+                while (queue.Count == 0)
+                {
+                    Assert.IsFalse(raster.Step(.002), "The whole fixture ran synchronously.");
+                    Assert.Less(EditorApplication.timeSinceStartup, until);
+                    if (queue.Count == 0) yield return null;
+                }
+            }
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (cancelled.Exists(buffer => buffer.IsValid()))
+            {
+                Assert.Less(EditorApplication.timeSinceStartup, deadline, "Cancelled buffers still live.");
+                yield return null;
+            }
+
+            var asyncSteps = new Steps();
+            var progress = new VisibilityProgress();
+            using (var raster = VisibilityRaster.TryCreate(scene, eyes, settings, progress, null, true, out string why))
+            {
+                Assert.IsNotNull(raster, why);
+                double until = EditorApplication.timeSinceStartup + 60;
+                var queue = Field<Queue<VisibilityRaster.Flight>>(raster, "flying");
+                bool sent = false;
+                while (!asyncSteps.Run(raster))
+                {
+                    sent |= queue.Count > 0;
+                    Assert.Less(EditorApplication.timeSinceStartup, until, $"{progress.done} of {eyes.Length} eyes were answered for.");
+                    yield return null;
+                }
+                Assert.IsTrue(sent, "An async comparison requires an actual readback.");
+                Assert.AreEqual(eyes.Length, progress.done);
+                deferred = raster.Result();
+                CollectionAssert.AreEqual(waitedFor.eyes[0], deferred.eyes[0]);
+                Assert.AreEqual(waitedFor.pixelAngle, deferred.pixelAngle);
+            }
+            asyncSteps.Report("async");
+            var a = VisibilityGpuFixture.Run(scene, settings, out var syncProgress, (points, token) => waitedFor);
+            var b = VisibilityGpuFixture.Run(scene, settings, out var asyncProgress, (points, token) => deferred);
+            Assert.AreEqual(full.state, a.state);
+            Assert.AreEqual(a.state, b.state);
+            Assert.AreEqual(a.seen, b.seen);
+            Assert.AreEqual(a.nearestSeen, b.nearestSeen, 1e-4f);
+            Assert.AreEqual(syncProgress.rays, asyncProgress.rays);
         }
     }
 

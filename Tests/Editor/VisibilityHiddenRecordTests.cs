@@ -142,6 +142,43 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AFileThatNamesAnObjectTwiceIsReadAsOneEntry()
+        {
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(VisibilityHiddenRecord.PathFor(folder, Scene), "{\"entries\":[{\"id\":\"A\",\"renderers\":[\"r1\"]},{\"id\":\"A\",\"renderers\":[\"r2\"]}]}");
+            var record = VisibilityHiddenRecord.Load(folder, Scene);
+            CollectionAssert.AreEquivalent(new[] { "r1", "r2" }, record.entries.Single().renderers);
+            Assert.IsTrue(record.Remove("A"));
+            Assert.IsEmpty(record.entries);
+        }
+
+        [Test]
+        public void TheIdsOfManyObjectsAreAskedForAFewAStep()
+        {
+            var objects = new List<Object>();
+            for (int i = 0; i < 2 * VisibilityHiddenRecord.IdsAtOnce + 1; i++) objects.Add(new GameObject("Asked " + i));
+            var ids = new Dictionary<Object, string>();
+            try
+            {
+                using (var steps = VisibilityHiddenRecord.Asking(objects, ids))
+                {
+                    Assert.IsTrue(steps.MoveNext());
+                    Assert.AreEqual(VisibilityHiddenRecord.IdsAtOnce, ids.Count);
+                    // Deleted by the user while the editor is live.
+                    Object.DestroyImmediate(objects[objects.Count - 1]);
+                    Assert.IsTrue(steps.MoveNext());
+                    while (steps.MoveNext()) Assert.LessOrEqual(steps.Current, 1f);
+                }
+                Assert.AreEqual(2 * VisibilityHiddenRecord.IdsAtOnce, ids.Count, "Every one that is there.");
+            }
+            finally
+            {
+                foreach (var asked in objects)
+                    if (asked != null) Object.DestroyImmediate(asked);
+            }
+        }
+
+        [Test]
         public void ADamagedFileIsSetAsideAndReadAsEmpty()
         {
             Directory.CreateDirectory(folder);
@@ -172,7 +209,9 @@ namespace SashaRX.MeshLab.Tests
             {
                 var renderer = go.AddComponent<MeshRenderer>();
                 Assert.IsNull(VisibilityHiddenRecord.IdOf(go));
-                Assert.IsNull(VisibilityHiddenRecord.EntryFor(go, new List<Renderer> { renderer }, "Unsaved", "Never seen"));
+                var ids = new Dictionary<Object, string>();
+                VisibilityHiddenRecord.Ask(new Object[] { go, renderer }, ids);
+                Assert.IsNull(VisibilityHiddenRecord.EntryFor(go, new List<Renderer> { renderer }, "Unsaved", "Never seen", ids));
             }
             finally
             {

@@ -183,7 +183,7 @@ What you turned off earlier is not looked at again, and it hides nothing. After 
 | **Spacing, m** | How far apart the places stand. Edges: near walls, 1 at first. Open: the most in the open, 3. With Denser at edges off there is one number. Smaller finds more narrow views and takes longer. The least is 0.25. |
 | **Walk into rooms** | On at first. Adds the rooms behind doors when the NavMesh ends at the door. |
 | **Show places** | Off at first. Draws the places in the Scene view and counts them. The same button stands over the result. |
-| **Read Again** | Beside the count. Reads anew where the player walks. Press it when "The scene changed:" stands before the count, or when the lines missed a change. |
+| **Read Again** | Beside the count. Reads anew where the player walks. Press it when "The scene changed:" stands before the count, or when the lines missed a change. With **Show places** off it stands there once a run has read where the player walks: later runs take what was read, and the button makes the next one read anew. |
 
 ### Objects
 

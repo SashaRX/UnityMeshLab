@@ -283,6 +283,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer: a chart that a LOD cut in pieces, a chart whose UV0 moved, tiled models and meshes of thousands of small charts transfer many times faster (a chart of 20,000 triangles in under a second instead of 25), and the LODs of a model share what is worked out from their source.
 - UV2 Transfer: a dense mirrored island is separated into its two halves. It was cut into many sectors, each with a seam and a place of its own in the lightmap.
 - UV2 Transfer: Separate Mirrored Halves works in the background, in Hierarchical UV2 too: a dense model no longer holds the editor, and Cancel stops it in the middle of a mesh.
+- Visibility: with **Show places** off, a run keeps where the player walks and the next one takes it instead of reading it again; **Read Again** stands there too and makes the next run read it anew.
+- Visibility: the end of a run is faster on a level with thousands of never seen objects, where the progress stood at its end while each was checked for lying under the ground.
+- Visibility: the first read of where the player walks is faster on large levels, as its workers no longer wait for each other.
+- Visibility: a large terrain is read in steps, so the editor stays live meanwhile.
+- Prepare: Fix looks through a model's meshes in the background and copies only those with something to mend.
+- Prepare: the Colliders step looks each surface up once for all collision meshes, and the Materials step looks the materials of many slots up at once, so both take less time in a large project.
+- Prepare: a selection of many scene objects is read faster, and the Prepare menu opens faster on one.
+- Prepare on First Import: a project with no recipe that runs on import no longer opens each imported model's importer.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -664,6 +672,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - After a save of generated LODs, writing LOD0's name into the FBX no longer holds the editor: the project is searched and the file edited in the background. Cancel before the file is replaced leaves the name to the next save, which writes it also when the model holds no other edit.
 - After a save of a mesh split by material, large open scenes no longer hold the editor while they are searched for what refers to the parts.
 - Make Lightmap UVs reads the model again without its saved UV2 first. In a model whose collision the sidecar puts at the root, that import left the collision off the root until the model's next import, so after a cancelled run, or one whose result was never saved, colliders in scenes stood shifted. That import now keeps the collision at the root, as every other one does, and so does the model put back after a save that failed.
+- Visibility: places read while a scene had unsaved changes are no longer taken for the scene after those changes were discarded. A run on them could call objects never seen that the player does see.
+- Visibility: starting the rendered views no longer freezes the editor on a large level; the scene is split for them on a worker and handed to the graphics card a piece at a time.
+- Visibility: the editor stays responsive while the views are rendered; it no longer waits for the graphics card after every batch.
+- Visibility: Play Mode started, or the window closed, during a run no longer leaves the level's meshes in memory.
+- Visibility: closing the window ends the reading of the places. It went on unseen, kept other Mesh Lab work waiting, and could keep places of a scene that had changed meanwhile.
+- Visibility: **Turn Off Never Seen** no longer freezes the editor while it notes a long list; it shows its progress and can be cancelled, which leaves everything on.
+- Visibility: the export of a long list no longer holds the editor; it shows its progress and can be cancelled.
+- Visibility: an Undo or a Redo no longer reads the list of what was turned off again and searches the whole scene for it.
+- Visibility: the boxes and the paint of a long list slow the Scene view less.
+- Visibility: trying many values of the player's settings no longer fills the memory with a copy of the places for each, and a save of the scene no longer writes them all to disk.
+- Visibility: the collider meshes of a level no longer stay in memory after another level is opened.
 - Reverse UV with Fill the square keeps the atlas it has already packed when a denser try fails its check; the run ended without lightmap UVs for any LOD.
 - Reverse UV: faces a few millionths of a pixel thick no longer end the run without lightmap UVs for any LOD.
 - Reverse UV: a submesh of lines or points is left out of the result with a warning; it ended the run without lightmap UVs for any LOD.
@@ -677,6 +696,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV2 Transfer and Reverse UV: Cut narrow junctions cuts a chart turned against the UV axes like the same chart unturned; a T of 600 triangles came out in 19 to 52 charts instead of 2.
 - UV2 Transfer: repairing the bad faces of a dense LOD no longer holds the editor, and Cancel leaves the LOD as it was.
 - UV2 Transfer: a mesh repaired for a model that was read again meanwhile no longer stays in memory; the run ends there.
+- Prepare: the editor no longer stands still while a dense model's meshes are checked; they are checked in the background, before the steps and again after the FBX was written.
+- Prepare: a Preview with Scene Cleanup on no longer holds the editor while it looks for the scenes and prefabs that use the model.
+- Prepare: the FBX that Apply has just written is read in the background before Validate checks it again.
+- Prepare: a scene object deleted while its model was being changed, or an error during its run, no longer ends the run without a result; the result says what was changed and which steps were not made.
+- Prepare: when a selected scene object was deleted before its turn, another object of the same name that took its place was prepared instead; the deleted one is now skipped, and the Console names it.
+- Prepare in batch mode: a model whose preparation ends in an error no longer stops the run. The report names it with what was already changed in it, the models after it are prepared, and Unity ends with code 1.
+- Prepare: a finding on an object or mesh with an apostrophe in its name finds it in the Scene view, and a mesh error that Fix cures is recognised there too.
+- Prepare: an error of Validate that a later step of the run may cure is shown as a warning in the step's row and in the table, as the headline counts it.
+- Project Settings: a script reload no longer leaves a copy of the settings object in memory.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 

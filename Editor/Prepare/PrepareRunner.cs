@@ -223,6 +223,24 @@ namespace SashaRX.MeshLab
         internal static IEnumerator<float> ApplySteps(PrepareTarget target, PrepareChain chain, Action<PrepareResult> over)
             => Running(target, chain.Steps, true, true, result => over(Noted(result.From(chain))));
 
+        /// <summary>
+        /// The target's chain applied, or planned, in one call. <paramref name="over"/> hears the result; when an error ends
+        /// the run it hears it as far as it came before the error reaches the caller, and nothing when that was the plan.
+        /// </summary>
+        internal static void Run(PrepareTarget target, PrepareChain chain, bool apply, Action<PrepareResult> over)
+        {
+            using var run = Running(target, chain.Steps, apply, false, result =>
+            {
+                result.From(chain);
+                over(apply ? Noted(result) : result);
+            });
+            while (run.MoveNext()) { /* one call: nothing draws between the steps */ }
+        }
+
+        /// <summary>The result of a run that an error ended in its plan: no step was applied.</summary>
+        internal static PrepareResult StoppedBeforeAnyChange(PrepareTarget target, PrepareChain chain)
+            => Stopped(target, chain.Steps, new List<PrepareStepResult>()).From(chain);
+
         // The parts an Apply added to the FBX are noted: a later export over the file is looked at for them.
         static PrepareResult Noted(PrepareResult result)
         {
@@ -271,55 +289,93 @@ namespace SashaRX.MeshLab
             var done = new List<PrepareStepResult>();
             using (var pass = ImporterPass(ModelContext(target, steps, null), steps, sliced, done, over))
                 while (pass.MoveNext()) yield return pass.Current;
-            using (var rest = ModelHierarchySteps(target, steps, plans, done, over))
+            using (var rest = HierarchySteps(target, steps, plans, done, sliced, over, () => OpenVariant(target, steps)))
                 while (rest.MoveNext()) yield return rest.Current;
         }
 
-        // After a model's importer steps, its variant opened on the reimported model for the rest,
-        // in steps: the variant opened and the checks that waited in one, each step that changes
-        // the hierarchy in its own, the save in the last (a run that is not sliced drains them in
-        // one call). Stopped on the way, the variant is closed unsaved and the result says so.
-        static IEnumerator<float> ModelHierarchySteps(PrepareTarget target, IReadOnlyList<IPrepareStep> steps,
-            List<PrepareStepResult> plans, List<PrepareStepResult> done, Action<PrepareResult> over)
+        // A target's hierarchy opened for the steps that change it: what they work on, how it is saved (null when there is
+        // nowhere to save it; answers why it was not saved, null when it was) and how it is closed.
+        sealed class OpenedHierarchy : IDisposable
+        {
+            readonly Action close;
+
+            internal OpenedHierarchy(PrepareContext context, Func<string> save, Action close) { Context = context; Save = save; this.close = close; }
+
+            internal PrepareContext Context { get; }
+            internal Func<string> Save { get; }
+            public void Dispose() => close();
+        }
+
+        // After a target's importer steps, its hierarchy opened on the reimported model for the rest,
+        // in steps: what the checks that waited read first (ReadAhead, nothing being open meanwhile), the
+        // hierarchy opened and those checks in one, each step that changes the hierarchy in its own, the
+        // save in the last (a run that is not sliced drains them in one call). Stopped on the way, the
+        // hierarchy is closed unsaved and the result says so.
+        static IEnumerator<float> HierarchySteps(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> plans,
+            List<PrepareStepResult> done, bool sliced, Action<PrepareResult> over, Func<OpenedHierarchy> open)
         {
             bool told = false;
             void Over(PrepareResult result) { told = true; over(result); }
             try
             {
                 yield return 1f;
-                using var output = OpenOutput(target, steps);
-                var context = ModelContext(target, steps, output);
-                var rest = steps.Where(s => !(s is IImporterStep)).ToList();
-                var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
-                var rechecked = Pass(context, waited, false);
-                string blocked = Refusal(rechecked, again: true);
-                if (blocked != null)
-                {
-                    string stopped = StoppedAfter(target, steps, done, blocked);
-                    done.AddRange(rechecked);
-                    done.AddRange(rest.Except(waited).Select(s => LeftOut(target, s, blocked)));
-                    Over(NotSaved(new PrepareResult(target, Ordered(steps, done), true), stopped));
-                    yield break;
-                }
-                done.AddRange(rechecked);
+                if (sliced)
+                    using (var read = ReadAhead(target, plans))
+                        while (read.MoveNext()) yield return read.Current;
+                using var opened = open();
+                var refused = Recheck(opened.Context, steps, plans, done, out var left);
+                if (refused != null) { Over(refused); yield break; }
                 var hierarchy = new List<PrepareStepResult>();
-                foreach (var step in rest.Except(waited))
+                foreach (var step in left)
                 {
                     yield return 1f;
                     // Kept out of done until the result: a stop before the save leaves these unsaved.
-                    hierarchy.AddRange(Pass(context, new[] { step }, true));
+                    hierarchy.AddRange(Pass(opened.Context, new[] { step }, true));
                 }
-                var result = new PrepareResult(target, Ordered(steps, done.Concat(hierarchy).ToList()), true);
-                if (output == null || !HasChanges(hierarchy)) { Over(result); yield break; }
-                yield return 1f;
-                if (output.Save(out string error)) { Over(result); yield break; }
-                Over(NotSaved(new PrepareResult(target, Ordered(steps, done.Concat(Unsaved(hierarchy)).ToList()), true),
-                    StoppedAfter(target, steps, done, $"The prefab could not be saved: {error}; apply again to finish")));
+                string unsaved = null;
+                if (opened.Save != null && HasChanges(hierarchy))
+                {
+                    yield return 1f;
+                    unsaved = opened.Save();
+                }
+                if (unsaved == null) Over(new PrepareResult(target, Ordered(steps, done.Concat(hierarchy).ToList()), true));
+                else Over(NotSaved(new PrepareResult(target, Ordered(steps, done.Concat(Unsaved(hierarchy)).ToList()), true),
+                    StoppedAfter(target, steps, done, unsaved)));
             }
             finally
             {
                 if (!told) over(Stopped(target, steps, done));
             }
+        }
+
+        // In a job's run, before the checks that waited: what they read of the model's file, which is another file since the
+        // importer steps wrote it, read on a worker and its meshes checked there, as before the plan (PrepareJob).
+        static IEnumerator<float> ReadAhead(PrepareTarget target, List<PrepareStepResult> plans)
+        {
+            var validate = plans.Where(p => p.Deferred != null).Select(p => p.Step).OfType<ValidateStep>().FirstOrDefault();
+            if (validate == null) yield break;
+            using (var file = ModelFileReads.Prefetch(target.ModelPath, validate.Requirements, FbxSceneFaults.None, 1f))
+                while (file.MoveNext()) yield return file.Current;
+            using (var meshes = ModelChecksAhead.Steps(target, validate.Requirements, 1f))
+                while (meshes.MoveNext()) yield return meshes.Current;
+        }
+
+        // The checks that waited for the reimport, checked again on the reimported model: the run's refusal when one still
+        // has an error, else null with their results in done; left: the steps that change the hierarchy, still to apply.
+        static PrepareResult Recheck(PrepareContext context, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> plans,
+            List<PrepareStepResult> done, out List<IPrepareStep> left)
+        {
+            var rest = steps.Where(s => !(s is IImporterStep)).ToList();
+            var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
+            left = rest.Except(waited).ToList();
+            var rechecked = Pass(context, waited, false);
+            string blocked = Refusal(rechecked, again: true);
+            // A fix that was not written changed nothing: only the refusal is reported then.
+            string stopped = blocked == null ? null : StoppedAfter(context.Target, steps, done, blocked);
+            done.AddRange(rechecked);
+            if (blocked == null) return null;
+            done.AddRange(left.Select(s => LeftOut(context.Target, s, blocked)));
+            return NotSaved(new PrepareResult(context.Target, Ordered(steps, done), true), stopped);
         }
 
         // A prefab: planned on its contents; the steps that change the model it is made from (its file, its importer)
@@ -339,56 +395,19 @@ namespace SashaRX.MeshLab
             var closed = new PrepareContext(target, null, false, "the prefab's contents are closed while its model is changed");
             using (var pass = ImporterPass(closed, steps, sliced, done, over))
                 while (pass.MoveNext()) yield return pass.Current;
-            using (var rest = PrefabHierarchySteps(target, steps, plans, done, over))
+            using (var rest = HierarchySteps(target, steps, plans, done, sliced, over, () => OpenPrefab(target)))
                 while (rest.MoveNext()) yield return rest.Current;
         }
 
-        // RunPrefab's second half in steps: the contents opened and the checks that waited in one,
-        // each step that changes the hierarchy in its own, the save in the last; the contents
-        // are unloaded however it ends, unsaved when it was stopped on the way.
-        static IEnumerator<float> PrefabHierarchySteps(PrepareTarget target, IReadOnlyList<IPrepareStep> steps,
-            List<PrepareStepResult> plans, List<PrepareStepResult> done, Action<PrepareResult> over)
+        static OpenedHierarchy OpenPrefab(PrepareTarget target)
         {
-            bool told = false;
-            void Over(PrepareResult result) { told = true; over(result); }
-            GameObject root = null;
-            try
+            var root = OpenContents(target);
+            string Save()
             {
-                yield return 1f;
-                root = OpenContents(target);
-                var context = new PrepareContext(target, root, false);
-                var rest = steps.Where(s => !(s is IImporterStep)).ToList();
-                var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
-                var rechecked = Pass(context, waited, false);
-                string blocked = Refusal(rechecked, again: true);
-                if (blocked != null)
-                {
-                    string stopped = StoppedAfter(target, steps, done, blocked);
-                    done.AddRange(rechecked);
-                    done.AddRange(rest.Except(waited).Select(s => LeftOut(target, s, blocked)));
-                    Over(NotSaved(new PrepareResult(target, Ordered(steps, done), true), stopped));
-                    yield break;
-                }
-                done.AddRange(rechecked);
-                var hierarchy = new List<PrepareStepResult>();
-                foreach (var step in rest.Except(waited))
-                {
-                    yield return 1f;
-                    // Kept out of done until the result: a stop before the save leaves these unsaved.
-                    hierarchy.AddRange(Pass(context, new[] { step }, true));
-                }
-                var result = new PrepareResult(target, Ordered(steps, done.Concat(hierarchy).ToList()), true);
-                if (!HasChanges(hierarchy)) { Over(result); yield break; }
-                yield return 1f;
-                PrefabUtility.SaveAsPrefabAsset(context.Root, target.AssetPath, out bool saved);
-                Over(saved ? result : NotSaved(new PrepareResult(target, Ordered(steps, done.Concat(Unsaved(hierarchy)).ToList()), true),
-                    StoppedAfter(target, steps, done, "Unity refused to save the prefab")));
+                PrefabUtility.SaveAsPrefabAsset(root, target.AssetPath, out bool saved);
+                return saved ? null : "Unity refused to save the prefab";
             }
-            finally
-            {
-                if (root != null) PrefabUtility.UnloadPrefabContents(root);
-                if (!told) over(Stopped(target, steps, done));
-            }
+            return new OpenedHierarchy(new PrepareContext(target, root, false), Save, () => PrefabUtility.UnloadPrefabContents(root));
         }
 
         // A prefab's contents, opened for its plan and for its steps after the model's.
@@ -437,6 +456,14 @@ namespace SashaRX.MeshLab
         static PrefabOutput OpenOutput(PrepareTarget target, IReadOnlyList<IPrepareStep> steps)
             => steps.OfType<PrefabStep>().Any() ? PrefabOutput.Open(target.AssetPath, PrefabStep.VariantPath(target.AssetPath)) : null;
 
+        // A model's variant for the steps that change its hierarchy; without the Prefab step there is none, and nothing to save.
+        static OpenedHierarchy OpenVariant(PrepareTarget target, IReadOnlyList<IPrepareStep> steps)
+        {
+            var output = OpenOutput(target, steps);
+            string Save() => output.Save(out string error) ? null : $"The prefab could not be saved: {error}; apply again to finish";
+            return new OpenedHierarchy(ModelContext(target, steps, output), output == null ? null : Save, () => output?.Dispose());
+        }
+
         static PrepareContext ModelContext(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, PrefabOutput output)
             => output != null
                 ? new PrepareContext(target, output.Root, false, output.Refusal, output)
@@ -471,26 +498,50 @@ namespace SashaRX.MeshLab
             var done = new List<PrepareStepResult>();
             using (var pass = ImporterPass(context, steps, sliced, done, over))
                 while (pass.MoveNext()) yield return pass.Current;
-            var rest = steps.Where(s => !(s is IImporterStep)).ToList();
-            var waited = rest.Where(s => plans.Any(p => p.Step == s && p.Deferred != null)).ToList();
-            var rechecked = Pass(context, waited, false);
-            string blocked = Refusal(rechecked, again: true);
-            if (blocked != null)
+            using (var rest = ObjectSteps(context, steps, plans, done, sliced, over))
+                while (rest.MoveNext()) yield return rest.Current;
+        }
+
+        // After a scene object's importer steps: the checks that waited and the steps that change the object, which make
+        // their change in one call, so that one Undo step holds it and nothing the user does falls into it.
+        static IEnumerator<float> ObjectSteps(PrepareContext context, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> plans,
+            List<PrepareStepResult> done, bool sliced, Action<PrepareResult> over)
+        {
+            bool told = false;
+            void Over(PrepareResult result) { told = true; over(result); }
+            try
             {
-                // A fix that was not written changed nothing: only the refusal is reported then.
-                string stopped = StoppedAfter(context.Target, steps, done, blocked);
-                done.AddRange(rechecked);
-                done.AddRange(rest.Except(waited).Select(s => LeftOut(context.Target, s, blocked)));
-                over(NotSaved(new PrepareResult(context.Target, Ordered(steps, done), true), stopped));
-                yield break;
+                yield return 1f;
+                if (sliced)
+                    using (var read = ReadAhead(context.Target, plans))
+                        while (read.MoveNext()) yield return read.Current;
+                // The editor was live while the model was changed: the object may be gone, the model's change stands.
+                if (context.Root == null) { Over(Removed(context.Target, steps, done)); yield break; }
+                var refused = Recheck(context, steps, plans, done, out var left);
+                if (refused != null) { Over(refused); yield break; }
+                Undo.IncrementCurrentGroup();
+                int group = Undo.GetCurrentGroup();
+                Undo.SetCurrentGroupName($"Prepare {context.Target.Name}");
+                try
+                {
+                    // Each kept as it ends: an error in one leaves what the ones before it changed in the object, and the result says so.
+                    foreach (var step in left) done.AddRange(Pass(context, new[] { step }, true));
+                }
+                finally { Undo.CollapseUndoOperations(group); }
+                Over(new PrepareResult(context.Target, Ordered(steps, done), true));
             }
-            done.AddRange(rechecked);
-            Undo.IncrementCurrentGroup();
-            int group = Undo.GetCurrentGroup();
-            Undo.SetCurrentGroupName($"Prepare {context.Target.Name}");
-            try { done.AddRange(Pass(context, rest.Except(waited).ToList(), true)); }
-            finally { Undo.CollapseUndoOperations(group); }
-            over(new PrepareResult(context.Target, Ordered(steps, done), true));
+            finally
+            {
+                if (!told) over(Stopped(context.Target, steps, done));
+            }
+        }
+
+        // A run whose scene object was removed while its model was changed: what was changed, and the steps it did not come to.
+        static PrepareResult Removed(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> done)
+        {
+            string why = $"'{target.Name}' was removed from the scene while its model was being changed";
+            var results = steps.Select(s => done.FirstOrDefault(r => r.Step == s) ?? LeftOut(target, s, why)).ToList();
+            return NotSaved(new PrepareResult(target, results, true), StoppedAfter(target, steps, done, why));
         }
 
         // The steps that change the model itself, applied into done. Stopped before the end (Cancel in a sliced
@@ -516,7 +567,9 @@ namespace SashaRX.MeshLab
         static PrepareResult Stopped(PrepareTarget target, IReadOnlyList<IPrepareStep> steps, List<PrepareStepResult> done)
         {
             var results = steps.Select(s => done.FirstOrDefault(r => r.Step == s) ?? LeftOut(target, s, StoppedEarly)).ToList();
-            string changed = HasChanges(done) ? "; what the steps before it changed in the model stays" : "";
+            // Of the hierarchy's steps only a scene object's are among these: a prefab stopped on the way is not saved.
+            string where = done.Any(r => r.Changes && !(r.Step is IImporterStep)) ? "" : " in the model";
+            string changed = HasChanges(done) ? $"; what the steps before it changed{where} stays" : "";
             return NotSaved(new PrepareResult(target, results, true), StoppedEarly + changed);
         }
 
@@ -585,7 +638,7 @@ namespace SashaRX.MeshLab
 
         [MenuItem(MenuRoot + "Preview", true)]
         [MenuItem(MenuRoot + "Apply", true)]
-        static bool HasSelection() => PrepareTarget.FromSelection().Count > 0;
+        static bool HasSelection() => PrepareTarget.AnySelected();
 
         [MenuItem(MenuRoot + "Preview", false, 21)]
         static void PreviewSelection()

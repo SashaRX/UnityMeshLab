@@ -21,7 +21,6 @@ namespace SashaRX.MeshLab.Tests
             var far = new VisibilityResult { state = VisibilityState.Hidden, tooFar = true };
             Assert.AreEqual(UiState.Error, VisibilityPalette.Ui(never));
             Assert.AreEqual(UiState.NotRun, VisibilityPalette.Ui(far));
-            Assert.AreEqual(UiTheme.StateColor(UiState.NotRun), VisibilityPalette.Of(far));
         }
 
         [Test]

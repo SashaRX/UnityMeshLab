@@ -88,6 +88,47 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(PrepareSummary.Cell.Error, summary.rows.Single().cells.Single());
         }
 
+        // A step that changes the model's file and plans the fix of one check on one mesh.
+        sealed class Fixes : IImporterStep
+        {
+            readonly string subject, check;
+            internal Fixes(string subject, string check) { this.subject = subject; this.check = check; }
+            public string Name => FixStep.StepName;
+            public string Purpose => "a test's";
+            public string SkipReason(PrepareContext context) => null;
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, subject, check, "clamped");
+            public void Apply(PrepareContext context, PrepareReport report) => Plan(context, report);
+        }
+
+        sealed class Finds : ICheckStep
+        {
+            readonly string subject, check;
+            internal Finds(string subject, string check) { this.subject = subject; this.check = check; }
+            public string Name => ValidateStep.StepName;
+            public string Purpose => "a test's";
+            public string SkipReason(PrepareContext context) => null;
+            public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Error, subject, check, "outside");
+            public void Apply(PrepareContext context, PrepareReport report) => Plan(context, report);
+        }
+
+        [Test]
+        public void AnErrorAStepOfTheRunMayCure_IsAWarningInTheTable_AsTheHeadlineCountsIt()
+        {
+            var fix = new Fixes("'Seat'", ModelRequirements.LightmapUvCheck);
+            var cured = Run("SM_Bench", new Finds("'Seat'", ModelRequirements.LightmapUvCheck), fix);
+            var stops = Run("SM_Bad", new Finds("'Seat'", ModelRequirements.UnitsCheck), fix);
+
+            var summary = PrepareSummary.Of(new[] { cured, stops });
+
+            Assert.AreEqual(PrepareSummary.Cell.Warning, summary.rows[0].overall, "Apply goes on with it");
+            CollectionAssert.AreEqual(new[] { PrepareSummary.Cell.Warning, PrepareSummary.Cell.WouldChange }, summary.rows[0].cells);
+            StringAssert.Contains("Error: 'Seat'", summary.rows[0].words[0], "what was found reads as it is");
+            Assert.AreEqual(PrepareSummary.Cell.Error, summary.rows[1].overall, "nothing in the run cures it");
+            Assert.AreEqual(PrepareSummary.Cell.Error, summary.rows[1].cells[0]);
+            Assert.AreEqual("Preview: 2 scene objects, 1 would change, 1 would be stopped by errors. Nothing has been changed.",
+                PrepareSummary.Headline("Preview", 2, UiJobOutcome.Done, new[] { cured, stops }, true));
+        }
+
         [Test]
         public void Rows_AreComparedByAColumn()
         {

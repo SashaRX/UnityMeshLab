@@ -5,7 +5,8 @@
 //
 // Every model under the folders (Assets when none are given) that a recipe matches is taken
 // through its chain, as Prepare ▸ Apply would; with -preparePreview each is planned and nothing
-// changes. A model no recipe matches is counted and left. Each result is logged, the report
+// changes. A model no recipe matches is counted and left, and one whose run throws is logged and named in the
+// report as far as it came, the models after it going on. Each result is logged, the report
 // file (when given) holds them all, the table (when given) a row per model and a column per step (PrepareSummary)
 // as CSV, and in batch mode Unity exits with 1 when a model was not
 // applied (in a preview: would not be, an error blocking it) or a folder does not exist, else 0.
@@ -37,15 +38,16 @@ namespace SashaRX.MeshLab
             internal string table;
         }
 
-        /// <summary>A batch run: each prepared model's result, and how many models no recipe matched.</summary>
+        /// <summary>A batch run: each prepared model's result, how many models no recipe matched, and the errors that ended a model's run.</summary>
         internal sealed class Outcome
         {
             internal readonly List<PrepareResult> results = new List<PrepareResult>();
+            internal readonly List<(string path, string message)> errors = new List<(string path, string message)>();
             internal int unmatched;
             internal bool preview;
 
             /// <summary>Whether a model was not applied, or in a preview would not be.</summary>
-            internal bool Failed => results.Any(r => r.Refused != null || (preview && r.BlocksApply));
+            internal bool Failed => errors.Count > 0 || results.Any(r => r.Refused != null || (preview && r.BlocksApply));
         }
 
         /// <summary>The options in <paramref name="args"/>; a name is matched whatever its case.</summary>
@@ -103,21 +105,41 @@ namespace SashaRX.MeshLab
                 .Where(p => AssetImporter.GetAtPath(p) is ModelImporter).Distinct(StringComparer.Ordinal)
                 .OrderBy(p => p, StringComparer.Ordinal).ToList();
 
-        /// <summary>Each model of <paramref name="paths"/> a recipe matches, through its chain: applied, or planned.</summary>
-        internal static Outcome Prepare(IEnumerable<string> paths, IReadOnlyList<PrepareRecipe> recipes, bool apply)
+        /// <summary>
+        /// Each model of <paramref name="paths"/> a recipe matches, through its chain: applied, or planned. An error in one
+        /// model's run is logged and kept with what the run had done by then, and the models after it go on.
+        /// <paramref name="run"/>: PrepareRunner.Run when null.
+        /// </summary>
+        internal static Outcome Prepare(IEnumerable<string> paths, IReadOnlyList<PrepareRecipe> recipes, bool apply,
+            Action<PrepareTarget, PrepareChain, bool, Action<PrepareResult>> run = null)
         {
+            run ??= PrepareRunner.Run;
             var outcome = new Outcome { preview = !apply };
             foreach (string path in paths)
             {
-                var target = PrepareTarget.ForAsset(path);
-                if (target == null) continue;
-                var chain = PrepareRecipes.Chain(target, recipes);
-                if (chain.Recipe == null)
+                PrepareTarget target = null;
+                PrepareChain chain = null;
+                PrepareResult result = null;
+                try
                 {
-                    outcome.unmatched++;
-                    continue;
+                    target = PrepareTarget.ForAsset(path);
+                    if (target == null) continue;
+                    chain = PrepareRecipes.Chain(target, recipes);
+                    if (chain.Recipe == null)
+                    {
+                        outcome.unmatched++;
+                        continue;
+                    }
+                    run(target, chain, apply, r => result = r);
                 }
-                outcome.results.Add(apply ? PrepareRunner.Apply(target, chain) : PrepareRunner.Preview(target, chain));
+                catch (Exception error)
+                {
+                    UvtLog.Error($"[{PrepareRunner.Tag}] {path}: preparing it failed; the models after it go on. {error}");
+                    outcome.errors.Add((path, error.Message));
+                    // An error in the plan has no result: nothing was changed, and the table has its row all the same.
+                    if (result == null && chain != null) result = PrepareRunner.StoppedBeforeAnyChange(target, chain);
+                }
+                if (result != null) outcome.results.Add(result);
             }
             return outcome;
         }
@@ -132,6 +154,8 @@ namespace SashaRX.MeshLab
                     ? $"{models} checked, {changed} would change, {failed} would be stopped by errors"
                     : $"{models} prepared, {changed} changed, {failed} not applied")
                 .Append($", {outcome.unmatched} matched no recipe");
+            if (outcome.errors.Count > 0) text.Append($", {outcome.errors.Count} ended by an error");
+            foreach (var (path, message) in outcome.errors) text.Append($"\n{path}: preparing it failed: {message}");
             foreach (var result in outcome.results) text.Append('\n').Append(result);
             return text.ToString();
         }

@@ -35,13 +35,13 @@ namespace SashaRX.MeshLab
 
         static readonly ConcurrentDictionary<Key, byte> Answers = new ConcurrentDictionary<Key, byte>();
         static long found, made;
+        // How many answers are kept, near enough for the limit: the dictionary's own Count takes every lock it has, and the
+        // workers would stand behind one another at each answer.
+        static int kept;
 
         /// <summary>Answers taken from the memo since the count was last read (Take), and answers made anew.</summary>
         internal static long Found => Interlocked.Read(ref found);
         internal static long Made => Interlocked.Read(ref made);
-
-        /// <summary>How many answers are kept.</summary>
-        internal static int Count => Answers.Count;
 
         /// <summary>The answer kept for the key, if any. Any thread.</summary>
         internal static bool TryGet(in Key key, out byte answer)
@@ -58,8 +58,10 @@ namespace SashaRX.MeshLab
         internal static void Put(in Key key, byte answer)
         {
             Interlocked.Increment(ref made);
-            if (Answers.Count >= MostAnswers) Answers.Clear();
-            Answers[key] = answer;
+            // The one worker that takes the count back to zero empties the memo.
+            if (Volatile.Read(ref kept) >= MostAnswers && Interlocked.Exchange(ref kept, 0) >= MostAnswers) Answers.Clear();
+            if (Answers.TryAdd(key, answer)) Interlocked.Increment(ref kept);
+            else Answers[key] = answer;
         }
 
         /// <summary>The counts since the last call (for the read's report), and starts them again.</summary>
@@ -68,6 +70,7 @@ namespace SashaRX.MeshLab
         /// <summary>Forgets every answer (tests).</summary>
         internal static void Clear()
         {
+            Interlocked.Exchange(ref kept, 0);
             Answers.Clear();
             Take();
         }

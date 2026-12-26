@@ -13,10 +13,8 @@ namespace SashaRX.MeshLab
 {
     internal sealed partial class VisibilityTool
     {
-        // The tab's job looks at the prefabs of the never seen meshes or saves the new ones: not a read of the open scenes.
-        bool removing;
-        // Which of the two, in words.
-        string removingWords;
+        // What the tab's job does when it is none of a run's (StartAside), in words; null: it reads the open scenes for one.
+        string aside;
         // The mostly hidden objects go with the never seen: asked for anew with each result, never kept.
         bool alsoMostly;
         // The listed objects Turn Off takes that are still on, those of them that are mostly hidden, and the listed never seen
@@ -58,16 +56,18 @@ namespace SashaRX.MeshLab
             UiSection.FoldBox("Visibility.NeverSeen", "What to do with never seen objects", () => $"{UiNumber.Count(listedNever)} listed", () =>
             {
                 bool mostly = alsoMostly;
-                UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
-                    () => alsoMostly = UiFields.Check("Mostly hidden too", "On: Turn Off also takes the listed Mostly hidden objects, though the player does see a small part of them. " +
-                        SeenMeans + " Off again with every new result.", alsoMostly),
-                    () => state.keepShadows = UiFields.Check("Keep their shadows", "On: an object turned off goes on casting its shadow (Cast Shadows is set to Shadows Only), " +
-                        "so a roof keeps the sun out of the rooms. Off: its shadow goes with it, and nothing of it is drawn.", state.keepShadows));
+                // What was asked stands until it is done.
+                using (new EditorGUI.DisabledScope(aside != null))
+                    UiFlow.Fields(UiColumns.ResultWidth - UiTheme.SettingsChrome,
+                        () => alsoMostly = UiFields.Check("Mostly hidden too", "On: Turn Off also takes the listed Mostly hidden objects, though the player does see a small part of them. " +
+                            SeenMeans + " Off again with every new result.", alsoMostly),
+                        () => state.keepShadows = UiFields.Check("Keep their shadows", "On: an object turned off goes on casting its shadow (Cast Shadows is set to Shadows Only), " +
+                            "so a roof keeps the sun out of the rooms. Off: its shadow goes with it, and nothing of it is drawn.", state.keepShadows));
                 if (mostly != alsoMostly) CountTurnable();
 
                 string what = alsoMostly ? "Turn Off Never Seen and Mostly Hidden" : "Turn Off Never Seen";
                 if (UiActions.Button($"{what} ({UiNumber.Count(turnable)})…", "Turns off the meshes of these listed objects in the open scenes, after a question. Their objects and colliders stay. " +
-                        (state.keepShadows ? "Their shadows stay." : ShadowsGo), UiRole.Apply, NothingToTurnOff() ?? TurnOffBlockedBy(), GUILayout.ExpandWidth(false)))
+                        (state.keepShadows ? "Their shadows stay." : ShadowsGo), UiRole.Apply, NothingToTurnOff() ?? TurnOffBlockedBy() ?? JobBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(TurnOffNeverSeen);
                 UiStatus.Note("In this scene only. They can be turned back on at any time: Turned off, above the list.");
 
@@ -89,7 +89,8 @@ namespace SashaRX.MeshLab
         // Why renderers cannot be turned off now; null when they can. Turning back on is always allowed.
         string TurnOffBlockedBy()
         {
-            if (Running) return "A calculation is running.";
+            if (Calculating) return "A calculation is running.";
+            if (Busy) return JobBlockedBy;
             return stale && !useStale ? "This result may be out of date: press Calculate, or Use It Anyway over the list." : null;
         }
 
@@ -134,14 +135,40 @@ namespace SashaRX.MeshLab
         // The listed never seen objects (and, asked for, the mostly hidden) turned off, after a question that says what goes.
         void TurnOffNeverSeen()
         {
-            if (!IsActive || TurnOffBlockedBy() != null) return;
+            if (!IsActive || (TurnOffBlockedBy() ?? JobBlockedBy) != null) return;
             if (listDirty) RebuildList();
             var going = listed.FindAll(r => Goes(r) && AnyRendererOn(r.target));
+            var objects = new List<UnityEngine.Object>();
             int renderers = 0;
-            foreach (var (_, own) in RenderersOf(going, false, VisibilityRendererSwitch.Shows)) renderers += own.Count;
+            foreach (var (result, own) in RenderersOf(going, false, VisibilityRendererSwitch.Shows))
+            {
+                if (own.Count == 0) continue;
+                renderers += own.Count;
+                objects.Add(result.target.gameObject);
+                objects.AddRange(own);
+            }
             if (renderers == 0) { SetStatus("The listed never seen objects are off already.", false); return; }
             if (!UiDialogs.Ask("Turn off never seen objects", TurnOffQuestion(going, renderers), "Turn Off", "Cancel")) return;
-            SetRenderers(going, false, "Turn hidden objects off");
+            // Their lasting ids first, a few a step: Unity is slow to give them, and nothing goes off that its record could not
+            // turn back on.
+            var ids = new Dictionary<UnityEngine.Object, string>(objects.Count);
+            StartAside(new UiJob(ToolName).InSlices("Noting the objects to turn off", () => VisibilityHiddenRecord.Asking(objects, ids)),
+                "Turning objects off", (outcome, error) => TurnOffNoted(going, ids, outcome, error));
+        }
+
+        // The editor was live since the question: what is gone or off by now is left out, and a change of the scene counts as
+        // it does before the question.
+        void TurnOffNoted(List<VisibilityResult> going, Dictionary<UnityEngine.Object, string> ids, UiJobOutcome outcome, Exception error)
+        {
+            if (outcome != UiJobOutcome.Done)
+            {
+                SetStatus(outcome == UiJobOutcome.Cancelled ? "Cancelled: nothing was turned off." : "Nothing was turned off: " + error?.Message, outcome == UiJobOutcome.Failed);
+                return;
+            }
+            string blocked = results == null ? "The result is gone with its scenes." : TurnOffBlockedBy();
+            if (blocked != null) { SetStatus("Nothing was turned off. " + blocked, false); return; }
+            going.RemoveAll(r => r.target.gameObject == null || !AnyRendererOn(r.target));
+            Toggle(going, false, "Turn hidden objects off", ids);
             SetStatus($"Turned off {UiNumber.Count(going.Count)} object(s). Save the scene to keep it so. " + (notRemembered == 0
                 ? "Turned off, above the list, turns them back on."
                 : $"{UiNumber.Count(notRemembered)} of them are in a scene that was never saved: only Undo turns those back on."), false);
@@ -180,26 +207,31 @@ namespace SashaRX.MeshLab
             foreach (var (_, own) in RenderersOf(never, false, renderer => true, offCounts: false)) hidden.AddRange(own);
             if (hidden.Count == 0) { SetStatus("No listed object is never seen.", false); return; }
             var plan = new HiddenMeshVariants.Plan();
-            var look = new UiJob(ToolName).InSlices("Looking at the prefabs", () => HiddenMeshVariants.Look(hidden, plan))
-                .Then((outcome, error) => PrefabsSeen(plan, never, outcome, error));
-            StartRemoving(look, "Looking at the prefabs of the never seen objects");
+            StartAside(new UiJob(ToolName).InSlices("Looking at the prefabs", () => HiddenMeshVariants.Look(hidden, plan)),
+                "Looking at the prefabs of the never seen objects", (outcome, error) => PrefabsSeen(plan, never, outcome, error));
         }
 
-        void StartRemoving(UiJob job, string words)
+        // A job of the tab that is no run's: the result it is about is the one shown.
+        void StartAside(UiJob job, string words, Action<UiJobOutcome, Exception> then)
         {
-            removing = true;
-            removingWords = words;
+            job.Then((outcome, error) =>
+            {
+                aside = null;
+                then(outcome, error);
+                // A run that ended meanwhile left the scenes opened or closed since to this.
+                ScenesSettled();
+            });
+            aside = words;
             if (Run(job)) SetStatus(words + "…", false);
             else
             {
-                removing = false;
-                SetStatus(JobBlockedBy ?? "The prefabs could not be made.", true);
+                aside = null;
+                SetStatus(JobBlockedBy ?? words + ": this could not start.", true);
             }
         }
 
         void PrefabsSeen(HiddenMeshVariants.Plan plan, List<VisibilityResult> never, UiJobOutcome outcome, Exception error)
         {
-            removing = false;
             if (outcome != UiJobOutcome.Done)
             {
                 SetStatus(outcome == UiJobOutcome.Cancelled ? "Cancelled." : error?.Message ?? "The prefabs could not be read.", outcome == UiJobOutcome.Failed);
@@ -230,9 +262,8 @@ namespace SashaRX.MeshLab
                 return;
             }
             if (!UiDialogs.Ask("Make prefabs without never seen objects", PrefabQuestion(plan, never), plan.New > 0 ? "Save Prefabs" : "Use Prefabs", "Cancel")) return;
-            var job = new UiJob(ToolName).InSlices("Saving prefabs", () => HiddenMeshVariants.Save(plan))
-                .Then((outcome, error) => Removed(plan.report, outcome, error));
-            StartRemoving(job, plan.New > 0 ? "Saving prefabs" : "Putting the prefabs in place");
+            StartAside(new UiJob(ToolName).InSlices("Saving prefabs", () => HiddenMeshVariants.Save(plan)),
+                plan.New > 0 ? "Saving prefabs" : "Putting the prefabs in place", (outcome, error) => Removed(plan.report, outcome, error));
         }
 
         string PrefabQuestion(HiddenMeshVariants.Plan plan, List<VisibilityResult> never)
@@ -244,7 +275,6 @@ namespace SashaRX.MeshLab
 
         void Removed(HiddenMeshVariants.Report report, UiJobOutcome outcome, Exception error)
         {
-            removing = false;
             // The instances swapped lost their hidden objects: the rows of those are gone with them.
             byObject = null;
             listDirty = true;
@@ -262,7 +292,11 @@ namespace SashaRX.MeshLab
             SceneView.RepaintAll();
         }
 
-        void SetRenderers(IReadOnlyList<VisibilityResult> which, bool on, string undoName)
+        void SetRenderers(IReadOnlyList<VisibilityResult> which, bool on, string undoName) =>
+            Toggle(which, on, undoName, new Dictionary<UnityEngine.Object, string>());
+
+        // ids: the lasting ids of what goes off, as far as they are known (RecordOff).
+        void Toggle(IReadOnlyList<VisibilityResult> which, bool on, string undoName, Dictionary<UnityEngine.Object, string> ids)
         {
             // Check at the mutation boundary as well as in the UI: bulk and row actions must never consume an unfinished
             // calculation, nor one out of date unless the user took it as it is. Hidden results have already exhausted their
@@ -275,7 +309,7 @@ namespace SashaRX.MeshLab
             if (renderers.Count == 0) return;
             Switch(renderers, on, undoName, FormerShadow);
             UvtLog.Info($"[Visibility] {(on ? "Turned on" : "Turned off")} {renderers.Count} renderer(s).");
-            RecordToggle(changed, on);
+            if (!on) RecordOff(changed, ids);
             // One nobody saw stood before nothing anybody saw. Taken as it is after that once, the result is not asked about
             // again for the next one.
             if (!on && changed.Exists(c => c.renderers.Count > 0 && !c.result.NeverSeen) && !(useStale && staleWhy == SeenTurnedOff))
@@ -310,6 +344,7 @@ namespace SashaRX.MeshLab
         ShadowCastingMode FormerShadow(Renderer renderer)
         {
             if (formerShadows.TryGetValue(renderer.GetInstanceID(), out var mode)) return mode;
+            FindIfBack();
             foreach (var row in turnedOffRows)
                 for (int i = 0; i < row.renderers.Length; i++)
                     if (row.renderers[i] == renderer) return row.entry.Former(row.entry.renderers[i]);

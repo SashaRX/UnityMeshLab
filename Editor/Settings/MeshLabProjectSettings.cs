@@ -104,6 +104,16 @@ namespace SashaRX.MeshLab
             finally { foreach (var item in loaded) if (item != null) DestroyImmediate(item); }
         }
 
+        // The object keeps itself from being unloaded (HideAndDontSave), and a reload of the scripts clears the field that
+        // holds it: the next read loads another from the file, which may have changed meanwhile. The one of before is let go,
+        // for Unity's next unload of what nothing refers to, or each reload would leave one more behind. It is not destroyed:
+        // a window closing after this event still reads its settings from it.
+        [InitializeOnLoadMethod]
+        static void LetGoOnReload() => AssemblyReloadEvents.beforeAssemblyReload += () =>
+        {
+            if (s_Instance != null) s_Instance.hideFlags &= ~HideFlags.DontUnloadUnusedAsset;
+        };
+
         public static MeshLabProjectSettings Instance
         {
             get

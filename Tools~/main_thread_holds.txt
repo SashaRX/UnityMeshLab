@@ -86,12 +86,12 @@ Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved coll
 Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | ProjectPrefabs: FindAssets of the prefabs once a job, then the dependency graph an asset a step.
 Editor/Mesh/CollisionRootPlacement.cs | import | 1 | The model's import after its collision placement changed: Unity's import cannot be split.
 Editor/PostprocessorDefineManager.cs | project-scan | 1 | FindAssets of the sidecars by name and type, as Sidecar UV2 Mode is turned off, and once a project after Mesh Lab is updated: which of them keep collision at the root.
-Editor/Prepare/MaterialStep.cs | project-scan | 1 | FindAssets of a material by its slot's name.
+Editor/Prepare/MaterialStep.cs | project-scan | 1 | FindAssets of a material by its slot's name, or of every material once a pass where more than two slots are not connected.
 Editor/Prepare/PrefabStep.cs | import | 2 | The variant opened and saved once (Prepare Apply).
 Editor/Prepare/PrepareBatch.cs | project-scan | 1 | Batch mode (-executeMethod): the models of the folders given.
 Editor/Prepare/PrepareRunner.cs | import | 2 | A prefab asset opened and saved once (Prepare Apply on a prefab).
 Editor/Prepare/PrepareStep.cs | import | 1 | PrepareContext.ImportPending: the model's one import after the importer steps of a pass (Preset and Materials together; was one import each).
-Editor/Prepare/SurfaceBinding.cs | project-scan | 1 | FindAssets of a surface asset by type and name.
+Editor/Prepare/SurfaceBinding.cs | project-scan | 1 | FindAssets of a surface asset by type and name, once a pass per surface.
 Editor/Remesh/RemeshExporter.cs | import | 3 | The remesh save job's imports, each a step of its own: a written map, the prefab saved over the FBX or the meshes.
 Editor/Remesh/RemeshExporter.cs | save-assets | 1 | After the remesh export's assets are written.
 Editor/Textures/TextureChannelPackerPanel.cs | import | 1 | The packed texture's import after its write on a worker.

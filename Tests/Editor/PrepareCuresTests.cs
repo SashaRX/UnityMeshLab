@@ -50,6 +50,9 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(PrepareCures.May(clamp, Error(ModelRequirements.LightmapUvCheck)));
             Assert.IsFalse(PrepareCures.May(clamp, Error(ModelRequirements.LightmapUvCheck, "'Back'")), "another mesh");
             Assert.IsFalse(PrepareCures.May(clamp, Error(ModelRequirements.UnitsCheck, "'Assets/Bench.fbx'")), "another check");
+            var bobs = Step(FixStep.StepName, false, ("'Bob's Seat'", ModelRequirements.LightmapUvCheck));
+            Assert.IsTrue(PrepareCures.May(bobs, Error(ModelRequirements.LightmapUvCheck, "'Bench/Bob's Seat'")), "a name with an apostrophe in it");
+            Assert.IsFalse(PrepareCures.May(bobs, Error(ModelRequirements.LightmapUvCheck, "'Bench/Bob's Back'")), "and another of that kind");
 
             var metres = Step(FixStep.StepName, false, ("'Assets/Bench.fbx'", ModelRequirements.UnitsCheck));
             Assert.IsTrue(PrepareCures.May(metres, Error(ModelRequirements.UnitsCheck, "Assets/Bench.fbx")), "the file it converts, as Validate names it");

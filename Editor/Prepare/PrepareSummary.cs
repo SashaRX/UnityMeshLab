@@ -78,13 +78,22 @@ namespace SashaRX.MeshLab
             for (int c = 0; c < steps.Count; c++)
             {
                 var step = result.Steps.FirstOrDefault(s => s.Step.Name == steps[c]);
-                row.cells[c] = step == null || step.Skipped != null ? Cell.Skipped : Of(step.Report.Level, step.Made);
+                row.cells[c] = step == null ? Cell.Skipped : Of(step);
                 row.words[c] = step == null ? "not reached" : Words(step);
             }
             if (result.Refused != null) row.overall = Cell.Error;
-            else row.overall = result.Reached && !result.NoRecipe ? Of(result.Level, result.ChangesMade) : Cell.Skipped;
+            else if (!result.Reached || result.NoRecipe) row.overall = Cell.Skipped;
+            else row.overall = Of(result.Steps.Select(LevelOf).DefaultIfEmpty(PrepareLevel.Unchanged).Max(), result.ChangesMade);
             return row;
         }
+
+        // The level a step stands at in the run: an error that waits for another step to change the model
+        // (PrepareStepResult.Deferred) stops nothing yet, so it is one to look at, as the headline counts it.
+        static PrepareLevel LevelOf(PrepareStepResult step)
+            => step.Deferred != null && step.Report.Level == PrepareLevel.Error ? PrepareLevel.Warning : step.Report.Level;
+
+        /// <summary>What a step came to for its target, as a cell.</summary>
+        internal static Cell Of(PrepareStepResult step) => step.Skipped != null ? Cell.Skipped : Of(LevelOf(step), step.Made);
 
         /// <summary>
         /// A step's result in words: its summary (with why it was left out, or why its errors wait), then each line of its

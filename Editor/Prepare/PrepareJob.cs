@@ -3,10 +3,11 @@
 // own job (Targets, the steps of a sliced stage); the Prepare menu items and a recipe's Run on First Import, which
 // have no tab to show a result, start it as a job of its own (Start) with each result in the log.
 //
-// A target's turn: the reads its file checks make of the model's FBX on a worker first (ModelFileReads.Prefetch),
-// then a preview in one step, or an Apply in the runner's steps (PrepareRunner.ApplySteps), where a step that
-// changes the model's file and takes time (Fix, Collision) makes its change in steps. Stopped on the way, the
-// target in flight gives its result as far as it came; the targets after it are not reached.
+// A target's turn: the reads its file checks make of the model's FBX on a worker first (ModelFileReads.Prefetch), and
+// the checks of its meshes (ModelChecksAhead), then a preview in one step, or an Apply in the runner's steps
+// (PrepareRunner.ApplySteps), where a step that changes the model's file and takes time (Fix, Collision) makes its
+// change in steps. Stopped on the way, the target in flight gives its result as far as it came; the targets after it
+// are not reached.
 
 using System;
 using System.Collections.Generic;
@@ -52,23 +53,39 @@ namespace SashaRX.MeshLab
 
         static IEnumerator<float> Turn(PrepareTarget target, PrepareChain chain, bool apply, Action<PrepareResult> each)
         {
-            // A scene object removed since the run took it (the editor is live while the run waits its turn).
-            if (target.Kind == PrepareTargetKind.SceneObject && target.SceneObject == null)
+            if (Removed(target)) yield break;
+            try
             {
-                UvtLog.Warn($"[{PrepareRunner.Tag}] a scene object of the run was removed before its turn: it is not prepared");
-                yield break;
+                // The model's FBX read on a worker first, its meshes checked there: the steps below find both done.
+                using (var read = ModelFileReads.Prefetch(target.ModelPath, chain, 0f))
+                    while (read.MoveNext()) yield return read.Current;
+                if (Removed(target)) yield break;
+                using (var meshes = ModelChecksAhead.Steps(target, chain, 0f))
+                    while (meshes.MoveNext()) yield return meshes.Current;
+                if (Removed(target)) yield break;
+                if (!apply)
+                {
+                    each(PrepareRunner.Preview(target, chain));
+                    yield break;
+                }
+                // In steps: a step that reads or writes the model's file does it with the editor drawing meanwhile.
+                using var steps = PrepareRunner.ApplySteps(target, chain, each);
+                while (steps.MoveNext()) yield return steps.Current;
             }
-            // The model's FBX read on a worker first: the file checks of the steps below find it read.
-            using (var read = ModelFileReads.Prefetch(target.ModelPath, chain, 0f))
-                while (read.MoveNext()) yield return read.Current;
-            if (!apply)
+            finally
             {
-                each(PrepareRunner.Preview(target, chain));
-                yield break;
+                ModelChecksAhead.Forget();
+                ModelUsers.Forget();
             }
-            // In steps: a step that reads or writes the model's file does it with the editor drawing meanwhile.
-            using var steps = PrepareRunner.ApplySteps(target, chain, each);
-            while (steps.MoveNext()) yield return steps.Current;
+        }
+
+        // A scene object removed since the run took it: the editor is live while the run waits its turn, and while the
+        // model is read in it.
+        static bool Removed(PrepareTarget target)
+        {
+            if (target.Kind != PrepareTargetKind.SceneObject || target.SceneObject != null) return false;
+            UvtLog.Warn($"[{PrepareRunner.Tag}] '{target.Display}' was removed before its turn: it is not prepared");
+            return true;
         }
 
         /// <summary>
@@ -105,10 +122,6 @@ namespace SashaRX.MeshLab
         }
 
         static void Failed(PrepareTarget target, Exception error)
-            => UvtLog.Error($"[{PrepareRunner.Tag}] {Named(target)}: preparing it failed; the targets after it go on. {error}");
-
-        // A target by name, also one whose scene object is gone by now.
-        static string Named(PrepareTarget target)
-            => target.Kind == PrepareTargetKind.SceneObject && target.SceneObject == null ? "a removed scene object" : target.Display;
+            => UvtLog.Error($"[{PrepareRunner.Tag}] {target.Display}: preparing it failed; the targets after it go on. {error}");
     }
 }

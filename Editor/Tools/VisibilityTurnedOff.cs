@@ -5,6 +5,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -37,6 +38,15 @@ namespace SashaRX.MeshLab
             public string sceneName;
             public DateTime when;
 
+            // The row is of this entry, its renderers to be found.
+            public void Show(VisibilityHiddenRecord.Entry shown, string scene)
+            {
+                entry = shown;
+                sceneName = scene;
+                DateTime.TryParse(shown.when, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out when);
+                renderers = new Renderer[shown.renderers.Count];
+            }
+
             public TurnedOffStatus Status
             {
                 get
@@ -55,31 +65,33 @@ namespace SashaRX.MeshLab
             }
         }
 
-        // The records of the open scenes by scene path, and their rows; read again when a scene opens or closes, after an
-        // Undo, and after the tab turns objects on or off.
+        // The records of the open scenes by scene path, and their rows; read again when a scene opens or closes. What the tab
+        // turns off itself is added to both.
         readonly Dictionary<string, VisibilityHiddenRecord> turnedOffRecords = new Dictionary<string, VisibilityHiddenRecord>();
         readonly List<TurnedOffRow> turnedOffRows = new List<TurnedOffRow>();
         Vector2 turnedOffScroll;
         float turnedOffViewHeight = 300f;
         bool turnedOffQueued;
+        // An Undo since the rows were read may have brought back objects they did not find.
+        bool missingMayBeBack;
         // Each open scene's path as last read: a scene saved under another path (Save As) takes its old record along.
         readonly Dictionary<int, string> turnedOffScenePaths = new Dictionary<int, string>();
 
-        void TurnedOffEvents(bool on)
+        static void TurnedOffEvents(VisibilityTool tab, bool on)
         {
-            EditorSceneManager.sceneOpened -= OnSceneOpened;
-            EditorSceneManager.sceneClosed -= OnSceneClosed;
-            EditorSceneManager.newSceneCreated -= OnSceneCreated;
-            EditorSceneManager.sceneSaved -= OnSceneSaved;
-            Undo.undoRedoPerformed -= QueueTurnedOff;
-            EditorApplication.playModeStateChanged -= OnPlayMode;
+            EditorSceneManager.sceneOpened -= tab.OnSceneOpened;
+            EditorSceneManager.sceneClosed -= tab.OnSceneClosed;
+            EditorSceneManager.newSceneCreated -= tab.OnSceneCreated;
+            EditorSceneManager.sceneSaved -= tab.OnSceneSaved;
+            Undo.undoRedoPerformed -= tab.OnUndo;
+            EditorApplication.playModeStateChanged -= tab.OnPlayMode;
             if (!on) return;
-            EditorSceneManager.sceneOpened += OnSceneOpened;
-            EditorSceneManager.sceneClosed += OnSceneClosed;
-            EditorSceneManager.newSceneCreated += OnSceneCreated;
-            EditorSceneManager.sceneSaved += OnSceneSaved;
-            Undo.undoRedoPerformed += QueueTurnedOff;
-            EditorApplication.playModeStateChanged += OnPlayMode;
+            EditorSceneManager.sceneOpened += tab.OnSceneOpened;
+            EditorSceneManager.sceneClosed += tab.OnSceneClosed;
+            EditorSceneManager.newSceneCreated += tab.OnSceneCreated;
+            EditorSceneManager.sceneSaved += tab.OnSceneSaved;
+            Undo.undoRedoPerformed += tab.OnUndo;
+            EditorApplication.playModeStateChanged += tab.OnPlayMode;
         }
 
         void OnSceneOpened(Scene scene, OpenSceneMode mode)
@@ -100,14 +112,45 @@ namespace SashaRX.MeshLab
             Later(ScenesChanged);
         }
 
+        // An Undo or a Redo of anything in the editor: the records are no part of it, and a row reads its renderers as they are.
+        // Only an object that was gone when the rows were read can stand in the scene again unknown to its row, and it is
+        // looked for when the rows are looked at: Unity goes through the whole scene for it.
+        void OnUndo()
+        {
+            turnableDirty = missingMayBeBack = true;
+            // An object that was gone when the paint looked for its meshes may be there again, too.
+            painted.Clear();
+            // Shown again, the tab reads the records anew (OnActivated).
+            if (!IsActive) return;
+            Repaint();
+            if (state.showTurnedOff) Later(FindIfBack);
+        }
+
+        void FindIfBack()
+        {
+            if (!missingMayBeBack) return;
+            FindMissing();
+            Repaint();
+        }
+
+        // The rows with an object or a renderer that is not there look for theirs again, one batch for all of them.
+        void FindMissing()
+        {
+            missingMayBeBack = false;
+            var rows = turnedOffRows.FindAll(row => row.gameObject == null || Array.Exists(row.renderers, r => r == null));
+            if (rows.Count > 0) FindObjects(rows);
+        }
+
         // What is on in the scene as saved leaves its record (also under a new path, Save As: another file).
         void OnSceneSaved(Scene scene)
         {
-            if (turnedOffScenePaths.TryGetValue(scene.handle, out string was) && !string.IsNullOrEmpty(was) && was != scene.path)
-                CarryRecord(was, scene.path);
-            turnedOffScenePaths[scene.handle] = scene.path;
+            bool known = turnedOffScenePaths.TryGetValue(scene.handle, out string was) && was == scene.path;
+            if (!known && !string.IsNullOrEmpty(was)) CarryRecord(was, scene.path);
+            // The rows are of the records as they are: read now when a scene opened, closed or moved since, else only what was
+            // not there is looked for, so that nothing leaves the record as gone that is back.
+            if (!known || turnedOffQueued || !turnedOffRecords.ContainsKey(scene.path)) RefreshTurnedOff();
+            else FindMissing();
             PruneSaved(scene);
-            QueueTurnedOff();
             // A scene saved for the first time, or under another path: the result can be kept for it now. Only while the scenes
             // loaded are those it was calculated in: with others opened or closed since, it would take the place of theirs.
             string scenes = VisibilityKeptResult.OpenScenes();
@@ -135,29 +178,31 @@ namespace SashaRX.MeshLab
         // The scene was saved: the renderers its record holds that are on now, or gone, are on or gone in the file too and
         // leave the record; an entry with none left goes. Until then a restore (On, Turn All Back On, the result's On, an
         // Undo, by hand) leaves the record as it was, so a scene closed without saving still finds them.
-        static void PruneSaved(Scene scene)
+        void PruneSaved(Scene scene)
         {
-            if (string.IsNullOrEmpty(scene.path)) return;
-            var record = VisibilityHiddenRecord.Load(VisibilityHiddenRecord.Folder, scene.path);
-            if (record.entries.Count == 0) return;
-            var ids = new List<string>();
-            foreach (var entry in record.entries) ids.AddRange(entry.renderers);
-            var objects = VisibilityHiddenRecord.Resolve(ids);
-            var done = new List<(string id, List<string> renderers)>();
-            int at = 0;
-            foreach (var entry in record.entries)
-            {
-                var on = new List<string>();
-                foreach (var rid in entry.renderers)
-                {
-                    var renderer = objects[at++] as Renderer;
-                    if (renderer == null || VisibilityRendererSwitch.Shows(renderer)) on.Add(rid);
-                }
-                if (on.Count > 0) done.Add((entry.id, on));
-            }
+            if (string.IsNullOrEmpty(scene.path) || !turnedOffRecords.TryGetValue(scene.path, out var record)) return;
+            var left = new HashSet<TurnedOffRow>();
             bool changed = false;
-            foreach (var (id, renderers) in done) changed |= record.RemoveRenderers(id, renderers);
+            foreach (var row in turnedOffRows)
+            {
+                if (row.record != record) continue;
+                var off = new List<Renderer>();
+                var done = new List<string>();
+                for (int i = 0; i < row.renderers.Length; i++)
+                {
+                    var renderer = row.renderers[i];
+                    // One moved to another scene has another id there.
+                    if (renderer == null || renderer.gameObject.scene != scene || VisibilityRendererSwitch.Shows(renderer)) done.Add(row.entry.renderers[i]);
+                    else off.Add(renderer);
+                }
+                if (done.Count == 0 || !record.RemoveRenderers(row.entry.id, done)) continue;
+                changed = true;
+                row.renderers = off.ToArray();
+                if (off.Count == 0) left.Add(row);
+            }
             if (!changed) return;
+            turnedOffRows.RemoveAll(left.Contains);
+            Repaint();
             try { record.Save(VisibilityHiddenRecord.Folder); }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
@@ -172,14 +217,14 @@ namespace SashaRX.MeshLab
             turnedOffQueued = true;
             Later(() =>
             {
-                turnedOffQueued = false;
-                RefreshTurnedOff();
+                if (turnedOffQueued) RefreshTurnedOff();
             });
         }
 
         // The open scenes' records read again, their objects found by id: one batch for every scene.
         void RefreshTurnedOff()
         {
+            turnedOffQueued = missingMayBeBack = false;
             turnedOffRecords.Clear();
             turnedOffRows.Clear();
             turnedOffScenePaths.Clear();
@@ -188,8 +233,6 @@ namespace SashaRX.MeshLab
                 var open = SceneManager.GetSceneAt(i);
                 turnedOffScenePaths[open.handle] = open.path;
             }
-            var ids = new List<string>();
-            var rows = new List<TurnedOffRow>();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
@@ -198,27 +241,33 @@ namespace SashaRX.MeshLab
                 turnedOffRecords[scene.path] = record;
                 foreach (var entry in record.entries)
                 {
-                    DateTime.TryParse(entry.when, null, System.Globalization.DateTimeStyles.RoundtripKind, out var when);
-                    rows.Add(new TurnedOffRow { record = record, entry = entry, sceneName = scene.name, when = when, renderers = new Renderer[entry.renderers.Count] });
-                    ids.Add(entry.id);
-                    ids.AddRange(entry.renderers);
+                    var row = new TurnedOffRow { record = record };
+                    row.Show(entry, scene.name);
+                    turnedOffRows.Add(row);
                 }
             }
-            if (ids.Count > 0)
-            {
-                var objects = VisibilityHiddenRecord.Resolve(ids);
-                int at = 0;
-                foreach (var row in rows)
-                {
-                    row.gameObject = objects[at++] as GameObject;
-                    for (int r = 0; r < row.renderers.Length; r++) row.renderers[r] = objects[at++] as Renderer;
-                }
-            }
-            turnedOffRows.AddRange(rows);
-            // An Undo or a save may have turned renderers on or off.
+            if (turnedOffRows.Count > 0) FindObjects(turnedOffRows);
             turnableDirty = true;
             SortTurnedOff();
             Repaint();
+        }
+
+        // The rows' objects and renderers in the open scenes, by the ids their entries hold: one call of Unity's for all of them.
+        static void FindObjects(List<TurnedOffRow> rows)
+        {
+            var ids = new List<string>();
+            foreach (var row in rows)
+            {
+                ids.Add(row.entry.id);
+                ids.AddRange(row.entry.renderers);
+            }
+            var objects = VisibilityHiddenRecord.Resolve(ids);
+            int at = 0;
+            foreach (var row in rows)
+            {
+                row.gameObject = objects[at++] as GameObject;
+                for (int r = 0; r < row.renderers.Length; r++) row.renderers[r] = objects[at++] as Renderer;
+            }
         }
 
         void SortTurnedOff()
@@ -252,34 +301,62 @@ namespace SashaRX.MeshLab
             return record;
         }
 
-        // SetRenderers' renderers by object, kept in the record of the object's scene: added when turned off, dropped when
-        // turned on. An object of a scene never saved has no lasting id and is not kept.
-        // notRemembered counts those: only Undo, or a hand, turns them back on.
+        // Objects of the last Turn Off that no record holds, of a scene never saved: only Undo, or a hand, turns them back on.
         int notRemembered;
 
-        void RecordToggle(List<(VisibilityResult result, List<Renderer> renderers)> changed, bool on)
+        // The renderers just turned off, by object, into the record of the object's scene and the rows. ids: the lasting ids
+        // known already (VisibilityHiddenRecord.Asking); the others are asked for here. One turned on again stays recorded
+        // until the scene is saved so (PruneSaved): an Undo or a scene closed without saving brings its renderers back off.
+        void RecordOff(List<(VisibilityResult result, List<Renderer> renderers)> changed, Dictionary<UnityEngine.Object, string> ids)
         {
+            changed = changed.FindAll(c => c.renderers.Count > 0 && c.result.target.gameObject != null);
+            var unknown = new List<UnityEngine.Object>();
+            foreach (var (result, renderers) in changed)
+            {
+                if (!ids.ContainsKey(result.target.gameObject)) unknown.Add(result.target.gameObject);
+                unknown.AddRange(renderers.FindAll(r => !ids.ContainsKey(r)));
+            }
+            if (unknown.Count > 0) VisibilityHiddenRecord.Ask(unknown, ids);
+
             var touched = new HashSet<VisibilityHiddenRecord>();
-            int unsaved = 0;
+            var rows = new Dictionary<string, TurnedOffRow>();
+            foreach (var row in turnedOffRows) rows[row.entry.id] = row;
+            bool unread = false;
+            notRemembered = 0;
             foreach (var (result, renderers) in changed)
             {
                 var go = result.target.gameObject;
-                if (go == null) continue;
-                string scenePath = go.scene.path;
-                if (string.IsNullOrEmpty(scenePath)) { if (!on && renderers.Count > 0) unsaved++; continue; }
-                var record = RecordOf(scenePath);
-                // Turned on: the entry stays until the scene is saved so (PruneSaved); an Undo or a scene closed
-                // without saving brings the renderers back off, and the record must still hold them then.
-                if (on) continue;
-                if (renderers.Count == 0) continue;
-                var entry = VisibilityHiddenRecord.EntryFor(go, renderers, result.target.path, StateWords(result), formerShadows);
-                if (entry == null) { unsaved++; continue; }
+                var entry = VisibilityHiddenRecord.EntryFor(go, renderers, result.target.path, StateWords(result), ids, formerShadows);
+                if (entry == null) { notRemembered++; continue; }
+                unread |= !turnedOffRecords.ContainsKey(go.scene.path);
+                var record = RecordOf(go.scene.path);
                 record.Add(entry);
                 touched.Add(record);
+                if (!rows.TryGetValue(entry.id, out var row))
+                {
+                    rows[entry.id] = row = new TurnedOffRow { record = record, entry = entry, renderers = Array.Empty<Renderer>() };
+                    turnedOffRows.Add(row);
+                }
+                row.gameObject = go;
+                FillRow(row, entry, renderers, ids);
             }
             SaveRecords(touched);
-            notRemembered = unsaved;
-            RefreshTurnedOff();
+            // A record that was not read with its rows yet may hold more than was added now.
+            if (unread) RefreshTurnedOff();
+            else SortTurnedOff();
+            Repaint();
+        }
+
+        // The row takes the entry its record now holds for the object: the renderers just turned off, and those it held before,
+        // which the row knows.
+        static void FillRow(TurnedOffRow row, VisibilityHiddenRecord.Entry entry, List<Renderer> turnedOff, Dictionary<UnityEngine.Object, string> ids)
+        {
+            var known = new Dictionary<string, Renderer>();
+            for (int i = 0; i < row.renderers.Length; i++) known[row.entry.renderers[i]] = row.renderers[i];
+            foreach (var renderer in turnedOff)
+                if (ids[renderer] != null) known[ids[renderer]] = renderer;
+            row.Show(entry, row.gameObject.scene.name);
+            for (int i = 0; i < row.renderers.Length; i++) known.TryGetValue(entry.renderers[i], out row.renderers[i]);
         }
 
         void SaveRecords(IEnumerable<VisibilityHiddenRecord> records)
@@ -310,6 +387,7 @@ namespace SashaRX.MeshLab
             {
                 state.showTurnedOff = chosen == 1;
                 SaveWindowPreferences();
+                if (state.showTurnedOff) Later(FindIfBack);
             }
             if (!state.showTurnedOff) return false;
             DrawTurnedOff();
@@ -328,7 +406,7 @@ namespace SashaRX.MeshLab
                         UiRole.Apply, off == 0 ? "Nothing in this list is off." : null, GUILayout.ExpandWidth(false)))
                     Later(() => TurnBackOn(new List<TurnedOffRow>(turnedOffRows)));
                 if (UiActions.Button($"Export ({turnedOffRows.Count})…", "Writes this list to a file: CSV for a spreadsheet or JSON for a script.",
-                        UiRole.Neutral, turnedOffRows.Count == 0 ? "Nothing is in this list." : null, GUILayout.ExpandWidth(false)))
+                        UiRole.Neutral, turnedOffRows.Count == 0 ? "Nothing is in this list." : JobBlockedBy, GUILayout.ExpandWidth(false)))
                     ExportMenu(true);
                 if (UiActions.Button($"Forget On or Gone ({done})", "Takes out of this list the objects that are on again (an Undo, by hand) or gone " +
                         "from the scene. The scene does not change.", UiRole.Neutral, done == 0 ? "Every object of this list is still off." : null,
@@ -457,7 +535,7 @@ namespace SashaRX.MeshLab
             view.Frame(bounds, false);
         }
 
-        // The rows' renderers turned back on in one Undo step, and the rows dropped from their records.
+        // The rows' renderers turned back on in one Undo step. The rows stay, On again, until the scene is saved so (PruneSaved).
         void TurnBackOn(IReadOnlyList<TurnedOffRow> rows)
         {
             var renderers = new List<Renderer>();
@@ -470,14 +548,11 @@ namespace SashaRX.MeshLab
                     former[r] = row.entry.Former(row.entry.renderers[i]);
                     renderers.Add(r);
                 }
-            if (renderers.Count > 0)
-            {
-                Switch(renderers, true, "Turn objects back on", r => former[r]);
-                UvtLog.Info($"[Visibility] Turned {renderers.Count} renderer(s) back on from the record.");
-                SceneView.RepaintAll();
-            }
-            // Kept until the scene is saved with them on (PruneSaved): shown On again meanwhile.
-            RefreshTurnedOff();
+            if (renderers.Count == 0) return;
+            Switch(renderers, true, "Turn objects back on", r => former[r]);
+            UvtLog.Info($"[Visibility] Turned {renderers.Count} renderer(s) back on from the record.");
+            SceneView.RepaintAll();
+            Repaint();
         }
 
         void ForgetDone()
@@ -488,12 +563,15 @@ namespace SashaRX.MeshLab
 
         void Forget(IReadOnlyList<TurnedOffRow> rows)
         {
+            // By their ids: the list may have been read anew since the button.
+            var ids = new HashSet<string>();
+            foreach (var row in rows) ids.Add(row.entry.id);
             var touched = new HashSet<VisibilityHiddenRecord>();
-            // A copy: the rows may be the list being read again.
-            foreach (var row in new List<TurnedOffRow>(rows))
-                if (row.record.Remove(row.entry.id)) touched.Add(row.record);
+            foreach (var row in turnedOffRows)
+                if (ids.Contains(row.entry.id) && row.record.Remove(row.entry.id)) touched.Add(row.record);
+            turnedOffRows.RemoveAll(row => ids.Contains(row.entry.id));
             SaveRecords(touched);
-            RefreshTurnedOff();
+            Repaint();
         }
 
         // ── Export ──
@@ -507,11 +585,16 @@ namespace SashaRX.MeshLab
             menu.ShowAsContext();
         }
 
+        // The list as it stands now: the file's place is asked for first, then its rows are read a few a step (Unity is slow to
+        // give the objects' lasting ids) and written on a worker.
         void Export(bool turnedOff, bool json)
         {
+            string busy = JobBlockedBy;
+            if (busy != null) { SetStatus(busy, true); return; }
             if (!turnedOff && listDirty) RebuildList();
-            var rows = turnedOff ? TurnedOffExportRows() : ListedExportRows();
-            if (rows.Count == 0) { SetStatus("Nothing to export.", false); return; }
+            var off = new List<TurnedOffRow>(turnedOffRows);
+            var shown = listed.FindAll(r => r.target.gameObject != null);
+            if ((turnedOff ? off.Count : shown.Count) == 0) { SetStatus("Nothing to export.", false); return; }
             string scenes = OpenSceneNames();
             string list = turnedOff ? "Turned off" : "Visibility result";
             string name = $"Visibility_{(scenes.Length == 0 ? "Untitled" : scenes.Split(',')[0].Trim())}_{(turnedOff ? "TurnedOff" : "Result")}";
@@ -519,18 +602,28 @@ namespace SashaRX.MeshLab
             string folder = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             string path = UiDialogs.SaveFile($"Export {list}", folder, name, extension);
             if (string.IsNullOrEmpty(path)) return;
-            try
+            var rows = new List<VisibilityExport.Row>();
+            string problem = null;
+            StartAside(new UiJob(ToolName)
+                .InSlices("Reading the list", () => turnedOff ? TurnedOffExportRows(off, rows) : ListedExportRows(shown, rows))
+                .OnWorker("Writing the file", _ =>
+                {
+                    try { WholeFile.WriteAllText(path, json ? VisibilityExport.Json(list, scenes, rows) : VisibilityExport.Csv(rows)); }
+                    catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { problem = error.Message; }
+                }), "Exporting the list", (outcome, error) => Exported(path, rows.Count, outcome, problem ?? error?.Message));
+        }
+
+        void Exported(string path, int count, UiJobOutcome outcome, string problem)
+        {
+            if (outcome == UiJobOutcome.Cancelled) { SetStatus("Cancelled.", false); return; }
+            if (problem != null)
             {
-                WholeFile.WriteAllText(path, json ? VisibilityExport.Json(list, scenes, rows) : VisibilityExport.Csv(rows));
-            }
-            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
-            {
-                UvtLog.Warn($"[Visibility] Could not write {path}: {error.Message}");
+                UvtLog.Warn($"[Visibility] Could not write {path}: {problem}");
                 SetStatus($"Could not write {Path.GetFileName(path)}: see the Console.", true);
                 return;
             }
-            UvtLog.Info($"[Visibility] Exported {rows.Count} object(s) to {path}");
-            SetStatus($"Exported {rows.Count} object(s) to {Path.GetFileName(path)}.", false);
+            UvtLog.Info($"[Visibility] Exported {count} object(s) to {path}");
+            SetStatus($"Exported {count} object(s) to {Path.GetFileName(path)}.", false);
         }
 
         static string OpenSceneNames()
@@ -544,62 +637,73 @@ namespace SashaRX.MeshLab
             return string.Join(", ", names);
         }
 
-        // The result as listed now: its states, name and filter, in the list's order.
-        List<VisibilityExport.Row> ListedExportRows()
+        // The listed results as rows, as many a step as objects are asked for their lasting ids at once. One deleted meanwhile
+        // is left out.
+        static IEnumerator<float> ListedExportRows(List<VisibilityResult> shown, List<VisibilityExport.Row> rows)
         {
-            var rows = new List<VisibilityExport.Row>(listed.Count);
-            var objects = new List<UnityEngine.Object>(listed.Count);
-            foreach (var r in listed)
+            var objects = new List<UnityEngine.Object>(VisibilityHiddenRecord.IdsAtOnce);
+            for (int at = 0; at < shown.Count; at += VisibilityHiddenRecord.IdsAtOnce)
             {
-                var go = r.target.gameObject;
-                if (go == null) continue;
-                var size = r.target.bounds.size;
-                rows.Add(new VisibilityExport.Row
+                int first = rows.Count;
+                objects.Clear();
+                for (int i = at; i < shown.Count && i < at + VisibilityHiddenRecord.IdsAtOnce; i++)
                 {
-                    name = r.target.name ?? go.name, path = r.target.path ?? "", scene = go.scene.name, state = StateWords(r),
-                    seenPercent = r.Share * 100f, triangles = r.target.triangleCount, size = Mathf.Max(size.x, Mathf.Max(size.y, size.z)),
-                    centre = r.target.bounds.center, nearestSeen = r.nearestSeen, underGround = r.underGround,
-                    renderers = RendererWords(r.target.renderers),
-                });
-                objects.Add(go);
+                    if (shown[i].target.gameObject == null) continue;
+                    rows.Add(ListedExportRow(shown[i]));
+                    objects.Add(shown[i].target.gameObject);
+                }
+                // An object of a scene never saved has none.
+                var ids = VisibilityHiddenRecord.IdsOf(objects);
+                for (int i = 0; i < ids.Length; i++) rows[first + i].id = ids[i] ?? "";
+                yield return (float)at / shown.Count;
             }
-            // The ids in one batch: an object of a scene never saved has none.
-            var ids = new GlobalObjectId[objects.Count];
-            GlobalObjectId.GetGlobalObjectIdsSlow(objects.ToArray(), ids);
-            for (int i = 0; i < rows.Count; i++)
-                if (!string.IsNullOrEmpty(((GameObject)objects[i]).scene.path) && ids[i].targetObjectId != 0)
-                    rows[i].id = ids[i].ToString();
-            return rows;
         }
 
-        List<VisibilityExport.Row> TurnedOffExportRows()
+        static VisibilityExport.Row ListedExportRow(VisibilityResult r)
         {
-            var rows = new List<VisibilityExport.Row>(turnedOffRows.Count);
-            foreach (var t in turnedOffRows)
+            var go = r.target.gameObject;
+            var size = r.target.bounds.size;
+            return new VisibilityExport.Row
             {
-                var row = new VisibilityExport.Row
-                {
-                    name = t.entry.name ?? "", path = t.entry.path ?? "", scene = t.sceneName ?? "", state = t.entry.state ?? "",
-                    renderers = t.Status == TurnedOffStatus.Off ? RendererWords(t.renderers)
-                        : t.Status == TurnedOffStatus.OnAgain ? "On again" : "Gone",
-                    turnedOff = t.entry.when ?? "", id = t.entry.id ?? "",
-                };
-                bool any = false;
-                Bounds bounds = default;
-                foreach (var r in t.renderers)
-                {
-                    if (r == null) continue;
-                    if (any) bounds.Encapsulate(r.bounds);
-                    else { bounds = r.bounds; any = true; }
-                }
-                if (any)
-                {
-                    row.centre = bounds.center;
-                    row.size = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
-                }
-                rows.Add(row);
+                name = r.target.name ?? go.name, path = r.target.path ?? "", scene = go.scene.name, state = StateWords(r),
+                seenPercent = r.Share * 100f, triangles = r.target.triangleCount, size = Mathf.Max(size.x, Mathf.Max(size.y, size.z)),
+                centre = r.target.bounds.center, nearestSeen = r.nearestSeen, underGround = r.underGround,
+                renderers = RendererWords(r.target.renderers),
+            };
+        }
+
+        static IEnumerator<float> TurnedOffExportRows(List<TurnedOffRow> off, List<VisibilityExport.Row> rows)
+        {
+            foreach (var row in off)
+            {
+                rows.Add(TurnedOffExportRow(row));
+                yield return (float)rows.Count / off.Count;
             }
-            return rows;
+        }
+
+        static VisibilityExport.Row TurnedOffExportRow(TurnedOffRow t)
+        {
+            var row = new VisibilityExport.Row
+            {
+                name = t.entry.name ?? "", path = t.entry.path ?? "", scene = t.sceneName ?? "", state = t.entry.state ?? "",
+                renderers = t.Status == TurnedOffStatus.Off ? RendererWords(t.renderers)
+                    : t.Status == TurnedOffStatus.OnAgain ? "On again" : "Gone",
+                turnedOff = t.entry.when ?? "", id = t.entry.id ?? "",
+            };
+            bool any = false;
+            Bounds bounds = default;
+            foreach (var r in t.renderers)
+            {
+                if (r == null) continue;
+                if (any) bounds.Encapsulate(r.bounds);
+                else { bounds = r.bounds; any = true; }
+            }
+            if (any)
+            {
+                row.centre = bounds.center;
+                row.size = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
+            }
+            return row;
         }
 
         // On, Off or Partly off, by the renderers that are still there.

@@ -11,6 +11,9 @@ standard Unity Hub installation of Unity 6000.2.6f2 on Windows.
 .PARAMETER ArtifactsPath
 Parent directory for a new GUID-named results folder. Defaults to the temporary
 project's Results directory. Existing files are never overwritten.
+.PARAMETER CaptureProfile
+Record the Unity CPU timeline in profile.raw and memory statistics in unity.log.
+This includes project import. Use a separate run for unprofiled timings.
 .PARAMETER TimeoutSeconds
 Maximum time for package import, compilation and tests, in seconds.
 .EXAMPLE
@@ -27,7 +30,8 @@ param(
     [string]$PackagePath = (Split-Path -Parent $PSScriptRoot),
     [string]$UnityEditor = $(if ($env:UNITY_EDITOR_PATH) { $env:UNITY_EDITOR_PATH } else { "$env:ProgramFiles\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe" }),
     [string]$ArtifactsPath,
-    [ValidateRange(60, 7200)][int]$TimeoutSeconds = 1200
+    [ValidateRange(60, 7200)][int]$TimeoutSeconds = 1200,
+    [switch]$CaptureProfile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -38,13 +42,13 @@ if ($navPackageInfo.name -ne 'com.sasharx.unitymeshlab') { throw 'PackagePath mu
 $navExpectedCases = [ordered]@{
     'SashaRX.MeshLab.Tests.VisibilityNavMeshTests' = 11
     'SashaRX.MeshLab.Tests.ProbeNavMeshCaptureTests' = 13
-    'SashaRX.MeshLab.Tests.VisibilityAnalysisTests' = 28
+    'SashaRX.MeshLab.Tests.VisibilityAnalysisTests' = 29
     'SashaRX.MeshLab.Tests.VisibilityRoomWalkTests' = 10
     'SashaRX.MeshLab.Tests.VisibilityRoomWalkPhysicsTests' = 12
     'SashaRX.MeshLab.Tests.VisibilityParkourTests' = 15
     'SashaRX.MeshLab.Tests.VisibilityWalkingReadTests' = 10
     'SashaRX.MeshLab.Tests.VisibilityWallsTests' = 4
-    'SashaRX.MeshLab.Tests.VisibilityIncrementalTests' = 8
+    'SashaRX.MeshLab.Tests.VisibilityIncrementalTests' = 9
     'SashaRX.MeshLab.Tests.VisibilityCacheIntegrationTests' = 6
 }
 foreach ($navFixture in $navExpectedCases.Keys) {
@@ -116,6 +120,7 @@ $navFilter = $navExpectedCases.Keys -join ';'
     unityEditor = $navUnity
     requiredUnityVersion = '6000.2.6f2'
     testFilter = $navFilter
+    captureProfile = [bool]$CaptureProfile
     expectedCases = $navExpectedCases
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $navResults 'run-info.json') -Encoding UTF8
 $navHashes = @(Get-ChildItem -LiteralPath $navSnapshot -Recurse -File | Where-Object {
@@ -132,6 +137,10 @@ Write-Output "Results: $navResults"
 $navArguments = @('-batchmode', '-nographics', '-projectPath', $navProject,
     '-runTests', '-testPlatform', 'EditMode', '-testFilter', $navFilter,
     '-testResults', $navXmlPath, '-logFile', $navLogPath)
+if ($CaptureProfile) {
+    $navProfile = Join-Path $navResults 'profile.raw'
+    $navArguments += @('-profiler-enable', '-profiler-log-file', $navProfile, '-log-memory-performance-stats')
+}
 $navStart = New-Object Diagnostics.ProcessStartInfo
 $navStart.FileName = $navUnity
 $navStart.UseShellExecute = $false
@@ -173,5 +182,8 @@ $navNotPassed = @($navCases | Where-Object { $_.result -ne 'Passed' })
 foreach ($navCase in $navNotPassed) { Write-Output "$($navCase.result): $($navCase.fullname) $($navCase.InnerText.Trim())" }
 if ($navExitCode -ne 0 -or $navXml.'test-run'.result -ne 'Passed' -or $navNotPassed.Count -ne 0) {
     throw "Visibility/NavMesh regressions failed, skipped or were inconclusive (Unity exit $navExitCode). Results: $navResults"
+}
+if ($CaptureProfile -and (!(Test-Path -LiteralPath $navProfile) -or (Get-Item -LiteralPath $navProfile).Length -eq 0)) {
+    throw "Missing Unity profile. Inspect $navLogPath"
 }
 Write-Output "Passed all $($navCases.Count) Visibility/NavMesh cases on Unity 6000.2.6f2. XML: $navXmlPath"

@@ -107,9 +107,11 @@ namespace SashaRX.MeshLab
         readonly object renderLock = new object();
         TaskCompletionSource<VisibilitySeen> renderReply;
         Vector3[] renderEyes;
+        VisibilityPieces renderPieces;
         VisibilityRaster raster;
-        // The main thread's time per editor update spent rendering: the editor stays usable meanwhile.
-        const double RenderSlice = .15;
+        // When the last slice of rendering ended, in the run's clock (below 0: none yet): the next one takes a part of the
+        // time the editor spent on its own frame since.
+        double renderedAt = -1;
         // The result no longer describes the scene (a change since its capture): it lists, but turns nothing off, unless the
         // user took it as good enough (useStale). staleWhy: what changed, in the words after "since this result".
         bool stale, useStale;
@@ -165,7 +167,7 @@ namespace SashaRX.MeshLab
             AssemblyReloadEvents.beforeAssemblyReload -= DropPaint;
             AssemblyReloadEvents.beforeAssemblyReload += DropPaint;
             Updates(PreviewStep, true);
-            TurnedOffEvents(true);
+            TurnedOffEvents(this, true);
             RefreshTurnedOff();
             // After a reload of the scripts, Play Mode or a restart: the last result of the open scenes.
             ScenesChanged();
@@ -188,15 +190,21 @@ namespace SashaRX.MeshLab
         }
 
         // The window closes: the run stops with it. Cancel only asks; Poll ends the run (and lets reloads go) once the worker
-        // has actually stopped.
+        // has actually stopped. The rendering goes at once: Play Mode reloads the scripts without waiting for the run, no
+        // Poll comes after that, and nothing else would free the level's meshes.
         protected override void OnClosing()
         {
             if (Running) Cancel();
+            DropRender();
+            // The places' read is a job of its own, not the tab's: it would go on with no strip to cancel it from.
+            preview.Stop();
             SceneChanges(OnSceneChanged, false);
+            // What a cancelled run read by now may go out of date before the run is over, with nobody to tell it.
+            walkingTouched = true;
             Imports(OnGeometryImported, false);
             watching = scenesWaiting = false;
             VisibilityKeptResult.WatchedByTab(false);
-            TurnedOffEvents(false);
+            TurnedOffEvents(this, false);
             // A result being written is written to its end, and lets the reload go there (StopKeeping).
             if (!keepingWrites) StopKeeping();
         }
@@ -209,13 +217,22 @@ namespace SashaRX.MeshLab
         protected override float OwnWorkProgress => progress != null ? progress.Fraction : -1f;
         protected override string OwnWorkWords => task != null ? RunWords : null;
         protected override bool OwnWorkCancelling => task != null && cancel != null && cancel.IsCancellationRequested;
-        protected override void CancelOwnWork() => Cancel();
+
+        // The run alone: a list may be being written meanwhile, the tab's job (StartAside), with a Cancel of its own.
+        protected override void CancelOwnWork()
+        {
+            cancel?.Cancel();
+            SetStatus("Cancelling…", false);
+        }
 
         public void SaveWindowPreferences() => SavePreferences(state);
 
         // ── Run ──
 
         // A run in flight: the open scenes being read (the tab's job) or the calculation over them (task).
+        bool Calculating => task != null || Busy && aside == null;
+
+        // A run, or another job of the tab (StartAside).
         bool Running => task != null || Busy;
 
         // The open scenes are read as a job, the objects a few a frame, so the editor stays live; the calculation starts
@@ -232,23 +249,47 @@ namespace SashaRX.MeshLab
             ownToggles.Clear();
             // Places read under player rules since changed in Project Settings are read again.
             if (VisibilityWalkingCache.RulesChanged(now: true)) preview.Refresh();
-            var walking = preview.Current(runSettings) ?? VisibilityWalkingCache.Find(VisibilityWalking.Key(runSettings));
+            string walkKey = VisibilityWalking.Key(runSettings);
+            var walking = preview.Current(runSettings) ?? VisibilityWalkingCache.Find(walkKey);
             var reading = new VisibilityScene.Reading(runSettings, walking);
+            int generation = VisibilityWalkingCache.Generation;
+            walkingTouched = false;
             // Adaptive: in a heavy level the editor's own frames are long, and the steps take a larger part of each.
             var read = new UiJob(ToolName).InSlices("Reading the open scenes", reading.Objects, UiJob.SliceSeconds, null, adaptive: true);
-            // In short main-thread steps, its plain-data work on a worker and a NavMesh built by Unity's asynchronous build.
             if (walking == null)
+            {
+                // Its file is read while the objects are.
+                var kept = VisibilityWalkingCache.Load(walkKey);
+                if (kept != null) read.InSlices("Looking for the places kept", () => reading.Kept(kept, generation));
+                // In short main-thread steps, its plain-data work on a worker and a NavMesh built by Unity's asynchronous build.
                 read.InSlices("Reading where the player walks", reading.WalkingSteps, VisibilityScene.WalkingRead.SliceSeconds,
                     () => reading.WalkingDoing, adaptive: true);
+            }
             // The layout reads its token but gives no sign of life yet: no stall limit until it does.
             read.OnWorker("Laying out the places", worker => reading.Places(worker.Token), stallSeconds: 0)
-                .Then((outcome, error) => Calculate(reading, outcome, error));
+                .Then((outcome, error) =>
+                {
+                    KeepWalking(reading.WalkingMade, generation);
+                    Calculate(reading, outcome, error);
+                });
             if (Run(read)) SetStatus("Reading the open scenes…", false);
             else
             {
                 SetStatus(JobBlockedBy ?? "The read could not start.", true);
                 OwnWorkCutShort();
             }
+        }
+
+        // Where the player walks was changed since the run in flight began to read it.
+        bool walkingTouched;
+
+        // Where the player walks, as the run read it, is kept for the next one, whatever came of this one. Not when the scenes
+        // changed there meanwhile: the cache counts a change (Generation) only while it holds something the change can touch.
+        void KeepWalking(VisibilityWalking read, int generation)
+        {
+            if (read == null || walkingTouched) return;
+            if (VisibilityWalkingCache.RulesChanged(now: true)) preview.Refresh();
+            if (generation == VisibilityWalkingCache.Generation) VisibilityWalkingCache.Put(read);
         }
 
         // The read is over, one way or another: the calculation starts over the scene it gave.
@@ -270,29 +311,54 @@ namespace SashaRX.MeshLab
                 return;
             }
 
+            if (reading.WalkingMade == null)
+                scene.notes.Add("Where the player walks was read before this run and kept: no change of the scenes since bears on it. Read Again, under Places, reads it anew.");
             running = scene;
             progress = new VisibilityProgress();
             cancel = new CancellationTokenSource();
             var token = cancel.Token;
             var settings = runSettings;
             var progressNow = progress;
+            Func<Vector3[], CancellationToken, VisibilitySeen> render = null;
+            if (settings.render)
+            {
+                // Asked here, before the worker splits the level's triangles for views that cannot be rendered.
+                string why = VisibilityRaster.BlockedBy(scene);
+                if (why == null) render = (eyes, stop) => RenderOnMainThread(scene, settings, eyes, stop);
+                else NotRendered(scene, why);
+            }
             EditorApplication.LockReloadAssemblies();
             reloadLocked = true;
             clock.Restart();
-            Func<Vector3[], CancellationToken, VisibilitySeen> render = null;
-            if (settings.render) render = RenderOnMainThread;
             task = Task.Run(() => VisibilityAnalysis.Run(scene, settings, progressNow, token, render), token);
             Updates(Poll, true);
             SetStatus($"Judging {UiNumber.Count(scene.targets.Count)} objects from {UiNumber.Count(scene.ground.Length)} places.", false);
         }
 
-        // On the worker: hands the eyes to Poll and waits for the views, or for the run to be cancelled.
-        VisibilitySeen RenderOnMainThread(Vector3[] eyes, CancellationToken token)
+        // On the worker: splits the blocking triangles into the pieces the views are drawn in, hands them and the eyes to Poll
+        // and waits for the views, or for the run to be cancelled. Null: rays for everything.
+        VisibilitySeen RenderOnMainThread(VisibilityScene scene, VisibilitySettings settings, Vector3[] eyes, CancellationToken token)
         {
+            VisibilityPieces pieces;
+            try { pieces = VisibilityPieces.Of(scene, settings.maxDistance, token); }
+            catch (Exception ex) when (!(ex is OperationCanceledException))
+            {
+                RenderFailed(scene, ex);
+                return null;
+            }
             var reply = new TaskCompletionSource<VisibilitySeen>(TaskCreationOptions.RunContinuationsAsynchronously);
-            lock (renderLock) { renderEyes = eyes; renderReply = reply; }
+            lock (renderLock) { renderEyes = eyes; renderPieces = pieces; renderReply = reply; }
             using (token.Register(() => reply.TrySetCanceled(token)))
                 return reply.Task.GetAwaiter().GetResult();
+        }
+
+        static void NotRendered(VisibilityScene scene, string why) =>
+            scene.warnings.Add($"The views could not be rendered on the GPU ({why}): the run was slower, its result is as good.");
+
+        static void RenderFailed(VisibilityScene scene, Exception error)
+        {
+            UvtLog.Warn("[Visibility] Rendering the views failed, casting rays instead: " + error.Message);
+            scene.warnings.Add("Rendering the views on the GPU failed (" + error.Message + "): the run was slower, its result is as good.");
         }
 
         // On the main thread: advances the rendering the worker waits for by one slice; a GPU that cannot do it answers null,
@@ -301,32 +367,35 @@ namespace SashaRX.MeshLab
         {
             TaskCompletionSource<VisibilitySeen> reply;
             Vector3[] eyes;
-            lock (renderLock) { reply = renderReply; eyes = renderEyes; }
+            VisibilityPieces pieces;
+            lock (renderLock) { reply = renderReply; eyes = renderEyes; pieces = renderPieces; }
             if (reply == null) return;
             if (reply.Task.IsCompleted) { DropRender(); return; }
             try
             {
+                using var held = UiHoldMeter.Measure("Visibility: rendering the views");
                 if (raster == null)
                 {
-                    raster = VisibilityRaster.TryCreate(running, eyes, runSettings, progress, out string why);
+                    // In batch mode nothing draws the frames the answers would come with.
+                    raster = VisibilityRaster.TryCreate(running, eyes, runSettings, progress, pieces, !Application.isBatchMode, out string why);
                     if (raster == null)
                     {
-                        running.warnings.Add($"The views could not be rendered on the GPU ({why}): the run was slower, its result is as good.");
+                        NotRendered(running, why);
                         reply.TrySetResult(null);
                         DropRender();
                         return;
                     }
                 }
-                if (raster.Step(RenderSlice))
-                {
-                    reply.TrySetResult(raster.Result());
-                    DropRender();
-                }
+                double since = renderedAt < 0 ? -1 : clock.Elapsed.TotalSeconds - renderedAt;
+                bool over = raster.Step(UiJob.AdaptiveSlice(UiJob.SliceSeconds, since));
+                renderedAt = clock.Elapsed.TotalSeconds;
+                if (!over) return;
+                reply.TrySetResult(raster.Result());
+                DropRender();
             }
             catch (Exception ex)
             {
-                UvtLog.Warn("[Visibility] Rendering the views failed, casting rays instead: " + ex.Message);
-                running?.warnings.Add("Rendering the views on the GPU failed (" + ex.Message + "): the run was slower, its result is as good.");
+                RenderFailed(running, ex);
                 reply.TrySetResult(null);
                 DropRender();
             }
@@ -336,19 +405,20 @@ namespace SashaRX.MeshLab
         {
             raster?.Dispose();
             raster = null;
+            renderedAt = -1;
             lock (renderLock)
             {
                 renderReply?.TrySetCanceled(CancellationToken.None);
                 renderReply = null;
                 renderEyes = null;
+                renderPieces = null;
             }
         }
 
         void Cancel()
         {
             CancelJob();
-            cancel?.Cancel();
-            SetStatus("Cancelling…", false);
+            CancelOwnWork();
         }
 
         // What changed during the run: the result it gives is out of date from the start. Null: nothing that matters.
@@ -363,6 +433,7 @@ namespace SashaRX.MeshLab
             bool result = Running || results != null && (!stale || useStale || othersOnly || VisibilitySceneChanges.IsOfAFile(staleWhy));
             bool watched = result || (preview.Walking != null && !preview.Outdated) || preview.Failed || preview.Reading;
             if (!watched) return;
+            if (Calculating && !walkingTouched) walkingTouched = VisibilityWalkingChanges.Touch(ref stream, ownToggles, null);
             // The places shown stand while the change does not touch where the player walks (a working mesh swapped in, a
             // light); a read under way has no region yet to tell by, and a failed one is tried again.
             if (preview.Reading || preview.Failed || preview.Walking == null
@@ -382,15 +453,14 @@ namespace SashaRX.MeshLab
         void OutOfDate(string what)
         {
             if (results != null) MarkStale(what);
-            if (Running && (runStaleWhy == null || VisibilitySceneChanges.Outranks(what, runStaleWhy))) runStaleWhy = what;
+            if (Calculating && (runStaleWhy == null || VisibilitySceneChanges.Outranks(what, runStaleWhy))) runStaleWhy = what;
             Repaint();
         }
 
         // What the run in flight read, or else the one whose result is shown. While the scenes are still being read it is not known.
         VisibilitySceneChanges.Read ReadOf()
         {
-            // The job that looks at prefabs or saves them is no run: the result it is about is the one shown.
-            bool run = Running && !removing;
+            bool run = Calculating;
             var scene = run ? running : resultScene;
             return new VisibilitySceneChanges.Read
             {
@@ -643,7 +713,7 @@ namespace SashaRX.MeshLab
                 DrawResults();
                 return;
             }
-            if (Running)
+            if (Calculating)
             {
                 UiEmptyState.Draw("Calculating…", "The list appears here when the run is over. The editor stays usable, but moving, adding or changing " +
                     "objects meanwhile puts the result out of date.");
@@ -701,7 +771,7 @@ namespace SashaRX.MeshLab
         // How many places these settings give, or why there are none, and the button that reads them anew.
         void DrawPlaceCount(VisibilitySettings s)
         {
-            if (!state.showEyes) return;
+            if (!state.showEyes) { DrawWalkingKept(s); return; }
             bool old = preview.Outdated;
             string text = PlaceCount(s);
             using (new EditorGUILayout.HorizontalScope())
@@ -719,6 +789,23 @@ namespace SashaRX.MeshLab
                 }
             }
             if (preview.Failed && preview.Error != null && ProbeNavMeshCapture.Available) DrawSceneRules();
+        }
+
+        // Read on the layout pass: the event after it lays out the same.
+        bool walkingKept;
+
+        // With the places not shown: that a run takes where the player walks as read before, and the button against it.
+        void DrawWalkingKept(VisibilitySettings s)
+        {
+            if (Event.current.type == EventType.Layout) walkingKept = VisibilityWalkingCache.Holds(VisibilityWalking.Key(s));
+            if (!walkingKept) return;
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                UiStatus.Note("Where the player walks is kept from an earlier read.");
+                if (UiActions.Row("Read Again", "The next Calculate reads from the open scenes again where the player walks. Needed only when a change there does not show in the result.",
+                        UiTheme.RowWideButtonWidth))
+                    preview.ReadAgain(s);
+            }
         }
 
         string PlaceCount(VisibilitySettings s)
@@ -852,17 +939,18 @@ namespace SashaRX.MeshLab
             });
         }
 
+        const string ProgressBelow = ": the progress and Cancel are in the strip at the bottom of the window.";
+
         void DrawRun()
         {
             if (!Running)
             {
                 if (UiActions.Primary("Calculate", CalculateTooltip, JobBlockedBy)) Later(Start);
             }
-            else if (removing)
-                UiStatus.Line(UiState.Running, removingWords + ": the progress and Cancel are in the strip at the bottom of the window.");
-            else
+            if (aside != null) UiStatus.Line(UiState.Running, aside + ProgressBelow);
+            if (Calculating)
             {
-                UiStatus.Line(UiState.Running, "Calculating: the progress and Cancel are in the strip at the bottom of the window.");
+                UiStatus.Line(UiState.Running, "Calculating" + ProgressBelow);
                 if (runStaleWhy != null)
                     UiStatus.Line(UiState.Stale, $"The scene changed during the run: {runStaleWhy}. The result will be out of date.");
             }
@@ -949,7 +1037,7 @@ namespace SashaRX.MeshLab
                     GUILayout.ExpandWidth(false)))
                 SelectListed();
             if (UiActions.Button($"Export ({listed.Count})…", "Writes the listed objects to a file, as listed (states, name, filter, order): " +
-                    "CSV for a spreadsheet or JSON for a script. To look at or pass on: Mesh Lab does not read it back.", UiRole.Neutral, none, GUILayout.ExpandWidth(false)))
+                    "CSV for a spreadsheet or JSON for a script. To look at or pass on: Mesh Lab does not read it back.", UiRole.Neutral, none ?? JobBlockedBy, GUILayout.ExpandWidth(false)))
                 ExportMenu(false);
         }
 
@@ -1045,6 +1133,8 @@ namespace SashaRX.MeshLab
         void RebuildList()
         {
             listDirty = false;
+            boxLines = null;
+            painted.Clear();
             listed.Clear();
             listedSet.Clear();
             turnableDirty = true;
@@ -1370,20 +1460,10 @@ namespace SashaRX.MeshLab
             if (previewPlaces) DrawPreviewPlaces();
             if (results == null) return;
             if (listDirty) RebuildList();
-            if (state.paint != PaintMode.Off) Paint();
+            if (state.paint != PaintMode.Off) Paint(sv);
             var oldZ = Handles.zTest;
             Handles.zTest = UnityEngine.Rendering.CompareFunction.Always;
-            if (state.showInScene)
-            {
-                int drawn = 0;
-                foreach (var r in listed)
-                {
-                    if (drawn++ >= SceneBoxLimit) break;
-                    if (r.target.gameObject == null) continue;
-                    Handles.color = VisibilityPalette.Of(r);
-                    Handles.DrawWireCube(r.target.bounds.center, r.target.bounds.size);
-                }
-            }
+            if (state.showInScene) DrawBoxes();
             if (state.showSeenFrom) DrawSeenFrom();
             if (state.showEyes && resultScene != null && !previewPlaces)
             {
@@ -1403,6 +1483,44 @@ namespace SashaRX.MeshLab
             Handles.zTest = oldZ;
         }
 
+
+        // The listed objects' boxes by the state they take their colour from, made once per list and drawn a colour a call: a
+        // box a call is thousands of them on every repaint. goneThen: which of the objects were gone, as a deletion and its
+        // Undo leave the list as it is.
+        Dictionary<UiState, Vector3[]> boxLines;
+        int goneThen;
+
+        void DrawBoxes()
+        {
+            int gone = 0;
+            for (int i = 0; i < listed.Count && i < SceneBoxLimit; i++)
+                if (listed[i].target.gameObject == null) gone = gone * 31 + i + 1;
+            if (boxLines == null || gone != goneThen) boxLines = BoxLines(listed, SceneBoxLimit);
+            goneThen = gone;
+            foreach (var which in PaintOrder)
+            {
+                if (!boxLines.TryGetValue(which, out var lines)) continue;
+                Handles.color = UiTheme.StateColor(which);
+                Handles.DrawLines(lines);
+            }
+        }
+
+        /// <summary>The edges of the boxes around the first most of the results whose object is there, as pairs of points, by the state each is shown in.</summary>
+        internal static Dictionary<UiState, Vector3[]> BoxLines(IReadOnlyList<VisibilityResult> results, int most)
+        {
+            var lines = new Dictionary<UiState, List<Vector3>>();
+            for (int i = 0; i < results.Count && i < most; i++)
+            {
+                var target = results[i].target;
+                if (target.gameObject == null) continue;
+                var which = VisibilityPalette.Ui(results[i]);
+                if (!lines.TryGetValue(which, out var own)) lines[which] = own = new List<Vector3>();
+                own.AddRange(PivotMove.BoxEdges(PivotMove.AlongAxes(target.bounds)));
+            }
+            var made = new Dictionary<UiState, Vector3[]>();
+            foreach (var pair in lines) made[pair.Key] = pair.Value.ToArray();
+            return made;
+        }
 
         // The preview's places: a line from each up to the standing eye, the denser ones at the edges in their own colour.
         void DrawPreviewPlaces()
@@ -1452,8 +1570,64 @@ namespace SashaRX.MeshLab
         // Visible, too far, mostly hidden, never seen (VisibilityPalette.Ui): the last painted lies over the others.
         static readonly UiState[] PaintOrder = { UiState.Ok, UiState.NotRun, UiState.Warning, UiState.Error };
 
-        // The listed objects' judged meshes (a LODGroup's first LOD the analysis took) drawn in their state's colour, a pass per state.
-        void Paint()
+        // A renderer the paint draws; its mesh, place and switch are read as they are at each repaint (another tab swaps a
+        // working mesh in, an object moves).
+        readonly struct PaintedMesh
+        {
+            internal PaintedMesh(Renderer renderer)
+            {
+                Renderer = renderer;
+                Skinned = renderer as SkinnedMeshRenderer;
+                Filter = Skinned == null && renderer.TryGetComponent<MeshFilter>(out var filter) ? filter : null;
+            }
+
+            internal Renderer Renderer { get; }
+            internal SkinnedMeshRenderer Skinned { get; }
+            internal MeshFilter Filter { get; }
+        }
+
+        // The listed objects' renderers by state, up to PaintLimit objects each: found once per list, at its first repaint.
+        // Empty: to be found.
+        readonly Dictionary<UiState, List<PaintedMesh>> painted = new Dictionary<UiState, List<PaintedMesh>>();
+        readonly Plane[] paintPlanes = new Plane[6];
+
+        void FindPainted()
+        {
+            var objects = new Dictionary<UiState, int>();
+            foreach (var which in PaintOrder)
+            {
+                painted[which] = new List<PaintedMesh>();
+                objects[which] = 0;
+            }
+            foreach (var r in listed)
+            {
+                var which = VisibilityPalette.Ui(r);
+                if (r.target.gameObject == null || objects[which] >= PaintLimit) continue;
+                objects[which]++;
+                foreach (var renderer in r.target.judged ?? r.target.renderers)
+                    if (renderer != null) painted[which].Add(new PaintedMesh(renderer));
+            }
+        }
+
+        /// <summary>
+        /// A mesh's bounds, placed by the matrix, reach into what the planes hold (a camera's frustum, their normals inwards).
+        /// One that only passes by a corner of it can count as reaching in.
+        /// </summary>
+        internal static bool InSight(Plane[] planes, Bounds bounds, Matrix4x4 matrix)
+        {
+            Vector3 centre = matrix.MultiplyPoint3x4(bounds.center), extents = bounds.extents;
+            Vector3 x = matrix.GetColumn(0) * extents.x, y = matrix.GetColumn(1) * extents.y, z = matrix.GetColumn(2) * extents.z;
+            foreach (var plane in planes)
+            {
+                float reach = Mathf.Abs(Vector3.Dot(plane.normal, x)) + Mathf.Abs(Vector3.Dot(plane.normal, y)) + Mathf.Abs(Vector3.Dot(plane.normal, z));
+                if (plane.GetDistanceToPoint(centre) < -reach) return false;
+            }
+            return true;
+        }
+
+        // The listed objects' judged meshes (a LODGroup's first LOD the analysis took) drawn in their state's colour, a pass
+        // per state, those the view's camera sees.
+        void Paint(SceneView view)
         {
             if (paintMaterial == null)
             {
@@ -1464,28 +1638,26 @@ namespace SashaRX.MeshLab
             }
             bool xray = state.paint == PaintMode.XRay;
             paintMaterial.SetFloat("_ZTest", (int)(xray ? UnityEngine.Rendering.CompareFunction.Always : UnityEngine.Rendering.CompareFunction.LessEqual));
+            if (painted.Count == 0) FindPainted();
+            GeometryUtility.CalculateFrustumPlanes(view.camera, paintPlanes);
             foreach (var which in PaintOrder)
             {
                 paintMaterial.SetColor("_Color", VisibilityPalette.Fill(which, xray));
                 paintMaterial.SetPass(0);
-                int drawn = 0;
-                foreach (var r in listed)
-                {
-                    if (drawn >= PaintLimit) break;
-                    if (VisibilityPalette.Ui(r) != which || r.target.gameObject == null) continue;
-                    drawn++;
-                    foreach (var renderer in r.target.judged ?? r.target.renderers)
-                    {
-                        if (!VisibilityRendererSwitch.Shows(renderer)) continue;
-                        var mesh = renderer is SkinnedMeshRenderer skinned ? Posed(skinned)
-                            : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-                        if (mesh == null) continue;
-                        var matrix = renderer.transform.localToWorldMatrix;
-                        for (int sub = 0; sub < mesh.subMeshCount; sub++)
-                            Graphics.DrawMeshNow(mesh, matrix, sub);
-                    }
-                }
+                foreach (var entry in painted[which]) PaintMesh(entry);
             }
+        }
+
+        void PaintMesh(PaintedMesh entry)
+        {
+            if (!VisibilityRendererSwitch.Shows(entry.Renderer)) return;
+            var mesh = entry.Skinned != null ? Posed(entry.Skinned) : entry.Filter != null ? entry.Filter.sharedMesh : null;
+            if (mesh == null) return;
+            var matrix = entry.Renderer.transform.localToWorldMatrix;
+            // A posed mesh is drawn wherever it is: its bounds are not worked out.
+            if (entry.Skinned == null && !InSight(paintPlanes, mesh.bounds, matrix)) return;
+            for (int sub = 0; sub < mesh.subMeshCount; sub++)
+                Graphics.DrawMeshNow(mesh, matrix, sub);
         }
 
         // Baked as the analysis did (SkinnedMeshPose.Bake: the bones' current pose; with scale, in the renderer's local space), so
