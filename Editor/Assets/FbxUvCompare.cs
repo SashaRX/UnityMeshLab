@@ -60,9 +60,12 @@ namespace SashaRX.MeshLab
         /// two per corner, NaN for none), not ones that a postprocessor of the project put in their place.
         /// </summary>
         internal static bool ShowsOwnValues(Side file, double[] own)
-            // Far bounds the search for a welded neighbour. It cannot authenticate a tagged value.
-            => Array.TrueForAll(file.faces, c => file.values[c].x == (float)own[c * 2]
-                && file.values[c].y == (float)own[c * 2 + 1]);
+            => Array.TrueForAll(file.faces, c => SameComponent(file.values[c].x, (float)own[c * 2])
+                && SameComponent(file.values[c].y, (float)own[c * 2 + 1]));
+
+        // Use the corner key's precision and signed-zero rule. A missing FBX value cannot confirm a match.
+        static bool SameComponent(float imported, float stored)
+            => float.IsFinite(stored) && Bits(imported) == Bits(stored);
 
         // The same faces, as many times each, in whatever order: a corner is its place, its UV0 and its value. A face with
         // fewer than three distinct corners has no area and may be left out on import.

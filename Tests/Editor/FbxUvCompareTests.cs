@@ -205,6 +205,22 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void TaggedComponentsUseTheSameFloatKeysAsCorners()
+        {
+            var import = File();
+            import.values[0] = new Vector2(-0f, .5f);
+            var own = import.values.SelectMany(uv => new double[] { uv.x, uv.y }).ToArray();
+            own[0] = 0d;
+            own[1] = .5d + 1e-10;
+            Assert.IsTrue(FbxUvCompare.ShowsOwnValues(import, own));
+            own[1] = System.BitConverter.Int32BitsToSingle(System.BitConverter.SingleToInt32Bits(.5f) + 1);
+            Assert.IsFalse(FbxUvCompare.ShowsOwnValues(import, own), "One float step is a different corner value.");
+            own[1] = double.NaN;
+            import.values[0].y = float.NaN;
+            Assert.IsFalse(FbxUvCompare.ShowsOwnValues(import, own), "Two missing values cannot confirm a match.");
+        }
+
+        [Test]
         public void AFileThatCannotBeReadTellsNothing()
         {
             var unknown = File();
