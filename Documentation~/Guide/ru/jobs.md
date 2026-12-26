@@ -125,7 +125,7 @@ reStruct, Remesh & Bake, Prepare и Texture Packer записывают файл
 - файл с `_uv2data` на конце имени, если он есть. Unity читает его только там, где установлен Mesh Lab
 - префаб и текстуры
 - сцены, которые вы меняли: коллайдеры, расстояния уровней LOD и световые пробы лежат в них
-- `ProjectSettings/MeshLabSettings.asset`: рецепты и правила проекта
+- `ProjectSettings/MeshLabSettings.asset`: рецепты и правила проекта. Если включён Sidecar UV2 Mode, то и `ProjectSettings/ProjectSettings.asset`
 - папку `ProjectSettings/MeshLab/ProbeAreas`: области Light Probes, по файлу на сцену
 
 Кое-что хранится только на вашем компьютере, в папке Library. Остальные не получат этого вместе с проектом, а если удалить Library, оно пропадёт:

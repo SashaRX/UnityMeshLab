@@ -465,7 +465,7 @@ namespace SashaRX.MeshLab
             EditorGUILayout.Space(UiTheme.RowGap);
             if (!UiActions.Button("Try UV2 on the Model",
                     "Reimport the model with the new lightmap UVs, to bake a test. They last until the model is imported again, on this "
-                    + "computer only: no file of the project holds them. Save UV2 into FBX still keeps them after it.\n"
+                    + "computer only: no file of the project holds them. Save them before you build the game. Save UV2 into FBX still keeps them after it.\n"
                     + "The model's import settings change with it: Generate Lightmap UVs is turned off, since Unity's own UVs would take the new ones' place. "
                     + "Remove Saved UV2 puts it back.",
                     UiRole.Neutral, Busy ?? (HoldsResult ? null : "There is no new UV2 to try. Make the lightmap UVs first.")))

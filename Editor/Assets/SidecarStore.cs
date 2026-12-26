@@ -14,7 +14,7 @@ namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Persistence of <see cref="Uv2DataAsset"/> sidecars. Nothing here touches the
-    /// scene or an importer; the postprocessor's replay sets are armed only by
+    /// scene or an importer; a UV2 for one import alone is handed over by
     /// <see cref="ArmTransientReplay"/>, which the export calls when sidecar mode is off.
     /// </summary>
     internal static class SidecarStore
@@ -303,29 +303,27 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Hands <paramref name="entries"/> to the postprocessor for the next import of
-        /// <paramref name="fbxPath"/> only (sidecar mode off): the UV2 is replayed once and
-        /// nothing is written to disk.
+        /// Puts <paramref name="entries"/> on the next import of <paramref name="fbxPath"/> only
+        /// (sidecar mode off, <see cref="Uv2ForOneImport"/>): nothing is written to disk.
         /// </summary>
         internal static void ArmTransientReplay(string fbxPath, List<MeshUv2Entry> entries)
         {
             if (string.IsNullOrEmpty(fbxPath) || entries == null || entries.Count == 0) return;
-            Uv2AssetPostprocessor.SetTransientReplayEntries(fbxPath, entries);
-            Uv2AssetPostprocessor.managedImportPaths.Add(fbxPath);
-            Uv2AssetPostprocessor.transientReplayPaths.Add(fbxPath);
+            Uv2ForOneImport.Give(fbxPath, entries, byName: false);
         }
 
         /// <summary>
         /// Stores <paramref name="entries"/> for <paramref name="fbxPath"/> the way the
-        /// current sidecar mode wants: on disk when it is on, as a one-shot replay when
-        /// it is off. Either way the postprocessor treats the next import as managed.
+        /// current sidecar mode wants: on disk when it is on, for the next import alone when
+        /// it is off. Either way that import may take the settings that keep the UV2 as it is
+        /// (<see cref="Uv2AssetPostprocessor.PrepareImportSettings"/>).
         /// </summary>
-        internal static void StoreForImport(string fbxPath, List<MeshUv2Entry> entries, bool persistent)
+        internal static Uv2ForOneImport.Request StoreForImport(string fbxPath, List<MeshUv2Entry> entries, bool persistent)
         {
-            if (persistent) SaveEntries(fbxPath, entries);
-            else Uv2AssetPostprocessor.SetTransientReplayEntries(fbxPath, entries);
+            if (!persistent) return Uv2ForOneImport.Give(fbxPath, entries);
+            SaveEntries(fbxPath, entries);
             Uv2AssetPostprocessor.managedImportPaths.Add(fbxPath);
-            if (!persistent) Uv2AssetPostprocessor.transientReplayPaths.Add(fbxPath);
+            return null;
         }
 
         // ── Entry construction ──

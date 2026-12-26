@@ -85,6 +85,7 @@ Editor/LodGroupUtility.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh user
 Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved a prefab a step of a job.
 Editor/Mesh/CollisionConsumers.cs | project-scan | 2 | ProjectPrefabs: FindAssets of the prefabs once a job, then the dependency graph an asset a step.
 Editor/Mesh/CollisionRootPlacement.cs | import | 1 | The model's import after its collision placement changed: Unity's import cannot be split.
+Editor/PostprocessorDefineManager.cs | project-scan | 1 | FindAssets of the sidecars by name and type, as Sidecar UV2 Mode is turned off, and once a project after Mesh Lab is updated: which of them keep collision at the root.
 Editor/Prepare/MaterialStep.cs | project-scan | 1 | FindAssets of a material by its slot's name.
 Editor/Prepare/PrefabStep.cs | import | 2 | The variant opened and saved once (Prepare Apply).
 Editor/Prepare/PrepareBatch.cs | project-scan | 1 | Batch mode (-executeMethod): the models of the folders given.

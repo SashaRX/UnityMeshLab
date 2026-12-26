@@ -3,6 +3,16 @@
 // to the model file, reads it and applies stored UV2 arrays to matching meshes.
 // This mirrors Unity's built-in "Generate Lightmap UVs" approach: the FBX stays
 // untouched on disk; UV2 lives only in the imported mesh inside Library/.
+//
+// It is a postprocessor only with MESHLAB_SIDECAR_IMPORT among the project's scripting
+// defines (PostprocessorDefineManager puts it there as Sidecar UV2 Mode is turned on).
+// Unity makes every class with a method for models a part of each model's import, whatever
+// the method does: one that comes, goes or changes its GetVersion reimports every model of
+// the project. So a project without sidecars compiles none, and Mesh Lab comes into it, is
+// updated in it and leaves it without a model imported again. Never add a method for models
+// (OnPreprocessModel, OnPostprocessModel, OnPostprocessMaterial...) to an AssetPostprocessor
+// outside this #if (ModelImportStepTests): what must hear of an import without the define
+// uses OnPreprocessAsset or OnPostprocessAllAssets, which are no part of it.
 
 using System.Collections.Generic;
 using System.Linq;
@@ -11,7 +21,11 @@ using UnityEditor;
 
 namespace SashaRX.MeshLab
 {
+#if MESHLAB_SIDECAR_IMPORT
     public class Uv2AssetPostprocessor : AssetPostprocessor
+#else
+    public static class Uv2AssetPostprocessor
+#endif
     {
         // Mesh.SetUVs only accepts channels 0..7. Channel 0 is a legitimate
         // target (AO bakes can write UV0), so the valid range starts at 0 and
@@ -28,6 +42,7 @@ namespace SashaRX.MeshLab
         // model, and on a small one it may be on another chart.
         const float MaxRoundingDistance = 0.001f;
 
+#if MESHLAB_SIDECAR_IMPORT
         // Run well after Bakery and other postprocessors (default order = 0).
         public override int GetPostprocessOrder() => 10000;
 
@@ -35,6 +50,7 @@ namespace SashaRX.MeshLab
         // were processed by an older version of this postprocessor. Each bump
         // forces a full reimport, so change it at most once per release.
         public override uint GetVersion() => 4;
+#endif
 
         /// <summary>
         /// Paths to bypass during the next reimport. When an apply of UV2 needs the
@@ -67,22 +83,6 @@ namespace SashaRX.MeshLab
         /// FBX files that happen to have a sidecar nearby.
         /// </summary>
         internal static readonly ImportMarks managedImportPaths = new ImportMarks("managed");
-
-        /// <summary>
-        /// Paths that should replay sidecar UV data only for the current import.
-        /// After OnPostprocessModel runs, UV entries are cleaned up again if
-        /// persistent sidecar mode is disabled.
-        /// </summary>
-        internal static readonly ImportMarks transientReplayPaths = new ImportMarks("transient-replay");
-        internal static readonly ImportMarks.Entries transientReplayEntries = new ImportMarks.Entries("transient-entries");
-
-        internal static void SetTransientReplayEntries(string assetPath, List<MeshUv2Entry> entries)
-        {
-            if (string.IsNullOrEmpty(assetPath))
-                return;
-
-            transientReplayEntries.Set(assetPath, entries);
-        }
 
         struct ApplyStats
         {
@@ -133,7 +133,7 @@ namespace SashaRX.MeshLab
             if (!force)
             {
                 bool isFbxOverwrite = fbxOverwritePaths.Contains(assetPath);
-                bool isManaged = managedImportPaths.Contains(assetPath);
+                bool isManaged = managedImportPaths.Contains(assetPath) || Uv2ForOneImport.Waits(assetPath);
                 if (!isFbxOverwrite && !isManaged) return false;
             }
 
@@ -224,7 +224,20 @@ namespace SashaRX.MeshLab
         /// </summary>
         static readonly Dictionary<string, HashSet<string>> animatedPaths = new Dictionary<string, HashSet<string>>(System.StringComparer.Ordinal);
 
+#if MESHLAB_SIDECAR_IMPORT
         void OnPostprocessAnimation(GameObject root, AnimationClip clip)
+        {
+            AnimationImported(assetPath, clip);
+        }
+
+        void OnPostprocessModel(GameObject root)
+        {
+            ModelImported(assetPath, root);
+        }
+#endif
+
+        /// <summary>A clip of the model at <paramref name="assetPath"/> is imported, before the model itself.</summary>
+        internal static void AnimationImported(string assetPath, AnimationClip clip)
         {
             if (bypassPaths.Contains(assetPath)) return;
             var placed = SidecarStore.Load(assetPath)?.collisionAtRoot;
@@ -233,19 +246,16 @@ namespace SashaRX.MeshLab
             paths.UnionWith(CollisionRootPlacement.TransformPaths(clip));
         }
 
-        void OnPostprocessModel(GameObject root)
+        /// <summary>The model at <paramref name="modelPath"/> is imported as <paramref name="root"/>: what its sidecar holds is put on it.</summary>
+        internal static void ModelImported(string modelPath, GameObject root)
         {
-            string modelPath = assetPath;
-            // An import a click ran in its own call is named in the log (never one of a job's steps).
-            UiHoldMeter.Imported(modelPath);
-            // A model new to the project may be prepared by its recipe once the import is over
-            // (PrepareOnImport: only for a recipe with Run on First Import on; nothing else here changes).
-            PrepareOnImport.Imported(modelPath, assetImporter.importSettingsMissing);
             animatedPaths.TryGetValue(modelPath, out var animated);
             animatedPaths.Remove(modelPath);
 
             // Bypass: an apply of UV2 needs the raw FBX mesh without any modifications.
-            if (bypassPaths.Remove(modelPath))
+            // The caller clears the mark after the batch. The editor still needs it in
+            // OnPostprocessAllAssets, including when a worker runs this callback.
+            if (bypassPaths.Contains(modelPath))
             {
                 UvtLog.Verbose($"[UV2 Postprocess] Bypassed '{modelPath}' (raw FBX mesh requested)");
                 return;
@@ -261,7 +271,7 @@ namespace SashaRX.MeshLab
             CollisionRootPlacement.ApplyOnImport(root, SidecarStore.Load(modelPath)?.collisionAtRoot, modelPath, animated);
         }
 
-        void ReplaySidecar(GameObject root, string modelPath)
+        static void ReplaySidecar(GameObject root, string modelPath)
         {
             // FBX overwrite: UV2 is already baked into the FBX — skip sidecar application
             // to avoid corrupting the mesh with stale remap data from the old topology.
@@ -271,82 +281,29 @@ namespace SashaRX.MeshLab
                 return;
             }
 
-            if (uvInputPaths.Remove(modelPath))
+            if (uvInputPaths.Contains(modelPath))
             {
                 UvtLog.Verbose($"[UV2 Postprocess] Skipped sidecar for '{modelPath}' (read as the input of a UV2 run)");
                 return;
             }
 
-            bool persistentMode = PostprocessorDefineManager.IsEnabled();
             bool isManaged = managedImportPaths.Contains(modelPath);
-            bool transientReplay = transientReplayPaths.Remove(modelPath);
-            transientReplayEntries.TryGetValue(modelPath, out var transientEntries);
-            if (transientReplay)
-                transientReplayEntries.Remove(modelPath);
 
-            if (!persistentMode && !isManaged && !transientReplay)
-                return;
-
-            string sidecarPath = Uv2DataAsset.GetSidecarPath(modelPath);
-
-            // Load persistent sidecar only when needed. Temporary UV replay data lives in memory.
-            var persistentData = AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(sidecarPath);
-            bool usingTransientEntries = transientReplay && transientEntries != null;
-            if (persistentData == null && !usingTransientEntries)
+            var data = AssetDatabase.LoadAssetAtPath<Uv2DataAsset>(Uv2DataAsset.GetSidecarPath(modelPath));
+            if (data == null)
             {
                 managedImportPaths.Remove(modelPath);
                 return;
             }
-
-            if (!usingTransientEntries)
-            {
-                ApplySidecar(root, modelPath, persistentData, isManaged, false);
-                return;
-            }
-
-            // An asset object of no file, for this import alone: Unity keeps one that nothing destroys, with the UV
-            // arrays of every mesh, until a scene is loaded or the scripts are.
-            var data = ScriptableObject.CreateInstance<Uv2DataAsset>();
-            try
-            {
-                data.entries = transientEntries;
-                if (persistentData != null && persistentData.collisionEntries != null)
-                    data.collisionEntries = persistentData.collisionEntries;
-                ApplySidecar(root, modelPath, data, isManaged, true);
-            }
-            finally
-            {
-                UnityEngine.Object.DestroyImmediate(data);
-            }
+            if (!isManaged && (data.entries == null || data.entries.Count == 0 || !MeshLabProjectSettings.SidecarModeForImport())) return;
+            ApplySidecar(root, modelPath, data, isManaged);
         }
 
         // The data's part in the import: the collision meshes left as positions and faces, then the UV2 of each mesh.
-        static void ApplySidecar(GameObject root, string modelPath, Uv2DataAsset data, bool isManaged, bool transient)
+        static void ApplySidecar(GameObject root, string modelPath, Uv2DataAsset data, bool isManaged)
         {
             // Collision stripping only runs when explicitly requested via managedImportPaths
-            if (isManaged &&
-                data.collisionEntries != null && data.collisionEntries.Count > 0)
-            {
-                var stripped = new HashSet<Mesh>();
-                foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
-                {
-                    if (mf == null || mf.sharedMesh == null) continue;
-                    if (!IsManagedCollisionObjectName(mf.gameObject.name, data)) continue;
-                    var mesh = mf.sharedMesh;
-                    if (!stripped.Add(mesh)) continue;
-                    var pos = mesh.vertices;
-                    // Each submesh at its own topology: a model imported with Keep Quads has quads.
-                    var faces = new (int[] indices, MeshTopology topology)[mesh.subMeshCount];
-                    for (int s = 0; s < faces.Length; s++)
-                        faces[s] = (mesh.GetIndices(s), mesh.GetTopology(s));
-                    mesh.Clear();
-                    mesh.vertices = pos;
-                    mesh.subMeshCount = faces.Length;
-                    for (int s = 0; s < faces.Length; s++)
-                        mesh.SetIndices(faces[s].indices, faces[s].topology, s);
-                    mesh.RecalculateBounds();
-                }
-            }
+            if (isManaged) StripCollision(root, data);
 
             // Consume managed registration (collision stripping above may have used it).
             managedImportPaths.Remove(modelPath);
@@ -369,12 +326,6 @@ namespace SashaRX.MeshLab
                             $"replay={totals.replayed} legacy={totals.legacy} remap={totals.remapped} " +
                             $"stale={totals.stale} fallback={totals.fallback}");
 
-                if (transient)
-                {
-                    UvtLog.Info($"[UV2 Postprocess] '{modelPath}': transient replay consumed; no sidecar asset changes were written.");
-                    return;
-                }
-
                 // Read again once Unity's import pipeline is through: whatever changes a mesh after
                 // OnPostprocessModel shows only then.
                 ReplayedMeshCheck.AfterImport(modelPath, totals.storedMeshes);
@@ -382,15 +333,44 @@ namespace SashaRX.MeshLab
 
         }
 
+        static void StripCollision(GameObject root, Uv2DataAsset data)
+        {
+            if (data.collisionEntries == null || data.collisionEntries.Count == 0) return;
+            var stripped = new HashSet<Mesh>();
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf == null || mf.sharedMesh == null) continue;
+                if (!IsManagedCollisionObjectName(mf.gameObject.name, data)) continue;
+                var mesh = mf.sharedMesh;
+                if (!stripped.Add(mesh)) continue;
+                var pos = mesh.vertices;
+                // Each submesh at its own topology: a model imported with Keep Quads has quads.
+                var faces = new (int[] indices, MeshTopology topology)[mesh.subMeshCount];
+                for (int s = 0; s < faces.Length; s++)
+                    faces[s] = (mesh.GetIndices(s), mesh.GetTopology(s));
+                mesh.Clear();
+                mesh.vertices = pos;
+                mesh.subMeshCount = faces.Length;
+                for (int s = 0; s < faces.Length; s++)
+                    mesh.SetIndices(faces[s].indices, faces[s].topology, s);
+                mesh.RecalculateBounds();
+            }
+        }
+
+        /// <summary>The meshes a model's nodes show, each once.</summary>
+        internal static List<Mesh> MeshesOf(GameObject root) =>
+            root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh)
+                .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(skinned => skinned.sharedMesh))
+                .Where(mesh => mesh != null).Distinct().ToList();
+
         /// <summary>
         /// Gives each mesh of the model its entry, once however many nodes show it: a second pass would find it welded
         /// by the first, weld and remap it again, and report its FBX geometry as changed.
         /// </summary>
-        internal static ReplayTotals ApplyEntries(GameObject root, Uv2DataAsset data)
+        internal static ReplayTotals ApplyEntries(GameObject root, Uv2DataAsset data) => ApplyEntries(MeshesOf(root), data);
+
+        internal static ReplayTotals ApplyEntries(IEnumerable<Mesh> meshes, Uv2DataAsset data)
         {
-            var meshes = root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh)
-                .Concat(root.GetComponentsInChildren<SkinnedMeshRenderer>(true).Select(skinned => skinned.sharedMesh))
-                .Where(mesh => mesh != null).Distinct();
             var totals = new ReplayTotals();
             foreach (var mesh in meshes)
             {
