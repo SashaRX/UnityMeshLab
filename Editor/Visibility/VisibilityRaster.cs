@@ -100,7 +100,9 @@ namespace SashaRX.MeshLab
             AsyncGPUReadbackRequest request;
             int expected;
             bool there, dropped;
+            // The batches given up whose answers are still on their way, of every run.
             internal static int Draining { get; private set; }
+            static void CountDraining(int by) => Draining += by;
 
             internal Flight(Rows rows, int first, int count)
             {
@@ -130,7 +132,7 @@ namespace SashaRX.MeshLab
                     EditorApplication.update -= CheckDropped;
                     AssemblyReloadEvents.beforeAssemblyReload -= FinishDropped;
                     EditorApplication.quitting -= FinishDropped;
-                    Draining--;
+                    CountDraining(-1);
                     Rows.seen.Release();
                     return;
                 }
@@ -159,7 +161,7 @@ namespace SashaRX.MeshLab
                 if (dropped) return;
                 dropped = true;
                 if (there) { Rows.seen.Release(); return; }
-                Draining++;
+                CountDraining(1);
                 EditorApplication.update += CheckDropped;
                 AssemblyReloadEvents.beforeAssemblyReload += FinishDropped;
                 EditorApplication.quitting += FinishDropped;

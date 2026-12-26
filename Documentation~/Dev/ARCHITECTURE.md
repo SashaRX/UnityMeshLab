@@ -172,8 +172,10 @@ may, each with its reason; the list only shrinks. Work put off past the current 
 4. **Saving UV2 without the FBX.** With Sidecar UV2 Mode on, UV2 Transfer's **Save UV2 (Sidecar)** stores the result in the
    sidecar, `<model>_uv2data.asset` beside the FBX (`SidecarStore`, `Uv2DataAsset`), and reimports. `Uv2AssetPostprocessor`
    puts the UV2 on the imported mesh, on this and on every later import. The sidecar also holds collision hulls, collision
-   placed at the root and tool settings. With the mode off the tab saves into the FBX, and **Try UV2 on the Model** arms the
-   replay for one import only.
+   placed at the root and tool settings. That class is compiled only with the define that turning the mode on puts into the
+   Player Settings (`PostprocessorDefineManager`), so a project without sidecars has nothing of ours in its models' import.
+   With the mode off the tab saves into the FBX, and **Try UV2 on the Model** puts the UV2 on the meshes after one import
+   (`Uv2ForOneImport`).
 5. **Saving into the FBX.** The footer's **Overwrite FBX** and **Export New FBX** go through `MeshAssetOperations` to
    `FbxExport`. The FBX document itself is edited through the FBX SDK: `FbxChannelWrite` for UVs, normals and colours,
    `FbxStructureWrite` for LOD levels, collision and changed faces. What was not edited stays as it was in the file. A

@@ -60,7 +60,8 @@ Under a ticked tab may stand "Not shown:" with a reason: a library it needs is o
 | Control | What it does |
 |---|---|
 | **FBX Format** | How Mesh Lab writes every FBX. Binary (at first) is smaller and loads faster. ASCII is text: larger, but version control can compare two versions. |
-| **Sidecar UV2 Mode** | Off at first. On: the lightmap UV of UV2 Transfer is also kept in a file beside the model, its name with `_uv2data` at the end, and is put back at every import. It outlives a new export from the 3D program. Off: a lightmap UV that is not saved into the FBX is gone after the next import. Commit the sidecars together with the models. |
+| **Sidecar UV2 Mode** | Off at first. On: the lightmap UV of UV2 Transfer is also kept in a file beside the model, its name with `_uv2data` at the end, and is put back at every import. It outlives a new export from the 3D program. Off: a lightmap UV that is not saved into the FBX is gone after the next import. Adding or removing the import step reimports all models. When the step stays for collision, Mesh Lab asks to reimport only FBX files with saved UVs. This ends temporary previews on those files. Commit the sidecars together with the models, and the ProjectSettings folder with them. |
+| **Take Mesh Lab out of the Import** | Shown only with **Sidecar UV2 Mode** off, while Mesh Lab still takes part in the import of the models. Sidecars that keep collision at the model's origin need that. When none does any more, press it. Unity then imports every model again, once. It asks first. |
 
 ### Defaults
 

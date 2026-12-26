@@ -89,6 +89,21 @@ namespace SashaRX.MeshLab
 
         static MeshLabProjectSettings s_Instance;
 
+        /// <summary>Whether this project has settings of its own: reading <see cref="Instance"/> writes the file where there is none.</summary>
+        internal static bool Exists => s_Instance != null || System.IO.File.Exists(AssetPath);
+
+        // An import worker can outlive a mode switch that kept the postprocessor compiled.
+        // Only a sidecar with UV entries needs this read. Do not migrate or save settings from a worker.
+        internal static bool SidecarModeForImport()
+        {
+            if (!AssetDatabase.IsAssetImportWorkerProcess()) return Instance.sidecarMode;
+            if (!System.IO.File.Exists(AssetPath)) return false;
+            var loaded = UnityEditorInternal.InternalEditorUtility.LoadSerializedFileAndForget(AssetPath);
+            if (loaded == null) return false;
+            try { return loaded.Length > 0 && loaded[0] is MeshLabProjectSettings current && current.sidecarMode; }
+            finally { foreach (var item in loaded) if (item != null) DestroyImmediate(item); }
+        }
+
         // The object keeps itself from being unloaded (HideAndDontSave), and a reload of the scripts clears the field that
         // holds it: the next read loads another from the file, which may have changed meanwhile. The one of before is let go,
         // for Unity's next unload of what nothing refers to, or each reload would leave one more behind. It is not destroyed:

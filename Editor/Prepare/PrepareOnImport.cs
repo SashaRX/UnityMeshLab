@@ -1,12 +1,12 @@
 // PrepareOnImport.cs — prepares a model the first time it is imported, for a recipe with Run on
 // First Import on (Project Settings ▸ Mesh Lab ▸ Prepare: Recipes; off in every recipe by default).
 // A model is new when Unity imports it without import settings: no .meta yet, as a file just
-// added to the project. The model postprocessor (Uv2AssetPostprocessor) reports each import, so
-// no postprocessor is added to the models' import (a new one would reimport every model of a
-// project). The import may run in an import worker (Parallel Import), so a new model is noted
-// as a file under Library/, and the notes are the queue: the main editor takes them once its
-// imports are over (PrepareOnImportWatcher, an all-assets callback, which adds no import
-// dependency) or after a domain reload, and takes the waiting models through their recipes'
+// added to the project. PrepareOnImportWatcher hears of each import before it begins, through the
+// one callback of Unity's that is no part of an asset's import (OnPreprocessAsset): a method for
+// models would import every model of a project again as Mesh Lab comes into it. The import may run
+// in an import worker (Parallel Import), so a new model is noted as a file under Library/, and the
+// notes are the queue: the main editor takes them once its imports are over (the watcher's
+// all-assets callback) or after a domain reload, and takes the waiting models through their recipes'
 // chains as Prepare ▸ Apply would: as one job (PrepareJob), a model after another, the editor
 // live meanwhile and Cancel in its place, each result logged. A model's note goes when that job
 // is over, whichever way: a run cancelled or stopped by an error is not started again by itself,
@@ -34,7 +34,7 @@ namespace SashaRX.MeshLab
 
         static string NoteOf(string path) => Path.Combine(Notes, Hash128.Compute(path) + ".txt");
 
-        /// <summary>A model imported, in whatever process: a new one is noted for the main editor.</summary>
+        /// <summary>A model is being imported, in whatever process: a new one is noted for the main editor.</summary>
         internal static void Imported(string path, bool isNew)
         {
             if (!isNew || string.IsNullOrEmpty(path)) return;
@@ -241,15 +241,28 @@ namespace SashaRX.MeshLab
     }
 
     /// <summary>
-    /// The main editor's call after each batch of imports, for PrepareOnImport, PreparedModels, the UV2 tried on a
-    /// model, the files a command's run wrote and the jobs that watch the project's prefabs. An all-assets callback only: it adds nothing to any asset's import.
+    /// The main editor's call after each batch of imports, for PrepareOnImport, PreparedModels, the UV2 put on a model for one
+    /// import, the files a command's run wrote and the jobs that watch the project's prefabs; and the call before the import of
+    /// a model. Neither adds anything to an asset's import: Unity leaves OnPreprocessAsset and the all-assets callback out of
+    /// what an import depends on. A method for models or textures here would import all of a project's again.
     /// </summary>
     internal sealed class PrepareOnImportWatcher : AssetPostprocessor
     {
+        // In whatever process imports the asset, for every asset of the project: nothing but the look at a model.
+        void OnPreprocessAsset()
+        {
+            if (!(assetImporter is ModelImporter model)) return;
+            // An import a click ran in its own call is named in the log (never one of a job's steps).
+            UiHoldMeter.Imported(assetPath);
+            PrepareOnImport.Imported(assetPath, model.importSettingsMissing);
+        }
+
         static void OnPostprocessAllAssets(string[] importedAssets, string[] deletedAssets, string[] movedAssets, string[] movedFromAssetPaths)
         {
             // A deleted model's note goes when the queue is run: the model is no model any more.
             if (importedAssets.Length + deletedAssets.Length + movedAssets.Length == 0) return;
+            // First: whoever hears of the import after it finds the UV2 on the model.
+            Uv2ForOneImport.AfterImports(importedAssets);
             PrepareOnImport.AfterImports(movedAssets, movedFromAssetPaths);
             PreparedModels.AfterImports(importedAssets, deletedAssets, movedAssets, movedFromAssetPaths);
             UvTransferTriedImports.AfterImports(importedAssets, deletedAssets);

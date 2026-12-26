@@ -371,7 +371,7 @@ namespace SashaRX.MeshLab.Tests
                 if (overwrite) CollectionAssert.AreEqual(metadata, File.ReadAllBytes(path + ".meta"));
                 Assert.IsFalse(((ModelImporter)AssetImporter.GetAtPath(path)).isReadable);
                 Assert.IsEmpty(batch.OverwrittenFbxPaths); Assert.IsEmpty(batch.TransientReplayEntriesByPath);
-                Assert.IsFalse(Uv2AssetPostprocessor.transientReplayPaths.Contains(path));
+                Assert.IsFalse(Uv2ForOneImport.Waits(path));
                 Assert.IsFalse(Uv2AssetPostprocessor.bypassPaths.Contains(path));
             }
             finally { Directory.Delete(directory, true); }
@@ -410,7 +410,7 @@ namespace SashaRX.MeshLab.Tests
             finally {
                 Directory.Delete(directory, true);
                 Uv2AssetPostprocessor.managedImportPaths.Remove(path);
-                Uv2AssetPostprocessor.transientReplayPaths.Remove(path);
+                Uv2ForOneImport.Give(path, null);
                 Uv2AssetPostprocessor.bypassPaths.Remove(path);
             }
         }

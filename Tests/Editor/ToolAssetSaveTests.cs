@@ -149,10 +149,9 @@ namespace SashaRX.MeshLab.Tests
         }
 
         // With Parallel Import on, Unity imports models in import workers, whose domains never saw the editor's
-        // static sets: the one-shot UV2 replay handed over for an import must reach the import wherever it runs.
+        // static sets: the UV2 handed over for one import is put on the model wherever Unity imported it.
         // Workers run only in an editor with a window that started with Parallel Import on: in batch mode (CI) this
-        // checks the batch in the editor's own import. Run in a window with the setting on (Unity 6000.2.6f2), every
-        // import of the test went to a worker; with the old static sets it failed there, with the marks it passes.
+        // checks the batch in the editor's own import.
         [TestCase(false)]
         [TestCase(true)]
         public void TransientReplayReachesTheImportsOfABatch(bool parallel)
@@ -186,20 +185,14 @@ namespace SashaRX.MeshLab.Tests
                     Assert.AreEqual(expected[source.path].Length, uv2.Length, source.path);
                     for (int i = 0; i < uv2.Length; i++)
                         Assert.Less(Vector2.Distance(expected[source.path][i], uv2[i]), 1e-4f, $"{source.path}: UV2 {i} replayed");
-                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayPaths.Contains(source.path), "The import took its one-shot mark.");
-                    Assert.IsFalse(Uv2AssetPostprocessor.transientReplayEntries.ContainsKey(source.path), "The import took the UV2 handed over.");
+                    Assert.IsFalse(Uv2ForOneImport.Waits(source.path), "The import took the UV2 handed over.");
                 }
                 Assert.LessOrEqual(Held(), heldBefore, "The UV2 handed over is let go of with the import.");
             }
             finally
             {
                 EditorSettings.refreshImportMode = mode;
-                foreach (var source in sources)
-                {
-                    Uv2AssetPostprocessor.managedImportPaths.Remove(source.path);
-                    Uv2AssetPostprocessor.transientReplayPaths.Remove(source.path);
-                    Uv2AssetPostprocessor.transientReplayEntries.Remove(source.path);
-                }
+                foreach (var source in sources) Uv2ForOneImport.Give(source.path, null);
             }
         }
 
@@ -467,6 +460,43 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2, expected.Count);
             foreach (var entry in context.MeshEntries)
                 CollectionAssert.AreEqual(expected[entry.fbxMesh.name], entry.fbxMesh.uv2, entry.fbxMesh.name);
+        }
+
+        [Test]
+        public void ARefusedSecondMeshLeavesBothImportedMeshesAlone()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var source = Source("RefusedSecond", secondMesh: true);
+            var meshes = Uv2AssetPostprocessor.MeshesOf(AssetDatabase.LoadAssetAtPath<GameObject>(source.path));
+            Assert.AreEqual(2, meshes.Count);
+            var before = meshes.Select(mesh => mesh.uv2).ToArray();
+            var first = new MeshEntry { fbxMesh = meshes[0], originalMesh = meshes[0] };
+            var changed = NewUv2(first, .5f);
+            CollectionAssert.AreNotEqual(before[0], changed);
+            Assert.IsTrue(SidecarStore.TryBuildEntry(first, first.repackedMesh, false, SidecarStore.AoUvTarget.None, out var entry));
+            var missingData = new MeshUv2Entry { meshName = meshes[1].name, uv2 = null };
+            Assert.IsFalse(Uv2ForOneImport.Put(source.path, new List<MeshUv2Entry> { entry, missingData }));
+            for (int i = 0; i < meshes.Count; i++) CollectionAssert.AreEqual(before[i], meshes[i].uv2);
+        }
+
+        [Test]
+        public void TryingOneMeshLeavesItsIdenticalNeighbourAlone()
+        {
+            PostprocessorDefineManager.SetEnabled(false);
+            var source = Source("Twins", secondMesh: true);
+            var selected = source.entry.fbxMesh;
+            var other = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().Single(mesh => mesh != selected);
+            Assert.IsTrue(MeshFingerprint.Compute(selected).Matches(MeshFingerprint.Compute(other)));
+            string first = selected.name, second = other.name;
+            var original = other.uv2;
+            var expected = NewUv2(source.entry, .25f);
+            Assert.IsTrue(SidecarStore.TryBuildEntry(source.entry, source.entry.repackedMesh, false,
+                SidecarStore.AoUvTarget.None, out var entry));
+            var groups = new Dictionary<string, List<MeshUv2Entry>> { [source.path] = new List<MeshUv2Entry> { entry } };
+            MeshAssetOperations.ImportPreviews(groups, Array.Empty<string>());
+            var after = AssetDatabase.LoadAllAssetsAtPath(source.path).OfType<Mesh>().ToDictionary(mesh => mesh.name);
+            CollectionAssert.AreEqual(expected, after[first].uv2);
+            CollectionAssert.AreEqual(original, after[second].uv2);
         }
 
         [Test]

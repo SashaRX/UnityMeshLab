@@ -1862,8 +1862,12 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(original, File.ReadAllBytes(model), "The worker stages its edit without writing the FBX");
             beforeCommit();
             // The steps after it read what changed in the open scenes a few ms a step, then replan and commit or refuse.
-            int after = 0;
-            while (run.MoveNext()) Assert.Less(++after, 10000, "The write did not finish");
+            // Some of them wait for a worker, so the bound is on the time and not on the number of steps.
+            clock.Restart();
+            while (run.MoveNext()) {
+                Assert.Less(clock.ElapsedMilliseconds, 60000, "The write did not finish");
+                System.Threading.Thread.Yield();
+            }
             Assert.AreEqual(2, plans, "Both plans ran against their respective project state");
             Assert.IsNotNull(outcome);
             return outcome;
