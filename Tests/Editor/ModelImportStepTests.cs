@@ -167,6 +167,30 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.IsEmpty(Uv2(path), "the model as its file has it");
         }
 
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        [Test]
+        public void OneImportUv2ExplicitlySavedSurvivesTheNextImport()
+        {
+            string path = Model();
+            var entries = NewUv2(path, out var expected);
+            var request = Uv2ForOneImport.Give(path, entries);
+            try
+            {
+                ModelImportPass.Run("try", 1, () => AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate));
+                Assert.IsTrue(request.applied);
+                var mesh = Imported(path);
+                // MarkTriedUv2 names the otherwise clean, Read/Write-disabled asset as an edit.
+                var entry = new MeshEntry { fbxMesh = mesh, originalMesh = mesh, writtenChannels = FbxExportIntent.UV1 };
+                Assert.IsTrue(FbxChannelWrite.Write(path, new[] { entry }, FbxExportIntent.UV1, null, null));
+                Assert.IsFalse(Uv2ForOneImport.Waits(path));
+                AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceUpdate | ImportAssetOptions.ForceSynchronousImport);
+                Assert.IsFalse(SidecarStore.Exists(path));
+                AssertUv2(expected, Uv2(path));
+            }
+            finally { Uv2ForOneImport.Give(path, null); }
+        }
+#endif
+
         [Test]
         public void ARawReadOnTheWayLeavesTheUv2Waiting()
         {
