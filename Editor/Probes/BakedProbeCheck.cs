@@ -144,7 +144,7 @@ namespace SashaRX.MeshLab
                 int number = 1;
                 while (!used.Add(unique))
                     unique = $"{label} ({++number})";
-                rooms.Add((new Room(box.zone.GetInstanceID(), unique), box.bounds));
+                rooms.Add((new Room(box.zone.SessionId(), unique), box.bounds));
             }
             return rooms;
         }
@@ -251,7 +251,7 @@ namespace SashaRX.MeshLab
         internal static IEnumerator<float> MapToGroupsSteps(List<Finding> findings)
         {
             var cells = new Dictionary<Vector3Int, List<(Vector3 position, LightProbeGroup group, int index)>>(GridKeyComparer.Cell3);
-            var groups = Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None).OrderBy(found => found.GetInstanceID()).ToArray();
+            var groups = Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None).OrderBy(found => found.SessionId()).ToArray();
             int batches = (findings.Count + MatchedPerStep - 1) / MatchedPerStep;
             float total = Mathf.Max(1, groups.Length + batches);
             for (int g = 0; g < groups.Length; g++)

@@ -531,9 +531,9 @@ namespace SashaRX.MeshLab
             var include = new Dictionary<int, bool>();
             foreach (var e in hierarchyEntries)
                 if (e?.renderer != null)
-                    include[e.renderer.GetInstanceID()] = e.include;
+                    include[e.renderer.SessionId()] = e.include;
             foreach (var e in entries)
-                if (include.TryGetValue(e.renderer.GetInstanceID(), out var on))
+                if (include.TryGetValue(e.renderer.SessionId(), out var on))
                     e.include = on;
             hierarchyEntries.Clear();
             hierarchyEntries.AddRange(entries);
@@ -1857,7 +1857,7 @@ namespace SashaRX.MeshLab
                     if (inPart.Contains(t.entry) || !reach.Reaches(t.bounds, t.anchor))
                         continue;
                     batch.AddOccluder(t.mesh, t.matrix, collider: false);
-                    batch.preAddedOccluderRendererIds.Add(t.entry.renderer.GetInstanceID());
+                    batch.preAddedOccluderRendererIds.Add(t.entry.renderer.SessionId());
                 }
             }
 
@@ -1908,7 +1908,7 @@ namespace SashaRX.MeshLab
             var targetRendererIds = new HashSet<int>(
                 batch.targetEntries
                     .Where(e => e.renderer != null)
-                    .Select(e => e.renderer.GetInstanceID()));
+                    .Select(e => e.renderer.SessionId()));
 
             var alternateLodRendererIds = new HashSet<int>();
             if (ctx?.LodGroup != null)
@@ -1917,7 +1917,7 @@ namespace SashaRX.MeshLab
                 {
                     if (entry?.renderer == null || entry.lodIndex == batch.lodIndex)
                         continue;
-                    alternateLodRendererIds.Add(entry.renderer.GetInstanceID());
+                    alternateLodRendererIds.Add(entry.renderer.SessionId());
                 }
             }
 
@@ -1948,7 +1948,7 @@ namespace SashaRX.MeshLab
                 if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy)
                     continue;
 
-                int rendererId = renderer.GetInstanceID();
+                int rendererId = renderer.SessionId();
                 if (!seenRenderers.Add(rendererId))
                     continue;
                 if (targetRendererIds.Contains(rendererId))

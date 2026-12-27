@@ -612,7 +612,7 @@ namespace SashaRX.MeshLab.Tests
             readonly int sceneHandle;
             internal PublishedPropertyChanges(Scene scene)
             {
-                sceneHandle = scene.handle;
+                sceneHandle = scene.SessionId();
                 ObjectChangeEvents.changesPublished += Published;
             }
 
@@ -624,7 +624,7 @@ namespace SashaRX.MeshLab.Tests
                     {
                         case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                             stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                            if (properties.scene.handle == sceneHandle) propertyIds.Add(properties.instanceId);
+                            if (properties.scene.SessionId() == sceneHandle) propertyIds.Add(properties.SessionId());
                             break;
                         case ObjectChangeKind.ChangeScene:
                             stream.GetChangeSceneEvent(i, out var scene);
@@ -661,12 +661,12 @@ namespace SashaRX.MeshLab.Tests
 
             void StructureIn(Scene scene)
             {
-                if (scene.handle == sceneHandle) StructuralEvents++;
+                if (scene.SessionId() == sceneHandle) StructuralEvents++;
             }
 
             internal IEnumerator WaitFor(params Object[] objects)
             {
-                var ids = objects.Select(value => value.GetInstanceID()).ToArray();
+                var ids = objects.Select(value => value.SessionId()).ToArray();
                 for (int frame = 0; frame < 60 && ids.Any(id => !propertyIds.Contains(id)); frame++) yield return null;
                 foreach (int id in ids) Assert.IsTrue(propertyIds.Contains(id), "Unity did not publish the property edit of instance " + id);
             }

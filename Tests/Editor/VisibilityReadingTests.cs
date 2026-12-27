@@ -96,9 +96,9 @@ namespace SashaRX.MeshLab.Tests
             var found = VisibilityScene.Capture(Settings(), Floor(Settings()), out string error)?.readObjects;
 
             Assert.IsNotNull(found, error);
-            Assert.IsTrue(found.WasOn(cubes[0]) && found.Held(cubes[0].GetInstanceID()));
-            Assert.IsFalse(found.WasOn(cubes[1]) || found.Held(cubes[1].GetInstanceID()), "Off, it is no part of the run.");
-            Assert.IsTrue(found.Held(cubes[2].GetInstanceID()), "An invisible wall: nothing to see, and its collider stops the player.");
+            Assert.IsTrue(found.WasOn(cubes[0]) && found.Held(cubes[0].SessionId()));
+            Assert.IsFalse(found.WasOn(cubes[1]) || found.Held(cubes[1].SessionId()), "Off, it is no part of the run.");
+            Assert.IsTrue(found.Held(cubes[2].SessionId()), "An invisible wall: nothing to see, and its collider stops the player.");
         }
 
         // A judged renderer whose mesh has vertices and no triangle (lines) gives its object nothing, and the rest is read.

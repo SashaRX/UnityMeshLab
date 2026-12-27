@@ -428,7 +428,7 @@ namespace SashaRX.MeshLab
                 a.owner == b.owner && StringComparer.OrdinalIgnoreCase.Equals(a.name, b.name);
 
             public int GetHashCode((Transform owner, string name) k) =>
-                (k.owner != null ? k.owner.GetInstanceID() : 0) * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(k.name ?? "");
+                (k.owner != null ? k.owner.SessionId() : 0) * 31 + StringComparer.OrdinalIgnoreCase.GetHashCode(k.name ?? "");
         }
 
         // A renderer below the root whose node name carries a LOD index.

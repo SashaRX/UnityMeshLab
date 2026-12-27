@@ -587,7 +587,7 @@ namespace SashaRX.MeshLab
         internal void PrepareCage(Mesh mesh, Data data)
         {
             var geometry = data.geometry;
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             string key = $"{data.cageDistance:R}|{data.cageSmoothing:R}|{data.cageFit}|{data.sourceBackfaces}|{(data.source != null ? data.source.GetHashCode() : 0)}";
             if (id == cageMeshId && key == cageKey && ReferenceEquals(geometry, cageGeometryRef)) return;
             cageMeshId = id; cageKey = key; cageGeometryRef = geometry; cageReady = false;

@@ -359,7 +359,7 @@ namespace SashaRX.MeshLab
                 ValidateMeshData(src, md);
                 int count = md.vertexCount;
                 if ((md.HasVertexAttribute(VertexAttribute.BlendWeight) || md.HasVertexAttribute(VertexAttribute.BlendIndices))
-                    && warnedUnskinnedCopies.Add(src.GetInstanceID()))
+                    && warnedUnskinnedCopies.Add(src.SessionId()))
                     UvtLog.Warn($"[MeshAccess] '{src.name}' is skinned and Read/Write-disabled: the readable copy carries no bone weights or bind poses. Enable Read/Write on its importer if the copy must stay skinned.");
                 dst.SetVertices(ReadVertices(md, count));
                 if (md.HasVertexAttribute(VertexAttribute.Normal)) dst.SetNormals(ReadVectors3(md, count));

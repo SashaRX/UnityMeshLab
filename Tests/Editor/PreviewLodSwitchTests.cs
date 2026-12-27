@@ -795,7 +795,7 @@ namespace SashaRX.MeshLab.Tests
         static void AssertSameObject(Object expected, Object actual, string message = null)
         {
             Assert.IsNotNull(actual, message);
-            Assert.AreEqual(expected.GetInstanceID(), actual.GetInstanceID(), $"{message} expected {expected}, was {actual}".TrimStart());
+            Assert.AreEqual(expected.SessionId(), actual.SessionId(), $"{message} expected {expected}, was {actual}".TrimStart());
         }
 
         static Bounds PreviewBounds(IReadOnlyList<MeshViewport3D.Item> items) => (Bounds)typeof(MeshViewport3D)
@@ -3729,9 +3729,9 @@ namespace SashaRX.MeshLab.Tests
             viewport.Frame(mesh.bounds);
             // A Layout pass or resize can leave a different rect from the input event.
             Set(viewport, "currentRect", new Rect(0, 0, 1, 1));
-            long key = ((long)mesh.GetInstanceID() << 8) | (uint)ctx.PreviewUvChannel;
+            long key = ((long)mesh.SessionId() << 8) | (uint)ctx.PreviewUvChannel;
             ctx.PreviewShellDataCache[key] = UvTopology.BuildShellData(mesh.uv2, mesh.triangles);
-            ctx.PreviewBvhCache[mesh.GetInstanceID()] = new TriangleBvh(mesh.vertices, mesh.triangles);
+            ctx.PreviewBvhCache[mesh.SessionId()] = new TriangleBvh(mesh.vertices, mesh.triangles);
 
             var rect = new Rect(20, 30, 200, 100);
             var inputWindow = OpenSpotInputWindow();

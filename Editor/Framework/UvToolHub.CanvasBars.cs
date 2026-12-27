@@ -125,7 +125,7 @@ namespace SashaRX.MeshLab
             unchecked {
                 key = (long)ctx.PreviewCacheVersion * 31 + viewportItems.Count;
                 foreach (var item in viewportItems)
-                    key = key * 31 + (ReferenceEquals(item.mesh, null) ? 0 : item.mesh.GetInstanceID());
+                    key = key * 31 + (ReferenceEquals(item.mesh, null) ? 0 : item.mesh.SessionId());
             }
             if (key == shownTrianglesKey) return shownTriangles;
             long triangles = 0;
@@ -140,7 +140,7 @@ namespace SashaRX.MeshLab
         long KeptTriangles(Mesh mesh)
         {
             if (meshTrianglesVersion != ctx.PreviewCacheVersion) { meshTriangles.Clear(); meshTrianglesVersion = ctx.PreviewCacheVersion; }
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             if (!meshTriangles.TryGetValue(id, out long count)) meshTriangles[id] = count = MeshInspection.TriangleCount(mesh);
             return count;
         }

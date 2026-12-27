@@ -9,8 +9,13 @@ The package's minimum is Unity 6 (`"unity": "6000.0"` in `package.json`). An API
 | An API newer than 6000.0 | `#if UNITY_6000_2_OR_NEWER` (the version that has it), with an `#else` that works on 6000.0 or says in the log what is missing |
 | An API of an optional package or module | the asmdef's `versionDefines`, see below |
 | An API that Unity 6 has and the licence-free compile lacks | a shim in `SHIMS` of `Tools~/compile_check.py`, see below |
+| The id of an object or a scene | none of your own: `Editor/Core/SessionIds.cs` holds the one gate, see below |
 
 There is no `_OR_NEWER` symbol for a patch release. CI runs the tests on `6000.2.6f2`, not on the minimum: an API that is newer than 6000.0 and has no gate passes there and fails for a user on 6000.0.
+
+## Ids of objects and scenes
+
+Unity 6.4 names an object by a 64-bit `EntityId` and a scene by a `SceneHandle`; later versions refuse the calls that take or give an `int` (`GetInstanceID`, `InstanceIDToObject`, `instanceId` of a change event, `scene.handle` as a number) with an error. `SessionIds` passes Unity's own number through up to 6.3 and numbers objects and scenes itself from 6.4 on. The rest of the package knows only its `int`; `SessionIdsTests.OnlySessionIdsAsksUnityForANumber` fails on such a call elsewhere. CI does not compile the half for 6.4 and newer: after a change there, run the tests in such an editor.
 
 ## The licence-free compile
 

@@ -326,11 +326,11 @@ namespace SashaRX.MeshLab
             Undo.RecordObjects(renderers.ToArray(), undoName);
             foreach (var renderer in renderers)
             {
-                ownToggles[renderer.GetInstanceID()] = VisibilityScene.ViewSignature(renderer);
+                ownToggles[renderer.SessionId()] = VisibilityScene.ViewSignature(renderer);
                 if (on) VisibilityRendererSwitch.Show(renderer, former(renderer));
                 else
                 {
-                    formerShadows[renderer.GetInstanceID()] = renderer.shadowCastingMode;
+                    formerShadows[renderer.SessionId()] = renderer.shadowCastingMode;
                     VisibilityRendererSwitch.Hide(renderer, state.keepShadows);
                 }
                 if (PrefabUtility.IsPartOfPrefabInstance(renderer))
@@ -343,7 +343,7 @@ namespace SashaRX.MeshLab
         // The shadow mode a renderer had before its shadow alone was kept: of this session, else from the record of the turned off.
         ShadowCastingMode FormerShadow(Renderer renderer)
         {
-            if (formerShadows.TryGetValue(renderer.GetInstanceID(), out var mode)) return mode;
+            if (formerShadows.TryGetValue(renderer.SessionId(), out var mode)) return mode;
             FindIfBack();
             foreach (var row in turnedOffRows)
                 for (int i = 0; i < row.renderers.Length; i++)

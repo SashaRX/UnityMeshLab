@@ -58,7 +58,7 @@ namespace SashaRX.MeshLab
                 int before = outcome.warnings.Count;
                 // The open scenes without unsaved changes now: the holder's save updates their instances, which leaves
                 // them changed; they are saved after the levels above the holder are divided.
-                var clean = OpenScenes().Where(s => !s.isDirty).Select(s => s.handle).ToList();
+                var clean = OpenScenes().Where(s => !s.isDirty).Select(s => s.SessionId()).ToList();
                 List<string> rescaled;
                 try { Rescale(holder, outcome.warnings); }
                 catch (Exception ex) when (ex is InvalidOperationException || ex is ArgumentException)
@@ -526,7 +526,7 @@ namespace SashaRX.MeshLab
             {
                 bool changed = RescaleInScene(scene, model.transform, holder.factor);
                 // A scene clean before the bake and changed by it alone (its instances updated by the holder's save) is saved too.
-                if (!changed && !(scene.isDirty && clean.Contains(scene.handle))) continue;
+                if (!changed && !(scene.isDirty && clean.Contains(scene.SessionId()))) continue;
                 EditorSceneManager.MarkSceneDirty(scene);
                 FileBackup.Keep(scene.path);
                 if (!EditorSceneManager.SaveScene(scene))

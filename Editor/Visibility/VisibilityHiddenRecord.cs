@@ -262,7 +262,7 @@ namespace SashaRX.MeshLab
             {
                 if (r == null || !ids.TryGetValue(r, out string rid) || rid == null || entry.renderers.Contains(rid)) continue;
                 entry.renderers.Add(rid);
-                if (former != null && r.shadowCastingMode == ShadowCastingMode.ShadowsOnly && former.TryGetValue(r.GetInstanceID(), out var mode))
+                if (former != null && r.shadowCastingMode == ShadowCastingMode.ShadowsOnly && former.TryGetValue(r.SessionId(), out var mode))
                     entry.shadows.Add(new KeptShadow { renderer = rid, former = (int)mode });
             }
             return entry;

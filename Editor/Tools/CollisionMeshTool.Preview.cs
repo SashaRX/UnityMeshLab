@@ -137,7 +137,7 @@ namespace SashaRX.MeshLab
         // after a hierarchy changed.
         ulong ModelNodes()
         {
-            int model = ModelObject.GetInstanceID();
+            int model = ModelObject.SessionId();
             if (previewNodesAt == previewHierarchy && previewNodesOf == model) return previewNodes;
             ulong hash = 14695981039346656037UL;
             unchecked
@@ -146,10 +146,10 @@ namespace SashaRX.MeshLab
                 {
                     if (CollisionHierarchyAnalyzer.InstanceMesh(node.name) != null) continue;
                     foreach (char letter in node.name) hash = (hash ^ letter) * 1099511628211UL;
-                    hash = (hash ^ (uint)(node.parent != null ? node.parent.GetInstanceID() : 0)) * 1099511628211UL;
+                    hash = (hash ^ (uint)(node.parent != null ? node.parent.SessionId() : 0)) * 1099511628211UL;
                     var filter = node.GetComponent<MeshFilter>();
                     var mesh = filter != null ? filter.sharedMesh : null;
-                    hash = (hash ^ (uint)(mesh != null ? mesh.GetInstanceID() : 0)) * 1099511628211UL;
+                    hash = (hash ^ (uint)(mesh != null ? mesh.SessionId() : 0)) * 1099511628211UL;
                     hash = (hash ^ (node.gameObject.activeSelf ? 1UL : 2UL)) * 1099511628211UL;
                 }
             }

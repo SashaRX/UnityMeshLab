@@ -142,16 +142,16 @@ namespace SashaRX.MeshLab.Tests
                 var findings = BakedProbeCheck.Judge(measured);
                 var rooms = BakedProbeCheck.ByZone(findings);
                 int outside = BakedProbeCheck.Room.Outside.id;
-                Assert.That(rooms.Select(row => (row.room.id, row.count)), Is.EquivalentTo(new[] { (a.GetInstanceID(), 2), (b.GetInstanceID(), 1), (outside, 1) }));
+                Assert.That(rooms.Select(row => (row.room.id, row.count)), Is.EquivalentTo(new[] { (a.SessionId(), 2), (b.SessionId(), 1), (outside, 1) }));
                 Assert.That(rooms.Select(row => row.room.label).Distinct().Count(), Is.EqualTo(3));
 
                 int[] Visible(int? id, BakedProbeCheck.Darkness? kind = null) =>
                     BakedProbeCheck.ShownDark(findings, id, kind).Select(f => f.index).ToArray();
-                Assert.That(Visible(a.GetInstanceID()), Is.EqualTo(new[] { 0, 1 }));
-                Assert.That(Visible(b.GetInstanceID()), Is.EqualTo(new[] { 2 }));
+                Assert.That(Visible(a.SessionId()), Is.EqualTo(new[] { 0, 1 }));
+                Assert.That(Visible(b.SessionId()), Is.EqualTo(new[] { 2 }));
                 Assert.That(Visible(outside), Is.EqualTo(new[] { 3 }));
                 Assert.That(Visible(null), Is.EqualTo(new[] { 0, 1, 2, 3 }));
-                Assert.That(Visible(a.GetInstanceID(), BakedProbeCheck.Darkness.Black), Is.EqualTo(new[] { 1 }));
+                Assert.That(Visible(a.SessionId(), BakedProbeCheck.Darkness.Black), Is.EqualTo(new[] { 1 }));
             }
             finally
             {

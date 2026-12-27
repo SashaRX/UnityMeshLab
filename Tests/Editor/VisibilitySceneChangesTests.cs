@@ -38,7 +38,7 @@ namespace SashaRX.MeshLab.Tests
             var renderer = crate.GetComponent<MeshRenderer>();
             var read = new VisibilitySceneChanges.Read
             {
-                renderers = new Dictionary<int, int> { [renderer.GetInstanceID()] = VisibilityScene.ViewSignature(renderer).GetHashCode() },
+                renderers = new Dictionary<int, int> { [renderer.SessionId()] = VisibilityScene.ViewSignature(renderer).GetHashCode() },
                 materials = new Dictionary<int, string>(), settings = new VisibilitySettings(), toggled = new Dictionary<int, string>(),
                 objects = Found(new VisibilitySettings(), crate),
             };
@@ -101,7 +101,7 @@ namespace SashaRX.MeshLab.Tests
             renderer.shadowCastingMode = ShadowCastingMode.TwoSided;
             Assert.IsNull(VisibilitySceneChanges.Changed(renderer, read));
 
-            read.toggled[renderer.GetInstanceID()] = VisibilityScene.ViewSignature(renderer);
+            read.toggled[renderer.SessionId()] = VisibilityScene.ViewSignature(renderer);
             renderer.enabled = false;
             Assert.IsNull(VisibilitySceneChanges.Changed(renderer, read));
             renderer.enabled = true;
@@ -132,7 +132,7 @@ namespace SashaRX.MeshLab.Tests
                 builder.PushChangeSceneEvent(ref mark);
                 if (changed != null)
                 {
-                    var properties = new ChangeGameObjectOrComponentPropertiesEventArgs(changed.GetInstanceID(), scene);
+                    var properties = new ChangeGameObjectOrComponentPropertiesEventArgs(SessionIds.UnityId(changed.SessionId()), scene);
                     builder.PushChangeGameObjectOrComponentPropertiesEvent(ref properties);
                 }
                 var stream = builder.ToStream(Allocator.Temp);
@@ -187,7 +187,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(VisibilitySceneChanges.Changed(lamp, read));
             lamp.SetActive(false);
             Assert.IsNull(VisibilitySceneChanges.Changed(lamp, read));
-            Assert.IsNull(VisibilitySceneChanges.Deleted(lamp.GetInstanceID(), read));
+            Assert.IsNull(VisibilitySceneChanges.Deleted(lamp.SessionId(), read));
         }
 
         [Test]
@@ -198,7 +198,7 @@ namespace SashaRX.MeshLab.Tests
             var read = ReadOf(new VisibilitySettings(), crate);
             crate.name = "Crate_04";
             Assert.IsNull(VisibilitySceneChanges.Changed(crate, read), "Off then and now.");
-            Assert.IsNull(VisibilitySceneChanges.Deleted(crate.GetInstanceID(), read), "A run found nothing of it.");
+            Assert.IsNull(VisibilitySceneChanges.Deleted(crate.SessionId(), read), "A run found nothing of it.");
             crate.SetActive(true);
             StringAssert.Contains("turned on", VisibilitySceneChanges.Changed(crate, read));
         }
@@ -211,13 +211,13 @@ namespace SashaRX.MeshLab.Tests
             var read = ReadOf(new VisibilitySettings(), wall, lamp);
 
             wall.AddComponent<AudioSource>();
-            Assert.IsNull(VisibilitySceneChanges.StructureChanged(wall.GetInstanceID(), read), "A component no run reads.");
+            Assert.IsNull(VisibilitySceneChanges.StructureChanged(wall.SessionId(), read), "A component no run reads.");
             Object.DestroyImmediate(wall.GetComponent<BoxCollider>());
-            StringAssert.Contains("'Invisible wall'", VisibilitySceneChanges.StructureChanged(wall.GetInstanceID(), read));
+            StringAssert.Contains("'Invisible wall'", VisibilitySceneChanges.StructureChanged(wall.SessionId(), read));
 
             Object.DestroyImmediate(lamp.GetComponent<Light>());
-            Assert.IsNull(VisibilitySceneChanges.StructureChanged(lamp.GetInstanceID(), read), "It held only a light.");
-            Assert.IsNotNull(VisibilitySceneChanges.StructureChanged(lamp.GetInstanceID(), default), "What was read is not known: it may have been a wall.");
+            Assert.IsNull(VisibilitySceneChanges.StructureChanged(lamp.SessionId(), read), "It held only a light.");
+            Assert.IsNotNull(VisibilitySceneChanges.StructureChanged(lamp.SessionId(), default), "What was read is not known: it may have been a wall.");
         }
 
         [Test]
@@ -270,12 +270,12 @@ namespace SashaRX.MeshLab.Tests
             var empty = Own(new GameObject("Empty"));
             var read = ReadOf(new VisibilitySettings(), walls, wall, empty);
 
-            Assert.IsNotNull(VisibilitySceneChanges.Deleted(wall.GetInstanceID(), read));
-            Assert.IsNotNull(VisibilitySceneChanges.Deleted(walls.GetInstanceID(), read), "With what was under it.");
-            Assert.IsNull(VisibilitySceneChanges.Deleted(empty.GetInstanceID(), read));
+            Assert.IsNotNull(VisibilitySceneChanges.Deleted(wall.SessionId(), read));
+            Assert.IsNotNull(VisibilitySceneChanges.Deleted(walls.SessionId(), read), "With what was under it.");
+            Assert.IsNull(VisibilitySceneChanges.Deleted(empty.SessionId(), read));
             read.changedSince = true;
-            Assert.IsNotNull(VisibilitySceneChanges.Deleted(empty.GetInstanceID(), read), "The scenes changed since, and something may stand under it now.");
-            Assert.IsNotNull(VisibilitySceneChanges.Deleted(empty.GetInstanceID(), default), "What was read is not known.");
+            Assert.IsNotNull(VisibilitySceneChanges.Deleted(empty.SessionId(), read), "The scenes changed since, and something may stand under it now.");
+            Assert.IsNotNull(VisibilitySceneChanges.Deleted(empty.SessionId(), default), "What was read is not known.");
         }
 
         [Test]
@@ -305,7 +305,7 @@ namespace SashaRX.MeshLab.Tests
             var material = Own(new Material(Shader.Find("Hidden/Internal-Colored")) { name = "Bricks", renderQueue = (int)RenderQueue.Geometry });
             var read = new VisibilitySceneChanges.Read
             {
-                materials = new Dictionary<int, string> { [material.GetInstanceID()] = VisibilityScene.SurfaceSignature(material) },
+                materials = new Dictionary<int, string> { [material.SessionId()] = VisibilityScene.SurfaceSignature(material) },
             };
             material.SetColor("_Color", Color.red);
             Assert.IsNull(VisibilitySceneChanges.AssetChanged(material, read), "Another colour hides as much as before.");

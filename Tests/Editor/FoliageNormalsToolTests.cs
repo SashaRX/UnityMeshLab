@@ -575,16 +575,16 @@ namespace SashaRX.MeshLab.Tests
                 AssetDatabase.ImportAsset(sourcePath,ImportAssetOptions.ForceSynchronousImport);
                 var importer = (ModelImporter)AssetImporter.GetAtPath(sourcePath); importer.isReadable = false; importer.importNormals = ModelImporterNormals.Import; importer.SaveAndReimport();
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(sourcePath); var sourceCopy = model.GetComponentInChildren<MeshFilter>().sharedMesh;
-                byte[] sourceBytes = File.ReadAllBytes(sourcePath); int sourceId = sourceCopy.GetInstanceID();
+                byte[] sourceBytes = File.ReadAllBytes(sourcePath); int sourceId = sourceCopy.SessionId();
                 fixture.root.GetComponent<MeshFilter>().sharedMesh = sourceCopy;
                 var task = pipeline.Run(fixture.root,s,FoliageNormalsPipeline.Stage.Transfer); yield return Await(task); Assert.IsTrue(task.Result,pipeline.Status);
-                Assert.IsFalse(sourceCopy.isReadable); Assert.AreEqual(sourceId,fixture.root.GetComponent<MeshFilter>().sharedMesh.GetInstanceID());
+                Assert.IsFalse(sourceCopy.isReadable); Assert.AreEqual(sourceId,fixture.root.GetComponent<MeshFilter>().sharedMesh.SessionId());
                 var working = pipeline.Targets[0].working; Assert.IsTrue(working); Assert.IsFalse(EditorUtility.IsPersistent(working));
                 CollectionAssert.AreEqual(pipeline.Targets[0].localPositions,working.vertices); Assert.AreEqual(pipeline.Targets[0].original.subMeshCount,working.subMeshCount);
                 Assert.IsFalse(((ModelImporter)AssetImporter.GetAtPath(sourcePath)).isReadable);
                 var old = pipeline.Targets[0].working; pipeline.ClearFrom(FoliageNormalsPipeline.Stage.Capture); Assert.IsFalse(old);
                 task = pipeline.Run(fixture.root,s,FoliageNormalsPipeline.Stage.Transfer); yield return Await(task); Assert.IsTrue(task.Result,pipeline.Status);
-                Assert.AreEqual(1,pipeline.Targets.Count); Assert.AreEqual(sourceId,fixture.root.GetComponent<MeshFilter>().sharedMesh.GetInstanceID());
+                Assert.AreEqual(1,pipeline.Targets.Count); Assert.AreEqual(sourceId,fixture.root.GetComponent<MeshFilter>().sharedMesh.SessionId());
                 CollectionAssert.AreEqual(sourceBytes,File.ReadAllBytes(sourcePath));
             }
             finally { pipeline.Dispose(); AssetDatabase.DeleteAsset(folder); }

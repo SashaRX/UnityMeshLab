@@ -308,7 +308,7 @@ namespace SashaRX.MeshLab
                     }
                     foreach (var (go, mesh) in written)
                     {
-                        remadeMeshes.Add(mesh.GetInstanceID());
+                        remadeMeshes.Add(mesh.SessionId());
                         if (owner != null && owner.GeneratedLodMeshes.ContainsKey(go)) owner.GeneratedLodMeshes[go] = mesh;
                     }
                 })
@@ -328,7 +328,7 @@ namespace SashaRX.MeshLab
         // place. A mesh of the user's or another tab's working copy is not one.
         static bool MadeHere(Mesh mesh, GameObject go, UvToolContext owner) =>
             mesh != null && !EditorUtility.IsPersistent(mesh) &&
-            (remadeMeshes.Contains(mesh.GetInstanceID()) || owner != null && LodGroupUtility.GeneratedMesh(owner, go) == mesh);
+            (remadeMeshes.Contains(mesh.SessionId()) || owner != null && LodGroupUtility.GeneratedMesh(owner, go) == mesh);
 
         // The new mesh has the source's submeshes; the level's own may stand in another order or number (saved with Keep
         // Quads, the quads and the triangles of a material are two). Its renderer then takes the source's slots; one
@@ -481,7 +481,7 @@ namespace SashaRX.MeshLab
                     var chain = unique.Find(c => c.Is(mesh, size, materialOf));
                     if (chain == null)
                     {
-                        chain = new CoreChain { mesh = mesh, meshId = mesh.GetInstanceID(), size = size, materialOf = materialOf };
+                        chain = new CoreChain { mesh = mesh, meshId = mesh.SessionId(), size = size, materialOf = materialOf };
                         unique.Add(chain);
                     }
                     chains[i] = chain;

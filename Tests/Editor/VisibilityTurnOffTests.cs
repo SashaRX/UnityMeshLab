@@ -450,7 +450,7 @@ namespace SashaRX.MeshLab.Tests
             var builder = new ObjectChangeEventStream.Builder(Unity.Collections.Allocator.Temp);
             try
             {
-                var args = new ChangeGameObjectOrComponentPropertiesEventArgs(component.GetInstanceID(), component.gameObject.scene);
+                var args = new ChangeGameObjectOrComponentPropertiesEventArgs(SessionIds.UnityId(component.SessionId()), component.gameObject.scene);
                 builder.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
                 var stream = builder.ToStream(Unity.Collections.Allocator.Temp);
                 try { typeof(VisibilityTool).GetMethod("OnSceneChanged", Private).Invoke(tool, new object[] { stream }); }

@@ -103,13 +103,13 @@ namespace SashaRX.MeshLab
                     {
                         foreach (var corner in ProbeRun.ProxyCorners(volume, renderer))
                             if (areas == null || !areas.InExcludedBox(corner))
-                                found.Add((corner, renderer.GetInstanceID(), renderer.name));
+                                found.Add((corner, renderer.SessionId(), renderer.name));
                         continue;
                     }
                 }
                 var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
                 if (areas == null || !areas.InExcludedBox(anchor))
-                    found.Add((anchor, renderer.GetInstanceID(), renderer.name));
+                    found.Add((anchor, renderer.SessionId(), renderer.name));
             }
             return found;
         }
@@ -124,7 +124,7 @@ namespace SashaRX.MeshLab
             foreach (var group in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LODGroup>(false)))
             {
                 var ids = group.GetLODs().Where(level => level.renderers != null).SelectMany(level => level.renderers)
-                    .Where(renderer => renderer != null).Select(renderer => renderer.GetInstanceID()).Distinct().ToArray();
+                    .Where(renderer => renderer != null).Select(renderer => renderer.SessionId()).Distinct().ToArray();
                 if (ids.Length < 2)
                     continue;
                 foreach (int id in ids)

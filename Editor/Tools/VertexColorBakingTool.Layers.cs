@@ -422,7 +422,7 @@ namespace SashaRX.MeshLab
         {
             if (EditorUtility.IsPersistent(mesh) && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(mesh, out string guid, out long id))
                 return new List<string> { guid + ":" + id };
-            var keys = new List<string> { SessionKey + mesh.GetInstanceID() };
+            var keys = new List<string> { SessionKey + mesh.SessionId() };
             var shownBy = GlobalObjectId.GetGlobalObjectIdSlow(renderer);
             if (shownBy.identifierType != 0 && !shownBy.assetGUID.Empty()) keys.Add("in:" + shownBy);
             return keys;
@@ -881,16 +881,16 @@ namespace SashaRX.MeshLab
             {
                 hash = unchecked((long)14695981039346656037UL);
                 worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
-                Mix(root != null ? root.GetInstanceID() : 0);
+                Mix(root != null ? root.SessionId() : 0);
             }
 
             internal void Add(Mesh mesh, Renderer renderer)
             {
                 // A mesh or an object deleted since it was listed counts as a change.
                 if (mesh == null || renderer == null) { Mix(0); Mix(0); Mix(0); Mix(0); return; }
-                Mix(mesh.GetInstanceID());
+                Mix(mesh.SessionId());
                 Mix(EditorUtility.GetDirtyCount(mesh));
-                Mix(renderer.GetInstanceID());
+                Mix(renderer.SessionId());
                 Mix((worldToModel * renderer.transform.localToWorldMatrix).GetHashCode());
             }
 

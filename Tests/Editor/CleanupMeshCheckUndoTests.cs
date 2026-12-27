@@ -201,7 +201,7 @@ namespace SashaRX.MeshLab.Tests
             owned.Add(redone);
             Assert.AreNotSame(source, redone);
             Assert.AreSame(source, Entry.fbxMesh);
-            Assert.AreEqual(redone.GetInstanceID(), Entry.sceneEditMesh.GetInstanceID());
+            Assert.AreEqual(redone.SessionId(), Entry.sceneEditMesh.SessionId());
             CollectionAssert.AreEqual(afterFix, TransferMeshSnapshot.Capture(redone));
             CollectionAssert.AreEqual(original, TransferMeshSnapshot.Capture(source));
             AssertInvalidatedByUndo();

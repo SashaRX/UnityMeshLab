@@ -315,7 +315,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.LessOrEqual(hull.triangles.Length / 3, CollisionMeshBuilder.MaxConvexTriangles);
                 Assert.IsEmpty(hull.normals);
                 Assert.IsEmpty(hull.uv);
-                Physics.BakeMesh(hull.GetInstanceID(), true);
+                Physics.BakeMesh(SessionIds.UnityId(hull.SessionId()), true);
             }
         }
 

@@ -482,7 +482,7 @@ namespace SashaRX.MeshLab
         string IncludedMeshesKey(Func<MeshEntry, bool> where) => string.Join(",", ctx.MeshEntries
             .Where(e => (e.include || setAsideCopies != null && setAsideCopies.Contains(e)
                 || pipelineScope != null && leftAside != null && leftAside.Contains(e)) && where(e))
-            .Select(e => e.renderer ? e.renderer.GetInstanceID() : 0));
+            .Select(e => e.renderer ? e.renderer.SessionId() : 0));
 
         HashSet<MeshEntry> setAsideCopies;
 

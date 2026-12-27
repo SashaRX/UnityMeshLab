@@ -159,7 +159,7 @@ namespace SashaRX.MeshLab
                 changedTaken = true;
                 foreach (var change in changed)
                 {
-                    var of = EditorUtility.InstanceIDToObject(change.Key);
+                    var of = SessionIds.ToObject(change.Key);
                     var go = of is Component component ? component.gameObject : of as GameObject;
                     if (go != null) pending.Push((go.transform, change.Value));
                 }
@@ -200,24 +200,24 @@ namespace SashaRX.MeshLab
                     {
                         case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                             stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                            Touched(properties.instanceId, false);
+                            Touched(properties.SessionId(), false);
                             break;
                         case ObjectChangeKind.CreateGameObjectHierarchy:
                             stream.GetCreateGameObjectHierarchyEvent(i, out var made);
-                            Touched(made.instanceId, true);
+                            Touched(made.SessionId(), true);
                             break;
                         case ObjectChangeKind.ChangeGameObjectStructure:
                             stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                            Touched(structure.instanceId, true);
+                            Touched(structure.SessionId(), true);
                             break;
                         case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                             stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                            Touched(hierarchy.instanceId, true);
+                            Touched(hierarchy.SessionId(), true);
                             break;
                         // Taken from under an object still to be asked to one asked already.
                         case ObjectChangeKind.ChangeGameObjectParent:
                             stream.GetChangeGameObjectParentEvent(i, out var moved);
-                            Touched(moved.instanceId, true);
+                            Touched(moved.SessionId(), true);
                             break;
                         // A scene or the instances of a prefab as a whole: which objects is not said.
                         case ObjectChangeKind.ChangeScene:
@@ -234,7 +234,7 @@ namespace SashaRX.MeshLab
                 foreach (var modification in modifications)
                 {
                     var target = modification.currentValue?.target;
-                    if (target != null && !EditorUtility.IsPersistent(target)) Touched(target.GetInstanceID(), false);
+                    if (target != null && !EditorUtility.IsPersistent(target)) Touched(target.SessionId(), false);
                 }
                 return modifications;
             }

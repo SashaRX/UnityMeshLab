@@ -592,7 +592,7 @@ namespace SashaRX.MeshLab
                 Uv0Report report = default;
                 yield return (Action)(() => report = analyze());
                 ThrowIfReplaced(e, read);
-                uv0Reports[read.GetInstanceID()] = report;
+                uv0Reports[read.SessionId()] = report;
                 yield return null;
             }
             uv0Analyzed = true;
@@ -2924,7 +2924,7 @@ namespace SashaRX.MeshLab
 
         void RefreshSetupSelectionCache(GameObject selected, List<(GameObject go, int lodIndex)> siblings)
         {
-            int selectionId = selected != null ? selected.GetInstanceID() : -1;
+            int selectionId = selected != null ? selected.SessionId() : -1;
             if (selectionId == setupLodSelectionId && cachedSetupDetectedLods.Count == siblings.Count)
                 return;
 
@@ -2945,7 +2945,7 @@ namespace SashaRX.MeshLab
 
         bool SetupSelectionHasRenderers(GameObject selected)
         {
-            int selectionId = selected != null ? selected.GetInstanceID() : -1;
+            int selectionId = selected != null ? selected.SessionId() : -1;
             if (selectionId != setupRendererSelectionId)
             {
                 setupRendererSelectionId = selectionId;

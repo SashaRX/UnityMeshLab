@@ -31,7 +31,7 @@ namespace SashaRX.MeshLab
         internal Mesh PreviewMesh => painted;
 
         public static string KeyFor(GameObject root, RemeshSettings s) =>
-            $"{(root ? root.GetInstanceID() : 0)}|{s.lod0Only}|{s.keepHierarchy}|{s.sourceShape}|{s.voxelResolution}|{s.hullResolution}|{s.minPartSize:R}|{s.minRodVoxels:R}";
+            $"{(root ? root.SessionId() : 0)}|{s.lod0Only}|{s.keepHierarchy}|{s.sourceShape}|{s.voxelResolution}|{s.hullResolution}|{s.minPartSize:R}|{s.minRodVoxels:R}";
 
         /// <summary>Rebuilds the paint for root under the given settings (main thread).</summary>
         public void Build(GameObject root, RemeshSettings settings)

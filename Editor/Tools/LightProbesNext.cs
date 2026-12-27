@@ -159,7 +159,7 @@ namespace SashaRX.MeshLab
         }
 
         // A draft's key: its scene's path, or for a scene never saved the scene itself (two untitled scenes are two drafts).
-        static string UnwrittenKey(Scene scene, string path) => string.IsNullOrEmpty(path) ? "untitled:" + scene.handle : path;
+        static string UnwrittenKey(Scene scene, string path) => string.IsNullOrEmpty(path) ? "untitled:" + scene.SessionId() : path;
 
         string UnwrittenKey() => UnwrittenKey(draftScene, draft.scenePath);
 

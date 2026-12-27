@@ -91,12 +91,12 @@ namespace SashaRX.MeshLab
         /// </summary>
         void PreviewGroupRead()
         {
-            var group = (Context.LodGroup.GetInstanceID(), Context.SourceLodIndex);
+            var group = (Context.LodGroup.SessionId(), Context.SourceLodIndex);
             var sources = new List<(MeshEntry entry, int renderer, int mesh)>();
             foreach (var entry in Context.ForLod(Context.SourceLodIndex))
             {
                 var mesh = LodPipelineOps.Run.SourceMesh(entry);
-                sources.Add((entry, entry.renderer ? entry.renderer.GetInstanceID() : 0, mesh ? mesh.GetInstanceID() : 0));
+                sources.Add((entry, entry.renderer ? entry.renderer.SessionId() : 0, mesh ? mesh.SessionId() : 0));
             }
             // A preview that could not be made is tried again: what stood in its way may be what changed.
             if (previewError == null && group == previewGroup && sources.SequenceEqual(previewSources)) return;

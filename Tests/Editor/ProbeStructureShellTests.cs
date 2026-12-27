@@ -32,7 +32,7 @@ namespace SashaRX.MeshLab.Tests
                 Physics.SyncTransforms();
                 var region = new Bounds(Vector3.right * 5f, new Vector3(24f, 10f, 10f));
                 var before = ProbeSceneCapture.Capture(fixture.Scene, region, fixture.Rules);
-                var shellIds = shellRenderers.Select(renderer => renderer.GetInstanceID()).ToArray();
+                var shellIds = shellRenderers.Select(renderer => renderer.SessionId()).ToArray();
                 var oldShell = before.Sources.Where(source => shellIds.Contains(source.rendererId)).ToArray();
                 Assert.AreEqual(6, oldShell.Length);
                 Assert.IsTrue(oldShell.All(source => source.kind == ProbeGeometryClass.Furniture && !source.architecture),
@@ -52,7 +52,7 @@ namespace SashaRX.MeshLab.Tests
                     && source.architecture && source.area == roomKey), "The actual mesh snapshot must file the room's shell as architecture.");
                 foreach (var renderer in new[] { chair, outsideProp })
                 {
-                    var captured = after.Sources.Where(source => source.rendererId == renderer.GetInstanceID()).ToArray();
+                    var captured = after.Sources.Where(source => source.rendererId == renderer.SessionId()).ToArray();
                     Assert.IsNotEmpty(captured, "A furniture mesh must still be captured.");
                     Assert.IsTrue(captured.All(source => source.kind == ProbeGeometryClass.Furniture && !source.architecture));
                 }
