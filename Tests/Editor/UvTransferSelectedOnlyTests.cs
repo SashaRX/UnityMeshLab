@@ -227,7 +227,7 @@ namespace SashaRX.MeshLab.Tests
             try
             {
                 window.draw = workflow.OnDrawSidebar;
-                window.Show();
+                window.ShowUtility();
                 window.position = new Rect(0, 0, 420, 900);
                 yield return null;
                 window.Paint();
@@ -243,10 +243,11 @@ namespace SashaRX.MeshLab.Tests
                 selected = Button(UvTransferWorkflow.MakeSelectedOnly);
                 Assert.AreEqual("Make Selected Only (Door)", selected.Value.Label);
                 Assert.IsTrue(selected.Value.Enabled);
+                Assert.IsTrue(selected.Value.OnScreen, "in view, where a press reaches it: " + selected.Value.Rect);
 
                 window.Click(selected.Value.Rect.center);
                 bool InFlight() => ((IUvToolBusy)workflow).Busy;
-                Assert.IsTrue(InFlight(), "the press starts the run");
+                Assert.IsTrue(InFlight(), "the press starts the run; heard at " + window.heard + ", the button at " + selected.Value.Rect);
                 window.Paint();
                 Assert.IsFalse(Button(UvTransferWorkflow.MakeSelectedOnly).Value.Enabled, "off while it runs");
                 while (InFlight()) yield return null;
@@ -264,7 +265,7 @@ namespace SashaRX.MeshLab.Tests
             try
             {
                 window.draw = workflow.OnDrawSidebar;
-                window.Show();
+                window.ShowUtility();
                 window.position = new Rect(0, 0, 420, 900);
                 yield return null;
                 window.Paint();
@@ -277,11 +278,12 @@ namespace SashaRX.MeshLab.Tests
         public sealed class SidebarWindow : EditorWindow
         {
             internal Action draw;
-            Vector2 pointer;
+            // Where the last mouse event reached the controls.
+            internal Vector2 heard;
 
             void OnGUI()
             {
-                pointer = Event.current.mousePosition;
+                if (Event.current.isMouse) heard = Event.current.mousePosition;
                 var whole = new Rect(0, 0, position.width, position.height);
                 UiLandmarks.Begin(true, whole);
                 UiLandmarks.DrawnByWindow(false);
@@ -291,19 +293,21 @@ namespace SashaRX.MeshLab.Tests
 
             void OnDisable() => UiLandmarks.Begin(false, default);
 
-            void Send(EventType type, Vector2 at)
-            {
-                SendEvent(new Event { type = EventType.Layout, mousePosition = at });
-                SendEvent(new Event { type = type, mousePosition = at, button = 0, clickCount = 1 });
-            }
+            void Send(EventType type, Vector2 at) =>
+                SendEvent(new Event { type = type, mousePosition = at, button = 0, clickCount = type == EventType.MouseMove ? 0 : 1 });
 
-            internal void Paint() => Send(EventType.Repaint, Vector2.zero);
+            internal void Paint()
+            {
+                SendEvent(new Event { type = EventType.Layout });
+                SendEvent(new Event { type = EventType.Repaint });
+            }
 
             internal void Click(Vector2 at)
             {
-                // An event sent to the window counts from the corner of its frame, the controls from under its title.
-                Paint();
-                at -= pointer;
+                // The window's own frame moves a position on its way to the controls: a move of the mouse tells by how much.
+                wantsMouseMove = true;
+                Send(EventType.MouseMove, at);
+                at += at - heard;
                 Send(EventType.MouseDown, at);
                 Send(EventType.MouseUp, at);
             }
