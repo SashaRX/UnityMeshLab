@@ -431,7 +431,8 @@ namespace SashaRX.MeshLab
             var uv = FbxLayerChannels.ReadUv(sets[uvSet], topology);
             int primarySet = uvSet == 0 && sets.Count > 1 ? 1 : 0;
             var primary = FbxLayerChannels.ReadUv(sets[primarySet], topology);
-            (double, double, double, double) Signature(int c) => (primary[c*2], primary[c*2+1], uv[c*2], uv[c*2+1]);
+            // As Unity reads them: values that differ in a double's digits alone are one, not a seam.
+            (double, double, double, double) Signature(int c) => ((float)primary[c*2], (float)primary[c*2+1], (float)uv[c*2], (float)uv[c*2+1]);
             // A corner of a polygon Unity's import discards has no vertex there: a point made
             // for it alone comes back as an unused vertex and a weld candidate after every save.
             var discarded = DiscardedCorners(mesh, topology);
