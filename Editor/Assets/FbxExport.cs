@@ -1758,10 +1758,12 @@ namespace SashaRX.MeshLab
         {
             var before = filter.sharedMesh;
             filter.sharedMesh = fresh;
-            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || SameSlots(before, fresh, renderer)) return;
+            if (!filter.TryGetComponent<MeshRenderer>(out var renderer)) return;
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (MaterialSlotConsumers.Follows(fbxPath, renderer, fresh)) return;
+            // Asked whatever the slots: the save learns here of the objects it is to leave alone.
+            if (MaterialSlotConsumers.Follows(fbxPath, renderer, before, fresh)) return;
 #endif
+            if (SameSlots(before, fresh, renderer)) return;
             var own = renderer.sharedMaterials;
             // Under a preview the renderer shows no materials of its own.
             if (own.Length == 0 || !own.SequenceEqual(PreviewMaterials.Original(renderer))) return;

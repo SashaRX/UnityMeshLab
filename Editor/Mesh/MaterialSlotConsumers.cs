@@ -188,6 +188,7 @@ namespace SashaRX.MeshLab
             public string name;
             public long id;
             public Layout layout;
+            public Material[] materials;
         }
 
         // A mesh of the file as it is now, with the materials the model gives it.
@@ -215,6 +216,9 @@ namespace SashaRX.MeshLab
         // their materials are for it, also where the file has one of its name.
         readonly Dictionary<Renderer, Mesh> added = new Dictionary<Renderer, Mesh>();
         readonly List<Changed> changes = new List<Changed>();
+        // The lists the renderers of the prefabs had before they were given the new slots, by their asset's GUID and ID there:
+        // what is built on them and shows another mesh keeps those.
+        readonly Dictionary<(string guid, long id), Material[]> lists = new Dictionary<(string, long), Material[]>();
         IReadOnlyDictionary<string, string> renames;
         // The saves under way, from their capture until the scenes' objects have their materials.
         static readonly List<MaterialSlotConsumers> following = new List<MaterialSlotConsumers>();
@@ -259,7 +263,7 @@ namespace SashaRX.MeshLab
                 // node (renamed, a hand-made prefab's) is the mesh's only one, as the write has it.
                 var edit = plan?.materials.Find(e => e.meshName == mesh.name && (nodes == 1 || e.nodeName == renderer.name));
                 for (int s = 0; edit != null && s < Math.Min(materials.Length, edit.materials.Length); s++) materials[s] = edit.materials[s];
-                meshes.Add(new Known { mesh = mesh, name = mesh.name, id = IdOf(mesh), layout = LayoutOf(mesh, materials) });
+                meshes.Add(new Known { mesh = mesh, name = mesh.name, id = IdOf(mesh), layout = LayoutOf(mesh, materials), materials = renderer.sharedMaterials });
             }
         }
 
@@ -300,15 +304,21 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Whether a save under way gives <paramref name="renderer"/> its materials for the <paramref name="mesh"/> of
-        /// <paramref name="fbxPath"/> it is shown now: its relink then leaves them as they are. Only what
-        /// <see cref="FitScenes"/> comes to: not an object that showed a generated level, nor one of a prefab open in Prefab
-        /// Mode or a preview scene, nor any without Keep Quads.
+        /// Whether a save under way gives <paramref name="renderer"/>, which showed <paramref name="before"/>, its materials
+        /// for the <paramref name="mesh"/> of <paramref name="fbxPath"/> it is shown now: its relink then leaves them as they
+        /// are. Only what <see cref="FitScenes"/> comes to: not an object that showed a generated level, nor one of a prefab
+        /// open in Prefab Mode or a preview scene, nor any without Keep Quads.
         /// </summary>
-        internal static bool Follows(string fbxPath, Renderer renderer, Mesh mesh)
+        internal static bool Follows(string fbxPath, Renderer renderer, Mesh before, Mesh mesh)
             => following.Exists(save => string.Equals(save.fbxPath, fbxPath, StringComparison.OrdinalIgnoreCase)
-                && !save.added.ContainsKey(renderer) && (save.shown.ContainsKey(renderer) || !EditorSceneManager.IsPreviewScene(renderer.gameObject.scene))
-                && save.meshes.Exists(known => save.NameNow(known) == mesh.name)) && KeepsQuads(fbxPath);
+                && save.meshes.Exists(known => save.NameNow(known) == mesh.name) && save.ComesTo(renderer, before)) && KeepsQuads(fbxPath);
+
+        bool ComesTo(Renderer renderer, Mesh before)
+        {
+            // An object of a generated level duplicated since the capture.
+            if (before != null && added.ContainsValue(before)) added[renderer] = before;
+            return !added.ContainsKey(renderer) && (shown.ContainsKey(renderer) || !EditorSceneManager.IsPreviewScene(renderer.gameObject.scene));
+        }
 
         /// <summary>The save goes on past the call that captured: it follows until <see cref="Release"/>.</summary>
         internal void Keep() => kept = true;
@@ -474,7 +484,7 @@ namespace SashaRX.MeshLab
         }
 
         // The asset as it is loaded tells whether anything in it shows one of the meshes: only then is it opened.
-        static bool FitPrefab(string prefab, Dictionary<Mesh, Changed> changed)
+        bool FitPrefab(string prefab, Dictionary<Mesh, Changed> changed)
         {
             try
             {
@@ -485,7 +495,7 @@ namespace SashaRX.MeshLab
                     UvtLog.Warn($"[FBX Export] '{prefab}' is open in Prefab Mode with changes that are not saved, and is left as it is: the written FBX has other submeshes, check its material slots.");
                     return false;
                 }
-                return CollisionConsumers.WithContents(prefab, contents => FitUsers(contents, changed));
+                return CollisionConsumers.WithContents(prefab, contents => FitUsers(contents, asset, changed));
             }
             // The FBX is written: a prefab that cannot be opened is said, and the save goes on.
             catch (Exception ex)
@@ -495,14 +505,21 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static bool FitUsers(GameObject contents, Dictionary<Mesh, Changed> changed)
+        bool FitUsers(GameObject contents, GameObject asset, Dictionary<Mesh, Changed> changed)
         {
             bool any = false;
-            foreach (var (renderer, own, inherited) in Users(contents, changed)) any |= Fit(renderer, own, inherited, undo: false);
+            // The contents are a copy of the asset, object by object.
+            var (copies, assets) = (contents.GetComponentsInChildren<Renderer>(true), asset.GetComponentsInChildren<Renderer>(true));
+            foreach (var (renderer, own, inherited) in Users(contents, changed))
+                any |= Fit(renderer, own, inherited, undo: false, copies.Length == assets.Length ? assets[Array.IndexOf(copies, renderer)] : null);
             return any;
         }
 
-        static bool Fit(Renderer renderer, Changed own, Changed inherited, bool undo)
+        static (string, long) AssetId(Renderer renderer)
+            => AssetDatabase.TryGetGUIDAndLocalFileIdentifier(renderer, out string guid, out long id) ? (guid, id) : (null, 0);
+
+        // asset: the renderer in the prefab's asset that this one of its contents is.
+        bool Fit(Renderer renderer, Changed own, Changed inherited, bool undo, Renderer asset = null)
         {
             var materials = PreviewMaterials.Original(renderer, forAssetWrite: true);
             // A renderer without a slot draws nothing, and goes on so.
@@ -514,32 +531,44 @@ namespace SashaRX.MeshLab
             Dictionary<int, Material> overridden = null;
             int size = -1;
             if (follows || inherited != null) overridden = Overrides(renderer, source, out size);
+            if (inherited != null) materials = AsBefore(materials, source, overridden, size, inherited);
+            if (own != null && asset != null) lists[AssetId(asset)] = follows ? AsBefore(materials, source, overridden, size, own) : materials;
             if (follows)
             {
                 if (overridden.Count == 0 && size < 0) return false;
                 materials = MovedOverrides(overridden, size, source.sharedMaterials, own.change, own.now);
             }
-            else
-            {
-                if (inherited != null) materials = AsBefore(materials, source.sharedMaterials, overridden, size, inherited);
-                if (own != null) materials = own.change.Moved(materials, own.now.materials);
-            }
-            if (materials.SequenceEqual(renderer.sharedMaterials)) return false;
+            else if (own != null) materials = own.change.Moved(materials, own.now.materials);
             if (undo) Undo.RecordObject(renderer, MeshStructureConsumers.UndoLabel);
+            bool given = Give(renderer, materials);
+            // Also where the list is right as it is: a slot that holds the prefab's material by an override does not follow it.
+            bool dropped = follows && DropLeftOverrides(renderer, source, materials.Length, slot => overridden.ContainsKey(own.change.Before(slot)));
+            return given || dropped;
+        }
+
+        static bool Give(Renderer renderer, Material[] materials)
+        {
+            if (materials.SequenceEqual(renderer.sharedMaterials)) return false;
             renderer.sharedMaterials = materials;
             if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
-            if (follows) DropLeftOverrides(renderer, source, materials.Length, slot => overridden.ContainsKey(own.change.Before(slot)));
             return true;
         }
 
-        // The materials an instance had before its prefab's list was given the new slots of the mesh the prefab shows, for
-        // one that shows another mesh: the prefab's old ones, with the slots the instance overrides.
-        static Material[] AsBefore(Material[] materials, Material[] prefabs, Dictionary<int, Material> overridden, int size, Changed inherited)
+        // The materials an instance had before its prefab's list was given the new slots of the mesh the prefab shows: the
+        // prefab's old ones, with the slots the instance overrides.
+        Material[] AsBefore(Material[] materials, Renderer source, Dictionary<int, Material> overridden, int size, Changed inherited)
         {
-            var (was, now) = (inherited.was.layout.Count, inherited.now.layout.Count);
-            // A prefab this pass could not write still has its old list.
-            if (now > was ? prefabs.Length < now : now < was && prefabs.Length >= was) return materials;
-            var before = inherited.back.Moved(prefabs, Array.Empty<Material>());
+            Material[] before;
+            if (lists.TryGetValue(AssetId(source), out var list)) before = (Material[])list.Clone();
+            else
+            {
+                var prefabs = source.sharedMaterials;
+                var (was, now) = (inherited.was.layout.Count, inherited.now.layout.Count);
+                // A prefab this pass could not write still has its old list.
+                if (now > was ? prefabs.Length < now : now < was && prefabs.Length >= was) return materials;
+                // The model's own objects: a slot the mesh lost has the material it had.
+                before = inherited.back.Moved(prefabs, inherited.was.materials);
+            }
             if (size >= 0) Array.Resize(ref before, size);
             foreach (var (slot, material) in overridden)
                 if (slot < before.Length) before[slot] = material;
@@ -573,17 +602,19 @@ namespace SashaRX.MeshLab
         }
 
         // An override left where the slot's faces are no longer: it would hold a slot that follows the prefab otherwise.
-        static void DropLeftOverrides(Renderer renderer, Renderer source, int slots, Func<int, bool> overridden)
+        static bool DropLeftOverrides(Renderer renderer, Renderer source, int slots, Func<int, bool> overridden)
         {
             var instance = PrefabUtility.GetOutermostPrefabInstanceRoot(renderer);
             var modifications = instance != null ? PrefabUtility.GetPropertyModifications(instance) : null;
-            if (modifications == null) return;
+            if (modifications == null) return false;
             var inherited = source.sharedMaterials;
             // A slot past the prefab's own has nothing to follow.
             bool Left(PropertyModification m) => m.target == source && MeshStructureConsumers.TryMaterialSlot(m.propertyPath, out int slot)
                 && (slot >= slots || slot < inherited.Length && !overridden(slot));
             var kept = modifications.Where(m => !Left(m)).ToArray();
-            if (kept.Length < modifications.Length) PrefabUtility.SetPropertyModifications(instance, kept);
+            if (kept.Length == modifications.Length) return false;
+            PrefabUtility.SetPropertyModifications(instance, kept);
+            return true;
         }
 
         // Each mesh the model shows, with the first of its renderers that shows it and how many do.

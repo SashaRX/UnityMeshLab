@@ -126,6 +126,8 @@ namespace SashaRX.MeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (edit.subMeshCount == source.subMeshCount || !filter.TryGetComponent<Renderer>(out var renderer)) return;
             var own = renderer.sharedMaterials;
+            // A renderer without a slot draws nothing, and is saved so.
+            if (own.Length == 0) return;
             var onFile = MaterialSlotConsumers.OnFile(edit, own, source);
             if (onFile.SequenceEqual(own)) return;
             Give(onFile);

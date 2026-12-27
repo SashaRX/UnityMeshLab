@@ -193,6 +193,10 @@ namespace SashaRX.MeshLab.Tests
             IEnumerable<MeshEntry> leftOut = null)
             => Save(path, new[] { 0, 1, 2, 0, 2, 3, 1, 4, 5, 2, 4, 6, 5 }, new[] { 3, 3, 4, 3 }, new[] { 0, 0, 0, 1 }, saved, released, leftOut);
 
+        // A save that leaves the model as Model wrote it: after the cut, the quad is whole again and its submesh of triangles gone.
+        static void SaveWithTheQuadsWhole(string path, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null, IEnumerable<MeshEntry> leftOut = null)
+            => Save(path, new[] { 0, 1, 2, 3, 1, 4, 5, 2, 4, 6, 5 }, new[] { 4, 4, 3 }, new[] { 0, 0, 1 }, saved, released, leftOut);
+
         static void Save(string path, int[] corners, int[] sizes, int[] materials, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null,
             IEnumerable<MeshEntry> leftOut = null)
         {
@@ -554,14 +558,49 @@ namespace SashaRX.MeshLab.Tests
             created.Add(duplicate);
             var entry = new MeshEntry { renderer = Crate(generated), meshFilter = filter, fbxMesh = level, originalMesh = level };
 
-            Save(path, new[] { 0, 1, 2, 3, 1, 4, 5, 2, 4, 6, 5 }, new[] { 4, 4, 3 }, new[] { 0, 0, 1 }, leftOut: new[] { entry }, released: written =>
+            GameObject late = null;
+            SaveWithTheQuadsWhole(path, leftOut: new[] { entry }, released: written =>
             {
-                FbxExport.ShowImported(filter, written, path);
-                FbxExport.ShowImported(Crate(duplicate).GetComponent<MeshFilter>(), written, path);
+                // One more while the save is on its way.
+                late = UnityEngine.Object.Instantiate(generated);
+                created.Add(late);
+                foreach (var root in new[] { generated, duplicate, late })
+                    FbxExport.ShowImported(Crate(root).GetComponent<MeshFilter>(), written, path);
             });
 
-            foreach (var root in new[] { generated, duplicate })
+            foreach (var root in new[] { generated, duplicate, late })
                 CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Metal") }, Drawn(root), root.name);
+        }
+
+        [Test]
+        public void AnObjectOfALevelWithTheFilesSlotsKeepsItsMaterials()
+        {
+            // The level has the submeshes the save gives the mesh of its name: the relink has nothing to do to its objects, and
+            // the pass over the scenes nothing to move, also for one duplicated while the save is on its way.
+            string path = Model();
+            var generated = Instance(path, true);
+            SaveWithTheFirstQuadCut(path);
+            var level = UnityEngine.Object.Instantiate(Imported(path));
+            level.name = "Crate";
+            created.Add(level);
+            SaveWithTheQuadsWhole(path);
+            var filter = Crate(generated).GetComponent<MeshFilter>();
+            filter.sharedMesh = level;
+            var given = new[] { Asset("Steel"), Asset("Brass"), Asset("Glass") };
+            Crate(generated).sharedMaterials = given;
+            var entry = new MeshEntry { renderer = Crate(generated), meshFilter = filter, originalMesh = level };
+
+            GameObject late = null;
+            SaveWithTheFirstQuadCut(path, new[] { entry }, written =>
+            {
+                late = UnityEngine.Object.Instantiate(generated);
+                created.Add(late);
+                foreach (var root in new[] { generated, late })
+                    FbxExport.ShowImported(Crate(root).GetComponent<MeshFilter>(), written, path);
+            });
+
+            CollectionAssert.AreEqual(given, Crate(generated).sharedMaterials);
+            CollectionAssert.AreEqual(given, Crate(late).sharedMaterials);
         }
 
         [Test]
@@ -607,6 +646,77 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Metal") }, Drawn(AssetDatabase.LoadAssetAtPath<GameObject>(variant)), "the variant");
             CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Metal") }, Drawn(instance), "an instance of the model");
             CollectionAssert.AreEquivalent(new[] { (Q, "Steel"), (T, "Metal") }, Drawn(changed), "an instance of the variant");
+        }
+
+        [Test]
+        public void AVariantThatShowsAnotherMeshKeepsTheMaterialOfASlotItsPrefabLoses()
+        {
+            string path = Model();
+            SaveWithTheFirstQuadCut(path);
+            // A prefab made by hand, with a material for each submesh, and a variant that shows a mesh of its own under them.
+            var loose = Instance(path, true);
+            Crate(loose).sharedMaterials = new[] { Asset("Steel"), Asset("Brass"), Asset("Glass") };
+            string prefab = folder + "/Base.prefab";
+            PrefabUtility.SaveAsPrefabAsset(loose, prefab);
+            var other = UnityEngine.Object.Instantiate(Imported(path));
+            AssetDatabase.CreateAsset(other, folder + "/Other.asset");
+            var instance = Instance(prefab, false);
+            Crate(instance).GetComponent<MeshFilter>().sharedMesh = other;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(Crate(instance).GetComponent<MeshFilter>());
+            string variant = folder + "/Other.prefab";
+            PrefabUtility.SaveAsPrefabAsset(instance, variant);
+            var drawn = Drawn(instance);
+
+            SaveWithTheQuadsWhole(path);
+
+            Assert.AreEqual(2, Drawn(AssetDatabase.LoadAssetAtPath<GameObject>(prefab)).Length, "the prefab");
+            CollectionAssert.AreEqual(drawn, Drawn(AssetDatabase.LoadAssetAtPath<GameObject>(variant)), "the variant");
+            CollectionAssert.AreEqual(drawn, Drawn(instance), "an instance of the prefab");
+        }
+
+        [Test]
+        public void AnOverrideOfASlotThatWentHoldsNoOther()
+        {
+            // The override has the material that the slot after it moves under: the list is right as it is, and yet not the model's.
+            string path = Model();
+            // The second quad cut: the first face of Wood stays a quad, and so its slot before the triangles'.
+            Save(path, new[] { 0, 1, 2, 3, 1, 4, 5, 1, 5, 2, 4, 6, 5 }, new[] { 4, 3, 3, 3 }, new[] { 0, 0, 0, 1 });
+            var instance = Instance(path, false);
+            var mesh = Imported(path);
+            var materials = Crate(instance).sharedMaterials;
+            int cut = Enumerable.Range(0, mesh.subMeshCount).Single(s => mesh.GetTopology(s) == T && materials[s].name == "Wood");
+            materials[cut] = materials.Single(m => m.name == "Metal");
+            Crate(instance).sharedMaterials = materials;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(Crate(instance));
+
+            SaveWithTheQuadsWhole(path);
+
+            Assume.That(Crate(AssetDatabase.LoadAssetAtPath<GameObject>(path)).sharedMaterials[cut].name, Is.EqualTo("Metal"), "the slot Metal moved under");
+            CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Metal") }, Drawn(instance));
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(Crate(instance));
+            Assert.IsFalse(PrefabUtility.GetPropertyModifications(instance).Any(m => m.target == source && m.propertyPath.StartsWith("m_Materials", StringComparison.Ordinal)),
+                "no slot of its own");
+        }
+
+        [Test]
+        public void AnObjectWithoutASlotIsSavedWithoutOne()
+        {
+            string path = Model();
+            var loose = Instance(path, true);
+            var edit = UnityEngine.Object.Instantiate(Imported(path));
+            created.Add(edit);
+            var entry = Shows(loose, edit, path);
+            SceneEditRegistry.Register(entry.meshFilter, entry.fbxMesh, edit);
+            Crate(loose).sharedMaterials = Array.Empty<Material>();
+            SaveWithTheFirstQuadCut(path, new[] { entry });
+
+            try
+            {
+                FbxSceneSaveGuard.Suspend(new[] { loose });
+                Assert.AreSame(Imported(path), entry.meshFilter.sharedMesh);
+                Assert.IsEmpty(Crate(loose).sharedMaterials);
+            }
+            finally { FbxSceneSaveGuard.Resume(); }
         }
 
         [Test]
