@@ -42,12 +42,15 @@ namespace SashaRX.MeshLab
             var made = new HashSet<string>(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)).Select(Key));
             leftAside?.RemoveWhere(e => made.Contains(Key(e)));
 
-            // A LOD left alone whose LOD0 was packed again after it (Repack Only): its UV2 is of the atlas before, and the run's
-            // settings, taken for the whole model, would pass it as up to date.
-            var packed = ctx.MeshEntries.Where(e => e != null && e.lodIndex == ctx.SourceLodIndex && e.repackedMesh != null)
-                .GroupBy(Key).ToDictionary(g => g.Key, g => g.Max(e => e.uv2Run));
-            if (stageOutcome[5] != StageStatus.Failed && ctx.MeshEntries.Any(e => e != null && e.include && !scope.Contains(e)
-                    && e.lodIndex != ctx.SourceLodIndex && HasNewUv2(e) && packed.TryGetValue(Key(e), out int run) && run > e.uv2Run))
+            if (stageOutcome[5] == StageStatus.Failed) return;
+            // The run's meshes have no other LODs, so it skipped the Transfer the others still hold: that one is judged by its
+            // own settings, not as skipped.
+            if (stageOutcome[5] == StageStatus.Skipped && stageRunTransfer && ctx.HasTransfer) stageOutcome[5] = StageStatus.Idle;
+            // A LOD left alone whose source lost the atlas it was made from to a later run (this one, or Repack Only): the run's
+            // settings, taken for the whole model, would pass it as up to date. The ticked sources first, as Transfer takes them.
+            var sources = ctx.MeshEntries.Where(e => e != null && e.lodIndex == ctx.SourceLodIndex).OrderByDescending(e => e.include).ToList();
+            if (sources.Count > 0 && ctx.MeshEntries.Any(e => e != null && e.include && !scope.Contains(e)
+                    && e.lodIndex != ctx.SourceLodIndex && HasNewUv2(e) && SourceFor(e, sources).uv2Run > e.uv2Run))
                 ForgetTransferOutcome();
         }
 

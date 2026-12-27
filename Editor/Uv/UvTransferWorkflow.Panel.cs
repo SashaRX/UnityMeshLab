@@ -231,15 +231,18 @@ namespace SashaRX.MeshLab
             string off = StageTitles[4] + " is switched off in Fine-tuning";
             if (WithoutLodGroup) return off + ": without other LODs there is nothing else to make.";
             if (!stageRunTransfer) return off + ", and " + TransferToLods + " too: the run would make nothing.";
+            string of = keys == null ? "" : " of " + Names(keys);
+            bool Taken(MeshEntry e) => e != null && e.include && (keys == null || keys.Contains(PartKey(e)));
+            if (!ctx.MeshEntries.Any(e => Taken(e) && e.lodIndex != ctx.SourceLodIndex))
+                return off + ", and no other LOD" + of + " is ticked to take the layout of LOD" + ctx.SourceLodIndex + ": the run would make nothing.";
             // The run starts from the imported mesh: its own UV2 is what Transfer would give to the LODs.
-            bool ownUv2 = ctx.ForLod(ctx.SourceLodIndex).Where(e => keys == null || keys.Contains(PartKey(e))).All(e =>
+            bool ownUv2 = ctx.ForLod(ctx.SourceLodIndex).Where(Taken).All(e =>
             {
                 var mesh = e.Baseline ? e.Baseline : e.originalMesh;
                 return mesh && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0)
                     && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1);
             });
-            return ownUv2 ? null : off + ", and LOD" + ctx.SourceLodIndex + (keys == null ? "" : " of " + Names(keys))
-                + " has no lightmap UV of its own to give to the other LODs.";
+            return ownUv2 ? null : off + ", and LOD" + ctx.SourceLodIndex + of + " has no lightmap UV of its own to give to the other LODs.";
         }
 
         string RunBlockedBy => Busy ?? (HasModel ? null : NoModel);

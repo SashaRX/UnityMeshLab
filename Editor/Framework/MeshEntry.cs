@@ -116,7 +116,8 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// The run that made the new UV2, a later run the higher number: a file keeps one mesh for all its copies, and of
-        /// their UV2s a save writes the one made last (<see cref="MeshInstances.SaveTakes"/>).
+        /// their UV2s a save writes the one made last (<see cref="MeshInstances.SaveTakes"/>). Without a new UV2, the run
+        /// that dropped the one before.
         /// </summary>
         internal int uv2Run;
 

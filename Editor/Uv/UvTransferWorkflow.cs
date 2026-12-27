@@ -2087,6 +2087,8 @@ namespace SashaRX.MeshLab
             }
             e.repackedAtlasWidth = 0;
             e.repackedAtlasHeight = 0;
+            // Also when no new pack comes of it: what the LODs took from the atlas before is older than this from now on.
+            e.uv2Run = uv2Runs;
         }
 
         Task ExecTransferAllAsync() => ExecTransferAllImpl(useAsync: true);

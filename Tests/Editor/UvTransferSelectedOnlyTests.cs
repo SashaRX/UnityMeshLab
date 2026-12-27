@@ -174,6 +174,9 @@ namespace SashaRX.MeshLab.Tests
             string Blocked() => (string)Call("SelectedOnlyBlockedBy", Selected());
             ctx.IsolatedMeshGroupKey = "Door";
             Assert.IsNull(Blocked(), "Wall, which has none, is not in the run");
+            Entry("Door", 1).include = false;
+            StringAssert.Contains("no other LOD of Door is ticked", Blocked());
+            Entry("Door", 1).include = true;
             ctx.IsolatedMeshGroupKey = "Wall";
             StringAssert.Contains("LOD0 of Wall has no lightmap UV of its own", Blocked());
         }
@@ -276,6 +279,24 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(Entry("Handle", 0).repackedMesh);
             Assert.IsTrue(Entry("Wall", 1).transferredMesh);
             StringAssert.StartsWith("New UV2 made for 2 LODs.", ResultWords(), "no Transfer was needed, so none is missing");
+            ctx.LodsShareLod0Lightmap = !ctx.LodsShareLod0Lightmap;
+            Assert.AreEqual(UiState.Stale, Stage(5).State, "Wall_LOD1 was made for the other choice");
+        }
+
+        [UnityTest]
+        public IEnumerator ALodNamedUnlikeItsSourceIsOutOfDateOnceTheSourceIsMadeAlone()
+        {
+            Model(false, false, "Lamp");
+            var lod1 = Entry("Lamp", 1);
+            lod1.meshGroupKey = "LampSimple";
+            yield return Await((Task)Call("ExecRunPipelineAsync"));
+            Assert.IsTrue(lod1.transferredMesh, "made from the only LOD0 there is");
+            Assert.AreEqual(UiState.Ok, Stage(5).State);
+            ctx.IsolatedMeshGroupKey = "Lamp";
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+
+            Assert.IsTrue(lod1.transferredMesh);
+            Assert.AreEqual(UiState.Stale, Stage(5).State, "it lies in the atlas before");
         }
 
         static UiLandmark? Button(string label)
