@@ -1508,7 +1508,8 @@ namespace SashaRX.MeshLab
                 LastToolSave.unfinished.Add(collisionTarget);
                 exported = false;
             }
-            if (slots != null && (exported || channelsWrittenOnly)) Drain(MaterialSlotSteps(slots));
+            // Also where the file has it all: a save of several files may release the copies of this one at its end.
+            if (slots != null && (exported || channelsWrittenOnly || channelsAlreadyThere)) Drain(MaterialSlotSteps(slots));
             if (!exported)
             {
                 // The sidecar holds what the file holds: a file written without an import setting has the collision.

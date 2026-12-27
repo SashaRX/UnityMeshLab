@@ -121,10 +121,11 @@ namespace SashaRX.MeshLab
             internal T[] Moved<T>(IReadOnlyList<T> own, IReadOnlyList<T> model)
             {
                 var moved = new T[Length(own.Count)];
+                List<List<int>> parts = null;
                 for (int s = 0; s < moved.Length; s++)
                 {
                     int was = Before(s);
-                    if (was >= own.Count && was < from.Count) was = from.Parts().Find(p => p.Contains(was))[0];
+                    if (was >= own.Count && was < from.Count) was = (parts ??= from.Parts()).Find(p => p.Contains(was))[0];
                     moved[s] = was >= 0 && was < own.Count ? own[was] : s < model.Count ? model[s] : default;
                 }
                 return moved;
