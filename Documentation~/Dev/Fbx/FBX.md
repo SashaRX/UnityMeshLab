@@ -296,11 +296,11 @@ Read this before changing any code that writes an FBX.
 
 **The passes of the asset database.**
 
-24. Every call that changes a file of the project (an import, a deletion, a new folder) ends in a refresh of its own, and
+25. Every call that changes a file of the project (an import, a deletion, a new folder) ends in a refresh of its own, and
     in a large project a refresh with nothing to import holds the editor for over half a second. A save has two: the
     tagged copy's import, and the written file's, in which the copy goes too (`ModelImportPass`, `FbxTempFolder`). The
     copy's folder is made on disk and comes in with the copy.
-25. Whether a UV of a working mesh is an edit is read from the tagged copy (`FbxUvCompare`). An untagged copy is imported
+26. Whether a UV of a working mesh is an edit is read from the tagged copy (`FbxUvCompare`). An untagged copy is imported
     for that only where the tags cannot tell: a value within 0.004 of the file's that is not equal to it, which may be
     two that Unity joined (rule 9); lightmap UVs that Unity generates, which are in no file; a UV of the import that the
     file has no set for, or whose values are not the file's, which a postprocessor of the project may make on every
@@ -308,7 +308,7 @@ Read this before changing any code that writes an FBX.
     of the tags: Unity rounds all UV sets of a mesh by one range, and the tags, one of them, widen it. Which corners of
     an edited UV are written is asked of the tagged copy too, not of the file, whose values the postprocessor changed;
     of the file only where the untagged copy shows others than the tagged one.
-26. One model is imported in the editor's own process, also with Parallel Import on: the editor waits for the import
+27. One model is imported in the editor's own process, also with Parallel Import on: the editor waits for the import
     worker either way. Several models go to the workers together.
 
 **Refusing.** A write that cannot prove its result refuses the file before anything is written and names the node. What
