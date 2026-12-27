@@ -52,6 +52,9 @@ namespace SashaRX.MeshLab
         /// <summary>Why no collider gets a surface (nothing set, a type missing from the project), or null.</summary>
         string Unavailable { get; }
 
+        /// <summary>A pass over a model's colliders begins: an asset looked up for an earlier pass is looked up again.</summary>
+        void Begin();
+
         /// <summary>
         /// Gives <paramref name="host"/> the binding of <paramref name="surface"/> (read from
         /// <paramref name="origin"/>), or reports in a plan what it would do: one line into <paramref name="report"/>.
@@ -68,6 +71,9 @@ namespace SashaRX.MeshLab
         readonly Type data;
         readonly string field;
         readonly Func<Type, string, string, Object> find;
+        // The assets of the pass by the surface's name, null for one the project has none of: each look goes through the
+        // whole project, and a model's hulls mostly name one surface.
+        readonly Dictionary<string, Object> found = new Dictionary<string, Object>(StringComparer.OrdinalIgnoreCase);
 
         /// <param name="find">The surface asset of a type and name, nearest a path; the project's assets when null.</param>
         internal ComponentSurfaceBinding(SurfaceBindingSettings settings, Func<Type, string, string, Object> find = null)
@@ -93,6 +99,16 @@ namespace SashaRX.MeshLab
             return info.FieldType.IsAssignableFrom(data) ? null : $"'{component.Name}.{field}' does not take a '{data.Name}'";
         }
 
+        public void Begin() => found.Clear();
+
+        // The surface's asset nearest the pass's model, looked up once a pass; again when the one found is gone.
+        Object Asset(string surface, string near)
+        {
+            if (!found.TryGetValue(surface, out var asset) || (!(asset is null) && asset == null))
+                found[surface] = asset = find(data, surface, near);
+            return asset;
+        }
+
         public void Bind(PrepareContext context, GameObject host, string surface, string origin, string subject, PrepareReport report, bool apply)
         {
             if (Unavailable != null) return;
@@ -103,7 +119,7 @@ namespace SashaRX.MeshLab
                 report.Add(PrepareLevel.Warning, subject, Check, "no surface: neither the part's name, its materials nor the model's name names one");
                 return;
             }
-            var asset = find(data, surface, context.NearPath);
+            var asset = Asset(surface, context.NearPath);
             if (asset == null)
             {
                 report.Add(PrepareLevel.Warning, subject, Check, $"no {data.Name} asset named '{surface}' ({origin} says {surface})");
@@ -146,14 +162,24 @@ namespace SashaRX.MeshLab
             return true;
         }
 
+        // The types looked up, null for a name no type has: the project's types change only with a reload of its scripts,
+        // which empties this. A chain is built per selected target and the settings page asks at every event.
+        static readonly Dictionary<(Type baseType, string name), Type> types = new Dictionary<(Type baseType, string name), Type>();
+
         /// <summary>The type of that full or short name derived from <paramref name="baseType"/>; the full name wins.</summary>
         internal static Type FindType(string name, Type baseType)
         {
             if (string.IsNullOrWhiteSpace(name)) return null;
             name = name.Trim();
-            var types = TypeCache.GetTypesDerivedFrom(baseType);
-            return types.FirstOrDefault(t => !t.IsAbstract && t.FullName == name) ?? types.FirstOrDefault(t => !t.IsAbstract && t.Name == name);
+            if (types.TryGetValue((baseType, name), out var type)) return type;
+            var all = TypeCache.GetTypesDerivedFrom(baseType);
+            type = all.FirstOrDefault(t => !t.IsAbstract && t.FullName == name) ?? all.FirstOrDefault(t => !t.IsAbstract && t.Name == name);
+            types.Add((baseType, name), type);
+            return type;
         }
+
+        // The private fields looked up, null for a name the type has none of: kept as the types are.
+        static readonly Dictionary<(Type component, string name), FieldInfo> privateFields = new Dictionary<(Type component, string name), FieldInfo>();
 
         /// <summary>
         /// The field of that name Unity serializes on the type or a base type: a public instance
@@ -164,8 +190,13 @@ namespace SashaRX.MeshLab
             if (string.IsNullOrEmpty(name)) return null;
             var open = type.GetField(name, BindingFlags.Instance | BindingFlags.Public);
             if (open != null) return open.IsNotSerialized ? null : open;
-            return TypeCache.GetFieldsWithAttribute<SerializeField>()
-                .FirstOrDefault(f => f.Name == name && !f.IsStatic && f.DeclaringType != null && f.DeclaringType.IsAssignableFrom(type));
+            if (!privateFields.TryGetValue((type, name), out var field))
+            {
+                field = TypeCache.GetFieldsWithAttribute<SerializeField>()
+                    .FirstOrDefault(f => f.Name == name && !f.IsStatic && f.DeclaringType != null && f.DeclaringType.IsAssignableFrom(type));
+                privateFields.Add((type, name), field);
+            }
+            return field;
         }
 
         /// <summary>The project's asset of <paramref name="type"/> named <paramref name="name"/>; of several, the one sharing the longest folder path with <paramref name="near"/>.</summary>

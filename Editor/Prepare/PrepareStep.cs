@@ -76,6 +76,7 @@ namespace SashaRX.MeshLab
 
         GameObject heldObject;
         string scenePath;
+        int sceneHandle;
         int[] place;
         string placeName;
 
@@ -88,6 +89,7 @@ namespace SashaRX.MeshLab
         {
             if (heldObject == null || !heldObject.scene.IsValid()) return;
             scenePath = heldObject.scene.path;
+            sceneHandle = heldObject.scene.handle;
             placeName = heldObject.name;
             var indices = new List<int>();
             for (var t = heldObject.transform; t != null; t = t.parent) indices.Add(t.GetSiblingIndex());
@@ -100,6 +102,8 @@ namespace SashaRX.MeshLab
             if (place == null || string.IsNullOrEmpty(scenePath)) return null;
             var scene = SceneManager.GetSceneByPath(scenePath);
             if (!scene.IsValid() || !scene.isLoaded) return null;
+            // Not opened again since: the object was deleted, and what moved into its place is another one of its name.
+            if (scene.handle == sceneHandle) return null;
             var roots = scene.GetRootGameObjects();
             if (place[0] >= roots.Length) return null;
             var t = roots[place[0]].transform;
@@ -118,7 +122,7 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// The scene object; null for an asset. One destroyed by a reload of its scene is found again where
-        /// <see cref="Remember"/> last saw it (null when nothing of its name stands there).
+        /// <see cref="Remember"/> last saw it (null when nothing of its name stands there, or when it was deleted).
         /// </summary>
         internal GameObject SceneObject
         {
@@ -126,16 +130,18 @@ namespace SashaRX.MeshLab
             {
                 if (heldObject is null || heldObject != null) return heldObject;
                 var found = FindAgain();
-                if (found != null) heldObject = found;
+                if (found == null) return null;
+                heldObject = found;
+                Remember();
                 return found;
             }
         }
 
-        /// <summary>The asset's file name without extension, or the scene object's name.</summary>
-        internal string Name => SceneObject != null ? SceneObject.name : Path.GetFileNameWithoutExtension(AssetPath);
+        /// <summary>The asset's file name without extension, or the scene object's name (the one it had when it is gone).</summary>
+        internal string Name => SceneObject != null ? SceneObject.name : placeName ?? Path.GetFileNameWithoutExtension(AssetPath);
 
-        /// <summary>The asset's path, or the scene object's path in its scene.</summary>
-        internal string Display => SceneObject != null ? ScenePath(SceneObject.transform) : AssetPath;
+        /// <summary>The asset's path, or the scene object's path in its scene (its name alone when it is gone).</summary>
+        internal string Display => SceneObject != null ? ScenePath(SceneObject.transform) : placeName ?? AssetPath;
 
         /// <summary>
         /// The model the target is made from: a model's own path; a prefab's or a scene object's
@@ -197,10 +203,24 @@ namespace SashaRX.MeshLab
         {
             var targets = Selection.assetGUIDs.Select(AssetDatabase.GUIDToAssetPath).Distinct(StringComparer.Ordinal)
                 .Select(ForAsset).Where(t => t != null).ToList();
-            var objects = Selection.gameObjects.Where(go => go != null && go.scene.IsValid()).Select(InstanceRoot).Distinct().ToList();
-            targets.AddRange(objects.Where(go => !objects.Any(other => other != go && go.transform.IsChildOf(other.transform)))
-                .Select(ForSceneObject));
+            var objects = SelectedInScenes().Select(InstanceRoot).Distinct().ToList();
+            var selected = new HashSet<Transform>(objects.Select(go => go.transform));
+            targets.AddRange(objects.Where(go => !StandsUnder(go.transform, selected)).Select(ForSceneObject));
             return targets;
+        }
+
+        /// <summary>Whether <see cref="FromSelection"/> would give a target; asked by the menu each time it opens, so it stops at the first.</summary>
+        internal static bool AnySelected()
+            => SelectedInScenes().Any() || Selection.assetGUIDs.Any(guid => ForAsset(AssetDatabase.GUIDToAssetPath(guid)) != null);
+
+        static IEnumerable<GameObject> SelectedInScenes() => Selection.gameObjects.Where(go => go != null && go.scene.IsValid());
+
+        // Whether an object above the node is one of `selected`: one walk up, however many are selected.
+        static bool StandsUnder(Transform node, HashSet<Transform> selected)
+        {
+            for (var above = node.parent; above != null; above = above.parent)
+                if (selected.Contains(above)) return true;
+            return false;
         }
 
         /// <summary>The root of the model or prefab instance a scene object is part of, else the object itself.</summary>

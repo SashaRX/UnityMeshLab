@@ -86,9 +86,8 @@ namespace SashaRX.MeshLab
         // the one named as its node ('Other/Seat' → Seat); null without a quoted name.
         static string SubjectMesh(string subject)
         {
-            var parts = (subject ?? "").Split('\'');
-            if (parts.Length > 3) return parts[3];
-            return parts.Length > 1 ? parts[1].Substring(parts[1].LastIndexOf('/') + 1) : null;
+            string path = PrepareHelp.SubjectPath(subject);
+            return PrepareHelp.SubjectMeshName(subject) ?? path?.Substring(path.LastIndexOf('/') + 1);
         }
 
         static List<string> Quoted(string text)
