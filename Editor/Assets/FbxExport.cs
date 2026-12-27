@@ -1793,7 +1793,7 @@ namespace SashaRX.MeshLab
 
         // Whether a mesh is of a model file that is not the one at fbxPath. One of no model file (a working copy, a
         // generated .asset) is not: its name alone tells what it stands for.
-        static bool OfAnotherModel(Mesh mesh, string fbxPath)
+        internal static bool OfAnotherModel(Mesh mesh, string fbxPath)
         {
             string file = AssetDatabase.GetAssetPath(mesh);
             return SidecarStore.IsFbxPath(file) && !string.Equals(file, fbxPath, StringComparison.OrdinalIgnoreCase);

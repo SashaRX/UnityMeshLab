@@ -189,8 +189,9 @@ namespace SashaRX.MeshLab.Tests
 
         // A save that cuts the first quad in two, as the materials' pass sees it; released: what the save does to the
         // scene's objects between the import and its end.
-        static void SaveWithTheFirstQuadCut(string path, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null)
-            => Save(path, new[] { 0, 1, 2, 0, 2, 3, 1, 4, 5, 2, 4, 6, 5 }, new[] { 3, 3, 4, 3 }, new[] { 0, 0, 0, 1 }, saved, released);
+        static void SaveWithTheFirstQuadCut(string path, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null,
+            IEnumerable<MeshEntry> leftOut = null)
+            => Save(path, new[] { 0, 1, 2, 0, 2, 3, 1, 4, 5, 2, 4, 6, 5 }, new[] { 3, 3, 4, 3 }, new[] { 0, 0, 0, 1 }, saved, released, leftOut);
 
         static void Save(string path, int[] corners, int[] sizes, int[] materials, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null,
             IEnumerable<MeshEntry> leftOut = null)
@@ -598,8 +599,10 @@ namespace SashaRX.MeshLab.Tests
             // And one that changed a slot too.
             var changed = Instance(variant, false);
             Give(changed, "Wood", Asset("Steel"));
+            // The model the save works on: its mesh is of another file, and is no part of what is written.
+            var entry = new MeshEntry { renderer = Crate(instance), meshFilter = Crate(instance).GetComponent<MeshFilter>(), fbxMesh = other, originalMesh = other };
 
-            SaveWithTheFirstQuadCut(path);
+            SaveWithTheFirstQuadCut(path, leftOut: new[] { entry });
 
             CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Metal") }, Drawn(AssetDatabase.LoadAssetAtPath<GameObject>(variant)), "the variant");
             CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Metal") }, Drawn(instance), "an instance of the model");

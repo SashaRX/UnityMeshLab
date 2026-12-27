@@ -211,9 +211,9 @@ namespace SashaRX.MeshLab
         readonly List<Known> meshes = new List<Known>();
         // Renderers that show a working copy with other submeshes than the file's mesh, their materials made for those.
         readonly Dictionary<Renderer, (Known mesh, Mesh copy, Layout layout)> shown = new Dictionary<Renderer, (Known, Mesh, Layout)>();
-        // Renderers whose mesh is none of the file's (a generated level, written by the save or left out of it): their
-        // materials are for that mesh, also where the file has one of its name.
-        readonly HashSet<Renderer> added = new HashSet<Renderer>();
+        // Renderers whose mesh is of no file (a generated level, written by the save or left out of it), with that mesh:
+        // their materials are for it, also where the file has one of its name.
+        readonly Dictionary<Renderer, Mesh> added = new Dictionary<Renderer, Mesh>();
         readonly List<Changed> changes = new List<Changed>();
         IReadOnlyDictionary<string, string> renames;
         // The saves under way, from their capture until the scenes' objects have their materials.
@@ -270,7 +270,8 @@ namespace SashaRX.MeshLab
             var file = entry.fbxMesh == null ? null : meshes.Find(known => known.mesh == entry.fbxMesh);
             if (file == null)
             {
-                added.Add(entry.renderer);
+                if (entry.fbxMesh != null && FbxExport.OfAnotherModel(entry.fbxMesh, fbxPath)) return;
+                added[entry.renderer] = copy;
                 if (copy != null && !EditorUtility.IsPersistent(copy)) copies[copy] = null;
                 return;
             }
@@ -285,7 +286,7 @@ namespace SashaRX.MeshLab
             foreach (var filter in filters)
             {
                 if (!filter.TryGetComponent<Renderer>(out var other)) continue;
-                if (file == null) added.Add(other);
+                if (file == null) added[other] = copy;
                 else if (!shown.ContainsKey(other)) CaptureCopy(other, copy, file);
             }
         }
@@ -306,7 +307,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static bool Follows(string fbxPath, Renderer renderer, Mesh mesh)
             => following.Exists(save => string.Equals(save.fbxPath, fbxPath, StringComparison.OrdinalIgnoreCase)
-                && !save.added.Contains(renderer) && (save.shown.ContainsKey(renderer) || !EditorSceneManager.IsPreviewScene(renderer.gameObject.scene))
+                && !save.added.ContainsKey(renderer) && (save.shown.ContainsKey(renderer) || !EditorSceneManager.IsPreviewScene(renderer.gameObject.scene))
                 && save.meshes.Exists(known => save.NameNow(known) == mesh.name)) && KeepsQuads(fbxPath);
 
         /// <summary>The save goes on past the call that captured: it follows until <see cref="Release"/>.</summary>
@@ -405,7 +406,7 @@ namespace SashaRX.MeshLab
             {
                 var changed = ByMesh();
                 foreach (var root in CollisionConsumers.LoadedSceneRoots())
-                    fits.AddRange(Users(root, changed).Where(use => !shown.ContainsKey(use.renderer) && !added.Contains(use.renderer)));
+                    fits.AddRange(Users(root, changed).Where(use => !shown.ContainsKey(use.renderer) && !Relinked(use.renderer, use.own)));
             }
             int objects = 0;
             foreach (var (renderer, own, inherited) in fits)
@@ -416,6 +417,10 @@ namespace SashaRX.MeshLab
             }
             if (objects > 0) UvtLog.Info($"[FBX Export] {FileName} has other submeshes than before the save: {objects} scene object(s) keep their materials on the same faces.");
         }
+
+        // One that showed no mesh of the file, and was given one by the relink, with the model's materials.
+        bool Relinked(Renderer renderer, Changed own)
+            => added.TryGetValue(renderer, out var level) && (own != null || FbxStructureWrite.RendererMesh(renderer) != level);
 
         string FileName => $"'{System.IO.Path.GetFileName(fbxPath)}'";
 
