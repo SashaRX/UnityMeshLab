@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Free-boundary, scale-independent conformal optimization on compact
     /// UV topology. MIPS trace/|det| = kappa + 1/kappa, with a quadratic tail for

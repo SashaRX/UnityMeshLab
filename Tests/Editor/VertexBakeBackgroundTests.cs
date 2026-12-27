@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A bake of the Baking tab goes on behind another tab: leaving the tab does not stop it, its result is shown
     // on return, and a change of the model or the window closing does stop it. What is baked stays too, while the

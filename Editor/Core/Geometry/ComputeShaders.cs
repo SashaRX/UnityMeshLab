@@ -1,7 +1,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Finds this package's compute shaders by name wherever the package is installed.</summary>
     internal static class ComputeShaders

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The corners of what stands on the open ground and is no wall: a van, a container, a stall, a stack of crates.
     // ProbeOutdoorPlacement.Corners and ProbeWallCorners read the corners of walls alone (the shell), so a thing the size

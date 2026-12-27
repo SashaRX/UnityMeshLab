@@ -22,7 +22,7 @@ Another way is better when:
 ## What you need first
 
 - A model in the scene that comes from an FBX file. For any other mesh you can make collision and look at it, but not save it: a line over **Generate** says so before you begin.
-- A LODGroup on it: the Unity component that holds the levels of detail. One level is enough. Without it the tab says "'Crate' has no LODGroup" and has a button that adds one.
+- It needs no LODGroup, the Unity component that holds the levels of detail. Without one the tab says "'Crate' has no LODGroup": press **Make Collision for** (the button ends in the model's name), and all visible meshes of the model are taken as one level. If they are named _LOD0, _LOD1 and so on, the tab offers to add a LODGroup instead, so that the collision is made of one level and not of all at once.
 - The package FBX Exporter, for the save. While it is missing, the foot of the column asks you to install it.
 
 Select the model itself, not the folder object over several models. For a folder object the tab says "'Street' is more than one model" and waits until you click one of them.
@@ -146,7 +146,8 @@ What Mesh Lab made itself needs no care: the next save puts the new collision in
 
 | Control | What it does |
 |---|---|
-| **Add LODGroup to** | Adds a LODGroup to the selected object in the scene. Meshes named _LOD0, _LOD1 become its levels, else everything is one level. Undo takes it off again. |
+| **Make Collision for** | For a model without a LODGroup: takes every visible mesh under the object as one level. Changes nothing in the scene. |
+| **Add LODGroup to** | In its place when the meshes are named as LODs. Adds a LODGroup to the selected object in the scene. Meshes named _LOD0, _LOD1 become its levels, else everything is one level. Undo takes it off again. |
 
 ### What Is It?
 
@@ -157,7 +158,7 @@ What Mesh Lab made itself needs no care: the next save puts the new collision in
 | **Static Prop** | For furniture, a barrier, a machine. Each part becomes one mesh of its own pieces, at most about 2% of its size off (4 cm on 2 m). Pieces under 4% of the part's size are skipped. |
 | **Architecture** | For floors, stairs, walls, door frames. As Static Prop, but within 1% (2 cm on 2 m), and only pieces under 1% are skipped: a step, a sill and a handrail stay. About 1.6 times the triangles of Static Prop. |
 | **Rubble** | For rubble, rocks, ruins, pieces that pass through each other. A closed skin is wrapped round each part, and narrow gaps are closed. Slower than the others. |
-| **Ground / Shell** | For ground, a terrain piece or a building's shell. Each mesh becomes one simplified surface of about 256 triangles. Sets How to Make It to One Surface, which has no settings per part. Unlike the other kinds it is not kept with the model: the next model opens this way too, until you press another kind. |
+| **Ground / Shell** | For ground, a terrain piece or a building's shell. Each mesh becomes one simplified surface of about 256 triangles. Sets How to Make It to One Surface, which has no settings per part. Kept with the model, as the other kinds are. |
 | **Dynamic Prop** | For a chair, a cart, a ladder that moves. At most 8 convex shapes for each part, made of whole pieces. |
 | **Dynamic Simple** | For a crate, a barrel, debris, or many objects that move at once. One convex shape for each part, a box where a box fits. The cheapest, and it closes what is hollow or bent. |
 | **The Object** | Stands Still (default): it has no Rigidbody, and a part may collide by a mesh of any form. Moves: it has a Rigidbody, so only convex shapes can be used. The kinds above set it for you. |
@@ -295,8 +296,8 @@ Shown when the model has collision meshes, and when collision is still kept besi
 - **Overwrite FBX** writes them into the model's file, as objects with _COL in their names. The rest of the file stays as it is. Undo does not bring the old file back.
 - **Export New FBX** asks where to save and writes a new file; for Crate.fbx it suggests the name Crate_collision.fbx. The old one stays as it is. The new collision is then in the new model only: put it into the scene to go on.
 - **Make Colliders** changes only the object in the scene. Save the scene to keep the colliders.
-- The kind, the methods and the settings of the parts are kept for each model by themselves, on this computer. With Sidecar UV2 Mode on in Project Settings, or when the model already has a `_uv2data` file, a save puts them there too, and your team gets them with the model. Once you have chosen something, a line under **What Is It?** says which of the two it is.
-- The settings of One Surface and Cut into Convex Pieces stay on this computer. They are the same for every model of the project. So is the choice in **How to Make It**: after **Ground / Shell** the next model starts as One Surface too, until you press its own kind. The line under **What Is It?** says so.
+- The kind, **Ground / Shell** and its settings too, the methods and the settings of the parts are kept for each model by themselves, on this computer. With Sidecar UV2 Mode on in Project Settings, or when the model already has a `_uv2data` file, a save puts them there too, and your team gets them with the model. Once you have chosen something, a line under **What Is It?** says which of the two it is.
+- Cut into Convex Pieces is the exception. Its settings stay on this computer and are the same for every model of the project, and so is the choice of it in **How to Make It**: the next model starts that way too, until you press its own kind. The line under **What Is It?** says so.
 - Ctrl+Z goes back through kinds, methods and settings while the window is open, and through Make Colliders and Remove from Scene. It does not undo a written file.
 
 When the model is exported again from Blender, Maya or 3ds Max, the new file has no collision made here. Your settings are still there: select the model, press **Generate** and save.

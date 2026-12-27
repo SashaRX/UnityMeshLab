@@ -2,7 +2,7 @@
 // its bytes by reflection. Outside the editor assembly so the fixture's data can name it.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public sealed class VisibilityAstarCacheFixture : ScriptableObject
     {

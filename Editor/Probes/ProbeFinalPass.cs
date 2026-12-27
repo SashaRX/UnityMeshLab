@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The last step of a calculation, over the whole set at once: the rooms' new probes, the open space's and the probes that
     // stay beside them. Each optimizer before it looked at its own probes; this pass looks at what they left between them:

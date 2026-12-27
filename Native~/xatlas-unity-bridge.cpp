@@ -24,6 +24,10 @@
 
 static xatlas::Atlas* s_atlas = nullptr;
 
+// The stop request for s_atlas alone: another atlas of the library (an unwrap of remesh.cpp) never sees it.
+static std::atomic<bool> s_stop{false};
+static bool stopRequested() { return s_stop.load(std::memory_order_relaxed); }
+
 // How the last chart computation or pack ended (xatlasPackStatus).
 enum PackStatus : int { kPackDone = 0, kPackStopped = 1, kPackAtlasTooLarge = 2 };
 static std::atomic<int> s_packStatus{kPackDone};
@@ -31,7 +35,7 @@ static std::atomic<int> s_packStatus{kPackDone};
 // xatlas's own progress checks stop the 3D chart computation at its next step.
 static bool stopAwareProgress(xatlas::ProgressCategory, int, void*)
 {
-    return !xatlas::internal::meshLabStopRequested();
+    return !stopRequested();
 }
 
 // Diagnostic for the explicit private oneTBB experiment, zero in normal builds.
@@ -77,9 +81,10 @@ EXPORT void xatlasCreate()
 {
     if (s_atlas)
         xatlas::Destroy(s_atlas);
-    xatlas::internal::s_meshLabStop = false;
+    s_stop = false;
     s_packStatus = kPackDone;
     s_atlas = xatlas::Create();
+    reinterpret_cast<xatlas::Context*>(s_atlas)->meshLabStop = &s_stop;
     xatlas::SetProgressCallback(s_atlas, stopAwareProgress, nullptr);
 }
 
@@ -90,7 +95,7 @@ EXPORT void xatlasCreate()
 // reports it stopped and the atlas holds no meshes. xatlasCreate clears the request.
 EXPORT void xatlasRequestStop()
 {
-    xatlas::internal::s_meshLabStop = true;
+    s_stop = true;
 }
 
 // 0: the last computation or pack ran to its end. 1: it was stopped. 2: the pack failed because
@@ -110,6 +115,10 @@ EXPORT void xatlasDestroy()
 
 // ── Input ──
 
+// xatlas takes a mesh without indices for one with a triangle per three vertices, then copies them
+// into buffers sized by the index count, zero: the write past them ends Unity. Such a mesh is refused.
+static constexpr int kNoTriangles = int(xatlas::AddMeshError::InvalidIndexCount);
+
 EXPORT int xatlasAddUvMesh(
     const float*    uvData,
     uint32_t        vertexCount,
@@ -119,6 +128,7 @@ EXPORT int xatlasAddUvMesh(
     uint32_t        faceCount)
 {
     if (!s_atlas) return -1;
+    if (indexCount == 0) return kNoTriangles;
 
     xatlas::UvMeshDecl decl;
     memset(&decl, 0, sizeof(decl));
@@ -155,6 +165,7 @@ EXPORT int xatlasAddMesh(
     uint32_t        indexCount)
 {
     if (!s_atlas) return -1;
+    if (indexCount == 0) return kNoTriangles;
 
     xatlas::MeshDecl decl;
     memset(&decl, 0, sizeof(decl));
@@ -179,10 +190,10 @@ EXPORT int xatlasAddMesh(
 EXPORT void xatlasComputeCharts()
 {
     if (!s_atlas) return;
-    if (xatlas::internal::meshLabStopRequested()) { s_packStatus = kPackStopped; return; }
+    if (stopRequested()) { s_packStatus = kPackStopped; return; }
     xatlas::ChartOptions opts;
     xatlas::ComputeCharts(s_atlas, opts);
-    if (xatlas::internal::meshLabStopRequested()) s_packStatus = kPackStopped;
+    if (stopRequested()) s_packStatus = kPackStopped;
 }
 
 static void packCharts(
@@ -212,10 +223,10 @@ static void packCharts(
     opts.rotateChartsToAxis  = (rotateChartsToAxis != 0);
 
     // A computation stopped before this pack leaves its charts unfinished: do not pack them.
-    if (xatlas::internal::meshLabStopRequested()) { s_packStatus = kPackStopped; return; }
+    if (stopRequested()) { s_packStatus = kPackStopped; return; }
     xatlas::internal::s_meshLabAtlasTooLarge = false;
     xatlas::PackCharts(s_atlas, opts);
-    if (xatlas::internal::meshLabStopRequested()) s_packStatus = kPackStopped;
+    if (stopRequested()) s_packStatus = kPackStopped;
     else if (xatlas::internal::s_meshLabAtlasTooLarge) s_packStatus = kPackAtlasTooLarge;
     else s_packStatus = kPackDone;
 }

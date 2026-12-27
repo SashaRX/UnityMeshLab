@@ -3,7 +3,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Smooth surface vertex normals are transferred with the same triangle/barycentric
     // semantics as the voxel proxy. The hemisphere has no flat cap to steal normals from.

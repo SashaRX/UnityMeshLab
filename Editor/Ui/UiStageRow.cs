@@ -15,7 +15,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A stage of a pipeline as its row shows it.</summary>
     internal struct UiStage

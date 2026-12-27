@@ -3,7 +3,7 @@ using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class SourceRepackPrecisionTests
     {
@@ -23,12 +23,7 @@ namespace SashaRX.UnityMeshLab.Tests
             options.reparameterizeStretchedShells = false; options.texelsPerUnit = density;
             return options;
         }
-        static void RequireNative()
-        {
-            try { XatlasNative.xatlasCreate(); XatlasNative.xatlasDestroy(); }
-            catch (DllNotFoundException) { Assert.Ignore("xatlas native plugin unavailable"); }
-            catch (EntryPointNotFoundException) { Assert.Ignore("xatlas native entry point unavailable"); }
-        }
+        static void RequireNative() => JointAtlasDensityTests.RequireNative();
 
         [TestCase(0f)]
         [TestCase(40000f)]

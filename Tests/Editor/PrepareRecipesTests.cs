@@ -6,7 +6,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class PrepareRecipesTests
     {
@@ -436,6 +436,23 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(FbxSceneFaults.None, recipe.fixScene & (FbxSceneFaults.HiddenObjects | FbxSceneFaults.Animation), "nobody asked for these to be taken out");
             Assert.IsFalse(recipe.prefabLodComponents, "a later choice is kept");
             Assert.AreEqual(PrepareRecipe.DefaultCleanup, ((FixStep)recipe.Steps()[1]).Scene);
+        }
+
+        [Test]
+        public void Settings_GiveARecipeFromBeforeTheConversionToMetresTheConversionOnce()
+        {
+            var settings = ScriptableObject.CreateInstance<MeshLabProjectSettings>();
+            owned.Add(settings);
+            JsonUtility.FromJsonOverwrite("{\"recipesVersion\":6}", settings);
+            var recipe = settings.recipes[0];
+            recipe.fixUnits = false;                         // as a recipe saved before the field loads
+
+            Assert.IsTrue(settings.MigrateRecipes());
+
+            Assert.IsTrue(((FixStep)recipe.Steps()[1]).Metres);
+            recipe.fixUnits = false;
+            Assert.IsFalse(settings.MigrateRecipes(), "once only");
+            Assert.IsFalse(((FixStep)recipe.Steps()[1]).Metres, "a later choice is kept");
         }
 
         [Test]

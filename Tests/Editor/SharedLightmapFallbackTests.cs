@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The fallback's searches on plain arrays, needing no mesh.</summary>
     public class SharedLightmapAcrossChartsTests

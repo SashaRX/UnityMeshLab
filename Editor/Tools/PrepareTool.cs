@@ -19,7 +19,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool(Id, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
     internal sealed partial class PrepareTool : MeshLabTab, IUvToolFullWindow

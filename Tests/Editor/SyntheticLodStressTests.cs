@@ -5,7 +5,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Detector calibration and end-to-end transfer measurements, never a transfer implementation.</summary>
     // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute (the

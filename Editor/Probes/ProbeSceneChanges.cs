@@ -3,7 +3,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Whether what the editor reports as changed touches what a calculation read from a scene: its geometry, its colliders and
     // the objects its zones are found by. A light probe group does not (writing one is what a result is for; its object does when it also carries geometry), nor does a

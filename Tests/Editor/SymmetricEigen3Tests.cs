@@ -1,7 +1,7 @@
 using System;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class SymmetricEigen3Tests
     {

@@ -6,7 +6,7 @@ using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The number of the open space's probes and their places, chosen by the error the player would see. At the check's places
     // (ProbeOutdoorSurface.MeasurePoints, MeasureHeight over the ground the player reaches) the true light is read by rays:

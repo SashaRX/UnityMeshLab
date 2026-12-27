@@ -17,7 +17,7 @@ using System.IO;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Runs Mesh Lab's commands for a program. Every call answers with a JSON object and is made on the editor's main thread.</summary>
     public static class MeshLabAgent
@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab
             => new Dictionary<string, object> { ["ok"] = false, ["state"] = CommandRun.Word(CommandState.Refused), ["error"] = why };
 
         /// <summary>
-        /// One command with no editor open: Unity -batchmode -projectPath … -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch
+        /// One command with no editor open: Unity -batchmode -projectPath … -executeMethod SashaRX.MeshLab.MeshLabAgent.RunBatch
         /// -meshLabCommand prepare.preview -meshLabArguments arguments.json -meshLabAnswer answer.json. Without -quit: the editor
         /// closes by itself when the command is over, with 0 when everything was done, 1 when not all of it was, 2 when the
         /// command was refused.

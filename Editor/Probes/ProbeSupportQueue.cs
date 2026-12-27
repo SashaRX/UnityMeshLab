@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The last step's order of work (ProbeOutdoorOptimizer.Compose): which probes behind a wall get a support tried for them,
     // and which first. A probe is keyed by its position. One whose support stayed, or that had no place to put one, is closed;

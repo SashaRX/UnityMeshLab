@@ -58,6 +58,8 @@ import { pathToFileURL } from 'node:url';
 //         the reminder to drop it belongs to the release notes, not a merge gate.
 // Rules switched OFF altogether (S125, S1104, S107, S1168; S1215 in Editor/Bench) live in
 // the scanner's begin step (.github/workflows/sonar-static-analysis.yml), with their reasons.
+// The same step leaves the rules below out of the analysis of MAIN, so main's gate does not
+// fail on what a pull request may bring; a rule added here has to be added there too.
 export const ADVISORY_RULES = new Set(['csharpsquid:S3776', 'csharpsquid:S3267', 'csharpsquid:S3358', 'csharpsquid:S1075', 'csharpsquid:S4036', 'csharpsquid:S1133']);
 
 export function isAdvisory(finding) {
@@ -447,7 +449,7 @@ export function buildFixPrompt(findings, { mode, prNumber }) {
     '- Verify every finding against the current checkout before editing; line numbers may have drifted.',
     '- Fix only still-valid findings. Keep changes minimal and behavior-preserving.',
     '- Edit existing .cs files under Editor/ or Tests/ only. Never create, rename or delete a file (every Unity asset needs a .meta), and never touch .meta, .asmdef, package.json, Plugins/, Native~/, Tools~/ or .github/.',
-    '- Keep the repo rules: namespace SashaRX.UnityMeshLab; `internal` for cross-tool helpers; Undo.RecordObject / Undo.AddComponent / Undo.DestroyObjectImmediate for scene modifications; logging through UvtLog; FBX Exporter code inside #if LIGHTMAP_UV_TOOL_FBX_EXPORTER; temporary meshes destroyed; no LOD/COL regex outside Editor/Core/Mesh/MeshNaming.cs; no `using System.Text.RegularExpressions` in LightmapTransferTool.cs.',
+    '- Keep the repo rules: namespace SashaRX.MeshLab; `internal` for cross-tool helpers; Undo.RecordObject / Undo.AddComponent / Undo.DestroyObjectImmediate for scene modifications; logging through UvtLog; FBX Exporter code inside #if LIGHTMAP_UV_TOOL_FBX_EXPORTER; temporary meshes destroyed; no LOD/COL regex outside Editor/Core/Mesh/MeshNaming.cs; no `using System.Text.RegularExpressions` in LightmapTransferTool.cs.',
     '- Do not use NOSONAR, #pragma warning disable, SuppressMessage, blanket exclusions, quality-profile changes, or mark findings accepted/false-positive.',
     '- Do not change the native ABI, the sidecar asset format, the FBX export flow or the architecture merely to silence a rule.',
     '- Prose comments are never rewritten to satisfy a heuristic.',

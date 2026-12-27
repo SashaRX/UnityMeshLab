@@ -2,7 +2,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// Weld and symmetry-split passes edit triangulated indices. A Keep Quads import
@@ -97,6 +97,37 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(MeshTopology.Triangles, mesh.GetTopology(0));
                 CollectionAssert.AreEqual(split.Take(12), mesh.GetIndices(0));
                 Assert.AreEqual(MeshTopology.Triangles, mesh.GetTopology(1));
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void MeshThatGrowsPastSixteenBitIndicesKeepsItsFaces()
+        {
+            var mesh = new Mesh { name = "Close to the limit", vertices = new Vector3[65400] };
+            try
+            {
+                mesh.SetTriangles(new[] { 0, 1, 2, 3, 4, 5 }, 0);
+                Assert.AreEqual(UnityEngine.Rendering.IndexFormat.UInt16, mesh.indexFormat);
+                var topology = SubmeshTopology.Capture(mesh);
+                mesh.Clear();
+                mesh.vertices = new Vector3[65700];
+                var moved = new[] { 0, 1, 2, 65697, 65698, 65699 };
+                topology.Apply(mesh, moved);
+                CollectionAssert.AreEqual(moved, mesh.triangles);
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void MeshWithinSixteenBitIndicesKeepsItsIndexFormat()
+        {
+            var mesh = QuadsAndTriangle();
+            try
+            {
+                var topology = SubmeshTopology.Capture(mesh);
+                topology.Apply(mesh, topology.Triangles);
+                Assert.AreEqual(UnityEngine.Rendering.IndexFormat.UInt16, mesh.indexFormat);
             }
             finally { Object.DestroyImmediate(mesh); }
         }

@@ -35,7 +35,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class ColliderStep : IPrepareStep
     {
@@ -114,9 +114,11 @@ namespace SashaRX.UnityMeshLab
         void Run(PrepareContext context, PrepareReport report, bool apply)
         {
             var root = context.Root.transform;
+            var parts = new PartMaterials(root);
+            binding?.Begin();
             if (Collides(root))
             {
-                KeepRootCollider(context, report, apply);
+                KeepRootCollider(context, report, apply, parts);
                 return;
             }
             var sources = Sources(root, report);
@@ -124,7 +126,7 @@ namespace SashaRX.UnityMeshLab
             var main = sources.OrderByDescending(s => s.volume).First();
             if (binding?.Unavailable != null)
                 report.Add(PrepareLevel.Unchanged, Subject(root, root), ComponentSurfaceBinding.Check, $"surfaces are not bound: {binding.Unavailable}");
-            foreach (var source in sources) Prepare(context, report, apply, source, source == main);
+            foreach (var source in sources) Prepare(context, report, apply, source, source == main, parts);
             RemoveEmpty(context, report, apply, root);
         }
 
@@ -149,7 +151,7 @@ namespace SashaRX.UnityMeshLab
         // A root with a collider: it is the main collider, whoever set it up, and gets its
         // surface, its mesh's name read as the part's. The collision nodes it does not stand for
         // (not its mesh, nor one of its mesh's name) collide on their own nodes.
-        void KeepRootCollider(PrepareContext context, PrepareReport report, bool apply)
+        void KeepRootCollider(PrepareContext context, PrepareReport report, bool apply, PartMaterials parts)
         {
             var root = context.Root.transform;
             var colliders = root.GetComponents<MeshCollider>().Where(c => c.sharedMesh != null).ToList();
@@ -167,7 +169,7 @@ namespace SashaRX.UnityMeshLab
             if (bind)
             {
                 string part = owned.Count > 0 && !string.IsNullOrEmpty(owned[0].name) ? owned[0].name : root.name;
-                var (surface, origin) = SurfaceBinding.Resolve(part, PartMaterials(root, part), context.Target.Name, vocabulary);
+                var (surface, origin) = SurfaceBinding.Resolve(part, parts.Of(part), context.Target.Name, vocabulary);
                 binding.Bind(context, root.gameObject, surface, origin, Subject(root, root), report, apply);
             }
             // By the name alone only near the root: deep in a model another part can have the same.
@@ -176,7 +178,7 @@ namespace SashaRX.UnityMeshLab
             {
                 if (owned.Contains(source.mesh)) continue;
                 var named = near.Contains(source.node.gameObject) ? owned.Find(m => m.name == source.mesh?.name || m.name == source.node.name) : null;
-                if (named == null) Prepare(context, report, apply, source, false);
+                if (named == null) Prepare(context, report, apply, source, false, parts);
                 else if (!Collides(source.node))
                     report.Add(PrepareLevel.Warning, Subject(root, source.node), Check, $"no collider made: the root's MeshCollider has another mesh of the same name ('{named.name}') "
                         + "and is taken as this one's. To collide with this mesh, remove that MeshCollider and make the colliders again");
@@ -203,7 +205,7 @@ namespace SashaRX.UnityMeshLab
             return sources;
         }
 
-        void Prepare(PrepareContext context, PrepareReport report, bool apply, Source source, bool main)
+        void Prepare(PrepareContext context, PrepareReport report, bool apply, Source source, bool main, PartMaterials parts)
         {
             var root = context.Root.transform;
             string offset = main ? LodHierarchy.OffsetFromRoot(root, source.node) : null;
@@ -213,7 +215,7 @@ namespace SashaRX.UnityMeshLab
             // Read before the node or its renderer goes: the surface is its name's, its own materials' or its part's.
             bool bind = binding != null && binding.Unavailable == null;
             var (surface, origin) = bind
-                ? SurfaceBinding.Resolve(source.node.name, MaterialNames(root, source).ToList(), context.Target.Name, vocabulary)
+                ? SurfaceBinding.Resolve(source.node.name, MaterialNames(source, parts), context.Target.Name, vocabulary)
                 : (null, null);
             string where = source.primitive != null ? "on its node" : Placement(main, offset, host == root);
             GiveCollider(context, report, apply, source, host, subject, where);
@@ -448,7 +450,9 @@ namespace SashaRX.UnityMeshLab
         static void RemoveNode(PrepareContext context, PrepareReport report, bool apply, Transform node, string subject)
         {
             report.Add(PrepareLevel.Changed, subject, "Node", "removed: the root collides in its place, and nothing else is on it");
-            if (apply) context.Destroy(node.gameObject);
+            if (!apply) return;
+            LeaveLods(context, node);
+            context.Destroy(node.gameObject);
         }
 
         static void RemoveRenderers(PrepareContext context, PrepareReport report, bool apply, Transform node, string subject)
@@ -459,7 +463,32 @@ namespace SashaRX.UnityMeshLab
             if (parts.Count == 0) return;
             report.Add(PrepareLevel.Changed, subject, "Renderer", $"{string.Join(" and ", parts.Select(p => p.GetType().Name))} removed: a collision node is not drawn");
             if (!apply) return;
+            LeaveLods(context, node);
             foreach (var part in parts) context.Destroy(part);
+        }
+
+        // Unity's import shows a collision mesh named after a level (Body_LOD0_…_COL) in the model's LOD group too: its
+        // renderer is taken out of the group before it goes, which else keeps an empty entry in its place.
+        static void LeaveLods(PrepareContext context, Transform node)
+        {
+            var gone = node.GetComponents<Renderer>();
+            if (gone.Length == 0) return;
+            foreach (var group in context.Root.GetComponentsInChildren<LODGroup>(true))
+            {
+                var levels = group.GetLODs();
+                bool held = false;
+                for (int i = 0; i < levels.Length; i++)
+                {
+                    var shown = levels[i].renderers;
+                    if (shown == null || !shown.Any(gone.Contains)) continue;
+                    levels[i].renderers = shown.Where(r => !gone.Contains(r)).ToArray();
+                    held = true;
+                }
+                if (!held) continue;
+                context.Record(group, "Collision out of LODs");
+                group.SetLODs(levels);
+                PrepareContext.Changed(group);
+            }
         }
 
         // ── Sources ──
@@ -531,18 +560,37 @@ namespace SashaRX.UnityMeshLab
 
         // The part's materials: the node's own first; then, for a collision node, those of the
         // render nodes of its part (the same name once LOD and collision suffixes are off).
-        static IEnumerable<string> MaterialNames(Transform root, Source source)
+        static IEnumerable<string> MaterialNames(Source source, PartMaterials parts)
         {
             var own = Names(source.node.GetComponents<Renderer>());
-            return source.collisionNode ? own.Concat(PartMaterials(root, source.node.name)).Distinct() : own;
+            return source.collisionNode ? own.Concat(parts.Of(source.node.name)).Distinct() : own;
         }
 
-        // The materials of the render nodes of the part a name belongs to.
-        static IEnumerable<string> PartMaterials(Transform root, string name)
+        // The materials of the model's render nodes by the part each belongs to, in the hierarchy's order: read in one walk
+        // over them the first time a name says no surface, not a walk per collision node.
+        sealed class PartMaterials
         {
-            string key = MeshNaming.GroupKey(name);
-            return Names(root.GetComponentsInChildren<Renderer>(true).Where(r => !MeshNaming.IsCollision(r.name)
-                && string.Equals(MeshNaming.GroupKey(r.name), key, StringComparison.OrdinalIgnoreCase)));
+            readonly Transform root;
+            Dictionary<string, List<string>> byPart;
+
+            internal PartMaterials(Transform root) { this.root = root; }
+
+            /// <summary>The materials of the part <paramref name="name"/> belongs to; nothing is read until they are asked for.</summary>
+            internal IEnumerable<string> Of(string name)
+            {
+                byPart ??= Read();
+                if (!byPart.TryGetValue(MeshNaming.GroupKey(name), out var materials)) yield break;
+                foreach (string material in materials) yield return material;
+            }
+
+            Dictionary<string, List<string>> Read()
+            {
+                var parts = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+                foreach (var part in root.GetComponentsInChildren<Renderer>(true).Where(r => !MeshNaming.IsCollision(r.name))
+                             .GroupBy(r => MeshNaming.GroupKey(r.name), StringComparer.OrdinalIgnoreCase))
+                    parts.Add(part.Key, Names(part).ToList());
+                return parts;
+            }
         }
 
         static IEnumerable<string> Names(IEnumerable<Renderer> renderers)

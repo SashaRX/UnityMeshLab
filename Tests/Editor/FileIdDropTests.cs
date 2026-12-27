@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // FileIdRebind.Drop on the text of a prefab variant of a model, as Unity 6 writes it: what the variant set on a removed
     // node leaves it, what it set on a kept node stays.

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The keys of the lists and trees (UiKeys): which key is which, and where each one moves the pick.</summary>
     public class UiKeysTests

@@ -3,7 +3,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // spec stage 9: after a bake, probes that came out black or far darker than every probe they are blended with. Such a probe sits
     // inside a model, under a floor or behind a wall (it sees back faces), and darkens dynamic objects around it. Reads the baked

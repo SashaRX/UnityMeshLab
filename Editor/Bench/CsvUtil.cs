@@ -1,4 +1,4 @@
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Shared CSV field escaping for the tool's report writers

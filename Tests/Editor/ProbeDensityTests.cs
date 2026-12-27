@@ -5,7 +5,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The open ground's density over the placement by the air's structure, and the rules the settings' pictures are drawn by.
     public sealed class ProbeDensityTests

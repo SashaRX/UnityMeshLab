@@ -6,7 +6,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What a button does, which decides its colour. Most buttons are <see cref="Neutral"/>.</summary>
     internal enum UiRole

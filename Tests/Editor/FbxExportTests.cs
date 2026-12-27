@@ -11,7 +11,7 @@ using UnityEditor;
 using System.IO;
 #endif
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class FbxExportTests
     {

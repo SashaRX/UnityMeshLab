@@ -8,7 +8,7 @@ Names of packages, assemblies, files and menus. What is fixed for this repositor
 
 ## Namespace
 
-`SashaRX.<Package>`, PascalCase, two segments. A bare one-word namespace collides with type names. Sub-namespaces are used only where a second assembly needs its own (`SashaRX.UnityMeshLab.Tests`); here every editor assembly shares the root namespace.
+`SashaRX.<Package>`, PascalCase, two segments. A bare one-word namespace collides with type names. Sub-namespaces are used only where a second assembly needs its own (`SashaRX.MeshLab.Tests`); here every editor assembly shares the root namespace.
 
 ## Asmdef
 

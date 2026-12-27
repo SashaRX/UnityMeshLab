@@ -1,14 +1,14 @@
 #requires -Version 7.0
 <#
 .SYNOPSIS
-A/B of the Visibility analysis over its ray paths (Embree, Burst, C#) on COPIES
+A/B of the Visibility analysis over its ray paths (native, Burst, C#) on COPIES
 of real levels, in Unity batch mode.
 .DESCRIPTION
 For each scene set (the scenes of one level, the first opened Single, the rest
 Additive) the scenes are copied, .unity files only (new GUIDs; lighting, NavMesh
 and every asset they use are referenced, not copied), into
 Assets/MeshLabBench_<stamp>/<n>/ of the project, and Unity runs
-SashaRX.UnityMeshLab.VisibilityRayBench.RunBatch on the copies: one capture,
+SashaRX.MeshLab.VisibilityRayBench.RunBatch on the copies: one capture,
 then the same eyes, points and settings on every path, a warm-up round and
 -Repeat measured rounds. Per set, report.json, objects.csv and unity.log land in
 Output/<n>-<first scene name>/.
@@ -18,7 +18,7 @@ copies are deleted at the end (with their .meta) unless -KeepCopies. Nothing is
 saved by the bench. Close the project in the editor first: batch mode cannot
 open a project another editor holds.
 
-A path that falls back (Embree asked, plugin missing; Burst asked, kernel not
+A path that falls back (native asked, plugin missing; Burst asked, kernel not
 compiled) makes the bench exit 1 and the report say why: a fallback never
 counts as a result. Exit code: 0 when every set's every run was valid.
 .EXAMPLE
@@ -33,7 +33,7 @@ param(
     # One entry per level: 'Assets/a.unity;Assets/b.unity' (paths under the project, first Single, rest Additive).
     [Parameter(Mandatory)][string[]]$SceneSet,
     [Parameter(Mandatory)][string]$Output,
-    [string]$Modes = 'embree,burst,managed',
+    [string]$Modes = 'native,burst,managed',
     [int]$Repeat = 3,
     # VisibilitySettings as JsonUtility writes them; default: the tab's defaults. render is forced off (rays only).
     [string]$SettingsJson,
@@ -96,7 +96,7 @@ try {
 
         # No -quit and no -nographics: the bench advances from the editor update and exits itself.
         $arguments = @('-batchmode', '-projectPath', $ProjectPath, '-logFile', $log,
-            '-executeMethod', 'SashaRX.UnityMeshLab.VisibilityRayBench.RunBatch',
+            '-executeMethod', 'SashaRX.MeshLab.VisibilityRayBench.RunBatch',
             '-rayBenchScenes', ($copies -join ';'), '-rayBenchOut', $setOut,
             '-rayBenchModes', $Modes, '-rayBenchRepeat', $Repeat)
         if ($SettingsJson) { $arguments += @('-rayBenchSettings', $SettingsJson) }

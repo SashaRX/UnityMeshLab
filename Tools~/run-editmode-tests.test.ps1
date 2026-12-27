@@ -284,13 +284,13 @@ try {
         }
     }
     Test-Case 'an include shard filter reaches Unity as one unchanged argument' {
-        $filter = '^SashaRX\.UnityMeshLab\.Tests\.(?:RemeshClosureTests|ProbeDraftSceneTests)(?!\w);^SashaRX\.UnityMeshLab\.Tests\.Editor\.(?:RemeshHierarchyTests)(?!\w)'
+        $filter = '^SashaRX\.MeshLab\.Tests\.(?:RemeshClosureTests|ProbeDraftSceneTests)(?!\w);^SashaRX\.MeshLab\.Tests\.Editor\.(?:RemeshHierarchyTests)(?!\w)'
         $out = New-Output; $r = Invoke-Runner 'pass' $out -TestFilter $filter
         Expect-Pass $r $out
         Check ($r.Seen.args.'-testFilter' -ceq $filter) 'the include filter was split, escaped or changed'
     }
     Test-Case 'the complement shard exclusions reach Unity as one unchanged argument' {
-        $filter = '!^SashaRX\.UnityMeshLab\.Tests\.(?:RemeshClosureTests|ProbeCandidatesTests)(?!\w);!^SashaRX\.UnityMeshLab\.Tests\.Editor\.(?:RemeshHierarchyTests)(?!\w)'
+        $filter = '!^SashaRX\.MeshLab\.Tests\.(?:RemeshClosureTests|ProbeCandidatesTests)(?!\w);!^SashaRX\.MeshLab\.Tests\.Editor\.(?:RemeshHierarchyTests)(?!\w)'
         $out = New-Output; $r = Invoke-Runner 'pass' $out -TestFilter $filter
         Expect-Pass $r $out
         Check ($r.Seen.args.'-testFilter' -ceq $filter) 'the exclusions lost their !, separator, regex or argument boundary'

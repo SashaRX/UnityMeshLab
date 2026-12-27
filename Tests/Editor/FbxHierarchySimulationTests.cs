@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
-using Node = SashaRX.UnityMeshLab.FbxNodeRename.HierarchyNode;
-using Paths = SashaRX.UnityMeshLab.FbxNodeRename.HierarchyPaths<SashaRX.UnityMeshLab.FbxNodeRename.HierarchyNode>;
+using Node = SashaRX.MeshLab.FbxNodeRename.HierarchyNode;
+using Paths = SashaRX.MeshLab.FbxNodeRename.HierarchyPaths<SashaRX.MeshLab.FbxNodeRename.HierarchyNode>;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Pure draft/path tests: no imported asset, Unity object, or wall-clock threshold is required.
     public class FbxHierarchySimulationTests

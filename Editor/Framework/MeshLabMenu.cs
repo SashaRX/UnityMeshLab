@@ -7,7 +7,7 @@
 // code it runs; a new one takes its place by its priority, and items more than ten apart are parted by a line.
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class MeshLabMenu
     {

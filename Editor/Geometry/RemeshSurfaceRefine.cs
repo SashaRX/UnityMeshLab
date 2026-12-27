@@ -5,7 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Fits voxel vertices and chooses source-aligned diagonals before and after decimation.</summary>
     internal static class RemeshSurfaceRefine

@@ -10,7 +10,7 @@ using System;
 using System.IO;
 using System.Linq;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class AgentSkill
     {

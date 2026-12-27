@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The scene's shadow casters of a beauty bake: a light's culling mask passes through the casters on the layers it
     // leaves out, on the plugin's tree and on the managed one alike.

@@ -12,7 +12,7 @@ using System;
 using System.Collections.Generic;
 using Autodesk.Fbx;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A structure change the FBX document cannot take as asked; the file is left as it was.</summary>
     internal sealed class FbxStructureRefusalException : InvalidOperationException

@@ -4,7 +4,8 @@
 // (ModelLodChecks), then every mesh. A collision mesh (a _COL node, or a MeshCollider's
 // mesh, that no node renders) is held to the geometry checks only. Each mesh is checked
 // once, however many nodes share it; an unreadable one through a readable copy that is
-// destroyed afterwards.
+// destroyed afterwards. A job's run has the meshes checked on a worker before (ModelChecksAhead):
+// what was found there is taken.
 //
 // Assets ▸ Mesh Lab ▸ Validate Models checks the selected models by their recipes' requirements (PrepareTool.Validate.cs).
 
@@ -14,18 +15,10 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class ModelValidation
     {
-        /// <summary>The report of the model or prefab asset at <paramref name="assetPath"/>.</summary>
-        internal static PrepareReport Validate(string assetPath, ModelRequirements requirements = null)
-        {
-            var report = new PrepareReport(assetPath);
-            Validate(assetPath, requirements, report);
-            return report;
-        }
-
         /// <summary>Checks the model or prefab asset at <paramref name="assetPath"/> into <paramref name="report"/>.</summary>
         internal static void Validate(string assetPath, ModelRequirements requirements, PrepareReport report)
         {
@@ -83,6 +76,7 @@ namespace SashaRX.UnityMeshLab
             {
                 var (mesh, node, render) = use;
                 string subject = Subject(root.transform, node, mesh);
+                if (ModelChecksAhead.Take(mesh, subject, !render, requirements, report)) continue;
                 Mesh readable;
                 bool isCopy;
                 try { readable = MeshAccess.Readable(mesh, out isCopy); }
@@ -102,7 +96,7 @@ namespace SashaRX.UnityMeshLab
         /// mesh when any node renders it (from the first such node), else a collision mesh
         /// held to the geometry checks.
         /// </summary>
-        static List<(Mesh mesh, Transform node, bool render)> Uses(GameObject root)
+        internal static List<(Mesh mesh, Transform node, bool render)> Uses(GameObject root)
         {
             var uses = new List<(Mesh mesh, Transform node, bool render)>();
             var index = new Dictionary<Mesh, int>();
@@ -134,7 +128,7 @@ namespace SashaRX.UnityMeshLab
             foreach (var (node, mesh, collider) in Meshes(root))
             {
                 if (collider || mesh == null || MeshNaming.IsCollision(node.name) || MeshNaming.IsCollision(mesh.name)) continue;
-                yield return (node.name, (int)MeshValidation.TriangleCount(mesh));
+                yield return (node.name, (int)MeshFaces.TriangleCount(mesh));
             }
         }
 
@@ -142,7 +136,7 @@ namespace SashaRX.UnityMeshLab
         static string Subject(Transform root, Transform node, Mesh mesh)
         {
             string path = node == root ? root.name : AnimationUtility.CalculateTransformPath(node, root);
-            return mesh.name == node.name ? $"'{path}'" : $"'{path}' (mesh '{mesh.name}')";
+            return PrepareHelp.Subject(path, mesh.name == node.name ? null : mesh.name);
         }
     }
 }

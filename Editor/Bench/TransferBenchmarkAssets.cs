@@ -5,7 +5,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Controlled source preparation on owned copies of imported FBX sub-assets.</summary>
     internal static class TransferBenchmarkAssets

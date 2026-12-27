@@ -20,7 +20,7 @@
 // UiJob.Checkpoint(progress) or UiJobWorker.Report.
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The error of a loop that went past its <see cref="UiLoopGuard"/>'s limit: a loop that does not end.</summary>
     internal sealed class UiLoopLimitException : InvalidOperationException

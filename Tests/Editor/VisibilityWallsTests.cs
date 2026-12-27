@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // VisibilityWalls: the colliders that stop the player as triangles in a tree, tested on any thread with no physics ray.
     public sealed class VisibilityWallsTests
@@ -40,7 +40,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 int before = NativeRays.LiveScenes;
                 var walls = Walls(_ => true, wall.GetComponent<Collider>());
-                Assert.AreEqual(before + 1, NativeRays.LiveScenes, "the walls hold one Embree scene");
+                Assert.AreEqual(before + 1, NativeRays.LiveScenes, "the walls hold one native scene");
                 walls.Dispose();
                 Assert.AreEqual(before, NativeRays.LiveScenes, "freed by Dispose, not left to the finalizer");
                 walls.Dispose();

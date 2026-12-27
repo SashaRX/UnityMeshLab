@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A model's collision as a plan over its parts: a row sets only what it wants different and
     // takes the rest from the row above, Auto decides a part's method from what the part is, and

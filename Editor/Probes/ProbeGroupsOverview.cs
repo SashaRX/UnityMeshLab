@@ -5,7 +5,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // One LightProbeGroup of a scene as the Groups step lists it: where its probes are, which rooms they stand in and how many
     // sit on top of another group's probes.

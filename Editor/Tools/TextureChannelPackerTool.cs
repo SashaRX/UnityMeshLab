@@ -6,7 +6,7 @@
 
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("texture_channel_packer", MeshLabLibraries.Core)]
     internal sealed class TextureChannelPackerTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences, IUvToolRestoreWindowPreferences

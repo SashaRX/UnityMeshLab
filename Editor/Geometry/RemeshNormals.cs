@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Final shading normals on an already unwrapped mesh. UVs and charts stay fixed.</summary>
     internal static class RemeshNormals

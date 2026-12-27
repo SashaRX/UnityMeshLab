@@ -6,7 +6,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Opt-in private comparison exports and separate assertion-based acceptance replays.</summary>
     public class RemeshCapComparisonTests

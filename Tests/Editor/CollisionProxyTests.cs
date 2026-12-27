@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A collider as one mesh of the model's own parts, none of them cut: a part a convex shape
     // follows is that shape, a part none follows stays one surface with fewer triangles, a tube

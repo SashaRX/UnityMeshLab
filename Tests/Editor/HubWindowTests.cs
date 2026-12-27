@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // What the window itself says for every tab: the words round the save buttons and a UV channel's name.
     public class HubWindowTests

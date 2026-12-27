@@ -3,7 +3,7 @@
 // key under the result names it. One place, so the key and the views cannot drift apart.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class CollisionPalette
     {

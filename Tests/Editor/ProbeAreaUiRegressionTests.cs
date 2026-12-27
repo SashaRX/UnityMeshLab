@@ -9,7 +9,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The Areas view requests a scope without reading the scene from its GUI event. A calculation still reads it afresh.
     public sealed class ProbeAreaUiRegressionTests
@@ -54,6 +54,8 @@ namespace SashaRX.UnityMeshLab.Tests
                 string areaFile = ProbeDraft.PathFor(ProbeAreaSet.Folder, firstPath);
                 string draftFile = ProbeDraft.PathFor(ProbeDraft.Folder, firstPath);
                 if (File.Exists(areaFile)) File.Delete(areaFile);
+                string pending = ProbeAreaSet.PendingPath(ProbeAreaSet.LocalFolder, firstPath);
+                if (File.Exists(pending)) File.Delete(pending);
                 if (File.Exists(draftFile)) File.Delete(draftFile);
             }
             if (sceneFolder != null) AssetDatabase.DeleteAsset(sceneFolder);

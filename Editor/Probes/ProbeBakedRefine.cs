@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // After a bake: the draft refined in one step from what the baked probes hold. Three things, all read from one measurement of
     // the bake (ProbeBakedPrediction) and the dark probes found in it (BakedProbeCheck):

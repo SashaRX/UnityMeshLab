@@ -42,6 +42,7 @@ using (new AssetDatabase.AssetEditingScope())
 ```
 
 - Imports wait until the scope ends and then run together, in Unity's import workers when Parallel Import is on.
+- For models use `ModelImportPass.Run`: the scope, named as Unity's own call in a job's log, with a lone model imported in the editor itself. A deletion or a new folder belongs in the same pass, since each such call outside one is a refresh of its own.
 - Inside the scope `LoadAssetAtPath` gives the state from before it. Read first, load the results after it.
 - The scope opens and closes in one step of a job. Left open over a `yield`, it stops every import of the editor meanwhile.
 - One failed import must not end the pass: catch it per file, report it, go on (`ModelReimport` shows how).
@@ -57,11 +58,12 @@ Paths are relative to the project, with forward slashes and the extension.
 
 ## Postprocessors
 
-`Uv2AssetPostprocessor` is the one postprocessor that takes part in the import of models. Do not add another. A new one, or a higher `GetVersion()` of this one, makes Unity import every model of every project that installs the package. Raise the version only when a replayed sidecar would come out differently, at most once per release.
+`Uv2AssetPostprocessor` is the one postprocessor that takes part in the import of models, and only in a project with sidecars: it is compiled as one with the define `MESHLAB_SIDECAR_IMPORT` (`PostprocessorDefineManager`). Do not add another, and never a method for models or textures outside that define: Unity then imports every model of every project that installs the package (`ModelImportStepTests` fails). `OnPreprocessAsset` is the one callback of an import that costs nothing. A higher `GetVersion()` does the same in every project with sidecars. Raise the version only when a replayed sidecar would come out differently, at most once per release.
 
 - What the editor has to tell the next import of a model goes through `ImportMarks` (a file under `Library/`), not through a static set: a static set is empty in an import worker, and the import then runs as if nothing had been said.
 - A mark is taken by the import it was made for, or by its owner in a `finally`. A mark left behind changes some later import.
 - Do not start an import from `OnPreprocessModel` or `OnPostprocessModel`. Note the path under `Library/` and act in the main editor once its imports are over (`PrepareOnImport`).
+- With the define missing nobody takes a mark. What a project without sidecars needs on a mesh after its import goes through `Uv2ForOneImport`, in the main editor.
 - `OnPostprocessAllAssets` adds nothing to an asset's import, so a watcher made of it alone (`PrepareOnImportWatcher`) costs no reimport. Keep it to noting paths; the work comes later, as a job.
 - A mesh in `OnPostprocessModel` is not cleared with `mesh.Clear()` and not uploaded with `UploadMeshData()`. The comments in `Uv2AssetPostprocessor` say what goes wrong.
 

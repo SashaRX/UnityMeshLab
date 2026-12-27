@@ -6,7 +6,7 @@
 
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Channels that an isolated FBX re-save is allowed to overwrite.

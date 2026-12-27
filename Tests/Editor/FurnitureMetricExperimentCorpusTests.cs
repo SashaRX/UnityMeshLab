@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Inventory for a human-reviewed manual-LOD cohort; this test assigns no truth labels.</summary>
     public class FurnitureMetricExperimentCorpusTests

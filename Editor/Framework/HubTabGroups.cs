@@ -10,7 +10,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What a tab is for, in the user's words.</summary>
     internal sealed class HubTabInfo

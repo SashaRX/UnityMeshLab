@@ -9,7 +9,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed partial class VisibilityTool
     {
@@ -86,7 +86,7 @@ namespace SashaRX.UnityMeshLab
             if (Running)
             {
                 // The run goes on with the scenes it read. It gives a result of those, whatever is open when it ends.
-                if (!removing && VisibilityKeptResult.Loaded() != runLoaded) runStaleWhy ??= OtherScenes;
+                if (Calculating && VisibilityKeptResult.Loaded() != runLoaded) runStaleWhy ??= OtherScenes;
                 if (scenesWaiting) return;
                 scenesWaiting = true;
                 WhenIdle(ScenesSettled);
@@ -150,7 +150,16 @@ namespace SashaRX.UnityMeshLab
 
         void OnPlayMode(PlayModeStateChange change)
         {
-            if (change == PlayModeStateChange.EnteredEditMode || change == PlayModeStateChange.EnteredPlayMode) Later(ScenesChanged);
+            // With domain reload disabled the window can stay open across the transition.
+            if (change == PlayModeStateChange.EnteredEditMode || change == PlayModeStateChange.EnteredPlayMode)
+            {
+                Later(ScenesChanged);
+                return;
+            }
+            if (!Calculating || runSettings?.render != true) return;
+            if (task == null) CancelJob();
+            else CancelOwnWork();
+            DropRender();
         }
 
         // Whether every object of the result is gone: its scene was closed, or Play Mode loaded it anew.

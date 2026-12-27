@@ -14,7 +14,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed partial class PrepareTool
     {
@@ -238,9 +238,6 @@ namespace SashaRX.UnityMeshLab
             return UiState.Skipped;
         }
 
-        static UiState StepState(PrepareStepResult step)
-            => step.Skipped != null ? UiState.Skipped : CellState(PrepareSummary.Of(step.Report.Level, step.Made));
-
         void DrawResult(int index, PrepareResult result)
         {
             UiSection.Draw(null, () =>
@@ -269,7 +266,7 @@ namespace SashaRX.UnityMeshLab
             if (!openRows.TryGetValue(key, out bool open)) open = step.Report.Level >= PrepareLevel.Warning;
             using (new EditorGUILayout.HorizontalScope())
             {
-                UiStatus.Icon(StepState(step));
+                UiStatus.Icon(CellState(PrepareSummary.Of(step)));
                 string title = $"{index + 1}  {step.Step.Name}";
                 var rect = GUILayoutUtility.GetRect(StepWidth, EditorGUIUtility.singleLineHeight, GUILayout.Width(StepWidth));
                 if (hasLines) open = UiSection.Foldout(rect, open, new GUIContent(title), EditorStyles.foldout);

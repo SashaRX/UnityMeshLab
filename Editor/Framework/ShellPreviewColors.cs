@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Canonical connected UV0 islands of the source LOD own the palette IDs, once it is packed those of the packed mesh:
     // the transfer numbers what it hands over by them, and a pack may cut an island or order the triangles anew.

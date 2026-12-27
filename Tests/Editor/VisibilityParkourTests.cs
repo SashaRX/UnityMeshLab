@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // VisibilityScene.Climbed: the floors parkour gets the player to, on synthetic NavMesh triangles (no physics: the wall
     // test is a delegate here).

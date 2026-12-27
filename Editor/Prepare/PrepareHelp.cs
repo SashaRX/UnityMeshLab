@@ -3,10 +3,11 @@
 // edges or vertices in question on the model, FindingGeometry); a check without an entry has
 // nothing to add to its message.
 
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Why a finding matters and how it is fixed.</summary>
     internal readonly struct PrepareHint
@@ -60,7 +61,7 @@ namespace SashaRX.UnityMeshLab
             [ModelRequirements.ImportScaleCheck] = new PrepareHint(
                 "A scaled import hides a file in the wrong units. Set Scale Factor 1 and Convert Units in the model's import settings, or in the recipe's preset (step 3)."),
             [ModelRequirements.UnitsCheck] = new PrepareHint(
-                "Unity converts the units, so the model has the right size; files in metres keep one scale across all models. Set the units in the 3D program's export."),
+                "Unity converts the units, so the model has the right size; files in metres keep one scale across all models. Convert to Metres in the recipe (step 2) converts the file and leaves the model in Unity as it is; or set the units in the 3D program's export."),
             [ModelRequirements.NodeScaleCheck] = new PrepareHint(
                 "A scaled object skews colliders, lightmap density and anything placed under it; a negative scale mirrors the mesh. Apply (freeze) the transforms in the 3D program."),
             [ModelRequirements.SizeCheck] = new PrepareHint("A model this small or large is usually in the wrong units. Check the export scale."),
@@ -80,16 +81,33 @@ namespace SashaRX.UnityMeshLab
                 ? level.Select(line => (line, true))
                 : level.GroupBy(line => line.check).SelectMany(check => check.Select((line, i) => (line, i == check.Count() - 1))));
 
+        // What stands between a node's path and its mesh's name in a subject, and what ends it. A name may hold an
+        // apostrophe of its own, so a subject is read by these, never by counting its quotes.
+        const string MeshNamed = "' (mesh '", MeshNamedEnd = "')";
+
+        /// <summary>A line's subject: a node by its path below the root, with its <paramref name="mesh"/> where that has another name (null: none is said).</summary>
+        internal static string Subject(string path, string mesh) => mesh == null ? $"'{path}'" : $"'{path}{MeshNamed}{mesh}{MeshNamedEnd}";
+
         /// <summary>
-        /// The node a line's subject names, as a path below the root: the text in its first
+        /// The node a line's subject names, as a path below the root: the text in its
         /// quotes ('Seat_LOD0' (mesh 'Seat') → Seat_LOD0); null without quotes.
         /// </summary>
         internal static string SubjectPath(string subject)
         {
             if (string.IsNullOrEmpty(subject)) return null;
             int open = subject.IndexOf('\'');
-            int close = open < 0 ? -1 : subject.IndexOf('\'', open + 1);
+            int close = subject.LastIndexOf(MeshNamed, StringComparison.Ordinal);
+            if (close <= open) close = subject.LastIndexOf('\'');
             return close > open ? subject.Substring(open + 1, close - open - 1) : null;
+        }
+
+        /// <summary>The mesh a line's subject names beside its node ('Seat_LOD0' (mesh 'Seat') → Seat); null when it names none.</summary>
+        internal static string SubjectMeshName(string subject)
+        {
+            if (string.IsNullOrEmpty(subject) || !subject.EndsWith(MeshNamedEnd, StringComparison.Ordinal)) return null;
+            int at = subject.LastIndexOf(MeshNamed, StringComparison.Ordinal);
+            int from = at + MeshNamed.Length, to = subject.Length - MeshNamedEnd.Length;
+            return at >= 0 && to >= from ? subject.Substring(from, to - from) : null;
         }
     }
 }

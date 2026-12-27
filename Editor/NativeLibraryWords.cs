@@ -1,6 +1,6 @@
 // NativeLibraryWords.cs — what the user is told when a native library of Mesh Lab (Plugins/) is
 // not there for this system or is of another version: one sentence for every tab that needs one.
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class NativeLibraryWords
     {

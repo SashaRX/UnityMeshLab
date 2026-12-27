@@ -10,7 +10,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What a command leaves changed: what a caller needs to know before it may run it unasked.</summary>
     internal enum CommandEffect

@@ -173,6 +173,7 @@ What you turned off earlier is not looked at again, and it hides nothing. After 
 | **Reach, m** | There while **Parkour** is on. Climb: the highest ledge, 2.1 at first. Jump: the widest gap, 4. Drop: the greatest height it drops from, 4. 0 takes that move away. Set the numbers of your own game. |
 | **Player radius, m** | Half the player's width, 0.45 at first. A passage narrower than twice this is closed. Counts only where the level's own NavMesh does not reach. |
 | **Max view distance, m** | How far the player sees, 300 at first. What is further from every place becomes Too far. Raise it if there are many of those. 0: no limit, slower on a large level. |
+| **Set for the Project** | The numbers above belong to the project: the whole team starts from them, and they stand in [Project Settings](settings.md) under Player. Numbers you change here are a try on your computer. This button makes them the project's; **Defaults** puts the project's back. |
 
 ### Places
 
@@ -182,7 +183,7 @@ What you turned off earlier is not looked at again, and it hides nothing. After 
 | **Spacing, m** | How far apart the places stand. Edges: near walls, 1 at first. Open: the most in the open, 3. With Denser at edges off there is one number. Smaller finds more narrow views and takes longer. The least is 0.25. |
 | **Walk into rooms** | On at first. Adds the rooms behind doors when the NavMesh ends at the door. |
 | **Show places** | Off at first. Draws the places in the Scene view and counts them. The same button stands over the result. |
-| **Read Again** | Beside the count. Reads anew where the player walks. Press it when "The scene changed:" stands before the count, or when the lines missed a change. |
+| **Read Again** | Beside the count. Reads anew where the player walks. Press it when "The scene changed:" stands before the count, or when the lines missed a change. With **Show places** off it stands there once a run has read where the player walks: later runs take what was read, and the button makes the next one read anew. |
 
 ### Objects
 

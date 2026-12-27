@@ -5,7 +5,7 @@
 // model and only its UV2 settings are taken over, as they stand when the benchmark starts.
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class BenchmarkStage
     {

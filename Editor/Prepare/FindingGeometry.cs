@@ -8,7 +8,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What to draw of one finding, in the mesh's own space: triangles, edges and points as vertex indices.</summary>
     internal sealed class FindingShape
@@ -117,7 +117,7 @@ namespace SashaRX.UnityMeshLab
             AddFaces(shape, triangles, faces);
         }
 
-        static void AddFaces(FindingShape shape, int[] triangles, bool[] mask, bool outline = false)
+        internal static void AddFaces(FindingShape shape, int[] triangles, bool[] mask, bool outline = false)
         {
             for (int f = 0; f < mask.Length; ++f)
             {
@@ -131,7 +131,7 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        static void AddPoints(FindingShape shape, bool[] mask)
+        internal static void AddPoints(FindingShape shape, bool[] mask)
         {
             for (int i = 0; i < mask.Length && i < shape.positions.Length; ++i) if (mask[i]) shape.points.Add(i);
         }

@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Volume fill (the open middle of a large room) and the probes in the pools of light of baked lamps.
     public sealed class ProbeFillAndLampTests

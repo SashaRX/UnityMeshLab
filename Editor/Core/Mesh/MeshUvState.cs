@@ -5,7 +5,7 @@ using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>UV0 provenance for owned working meshes. Generated planar UVs store
     /// a reserved Z component so their draft status survives mesh serialization.</summary>

@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Place new connected charts in vacant texels of the entire LOD
     /// chain. Inherited placements are immutable; all moves are rigid.</summary>

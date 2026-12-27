@@ -36,7 +36,7 @@ main thread only. Everything else is plain data in and out and runs on a worker.
 | Part | Code | |
 |---|---|---|
 | One calculation, from the scene to a result | `ProbeRun`, `ProbeRunSettings`, `ProbeRunResult` | main (`Advance`) |
-| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, per scene), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
+| What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, a file of the project per scene), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
 | Reading geometry | `ProbeSceneCapture`, `ProbeGeometrySnapshot`, `ProbeColliderCapture`, `ProbeMeshReader`, `ProbeHierarchyWalk`, `ProbeBakeryLights`, `ProbeMovingCentres` | main |
 | Where the player walks | `ProbeNavMeshCapture`, `ProbeNavMeshBuild`, `ProbeAstarCache` | main; the A* cache's bytes on a worker |
 | A room's space | `ProbeVoxelGrid`, `ProbeSpaceAnalysis` (free and reachable air, openings, leaks), `ProbeAssembly` (rooms run one by one, put together) | |
@@ -247,7 +247,7 @@ windows once made a clump of 17 probes. Larger than 6 m: none.
 `ProbeGeometryIndex` is the only way to ask the scene's triangles from the probes. It answers through, in this
 order:
 
-1. **Embree** (`TriangleRays`, the `meshlab-rays` plugin; [EMBREE_RAYS](../Native/EMBREE_RAYS.md)). Agrees with the
+1. **Native** (`TriangleRays`, the `meshlab-rays` plugin; [NATIVE_RAYS](../Native/NATIVE_RAYS.md)). Agrees with the
    tree up to ties. Switch: **Fast Ray Queries** in Project Settings, Mesh Lab, Debug.
 2. **Burst** (`ProbeBurstRays`, com.unity.burst 1.8 and com.unity.collections 2.1 or later), through the hook
    `ProbeRayAcceleration`. Bit for bit the C# answers (`ProbeBurstRaysTests`).
@@ -255,7 +255,7 @@ order:
 
 A filter is a `ProbeSourceFilter`, built once for a pass: each new one costs a call per source.
 
-Burst against C# on a replica of Level_Plan (before Embree; other editors running), the same 2,633 room probes and
+Burst against C# on a replica of Level_Plan (before the native library; other editors running), the same 2,633 room probes and
 730 of the open ground: rooms 1,020 to 971 s, open ground 159 to 101 s, the final check 48 to 33 s, coverage and
 leaks on the final set 49 to 32 s, supports 21 to 6 s, the clean-up 15 to 5 s. In the rooms rays were about a
 twentieth of the time: reading a room, its space and its use points, and the passes over the tetrahedra, are the

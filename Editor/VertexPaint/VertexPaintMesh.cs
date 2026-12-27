@@ -13,7 +13,7 @@ using System;
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One mesh's vertex buffers, in the model's frame, and its derived topology.</summary>
     internal sealed class VertexPaintMesh

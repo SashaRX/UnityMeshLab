@@ -13,7 +13,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("light_probes", MeshLabLibraries.Geometry)]
     internal sealed partial class LightProbesTool : MeshLabTab, IUvToolFullWindow, IUvToolWindowPreferences, IUvToolUndo
@@ -1485,34 +1485,6 @@ namespace SashaRX.UnityMeshLab
             }
             Handles.color = ProbePalette.Links;
             Handles.DrawLines(LinksInSight(linkSegments, SceneView.currentDrawingSceneView));
-        }
-
-        // What the Scene view's camera sees, for leaving out the probes outside it: thousands of spheres to draw and to
-        // test for the mouse each event, most of them off screen on a level. A probe's sphere reaching into the view is kept.
-        readonly struct InView
-        {
-            static readonly Plane[] Planes = new Plane[6];
-            readonly bool culls;
-
-            InView(bool culls) { this.culls = culls; }
-
-            internal static InView Of(SceneView view)
-            {
-                if (view == null || view.camera == null)
-                    return new InView(false);
-                GeometryUtility.CalculateFrustumPlanes(view.camera, Planes);
-                return new InView(true);
-            }
-
-            internal bool Holds(Vector3 point, float radius)
-            {
-                if (!culls)
-                    return true;
-                for (int i = 0; i < Planes.Length; i++)
-                    if (Planes[i].GetDistanceToPoint(point) < -radius)
-                        return false;
-                return true;
-            }
         }
 
         // The result of a calculation: the links between the probes, each accepted probe as a button in its role's colour, and on a

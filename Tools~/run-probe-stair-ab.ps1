@@ -213,7 +213,7 @@ try {
         [Environment]::SetEnvironmentVariable('MESHLAB_STRUCTURE_OUTPUT', $output, 'Process')
         $runStates[$label] = [ordered]@{ passed=$false; error=$null }
         try {
-            $captureFilter = 'SashaRX.UnityMeshLab.Tests.ProbeStructureLevelPlanTests.NineDetectedRoomsCompleteTheCalculationWithoutChangingTheScene'
+            $captureFilter = 'SashaRX.MeshLab.Tests.ProbeStructureLevelPlanTests.NineDetectedRoomsCompleteTheCalculationWithoutChangingTheScene'
             & $runner -Root $packages[$label] -TemplateProject $template -UnityPath $unity -Output $output `
                 -TestFilter $captureFilter `
                 -TimeoutSeconds $TimeoutSeconds -WorkRoot $work

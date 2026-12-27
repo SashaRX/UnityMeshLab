@@ -3,7 +3,7 @@
 
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
     public static class UvMetricCalculator

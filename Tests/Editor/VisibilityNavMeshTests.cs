@@ -12,7 +12,7 @@ using UnityEngine.AI;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Native NavMesh builds and actual additive scenes: none of these tests substitutes a walkability predicate.
     public sealed class VisibilityNavMeshTests

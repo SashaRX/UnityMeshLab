@@ -7,7 +7,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed partial class LightProbesTool
     {
@@ -26,6 +26,7 @@ namespace SashaRX.UnityMeshLab
             if (Event.current.type == EventType.Layout)
             {
                 ReadPipelineOnFocus();
+                TakeAreasFromDisk();
                 ReadVolumeProblem();
                 ReadHeader();
                 ReadNext();

@@ -10,7 +10,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>How a layer's colour mixes with the colour under it, per component (a = under, b = layer).</summary>
     internal enum VertexColorBlend

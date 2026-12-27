@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // PR #974: physically stepped flights at an angle to the room/grid, not a Rooms fixture or a lattice-only outline.
     // All scene objects are temporary. These tests do not load, save or modify any game scene or bake lightmaps.

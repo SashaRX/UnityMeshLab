@@ -19,14 +19,14 @@
 // through changed seam connectivity. Any ambiguity rolls the geometry back to
 // the pre-merge snapshot.
 //
-// Author: SashaRX.UnityMeshLab
+// Author: SashaRX.MeshLab
 
 using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class UvChartMerge
     {

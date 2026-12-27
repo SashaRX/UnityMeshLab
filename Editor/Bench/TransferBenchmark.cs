@@ -5,9 +5,9 @@ using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Frozen-input comparison, independent of the tool window and the scene.</summary>
     internal static class TransferBenchmark
@@ -347,7 +347,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (!mesh.isReadable) throw new InvalidDataException("Benchmark meshes must be readable snapshots.");
             for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                if (mesh.GetTopology(sub) != MeshTopology.Triangles) throw new InvalidDataException("Transfer benchmark requires triangle topology.");
+                if (!MeshFaces.Is(mesh.GetTopology(sub))) throw new InvalidDataException("Transfer benchmark requires triangles or quads.");
             if (mesh.triangles.Length == 0) throw new InvalidDataException("Input has no triangles.");
             if (Array.Exists(mesh.vertices, vertex => !Finite(vertex.x) || !Finite(vertex.y) || !Finite(vertex.z)))
                 throw new InvalidDataException("Non-finite position.");

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Three continuous planar arcs meeting at an inferred corner. Every
     /// candidate is audited; a different second valid corner makes the closure ambiguous.</summary>

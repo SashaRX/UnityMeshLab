@@ -3,7 +3,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Per-renderer mesh state shared across all tools.
@@ -116,9 +116,13 @@ namespace SashaRX.UnityMeshLab
 
         /// <summary>
         /// The run that made the new UV2, a later run the higher number: a file keeps one mesh for all its copies, and of
-        /// their UV2s a save writes the one made last (<see cref="MeshInstances.SaveTakes"/>).
+        /// their UV2s a save writes the one made last (<see cref="MeshInstances.SaveTakes"/>). Without a new UV2, the run
+        /// that dropped the one before.
         /// </summary>
         internal int uv2Run;
+
+        /// <summary>The Transfer's own settings its last new UV2 from the source LOD was made with; null when none was, or by Reverse UV.</summary>
+        internal string transferSettings;
 
         /// <summary>
         /// Whether a save of the model takes this mesh: it is ticked, or it holds something no file has yet. A save ends
@@ -134,6 +138,24 @@ namespace SashaRX.UnityMeshLab
         // ── Pipeline diagnostic outputs (cleared on reset) ──
         public GroupedShellTransfer.TransferResult shellTransferResult;
         public TransferValidator.ValidationReport validationReport;
+
+        /// <summary>
+        /// Everything Repack, Transfer and Reverse UV left on the entry goes: the meshes with the new UV2, the atlas they
+        /// were packed for, how the shells were matched and what the check found. The working mesh and what the weld and
+        /// the symmetry split did to it stay (<see cref="originalMesh"/>).
+        /// </summary>
+        internal void DropUv2Results()
+        {
+            if (transferredMesh != null) Object.DestroyImmediate(transferredMesh);
+            if (repackedMesh != null) Object.DestroyImmediate(repackedMesh);
+            transferredMesh = repackedMesh = null;
+            repackedAtlasWidth = repackedAtlasHeight = 0;
+            diagnosticPackedAtlasWidth = diagnosticPackedAtlasHeight = 0;
+            shellTransferResult = null;
+            validationReport = null;
+            reverseTransferJson = null;
+            forwardUvReference = null;
+        }
 
         public bool hasExistingUv2;
         /// <summary>

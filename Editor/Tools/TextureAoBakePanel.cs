@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Standalone texture mode in the existing AO tab. Scene meshes/materials are
     // never replaced: its previews are owned transient meshes in the shared canvas.

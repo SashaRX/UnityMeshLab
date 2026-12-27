@@ -2,7 +2,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// The mirrored halves of a flat surface (a table top mirrored down its middle: two shells on
@@ -53,6 +53,30 @@ namespace SashaRX.UnityMeshLab.Tests
             var signs = Enumerable.Range(0, 4).Select(f => System.Math.Sign(Area(plan.uv, triangles, f))).Distinct().ToArray();
             Assert.AreEqual(1, signs.Length);
             Assert.AreEqual(4.0, Enumerable.Range(0, 4).Sum(f => System.Math.Abs(Area(plan.uv, triangles, f))), 1e-6);
+        }
+
+        [Test]
+        public void AModelImportedWithItsQuadsIsUnfoldedAndKeepsThem()
+        {
+            Top(out var positions, out var uv, out _);
+            var mesh = new Mesh { vertices = positions, uv = uv };
+            mesh.SetIndices(new[] { 0, 3, 2, 1, 4, 7, 6, 5 }, MeshTopology.Quads, 0);
+            var unfolded = UvMirrorUnfold.CopyForRepack(mesh, Vector2.one, UvMirrorUnfold.Joins.Mirrored, false, false).GetAwaiter().GetResult();
+            try
+            {
+                Assert.NotNull(unfolded);
+                Assert.AreEqual(MeshTopology.Quads, unfolded.mesh.GetTopology(0));
+                Assert.AreEqual(6, unfolded.mesh.vertexCount, "the mirror line's vertices are one");
+                Assert.IsFalse(unfolded.standsIn);
+                var size = new Vector2(unfolded.uv.Max(p => p.x) - unfolded.uv.Min(p => p.x), unfolded.uv.Max(p => p.y) - unfolded.uv.Min(p => p.y));
+                AssertNear(new Vector2(2, 1), size);
+                CollectionAssert.AreEqual(mesh.triangles.Select(v => positions[v]), unfolded.mesh.triangles.Select(v => unfolded.mesh.vertices[v]));
+            }
+            finally
+            {
+                Object.DestroyImmediate(unfolded?.mesh);
+                Object.DestroyImmediate(mesh);
+            }
         }
 
         [Test]

@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Regression tests for fixture truth, provenance and actual indexed seam changes.</summary>
     public class SyntheticLodStressCasesTests

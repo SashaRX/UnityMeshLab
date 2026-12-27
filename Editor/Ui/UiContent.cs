@@ -5,7 +5,7 @@
 // nothing, so one instance serves them all: the content of one call, never held past it and never two in one call.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class UiContent
     {

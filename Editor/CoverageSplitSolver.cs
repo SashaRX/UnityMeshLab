@@ -13,7 +13,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class CoverageSplitSolver
     {
@@ -482,8 +482,8 @@ namespace SashaRX.UnityMeshLab
                     if (hit.triangleIndex < 0 || hit.distSq > maxDistSq)
                         continue;
 
-                    // Check normal
-                    if (nrm.sqrMagnitude > 0.5f && srcNormals != null)
+                    // Check normal. A mesh without normals gives an empty array.
+                    if (nrm.sqrMagnitude > 0.5f && srcNormals != null && srcNormals.Length == srcVerts.Length)
                     {
                         int si0 = srcTris[hit.triangleIndex * 3];
                         int si1 = srcTris[hit.triangleIndex * 3 + 1];

@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // What one calculation takes besides the scene and its rules. Copied when the run starts: the controls can change meanwhile.
     internal sealed class ProbeRunSettings

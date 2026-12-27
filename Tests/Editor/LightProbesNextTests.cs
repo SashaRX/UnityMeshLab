@@ -1,6 +1,6 @@
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The Light Probes tab's "Next:" line: the order of the work, from what the tab holds.
     public class LightProbesNextTests

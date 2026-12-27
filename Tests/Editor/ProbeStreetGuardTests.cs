@@ -5,7 +5,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The open ground's capsule centres by a room's wall (StreetChecks): read over the ground the player reaches within
     // StreetGuardReach of a wall, and held by every step of the open space as the rooms' player places are.

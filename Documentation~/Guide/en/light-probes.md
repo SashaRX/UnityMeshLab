@@ -320,7 +320,9 @@ While **Show Debug UI** is on in the project settings there is also the setting 
 ## What is saved and where
 
 - **Into the scene** go only the written group, the ticks in Groups and Remove Duplicates. Ctrl+Z takes each back. Save the scene, or they are lost.
-- **The draft and the areas** are saved by themselves in the `Library` folder of the project, for each scene. Your team does not get them, and deleting `Library` deletes them. In a scene that was never saved they are only in memory: both are gone when you open another scene or press Play, and when scripts compile. The areas also go when you close the window. Save the scene first.
+- **The areas** are saved by themselves in `ProjectSettings/MeshLab/ProbeAreas`, a file for each scene. They belong to the project: commit the file with the scene, and your team works with the same areas. When someone else's areas arrive while the window is open, it reads them again.
+- **The draft** is saved by itself in the `Library` folder of the project, for each scene. Your team does not get it, and deleting `Library` deletes it.
+- In a scene that was never saved the areas and the draft are only in memory: both are gone when you open another scene or press Play, and when scripts compile. The areas also go when you close the window. Save the scene first.
 - **Ctrl+Z** takes back what you did to the draft and the areas, also after you were on another tab. It does not bring back a cleared draft or a deleted area once you closed the scene or the window, pressed Play or scripts compiled.
 - **The result** is nowhere until you take it.
 - **Save Report** writes into `Library/MeshLab/ProbeReports` and opens the folder.

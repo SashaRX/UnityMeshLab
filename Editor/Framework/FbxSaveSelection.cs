@@ -5,7 +5,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The FBX files of a group of models, each with a tick: which of them a save writes.</summary>
     internal static class FbxSaveSelection

@@ -328,6 +328,7 @@ across it lie within 5° of one plane and the edge lies on different UV0 on its 
 sides; one shell is moved (turned over when it is mirrored in the atlas) so the
 edge lies on its other side. A pair stays apart when the edges do not fit one
 move or the moved piece would lie over the other. The move may make the piece up to twice larger or smaller (`MaxScale`): pieces of an atlas are seldom at one texel density, and the pack sets every island's density anyway.
+A piece laid against another has that one's density from then on, so a neighbour that did not fit it before is tried again.
 Shells of one hand on the same UV0 across an edge were cut on purpose (junction
 cuts, Symmetry Split) and stay apart; an edge split by a vertex on one side only is
 not an edge the two share. The vertices at a cut differ in UV0, so they stay two:
@@ -364,11 +365,14 @@ Only the repack's work copy changes: UV0 as
 authored is restored after the pack. Transfer and Reverse UV get the joined
 island like any other; Reverse UV itself never joins two islands of the donor, it
 only puts back together an island that came apart in the transfer. Skinned
-meshes and meshes with blend shapes are left as they are. Off by default.
+meshes and meshes with blend shapes are left as they are; a mesh imported with
+quads keeps them. Off by default.
 
 **Cut narrow junctions** (the same fold) proposes cuts across
 U/T/F/E/H/O/X/C branches and frame corners along paths of existing triangle
-edges, including intermediate tessellation vertices. The shortest interior path
+edges, including intermediate tessellation vertices. A border vertex counts as a
+corner only when it turns inwards by more than the rounding of its UV can bend a
+straight border (`UvJunctionCuts.Border.Reflex`). The shortest interior path
 must cross a narrow join with a limited detour; the resulting regions must reduce
 summed oriented bounding-box area by at least 15%. Repack
 splits an owned work copy before xatlas; the authored UV0 corners and surface

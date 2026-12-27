@@ -9,7 +9,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class CleanupTool
     {
@@ -25,9 +25,32 @@ namespace SashaRX.UnityMeshLab
         // Counted on Layout: Layout and Repaint draw the same lines.
         int unsavedMeshes;
 
+        // Why a button that changes meshes is off while new UV2 waits for a save; read on Layout as well. Null: none waits.
+        string newUv2Held;
+
+        // The fix of a check row that changes meshes. The button is Check until something was found, and a check changes nothing.
+        string MeshFixKeptBy(UiCheck row) => UiCheckRow.OffersFix(row) ? newUv2Held : null;
+
+        /// <summary>
+        /// A save takes the mesh a new UV2 was made on before the one the model shows, so a change made to a mesh meanwhile
+        /// is not in the file, or takes the old UV2 back into it. The words for the user; null when no mesh holds new UV2.
+        /// </summary>
+        internal static string NewUv2Held(List<MeshEntry> entries)
+        {
+            for (int i = 0; i < (entries?.Count ?? 0); i++)
+                if (entries[i] != null && entries[i].HasNewUv2)
+                    return "The model has new UV2 that is not saved, and a save would write it without this change. Save it or discard it in UV2 Transfer first.";
+            return null;
+        }
+
         void DrawUnsavedMeshes()
         {
-            if (Event.current.type == EventType.Layout) unsavedMeshes = UnsavedMeshes(ctx.MeshEntries);
+            if (Event.current.type == EventType.Layout)
+            {
+                // Without a file the changed copies are the scene's own meshes, which it saves.
+                unsavedMeshes = ctx.SourceFbxPath != null ? UnsavedMeshes(ctx.MeshEntries) : 0;
+                newUv2Held = NewUv2Held(ctx.MeshEntries);
+            }
             if (unsavedMeshes == 0) return;
             UiStatus.Line(UiState.Warning, $"{Meshes(unsavedMeshes)} changed, not saved yet: Overwrite FBX keeps {(unsavedMeshes == 1 ? "it" : "them")}. Saving the scene does not.",
                 "A mesh of an FBX is changed on a copy that lives in this editor session. When the scene is saved it goes back to the file's own mesh; " +
@@ -63,7 +86,7 @@ namespace SashaRX.UnityMeshLab
             where T : ICleanupFinding
         {
             if (findings.Count == 0) return;
-            for (int i = 0; i < findings.Count; i++)
+            for (int i = 0; i < LinesShown(keys, findings.Count); i++)
             {
                 var finding = findings[i];
                 using (var scope = new EditorGUILayout.HorizontalScope())
@@ -88,8 +111,9 @@ namespace SashaRX.UnityMeshLab
                 }
             }
 
-            // Up / Down move the focused line, Space ticks it.
-            if (UiList.TickKeys(keys, findings.Count, ref focus) == UiKey.Toggle && findings[focus].Repair != null)
+            DrawMoreLines(keys, findings.Count);
+
+            if (TickKey(keys, findings.Count, ref focus) && findings[focus].Repair != null)
             {
                 var focused = findings[focus];
                 focused.LeftOut = !focused.LeftOut;
@@ -132,7 +156,7 @@ namespace SashaRX.UnityMeshLab
 
             foreach (var (entry, found, level) in MeshLines(check).Take(shown)) DrawMeshLine(check, entry, found, level);
             DrawMoreMeshes(check, MeshLineCount(check));
-            if (shownCheck == check && shownShapes.Count == 0)
+            if (shownCheck == check && NothingToDraw)
                 UiStatus.Note("There is nothing to draw: these problems have no place on the model.");
         }
 
@@ -159,7 +183,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (count <= FewMeshes) return;
             bool all = allMeshesListed.Contains(check);
-            if (!UiActions.Chip(ref all, all ? "Show Fewer" : $"Show All {count} Meshes", "List every mesh this row is about, or only the first ones.")) return;
+            if (!MoreChip(ref all, $"Show All {count} Meshes", "List every mesh this row is about, or only the first ones.")) return;
             if (all) allMeshesListed.Add(check);
             else allMeshesListed.Remove(check);
         }
@@ -172,6 +196,7 @@ namespace SashaRX.UnityMeshLab
             {
                 TurnPreviewsTo(entry);
                 if (shownCheck != check) SetShownCheck(check);
+                else BuildShownShapes();
             }
             if (entry.renderer != null) EditorGUIUtility.PingObject(entry.renderer.gameObject);
             requestRepaint?.Invoke();
@@ -207,7 +232,7 @@ namespace SashaRX.UnityMeshLab
             switch (check)
             {
                 case MeshCheck.Weld:
-                    return meshReport.weldCandidates.Select(e => (e, WeldSettings.Mode == WeldMode.Strict ? "false seams" : "vertices to weld", level));
+                    return meshReport.weldCandidates.Select(w => (w.entry, (WeldSettings.Mode == WeldMode.Strict ? "false seams" : "vertices to weld") + KeptForShapes(w.hasBlendShapes), level));
                 case MeshCheck.EmptyChannels:
                     return meshReport.emptyUvEntries.Select(e => (e.entry, string.Join(", ",
                         e.channels.Select(ch => "UV" + ch).Concat(e.hasZeroColors ? new[] { "zero colours, kept" } : Array.Empty<string>())), level));
@@ -216,11 +241,13 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.Duplicates:
                     return meshReport.duplicateEntries.Select(d => (d.entry, Faces(d), level));
                 case MeshCheck.Unused:
-                    return meshReport.unusedVertEntries.Select(u => (u.entry, Counted(u.count, "vertex", "vertices") + (u.hasBlendShapes ? ", kept: the mesh has blend shapes" : ""), level));
+                    return meshReport.unusedVertEntries.Select(u => (u.entry, Counted(u.count, "vertex", "vertices") + KeptForShapes(u.hasBlendShapes), level));
                 default:
                     return Defects(check).Select(d => (d.entry, DefectWords(check, d), DefectLevel(check, d, level)));
             }
         }
+
+        static string KeptForShapes(bool hasBlendShapes) => hasBlendShapes ? ", kept: the mesh has blend shapes" : "";
 
         static string Faces(DegenerateEntry d) => Counted(d.count, "face", "faces") + (d.keepsFaces ? ", kept: the mesh is skinned or has blend shapes" : "");
 
@@ -238,7 +265,7 @@ namespace SashaRX.UnityMeshLab
                 case MeshCheck.NonFinite: return $"{Counted(d.count, "vertex", "vertices")} ({d.detail})";
                 case MeshCheck.Normals: return d.detail;
                 case MeshCheck.Winding: return Counted(d.count, "face", "faces");
-                case MeshCheck.EmptySubmeshes: return Counted(d.count, "empty submesh", "empty submeshes");
+                case MeshCheck.EmptySubmeshes: return Counted(d.count, "empty submesh", "empty submeshes") + (d.detail != null ? ", " + d.detail : "");
                 case MeshCheck.Edges:
                     if (d.count > 0) parts.Add($"{UiNumber.Count(d.count)} non-manifold");
                     if (d.extra > 0) parts.Add($"{UiNumber.Count(d.extra)} open");

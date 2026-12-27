@@ -3,12 +3,13 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The defect rows of Cleanup's Mesh check table (CleanupTool.MeshDefects.cs), run as the
     // row buttons run them, on a mesh that has one defect for each row.
@@ -243,12 +244,13 @@ namespace SashaRX.UnityMeshLab.Tests
         public void ShowDrawsTheFlippedFaceAndTheOpenEdges()
         {
             OpenDefectMesh();
-            var build = typeof(CleanupTool).GetMethod("BuildShape", Private);
-            var flipped = (FindingShape)build.Invoke(null, new[] { Check("Winding"), mesh });
+            var read = typeof(CleanupTool).GetMethod("ReadShape", Private);
+            FindingShape Shape(string row) => ((Func<CancellationToken, FindingShape>)read.Invoke(null, new[] { Check(row), mesh }))(CancellationToken.None);
+            var flipped = Shape("Winding");
             CollectionAssert.AreEqual(new[] { 1, 2, 3 }, flipped.triangles);
-            var edges = (FindingShape)build.Invoke(null, new[] { Check("Edges"), mesh });
+            var edges = Shape("Edges");
             Assert.AreEqual(10, edges.edges.Count, "five open edges, two vertices each");
-            var uv = (FindingShape)build.Invoke(null, new[] { Check("UvArea"), mesh });
+            var uv = Shape("UvArea");
             CollectionAssert.AreEqual(new[] { 0, 1, 2 }, uv.triangles);
         }
 

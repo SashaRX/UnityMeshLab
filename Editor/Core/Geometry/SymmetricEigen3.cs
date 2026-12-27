@@ -1,6 +1,6 @@
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The principal axes of a symmetric 3×3 matrix (a covariance) by Jacobi rotations: the one

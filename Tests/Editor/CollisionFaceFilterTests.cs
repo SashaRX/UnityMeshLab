@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Degenerate and repeated faces leave a collision mesh; a two-sided wall stays.</summary>
     public class CollisionFaceFilterTests

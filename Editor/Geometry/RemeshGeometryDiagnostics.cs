@@ -2,7 +2,7 @@ using System;
 using System.IO;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Exact inputs and stage geometry for reproducing upstream holes.</summary>
     internal static class RemeshGeometryDiagnostics

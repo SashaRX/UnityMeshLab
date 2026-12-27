@@ -141,6 +141,6 @@ along the geometric normal and not along the normal map's: a tilted normal would
 ## Tests
 
 `VertexPaintTests`, `VertexLodMatchTests`, `VertexLightingFillTests`, `VertexChannelsTests`,
-`VertexAOBakerBlurTests`, `VertexAOCpuBakeTests`, `VertexAOGpuBakeTests`, `VertexAOEmbreeOwnershipTests`,
+`VertexAOBakerBlurTests`, `VertexAOCpuBakeTests`, `VertexAOGpuBakeTests`, `VertexAONativeRaysTests`,
 `VertexAOOccludersTests`, `VertexAOPartsTests`, `VertexBakeBackgroundTests`, `VertexColorBakingStepsTests`, `VariantExportPipelineTests`,
 `BakingTabTests` (the kept stacks and the colours before them too).

@@ -17,7 +17,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.AI;
 #endif
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Unity's NavMesh triangulation as plain arrays (NavMesh.CalculateTriangulation's).</summary>
     internal struct ProbeNavMeshTriangulation

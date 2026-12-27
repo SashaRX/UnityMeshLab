@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The AO bake's blurs are the vertex paint library's (Editor/VertexPaint/VertexSmoothing).
     public static partial class VertexAOBaker

@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Cut conflicting UV faces into independent charts, preserving each
     /// triangle's authored UV shape and all source corners. Packing removes their

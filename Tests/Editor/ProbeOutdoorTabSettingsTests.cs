@@ -7,7 +7,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The open space on the settings a fresh Light Probes tab hands the calculation (LightProbesTool.State.OutdoorSettings),
     // not on the calculation's own (new ProbeOutdoorSettings()), which the other open-space tests start from. The tab turns on

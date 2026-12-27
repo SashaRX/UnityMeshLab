@@ -10,7 +10,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class VisibilityReadTimings
     {

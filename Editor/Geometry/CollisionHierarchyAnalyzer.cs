@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Selected source LOD only. Authored renderer nodes are independent
     /// boundaries, including instances sharing a mesh asset under different parents.</summary>

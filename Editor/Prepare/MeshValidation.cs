@@ -2,16 +2,16 @@
 // degenerate faces, the vertex limit, unused vertices, non-manifold edges, flipped
 // normals, tiny faces and short edges (below a threshold), the required channels and a
 // lightmap UV inside [0,1]; and the concavity test FbxPolygonChecks runs on the FBX's polygons. The counting helpers read plain arrays; Check
-// reads a readable mesh (the caller supplies a readable copy and destroys it).
+// reads a readable mesh (the caller supplies a readable copy and destroys it), or takes what was read of it
+// (MeshReading), which a worker can check (ModelChecksAhead).
 
 using System.Collections.Generic;
 using System.Linq;
 using System.Globalization;
 using UnityEngine;
 using UnityEngine.Rendering;
-using static SashaRX.UnityMeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class MeshValidation
     {
@@ -31,19 +31,9 @@ namespace SashaRX.UnityMeshLab
             int faces = 0, zeroEdge = 0;
             for (int t = 0; t + 2 < triangles.Length; t += 3)
             {
-                int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
-                if (i0 == i1 || i0 == i2 || i1 == i2 || !InRange(i0, positions) || !InRange(i1, positions) || !InRange(i2, positions))
-                { ++faces; ++zeroEdge; continue; }
-                Vector3 a = positions[i0], b = positions[i1], c = positions[i2];
-                double ab = SquaredLength(a, b), bc = SquaredLength(b, c), ca = SquaredLength(c, a);
-                double longest = System.Math.Max(ab, System.Math.Max(bc, ca));
-                double shortest = System.Math.Min(ab, System.Math.Min(bc, ca));
-                // 2 × area / longest² is the face's height over its longest edge.
-                if (!(longest > 0) || DoubleArea(a, b, c) <= FlatRatio * longest)
-                {
-                    ++faces;
-                    if (!(shortest > FlatRatio * FlatRatio * longest)) ++zeroEdge;
-                }
+                if (!Degenerate(positions, triangles, t)) continue;
+                ++faces;
+                if (HasZeroEdge(positions, triangles, t)) ++zeroEdge;
             }
             return (faces, zeroEdge);
         }
@@ -116,14 +106,19 @@ namespace SashaRX.UnityMeshLab
         /// PhysX takes any edge sharing and winding.
         /// </summary>
         internal static void Check(Mesh mesh, string subject, bool collision, ModelRequirements requirements, PrepareReport report)
+            => Check(new MeshReading(mesh, collision, requirements), subject, requirements, report);
+
+        /// <summary>The same checks over what was read of a mesh for these requirements: no Unity object is touched.</summary>
+        internal static void Check(MeshReading mesh, string subject, ModelRequirements requirements, PrepareReport report)
         {
-            var positions = mesh.vertices;
-            var triangles = Triangles(mesh);
-            var normals = mesh.HasVertexAttribute(VertexAttribute.Normal) ? mesh.normals : null;
+            var positions = mesh.positions;
+            var triangles = mesh.triangles;
+            var normals = mesh.normals;
 
             if (requirements.finiteValues != RequirementLevel.Off)
             {
-                var (vertices, streams) = NonFiniteVertices(mesh, positions, normals);
+                var (bad, streams) = NonFiniteVertices(mesh, positions, normals);
+                int vertices = MeshDefects.CountTrue(bad);
                 if (vertices > 0)
                     report.Add(requirements.finiteValues, subject, ModelRequirements.FiniteValuesCheck,
                         $"{Plural(vertices, "vertex", "vertices")} with NaN or infinite values ({string.Join(", ", streams)})");
@@ -137,7 +132,7 @@ namespace SashaRX.UnityMeshLab
                         $"{Plural(faces, "face", "faces")} without area ({zeroEdge} with a zero-length edge); they break lightmap UVs, tangents and collision");
             }
 
-            if (collision) return;
+            if (mesh.collision) return;
 
             if (requirements.maxVertices > 0 && positions.Length > requirements.maxVertices)
                 report.Add(requirements.vertexLimit, subject, ModelRequirements.VertexLimitCheck,
@@ -234,6 +229,32 @@ namespace SashaRX.UnityMeshLab
                 // The winding from its smallest corner, so a b c, b c a and c a b are one face.
                 var key = a < b && a < c ? (a, b, c) : b < c ? (b, c, a) : (c, a, b);
                 mask[f] = !seen.Add(key);
+            }
+            return mask;
+        }
+
+        /// <summary>
+        /// The quads that repeat an earlier one: the same four positions in the same order round,
+        /// whichever corner each starts from and so whichever diagonal Unity splits it along.
+        /// </summary>
+        internal static bool[] DuplicateQuadMask(Vector3[] positions, int[] quads)
+        {
+            var mask = new bool[quads.Length / 4];
+            var slots = MeshGeometry.WeldPositions(positions, out _);
+            var seen = new HashSet<(int, int, int, int)>();
+            for (int q = 0; q < mask.Length; ++q)
+            {
+                int start = q * 4, least = 0;
+                bool face = true;
+                for (int k = 0; k < 4 && face; ++k) face = InRange(quads[start + k], positions);
+                if (!face) continue;
+                int Corner(int k) => slots[quads[start + (k & 3)]];
+                for (int k = 0; k < 4; ++k)
+                {
+                    face &= Corner(k) != Corner(k + 1) && Corner(k) != Corner(k + 2);   // no quad: the degenerate check's
+                    if (Corner(k) < Corner(least)) least = k;
+                }
+                if (face) mask[q] = !seen.Add((Corner(least), Corner(least + 1), Corner(least + 2), Corner(least + 3)));
             }
             return mask;
         }
@@ -345,68 +366,59 @@ namespace SashaRX.UnityMeshLab
 
         static bool Degenerate(Vector3[] positions, int[] triangles, int t)
         {
-            int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
-            if (i0 == i1 || i0 == i2 || i1 == i2 || !InRange(i0, positions) || !InRange(i1, positions) || !InRange(i2, positions)) return true;
-            Vector3 a = positions[i0], b = positions[i1], c = positions[i2];
+            if (!HasThreeCorners(positions, triangles, t)) return true;
+            Vector3 a = positions[triangles[t]], b = positions[triangles[t + 1]], c = positions[triangles[t + 2]];
             double longest = System.Math.Max(SquaredLength(a, b), System.Math.Max(SquaredLength(b, c), SquaredLength(c, a)));
+            // 2 × area / longest² is the face's height over its longest edge.
             return !(longest > 0) || DoubleArea(a, b, c) <= FlatRatio * longest;
         }
 
-        static void CheckChannels(Mesh mesh, string subject, ModelRequirements requirements, PrepareReport report)
+        // Whether two corners of the face stand at one point for its size, or a corner is repeated or missing.
+        static bool HasZeroEdge(Vector3[] positions, int[] triangles, int t)
+        {
+            if (!HasThreeCorners(positions, triangles, t)) return true;
+            Vector3 a = positions[triangles[t]], b = positions[triangles[t + 1]], c = positions[triangles[t + 2]];
+            double ab = SquaredLength(a, b), bc = SquaredLength(b, c), ca = SquaredLength(c, a);
+            double longest = System.Math.Max(ab, System.Math.Max(bc, ca));
+            double shortest = System.Math.Min(ab, System.Math.Min(bc, ca));
+            return !(shortest > FlatRatio * FlatRatio * longest);
+        }
+
+        // Whether the face names three different vertices the mesh has.
+        static bool HasThreeCorners(Vector3[] positions, int[] triangles, int t)
+        {
+            int i0 = triangles[t], i1 = triangles[t + 1], i2 = triangles[t + 2];
+            return i0 != i1 && i0 != i2 && i1 != i2 && InRange(i0, positions) && InRange(i1, positions) && InRange(i2, positions);
+        }
+
+        static void CheckChannels(MeshReading mesh, string subject, ModelRequirements requirements, PrepareReport report)
         {
             if (requirements.channels == RequirementLevel.Off) return;
             var missing = new List<string>();
-            if (requirements.requireUv0 && !mesh.HasVertexAttribute(VertexAttribute.TexCoord0)) missing.Add("UV0");
-            if (requirements.requireNormals && !mesh.HasVertexAttribute(VertexAttribute.Normal)) missing.Add("normals");
-            if (requirements.requireTangents && !mesh.HasVertexAttribute(VertexAttribute.Tangent)) missing.Add("tangents");
+            if (requirements.requireUv0 && !mesh.hasUv0) missing.Add("UV0");
+            if (requirements.requireNormals && mesh.normals == null) missing.Add("normals");
+            if (requirements.requireTangents && !mesh.hasTangents) missing.Add("tangents");
             if (missing.Count > 0) report.Add(requirements.channels, subject, ModelRequirements.ChannelsCheck, $"missing {string.Join(", ", missing)}");
         }
 
-        static void CheckLightmap(Mesh mesh, string subject, ModelRequirements requirements, PrepareReport report)
+        static void CheckLightmap(MeshReading mesh, string subject, ModelRequirements requirements, PrepareReport report)
         {
-            if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord1))
+            if (!mesh.hasLightmapUv)
             {
                 if (requirements.requireLightmapUv)
                     report.Add(requirements.missingLightmapUv, subject, ModelRequirements.NoLightmapUvCheck, "no lightmap UV (UV2 in Mesh Lab, channel UV1 of the mesh)");
                 return;
             }
             if (requirements.lightmapInsideUnit == RequirementLevel.Off) return;
-            var uv = new List<Vector2>();
-            mesh.GetUVs(1, uv);
-            var (outside, min, max) = OutsideUnit(uv, LightmapTolerance);
+            var (outside, min, max) = OutsideUnit(mesh.lightmapUv, LightmapTolerance);
             if (outside > 0)
                 report.Add(requirements.lightmapInsideUnit, subject, ModelRequirements.LightmapUvCheck,
                     $"{Plural(outside, "vertex of the lightmap UV lies", "vertices of the lightmap UV lie")} outside [0,1] (U {Number(min.x, "F3")}..{Number(max.x, "F3")}, V {Number(min.y, "F3")}..{Number(max.y, "F3")}); they take other objects' light");
         }
 
         /// <summary>Vertices with a non-finite value in any stream, and the streams that have one.</summary>
-        static (int vertices, List<string> streams) NonFiniteVertices(Mesh mesh, Vector3[] positions, Vector3[] normals)
-        {
-            var bad = new bool[positions.Length];
-            var streams = new List<string>();
-            void Mark(string stream, int count, System.Func<int, bool> finite)
-            {
-                bool any = false;
-                for (int i = 0; i < count && i < bad.Length; ++i)
-                    if (!finite(i)) { bad[i] = true; any = true; }
-                if (any) streams.Add(stream);
-            }
-            Mark("positions", positions.Length, i => Finite(positions[i]));
-            if (normals != null) Mark("normals", normals.Length, i => Finite(normals[i]));
-            if (mesh.HasVertexAttribute(VertexAttribute.Tangent))
-            {
-                var tangents = mesh.tangents;
-                Mark("tangents", tangents.Length, i => Finite(tangents[i]));
-            }
-            var uv = new List<Vector4>();
-            for (int channel = 0; channel < 8; ++channel)
-            {
-                if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + channel)) continue;
-                mesh.GetUVs(channel, uv);
-                Mark($"UV{channel}", uv.Count, i => Finite(uv[i]));
-            }
-            return (bad.Count(b => b), streams);
-        }
+        static (bool[] bad, List<string> streams) NonFiniteVertices(MeshReading mesh, Vector3[] positions, Vector3[] normals)
+            => MeshDefects.NonFiniteVertices(positions, normals, mesh.tangents, channel => mesh.uvs[channel]);
 
         /// <summary>
         /// The triangle indices of every triangle and quad submesh, in submesh order: a quad
@@ -422,19 +434,6 @@ namespace SashaRX.UnityMeshLab
                 if (topology == MeshTopology.Triangles || topology == MeshTopology.Quads) all.AddRange(mesh.GetTriangles(sub));
             }
             return all.ToArray();
-        }
-
-        /// <summary>How many triangles <see cref="Triangles"/> gives, counted without reading them: also of a mesh whose data cannot be read.</summary>
-        internal static long TriangleCount(Mesh mesh)
-        {
-            long count = 0;
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-            {
-                var topology = mesh.GetTopology(sub);
-                if (topology == MeshTopology.Triangles) count += mesh.GetIndexCount(sub) / 3;
-                else if (topology == MeshTopology.Quads) count += mesh.GetIndexCount(sub) / 2;   // two triangles per quad
-            }
-            return count;
         }
 
         // One more face on the edge of slots a, b; its first face's own vertices are kept to draw it by.
@@ -467,5 +466,51 @@ namespace SashaRX.UnityMeshLab
         // A report reads the same on every machine: a decimal point whatever the system's culture
         // (a decimal comma next to the commas of a list reads as more values).
         static string Number(float value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// What the checks of a mesh read of it for some requirements, copied from a readable mesh on the main thread, so that a
+    /// worker can make them. A stream the mesh does not have, or that no check that is on reads, is null. Without requirements
+    /// only what every check reads is copied; the lightmap UV is, whatever its check, when it is asked for (Fix counts on it).
+    /// </summary>
+    internal sealed class MeshReading
+    {
+        /// <summary>Whether the mesh only collides: it is held to the geometry checks alone.</summary>
+        internal readonly bool collision;
+        internal readonly Vector3[] positions;
+        internal readonly int[] triangles;
+        internal readonly Vector3[] normals;
+        internal readonly Vector4[] tangents;
+        internal readonly List<Vector4>[] uvs = new List<Vector4>[8];
+        internal readonly List<Vector2> lightmapUv;
+        internal readonly bool hasUv0, hasLightmapUv, hasTangents;
+
+        internal MeshReading(Mesh mesh, bool collision, ModelRequirements requirements, bool withLightmapUv = false)
+        {
+            this.collision = collision;
+            positions = mesh.vertices;
+            triangles = MeshValidation.Triangles(mesh);
+            if (mesh.HasVertexAttribute(VertexAttribute.Normal)) normals = mesh.normals;
+            hasTangents = mesh.HasVertexAttribute(VertexAttribute.Tangent);
+            hasUv0 = mesh.HasVertexAttribute(VertexAttribute.TexCoord0);
+            hasLightmapUv = mesh.HasVertexAttribute(VertexAttribute.TexCoord1);
+            if (requirements != null && requirements.finiteValues != RequirementLevel.Off)
+            {
+                if (hasTangents) tangents = mesh.tangents;
+                for (int channel = 0; channel < uvs.Length; ++channel)
+                {
+                    if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord0 + channel)) continue;
+                    uvs[channel] = new List<Vector4>(positions.Length);
+                    mesh.GetUVs(channel, uvs[channel]);
+                }
+            }
+            bool checksLightmap = requirements != null && requirements.lightmapInsideUnit != RequirementLevel.Off;
+            if (collision || !hasLightmapUv || !(checksLightmap || withLightmapUv)) return;
+            lightmapUv = new List<Vector2>(positions.Length);
+            mesh.GetUVs(1, lightmapUv);
+        }
+
+        /// <summary>How many vertices and indices it holds.</summary>
+        internal int Size => positions.Length + triangles.Length;
     }
 }

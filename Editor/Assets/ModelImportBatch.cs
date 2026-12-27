@@ -21,7 +21,7 @@ using System.Collections.Generic;
 using System.IO;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class ModelImportBatch : IDisposable
     {
@@ -158,14 +158,17 @@ namespace SashaRX.UnityMeshLab
                 if (t.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Add(t.path);
             ReleaseAutoRefresh();
             var clock = System.Diagnostics.Stopwatch.StartNew();
-            AssetDatabase.StartAssetEditing();
             try
             {
-                foreach (var t in due) Import(t);
+                ModelImportPass.Run(due.Count == 1 ? "Unity's import of the written FBX" : $"Unity's import of {due.Count} written FBX files", due.Count, () =>
+                {
+                    // The copies the writes read go in this pass, not in a refresh of their own.
+                    FbxTempFolder.DeleteSpent();
+                    foreach (var t in due) Import(t);
+                });
             }
             finally
             {
-                AssetDatabase.StopAssetEditing();
                 foreach (var t in due)
                 {
                     if (t.overwriteMark) Uv2AssetPostprocessor.fbxOverwritePaths.Remove(t.path);
@@ -255,7 +258,7 @@ namespace SashaRX.UnityMeshLab
         internal static bool Same(string copy, string file)
             => copy == null || !File.Exists(file) ? copy == null && !File.Exists(file) : SameBytes(File.ReadAllBytes(copy), File.ReadAllBytes(file));
 
-        static bool SameBytes(byte[] a, byte[] b)
+        internal static bool SameBytes(byte[] a, byte[] b)
         {
             if (a.Length != b.Length) return false;
             for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;

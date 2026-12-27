@@ -2,7 +2,7 @@
 // will not add to an object (an editor script): the binding reports it instead of failing.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class PrepareEditorOnlySurface : MonoBehaviour
     {

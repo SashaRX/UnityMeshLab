@@ -1,8 +1,9 @@
 using System;
+using System.Globalization;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // LOD Gen's level distance (LodDistance through TriangleBvhAcceleration): the walk used when the kernel cannot be
     // (no Burst package, compilation off, switched off), the same number on any number of threads, the Burst kernel
@@ -188,6 +189,18 @@ namespace SashaRX.UnityMeshLab.Tests
                 Assert.AreEqual(samples, m.pair.burst.bytes.Count, m.name);
                 Assert.GreaterOrEqual(m.pair.csharp.P95, m.pair.csharp.Median, m.name);
             }
+        }
+
+        [Test]
+        public void TheReportWritesItsNumbersTheSameOnEveryComputer()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");   // a decimal comma
+                StringAssert.IsMatch(@"×\d+\.\d\d; ", Bench(Counted(true), () => true).Text);
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         [Test]

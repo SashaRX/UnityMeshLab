@@ -77,6 +77,10 @@ In the same window **Start at** still stands where the last run began, so you ca
 
 Until you save, turn the tick off and press **Generate** again: the full mesh comes back.
 
+## A model with quads
+
+With **Keep Quads** on in the model's import settings, LOD Gen uses the quads: on turned and regular shapes whole edge loops go, and a level comes out lighter within the error you set. **Overwrite FBX** writes the new levels as quads too, so they are easy to edit in your 3D editor. Triangles stay where a quad would be bent or too narrow.
+
 ## Read the result
 
 - ✓ The level is within its limit and its error.

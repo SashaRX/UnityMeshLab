@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Role of geometry in space analysis (spec §9.1). Glass is a barrier for isolation but is told apart for windows.
     internal enum ProbeGeometryClass : byte

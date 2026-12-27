@@ -2,7 +2,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Packs canonical RGB normals for the active Lit shader's texture decoder.
     /// Exported PNGs remain canonical; their NormalMap importer performs that packing.</summary>

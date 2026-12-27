@@ -7,7 +7,7 @@ using System.Globalization;
 using System.Text;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The results of a part's build by key (<see cref="Key"/>): asked for and put from any thread. A result

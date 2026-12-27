@@ -5,7 +5,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Real Physics queries and the production geometry index; every object lives in a temporary, unsaved scene.
     // No [NonParallelizable]: Unity's test framework ships NUnit 3.5, which has no such attribute (the

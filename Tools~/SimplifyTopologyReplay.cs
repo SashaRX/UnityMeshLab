@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 
 public static class SimplifyTopologyReplay
 {
@@ -42,7 +42,7 @@ public static class SimplifyTopologyReplay
             var settings = new RemeshSettings { minPartSize = .043f, minRodVoxels = .8f,
                 targetTriangles = 1600, maximumError = .0041f, normalSmoothing = 4.8f,
                 normalCrease = 133, textureResolution = 512, padding = 3, mergeCharts = false };
-            var type = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshPipeline");
+            var type = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshPipeline");
             var pipe = Activator.CreateInstance(type, true); cleanup = (IDisposable)pipe;
             var stage = type.GetNestedType("Stage", Flags);
             var run = type.GetMethod("Run", Flags);
@@ -56,8 +56,8 @@ public static class SimplifyTopologyReplay
                 Save(Get(node, "simplified"), Path.Combine(dir, "simplify-" + id + ".bin"));
                 id++;
             }
-            var native = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshNative");
-            var topology = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.RemeshTopology");
+            var native = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshNative");
+            var topology = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.RemeshTopology");
             var measure = topology.GetMethod("Inspect", Flags);
             foreach (object node in (IEnumerable)Get(pipe, "nodes")) {
                 var input = Get(node, "voxel");
@@ -82,7 +82,7 @@ public static class SimplifyTopologyReplay
                                 var p = (Vector3[])Get(uv, "positions"); var ix = (int[])Get(uv, "indices");
                                 if (sourceIx.Length != ix.Length) throw new Exception("Unwrap changed triangle count");
                                 for (int i = 0; i < ix.Length; i++) if (!sourceP[sourceIx[i]].Equals(p[ix[i]])) throw new Exception("Unwrap changed source corner");
-                                var diag = typeof(RemeshSettings).Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics").GetMethod("Measure", Flags).Invoke(null, new object[] { uv, CancellationToken.None, false, 2000000L, false });
+                                var diag = typeof(RemeshSettings).Assembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics").GetMethod("Measure", Flags).Invoke(null, new object[] { uv, CancellationToken.None, false, 2000000L, false });
                                 if (!(bool)Get(diag, "complete") || (int)Get(diag, "pairs") != 0 || (int)Get(diag, "invalidFaces") != 0 || (int)Get(diag, "degenerateFaces") != 0) throw new Exception("Invalid unwrap");
                                 Debug.Log("TOPOLOGY_UNWRAP merge=" + merge + " charts=" + Get(uv, "chartCount") + " corners preserved; complete overlap scan clean");
                             }

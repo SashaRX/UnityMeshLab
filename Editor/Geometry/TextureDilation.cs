@@ -1,6 +1,6 @@
 using System.Threading;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Exact squared Euclidean distance transform for texture edge extension.
     /// Array-only work: safe on bake workers, linear in the atlas pixel count.</summary>

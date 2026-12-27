@@ -9,19 +9,53 @@
 // leave the other meshes alone. Without Atlas per mesh the ticked ones share an atlas of their own.
 // ↻ redoes one mesh the same way. That needs Atlas per mesh: in one shared atlas a mesh packed alone would
 // lie over the others, so there it asks whether to make the whole model again instead.
+// Make Selected Only (UvTransferWorkflow.Panel.cs, under the main button) runs over the mesh picked in the list, or
+// the ones selected in the Hierarchy, whatever else is ticked and with Atlas per mesh on or off: the user's choice,
+// said beside it. ↻ is no replacement for it, and neither are the ticks: they have to be taken off and put back.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class UvTransferWorkflow : IUvToolMeshPanel
     {
         // The entries a run over one mesh may change; null: the run changes every entry.
         HashSet<MeshEntry> pipelineScope;
         Vector2 meshPartsScroll;
+        // Measured when the list is drawn; until then a height that fills most windows.
+        float meshPartsViewHeight = 300f;
+
+        // The meshes the last run over a part of the model left alone although they are ticked (Make Selected Only, ↻); null
+        // after a run over every ticked mesh. What the tab says of the result asks nothing of them: they were not to be made.
+        // After the run only the meshes with nothing new on any LOD stay in it: one made in part misses the rest.
+        HashSet<MeshEntry> leftAside;
+
+        bool LeftWithoutUv2(MeshEntry e) => leftAside != null && leftAside.Contains(e) && !HasNewUv2(e);
+
+        // After a run over scope, the ticks put back: what the meshes left alone hold is judged as before the run.
+        void JudgeLeftAside(HashSet<MeshEntry> scope)
+        {
+            static string Key(MeshEntry e) => PartKey(e) ?? string.Empty;
+            var made = new HashSet<string>(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)).Select(Key));
+            leftAside?.RemoveWhere(e => made.Contains(Key(e)));
+
+            if (stageOutcome[5] == StageStatus.Failed) return;
+            var left = ctx.MeshEntries.Where(e => e != null && e.include && !scope.Contains(e) && e.lodIndex != ctx.SourceLodIndex && HasNewUv2(e)).ToList();
+            // The run's meshes have no other LODs, so it skipped the Transfer the others still hold: that one is judged by the
+            // settings it was made with, not as skipped, nor by the run's, which made none.
+            bool onlyLeft = stageOutcome[5] == StageStatus.Skipped && stageRunTransfer && left.Any(e => e.transferredMesh != null);
+            if (onlyLeft) stageOutcome[5] = StageStatus.Idle;
+            string settings = TransferSettings();
+            // A LOD left alone whose source lost the atlas it was made from to a later run (this one, or Repack Only): the run's
+            // settings, taken for the whole model, would pass it as up to date. The ticked sources first, as Transfer takes them.
+            var sources = ctx.MeshEntries.Where(e => e != null && e.lodIndex == ctx.SourceLodIndex).OrderByDescending(e => e.include).ToList();
+            if (left.Any(e => onlyLeft && e.transferSettings != null && e.transferSettings != settings
+                    || sources.Count > 0 && SourceFor(e, sources).uv2Run > e.uv2Run))
+                ForgetTransferOutcome();
+        }
 
         bool InPipelineScope(MeshEntry e) => pipelineScope == null || pipelineScope.Contains(e);
 
@@ -79,14 +113,34 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        /// <summary>Why a mesh, its entries in <paramref name="part"/>, cannot be redone now, or null.</summary>
-        string RedoBlockedBy(List<MeshEntry> part)
+        /// <summary>
+        /// The rows the list draws, one under the other: All meshes (part -1), every mesh of <paramref name="parts"/> by its
+        /// index, and under an open one its LODs, each with its entry.
+        /// </summary>
+        internal static List<(int part, MeshEntry lod)> MeshPartRows(List<(string key, List<MeshEntry> entries)> parts, HashSet<string> open)
         {
-            if (RunBlockedBy != null) return RunBlockedBy;
+            var rows = new List<(int part, MeshEntry lod)>(parts.Count + 1) { (-1, null) };
+            for (int i = 0; i < parts.Count; i++)
+            {
+                rows.Add((i, null));
+                if (parts[i].entries.Count < 2 || !open.Contains(parts[i].key)) continue;
+                foreach (var e in parts[i].entries.OrderBy(e => e.lodIndex)) rows.Add((i, e));
+            }
+            return rows;
+        }
+
+        /// <summary>
+        /// Why a mesh, its entries in <paramref name="part"/>, cannot be redone now, or null. <paramref name="run"/> and
+        /// <paramref name="nothing"/> are RunBlockedBy and NothingToMake, the same for every row: the second goes through the
+        /// model's meshes, so the list reads both once.
+        /// </summary>
+        string RedoBlockedBy(List<MeshEntry> part, string run, string nothing)
+        {
+            if (run != null) return run;
             if (!part.Any(e => e.include)) return "The mesh is not ticked. Tick it first.";
             if (!part.Any(e => e.include && e.lodIndex == ctx.SourceLodIndex))
                 return "Its LOD" + ctx.SourceLodIndex + " is not ticked, and the layout is made from it. Open the row and tick it.";
-            return NothingToMake;
+            return nothing;
         }
 
         const string AtlasPerMeshPanelTooltip =
@@ -98,8 +152,9 @@ namespace SashaRX.UnityMeshLab
         const string MeshTickTooltip = "Ticked: a run works on this mesh, with its LODs. Not ticked: it keeps the UV2 it has. "
             + "A dash: only some of its LODs are ticked, and a click ticks them all.";
 
-        // The right column beside the canvas: the model's meshes, read once per layout event.
+        // The right column beside the canvas: the model's meshes and the rows of their list, read once per layout event.
         List<(string key, List<MeshEntry> entries)> panelParts;
+        List<(int part, MeshEntry lod)> panelRows;
 
         bool IUvToolMeshPanel.HasMeshPanel
         {
@@ -109,6 +164,7 @@ namespace SashaRX.UnityMeshLab
                 if (Event.current == null || Event.current.type == EventType.Layout || panelParts == null)
                 {
                     panelParts = MeshParts(ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null));
+                    panelRows = MeshPartRows(panelParts, openParts);
                 }
                 return panelParts.Count > 1;
             }
@@ -161,20 +217,31 @@ namespace SashaRX.UnityMeshLab
                 EditorGUILayout.Space(UiTheme.RowGap);
 
                 bool windowFocused = EditorWindow.focusedWindow is UvToolHub;
-                meshPartsScroll = EditorGUILayout.BeginScrollView(meshPartsScroll, GUILayout.ExpandWidth(true));
-                using (var scope = new EditorGUILayout.HorizontalScope())
+                string run = RunBlockedBy, nothing = run == null ? NothingToMake(null) : null;
+                // Only the rows in view are drawn: a building has hundreds of meshes.
+                UiList.Rows(ref meshPartsScroll, ref meshPartsViewHeight, panelRows, row =>
                 {
-                    if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = 0;
-                    if (meshPartFocus == 0) UiList.Focus(scope.rect, windowFocused);
-                    GUILayout.Space(2f * UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
-                    if (UiActions.Pick(string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey), "All meshes", "See every mesh together."))
-                        ShowMeshAtlas(null);
-                    RevealMeshPart(0);
-                }
-                for (int i = 0; i < parts.Count; i++) DrawMeshPartRow(parts[i].key, parts[i].entries, i + 1, windowFocused);
-                EditorGUILayout.EndScrollView();
+                    if (row.part < 0) DrawAllMeshesRow(windowFocused);
+                    else if (row.lod == null)
+                    {
+                        var (key, entries) = parts[row.part];
+                        DrawMeshPartRow(key, entries, row.part + 1, windowFocused, RedoBlockedBy(entries, run, nothing));
+                    }
+                    else
+                        using (new EditorGUI.DisabledScope(SettingsHeld)) DrawTickRow(row.lod, UiTheme.CheckWidth + UiTheme.TreeIndent);
+                });
                 MeshPartKeysRead(parts);
             }
+        }
+
+        void DrawAllMeshesRow(bool windowFocused)
+        {
+            using var scope = UiList.Row();
+            if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = 0;
+            if (meshPartFocus == 0) UiList.Focus(scope.rect, windowFocused);
+            GUILayout.Space(2f * UiTheme.CheckWidth + UiTheme.RowIconButtonWidth + 2f * UiTheme.RowGap);
+            if (UiActions.Pick(string.IsNullOrEmpty(ctx.IsolatedMeshGroupKey), "All meshes", "See every mesh together."))
+                ShowMeshAtlas(null);
         }
 
         // A LOD of every mesh ticked or unticked at once, as a row of chips; none for a model without LODs.
@@ -200,8 +267,8 @@ namespace SashaRX.UnityMeshLab
         const string MeshPartKeys = "UvTransfer.Meshes";
         // The meshes whose rows are open, their LODs under them.
         readonly HashSet<string> openParts = new HashSet<string>();
-        // The row the keys focus: 0 is All meshes, 1.. the meshes in the list's order; -1: none yet. A row to scroll into view.
-        int meshPartFocus = -1, meshPartReveal = -1;
+        // The row the keys focus: 0 is All meshes, 1.. the meshes in the list's order; -1: none yet.
+        int meshPartFocus = -1;
 
         // Up / Down move the focused row and show that mesh alone (All: every mesh), as a click on its name; Space ticks the mesh.
         void MeshPartKeysRead(List<(string key, List<MeshEntry> entries)> parts)
@@ -216,7 +283,7 @@ namespace SashaRX.UnityMeshLab
             if (UiKeys.Moves(key))
             {
                 if (meshPartFocus == before) return;
-                meshPartReveal = meshPartFocus;
+                UiKeys.Reveal(ref meshPartsScroll, meshPartsViewHeight, panelRows.IndexOf((meshPartFocus - 1, null)));
                 if (meshPartFocus == 0) ShowMeshAtlas(null);
                 else
                 {
@@ -234,15 +301,6 @@ namespace SashaRX.UnityMeshLab
             UiKeys.Use(MeshPartKeys);
         }
 
-        // The row a key focused is scrolled into view on the next repaint. Call inside the row's scope, after its controls.
-        void RevealMeshPart(int row)
-        {
-            if (row != meshPartReveal || Event.current.type != EventType.Repaint) return;
-            GUI.ScrollTo(GUILayoutUtility.GetLastRect());
-            meshPartReveal = -1;
-            RequestRepaint?.Invoke();
-        }
-
         void ShowMeshAtlas(string key)
         {
             ctx.IsolatedMeshGroupKey = key;
@@ -253,9 +311,9 @@ namespace SashaRX.UnityMeshLab
 
         // A row: the arrow that opens its LODs, the tick, ↻ (one mesh again), then the mesh's colour and name, which a
         // click picks. ↻ stands before the name so a narrow column clips the name, never the button.
-        void DrawMeshPartRow(string key, List<MeshEntry> part, int row, bool windowFocused)
+        void DrawMeshPartRow(string key, List<MeshEntry> part, int row, bool windowFocused, string redoBlockedBy)
         {
-            using (var scope = new EditorGUILayout.HorizontalScope())
+            using (var scope = UiList.Row())
             {
                 if (UiList.Pressed(MeshPartKeys, scope.rect)) meshPartFocus = row;
                 if (meshPartFocus == row) UiList.Focus(scope.rect, windowFocused);
@@ -281,7 +339,7 @@ namespace SashaRX.UnityMeshLab
                 if (UiActions.Row("↻", ctx.RepackPerMesh
                             ? RedoWords(key) + ": make its lightmap UVs again, with its LODs and the settings at the left. The other meshes keep theirs."
                             : RedoWords(key) + ". It shares one layout with the other meshes, so it asks whether to make them all again.",
-                        UiTheme.RowIconButtonWidth, UiRole.Neutral, RedoBlockedBy(part)))
+                        UiTheme.RowIconButtonWidth, UiRole.Neutral, redoBlockedBy))
                     RedoMesh(key);
 
                 Rect swatch = GUILayoutUtility.GetRect(UiTheme.SwatchSize, UiTheme.RowButtonHeight, GUILayout.Width(UiTheme.SwatchSize));
@@ -295,11 +353,7 @@ namespace SashaRX.UnityMeshLab
                     if (UiActions.Pick(picked, key, key + " (" + PartLods(part) + "): click to see it alone, again for all meshes. "
                             + "Up / Down: the mesh above or below; Space ticks it."))
                         ShowMeshAtlas(picked ? null : key);
-                RevealMeshPart(row);
             }
-            if (part.Count < 2 || !openParts.Contains(key)) return;
-            using (new EditorGUI.DisabledScope(SettingsHeld))
-                foreach (var e in part.OrderBy(e => e.lodIndex)) DrawTickRow(e, UiTheme.CheckWidth + UiTheme.TreeIndent);
         }
 
         static string RedoWords(string key) => "Redo '" + key + "'";
@@ -315,7 +369,8 @@ namespace SashaRX.UnityMeshLab
             bool all = TickedOnly == null;
             if (UiDialogs.Ask(RedoWords(key), "'" + key + "' shares one layout with the model's other meshes: packed again alone, it would lie over them.\n\n"
                     + "Make the lightmap UVs of " + (all ? "the whole model" : "every ticked mesh") + " again?\n\n"
-                    + "To redo one mesh alone, turn on Atlas per mesh above the list and make the lightmap UVs once.",
+                    + "To redo one mesh alone, turn on Atlas per mesh above the list and make the lightmap UVs once. "
+                    + "To make it alone in the shared layout all the same, click its name and press " + MakeSelectedOnly + ".",
                     all ? "Redo the Whole Model" : "Redo the Ticked Meshes", CancelButton))
                 FireAndForget(ExecRunPipelineAsync, "Make Lightmap UVs");
             GUIUtility.ExitGUI();
@@ -382,6 +437,52 @@ namespace SashaRX.UnityMeshLab
 
         IEnumerable<MeshEntry> ShownEntries => ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null);
 
+        internal const string MakeSelectedOnly = "Make Selected Only";
+
+        /// <summary>
+        /// The meshes Make Selected Only takes: those with an entry that <paramref name="selected"/> names, on any LOD. Of
+        /// several, the ones without a tick stay out; with none ticked all are named, for the button to say what to tick.
+        /// Empty when nothing is selected; null for a model of one mesh, which has no others to leave alone.
+        /// </summary>
+        internal static List<string> SelectedMeshKeys(IEnumerable<MeshEntry> entries, System.Func<MeshEntry, bool> selected)
+        {
+            var parts = MeshParts(entries);
+            if (parts.Count <= 1) return null;
+            var picked = parts.Where(p => p.entries.Any(selected)).ToList();
+            var ticked = picked.Where(p => p.entries.Any(e => e.include)).ToList();
+            return (ticked.Count > 0 ? ticked : picked).Select(p => p.key).ToList();
+        }
+
+        // The mesh picked in the Meshes list (its name clicked, shown alone), else the model's meshes selected in the Hierarchy.
+        List<string> SelectedMeshes()
+        {
+            if (ctx?.MeshEntries == null) return null;
+            string listed = ctx.IsolatedMeshGroupKey;
+            var keys = string.IsNullOrEmpty(listed) ? null : SelectedMeshKeys(ShownEntries, e => PartKey(e) == listed);
+            if (keys != null && keys.Count > 0) return keys;
+            selectedObjects ??= new HashSet<GameObject>(Selection.gameObjects);
+            return SelectedMeshKeys(ShownEntries, e => selectedObjects.Contains(e.renderer.gameObject));
+        }
+
+        // The objects selected in the Hierarchy, read once per selection, never per pass of the window; null until it is asked for.
+        HashSet<GameObject> selectedObjects;
+
+        void ForgetSelectedObjects() => selectedObjects = null;
+
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(System.Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
+        }
+
+        /// <summary>Make Selected Only: the pipeline over the meshes <paramref name="keys"/>, the others keeping the UV2 they have.</summary>
+        Task ExecRunSelectedAsync(List<string> keys)
+        {
+            ForgetRunProblems();
+            return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " selected meshes");
+        }
+
         // Why the last run over some meshes did not start, shown under the run button until the next run.
         string partialRunRefused;
 
@@ -447,7 +548,8 @@ namespace SashaRX.UnityMeshLab
             }
             var included = ctx.MeshEntries.Where(e => e != null).ToDictionary(e => e, e => e.include);
             UvtLog.Info($"[Pipeline] {what}: {scope.Count} mesh{(scope.Count == 1 ? "" : "es")} run, the other meshes keep their results.");
-            foreach (var e in included.Keys) e.include = e.include && scope.Contains(e);
+            leftAside = new HashSet<MeshEntry>(included.Keys.Where(e => e.include && !scope.Contains(e)));
+            foreach (var e in leftAside) e.include = false;
             pipelineScope = scope;
             bool completed = false;
             // The full pipeline's own path: an armed capture and the benchmark session record this run,
@@ -460,6 +562,7 @@ namespace SashaRX.UnityMeshLab
                 // The run's flags spoke of these meshes only.
                 ctx.HasRepack = ctx.MeshEntries.Any(e => e.repackedMesh != null);
                 ctx.HasTransfer = ctx.MeshEntries.Any(e => e.transferredMesh != null);
+                JudgeLeftAside(scope);
                 ctx.ClearAllCaches();
                 RequestRepaint?.Invoke();
             }

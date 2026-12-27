@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using UnityEditor;
 using UnityEditor.Presets;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A temporary model copy imported once with the settings it needs: its .meta, the source's with a new
@@ -23,12 +23,19 @@ namespace SashaRX.UnityMeshLab
             public bool uncompressed;
             /// <summary>No lightmap UVs generated (the copy's own corners are read).</summary>
             public bool noSecondaryUv;
+            /// <summary>The cameras and lights the source's import has.</summary>
+            public bool viewpoints;
+            /// <summary>
+            /// The file's animation, cut into clips as the source's settings say, with every key: compression drops keys by
+            /// the values' size, which rounds in another place in another unit. Imported also where the source leaves it out.
+            /// </summary>
+            public bool animation;
         }
 
         /// <summary>
         /// Imports the model file at <paramref name="tempPath"/> (an Assets path not yet imported) with the
-        /// settings of <paramref name="sourcePath"/>, readable, without animation, materials, colliders, cameras,
-        /// lights, visibility or constraints, and <paramref name="needs"/>. Returns its importer. The caller keeps the
+        /// settings of <paramref name="sourcePath"/>, readable, without materials, colliders, cameras,
+        /// lights or constraints, without animation and visibility unless <paramref name="needs"/> says so. Returns its importer. The caller keeps the
         /// path out of the sidecar replay.
         /// </summary>
         /// The copy is imported a second time only when a setting its meshes depend on (readable, uncompressed, no
@@ -41,7 +48,16 @@ namespace SashaRX.UnityMeshLab
         {
             var carried = new HashSet<string>(StringComparer.Ordinal);
             bool metaWritten = WriteMeta(sourcePath, tempPath, needs, carried);
-            AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
+            if (needs.animation && !metaWritten)
+                throw new InvalidOperationException("the source's animation import settings could not be copied");
+            ModelImportPass.Run("Unity's import of a temporary copy", 1, () =>
+            {
+                // One refresh: the copies read before this one go, their folder comes in with the first.
+                FbxTempFolder.DeleteSpent();
+                if (FbxTempFolder.Contains(tempPath) && !AssetDatabase.IsValidFolder(FbxTempFolder.Folder))
+                    AssetDatabase.ImportAsset(FbxTempFolder.Folder);
+                AssetDatabase.ImportAsset(tempPath, ImportAssetOptions.ForceSynchronousImport);
+            });
             if (phase != null) FbxSavePhases.Mark(phase);
             var importer = AssetImporter.GetAtPath(tempPath) as ModelImporter
                 ?? throw new InvalidOperationException($"The temporary copy '{tempPath}' did not import as a model.");
@@ -56,7 +72,8 @@ namespace SashaRX.UnityMeshLab
             // The .meta did not carry the settings (none written, or a field not found): set them and import again.
             if (!metaWritten && AssetImporter.GetAtPath(sourcePath) is ModelImporter source) CopySettings(source, importer);
             Apply(importer, needs);
-            importer.SaveAndReimport();
+            UiJob.UnityCall("Unity's import of a temporary copy, again");
+            using (ModelImportPass.InEditor()) importer.SaveAndReimport();
             if (phase != null) FbxSavePhases.Mark(phase + " again");
             UvtLog.Verbose($"[FBX Export] '{tempPath}' imported twice: its settings ({string.Join(", ", unsettled)}) could not be written before the import.");
             return importer;
@@ -77,6 +94,9 @@ namespace SashaRX.UnityMeshLab
             if (!importer.isReadable) unsettled.Add("isReadable");
             if (needs.uncompressed && importer.meshCompression != ModelImporterMeshCompression.Off) unsettled.Add("meshCompression");
             if (needs.noSecondaryUv && importer.generateSecondaryUV) unsettled.Add("generateSecondaryUV");
+            if (needs.animation && !importer.importAnimation) unsettled.Add("importAnimation");
+            if (needs.animation && importer.animationType == ModelImporterAnimationType.None) unsettled.Add("animationType");
+            if (needs.animation && importer.animationCompression != ModelImporterAnimationCompression.Off) unsettled.Add("animationCompression");
             return unsettled;
         }
 
@@ -93,12 +113,16 @@ namespace SashaRX.UnityMeshLab
         static void Apply(ModelImporter importer, Needs needs)
         {
             importer.isReadable = true;
-            importer.importAnimation = false;
+            importer.importAnimation = needs.animation;
+            if (needs.animation)
+            {
+                if (importer.animationType == ModelImporterAnimationType.None) importer.animationType = ModelImporterAnimationType.Generic;
+                importer.animationCompression = ModelImporterAnimationCompression.Off;
+            }
             importer.materialImportMode = ModelImporterMaterialImportMode.None;
             importer.addCollider = false;
-            importer.importCameras = false;
-            importer.importLights = false;
-            importer.importVisibility = false;
+            if (!needs.viewpoints) importer.importCameras = importer.importLights = false;
+            if (!needs.animation) importer.importVisibility = false;
             importer.importConstraints = false;
             if (needs.uncompressed) importer.meshCompression = ModelImporterMeshCompression.Off;
             if (needs.noSecondaryUv) importer.generateSecondaryUV = false;
@@ -137,13 +161,22 @@ namespace SashaRX.UnityMeshLab
                 carried?.Add(key);
             }
             Set("isReadable", "1");
-            Set("importAnimation", "0");
+            Set("importAnimation", needs.animation ? "1" : "0");
+            if (needs.animation)
+            {
+                Set("animationCompression", "0");
+                // A rig of None plays nothing: Generic does.
+                if (Field(text, "animationType", "0") == text) Set("animationType", "2");
+            }
             Set("materialImportMode", "0");
             // Lighter: nothing of these reaches the copy's meshes.
             Set("addColliders", "0");
-            Set("importCameras", "0");
-            Set("importLights", "0");
-            Set("importVisibility", "0");
+            if (!needs.viewpoints)
+            {
+                Set("importCameras", "0");
+                Set("importLights", "0");
+            }
+            if (!needs.animation) Set("importVisibility", "0");
             Set("importConstraints", "0");
             if (needs.uncompressed) Set("meshCompression", "0");
             if (needs.noSecondaryUv) Set("generateSecondaryUV", "0");

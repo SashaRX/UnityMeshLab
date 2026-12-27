@@ -10,7 +10,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // What the Baking tab says and keeps: the radius a model starts with, what a Target would overwrite, what a button came
     // to, the colour stack kept with its model and what a save takes of it.

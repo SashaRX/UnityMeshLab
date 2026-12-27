@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The probes of an open space, with no lattice: they go where the light changes over the ground the player reaches (the
     // edge of what is overhead, the edge of the sun's shadow, the ways into the rooms), along the rim of that ground so the probes' tetrahedra hold all of

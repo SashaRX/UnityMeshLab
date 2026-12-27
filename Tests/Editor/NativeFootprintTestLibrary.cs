@@ -1,7 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Load an explicitly requested PRIVATE build for regression tests. Package
     // Plugins are never replaced. All search handles die before this library.

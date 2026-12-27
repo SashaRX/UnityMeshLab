@@ -3,7 +3,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class ReverseUvTransfer
     {
@@ -66,7 +66,7 @@ namespace SashaRX.UnityMeshLab
                     if(output>=0) {newRefs.Add((s,destination));regions.Add(plan.regions[output]);}
                 }
                 s.positions=corners.ToArray();s.indices=Enumerable.Range(0,corners.Count).ToArray();s.pixels=pixels.ToArray();
-                s.faces=faces.ToArray();s.sourceFaces=sourceFaces.ToArray();s.sourceBarycentrics=bary.ToArray();
+                s.faces=faces.ToArray();s.sourceFaces=sourceFaces.ToArray();s.sourceBarycentrics=bary.ToArray();s.firstHalves=null;
                 s.splitSourceFaces=sourceFaces.GroupBy(f=>f).Count(g=>g.Count()>1);
                 RefreshMetricFrames(s);
             }

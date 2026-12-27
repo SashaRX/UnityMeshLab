@@ -10,7 +10,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class UvTransferWorkflow
     {
@@ -91,7 +91,7 @@ namespace SashaRX.UnityMeshLab
         // A mesh of one LOD: its tick, the LOD, what it holds and its size.
         void DrawTickRow(MeshEntry e, float indent)
         {
-            using (new EditorGUILayout.HorizontalScope())
+            using (UiList.Row())
             {
                 if (indent > 0f) GUILayout.Space(indent);
                 bool include = e.include;
@@ -206,8 +206,7 @@ namespace SashaRX.UnityMeshLab
 
             if (UiSection.Fold(Fold + "Repack.Quality", "Packing", false, PackingSummary())) DrawPackingControls();
             if (UiSection.Fold(Fold + "Repack.Islands", "Islands", false, IslandsChanged ? "changed" : null)) DrawIslandControls();
-            if (UiSection.Fold(Fold + "Repack.Compression", "Filtering & compression", false, ctx.XatlasBlockAlign ? "aligned to 4×4 blocks" : null))
-                DrawCompressionControls();
+            if (UiSection.Fold(Fold + "Repack.Compression", "Filtering", false)) DrawFilteringControls();
             if (DebugUi.Enabled && UiSection.Fold(Fold + "Repack.Advanced", "Advanced (debug)", false)) DrawRepackAdvancedControls();
         }
 
@@ -310,14 +309,11 @@ namespace SashaRX.UnityMeshLab
             }
         }
 
-        void DrawCompressionControls()
+        void DrawFilteringControls()
         {
             ctx.XatlasBilinear = UiFields.Check("Extra pixel for filtering",
                 "One more pixel around every island, for lightmaps shown with bilinear filtering, as Unity shows them. Off: tighter, and light may bleed in at the edges.",
                 ctx.XatlasBilinear);
-            ctx.XatlasBlockAlign = UiFields.Check("Align to 4×4 blocks",
-                "Aligns the islands to 4×4 blocks (BC, ETC, DXT), so that a compressed lightmap mixes no colours of two islands in one block. "
-                + "Costs 3 to 8 % of the room. ASTC block sizes are not supported yet.", ctx.XatlasBlockAlign);
         }
 
         void DrawRepackAdvancedControls()
@@ -463,14 +459,17 @@ namespace SashaRX.UnityMeshLab
                         ctx.SewCutUvShells, ctx.CorrectSourceTextureAspect, ctx.NormalizeTexelDensity, ctx.ReparameterizeStretchedShells,
                         ctx.StretchThreshold.ToString(c), ctx.ArapIterations, ctx.TargetUvCoverage.ToString(c), ctx.XatlasBruteForce,
                         ctx.XatlasRotateCharts, ctx.XatlasRotateChartsToAxis, ctx.InternalOversample, ctx.XatlasMaxChartSize,
-                        ctx.XatlasBilinear, ctx.XatlasBlockAlign, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
+                        ctx.XatlasBilinear, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
                         ctx.XatlasTexelsPerUnit.ToString(c));
                 case 5:
-                    return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex, TargetMeshesKey(),
-                        TransferBoundaryToleranceTexels.ToString(c), StageSettings(4));
+                    return string.Join("|", TransferSettings(), TargetMeshesKey(), StageSettings(4));
             }
             return null;
         }
+
+        // The Transfer's own settings, without the meshes it takes and the settings of their atlas (MeshEntry.transferSettings).
+        string TransferSettings() => string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex,
+            TransferBoundaryToleranceTexels.ToString(CultureInfo.InvariantCulture));
 
         // The source LOD's meshes in the pack: a mesh included after the Repack has no atlas yet.
         string SourceMeshesKey() => IncludedMeshesKey(e => e.lodIndex == ctx.SourceLodIndex);
@@ -478,9 +477,11 @@ namespace SashaRX.UnityMeshLab
         // The target LODs' meshes: one included after the Transfer has no UV2 from it yet.
         string TargetMeshesKey() => IncludedMeshesKey(e => e.lodIndex != ctx.SourceLodIndex);
 
-        // The meshes the user included, a copy of one FBX mesh that a full run sets aside counted as included.
+        // The meshes the user included: a copy of one FBX mesh that a full run sets aside and a ticked mesh that a run over
+        // another one leaves alone are switched off for the run only, and counted as included.
         string IncludedMeshesKey(Func<MeshEntry, bool> where) => string.Join(",", ctx.MeshEntries
-            .Where(e => (e.include || setAsideCopies != null && setAsideCopies.Contains(e)) && where(e))
+            .Where(e => (e.include || setAsideCopies != null && setAsideCopies.Contains(e)
+                || pipelineScope != null && leftAside != null && leftAside.Contains(e)) && where(e))
             .Select(e => e.renderer ? e.renderer.GetInstanceID() : 0));
 
         HashSet<MeshEntry> setAsideCopies;
@@ -489,6 +490,7 @@ namespace SashaRX.UnityMeshLab
         {
             if (_pipelineInFlight) return;
             ForgetRunProblems();
+            leftAside = null;
             soloStage = n;
             FireAndForget(() => RunStageRecorded(n, run), label);
             if (!_pipelineInFlight) soloStage = 0;
@@ -508,14 +510,9 @@ namespace SashaRX.UnityMeshLab
             {
                 await run();
             }
-            catch (OperationCanceledException)
-            {
-                SetStageOutcome(n, StageStatus.Idle);
-                throw;
-            }
             catch (Exception error)
             {
-                FailStage(n, error);
+                StageStopped(n, error);
                 throw;
             }
             finally

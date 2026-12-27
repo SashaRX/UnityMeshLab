@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Colliders the player's CharacterController collides with, as world triangles. Reachability (spec §4.2) uses these,
     // because the player is stopped by colliders, not by what is rendered. Read-only, main thread.

@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The axes a collision shape is built along: the node's when the large flat faces lie
     // along them, else the normals of those faces; a statistic of the points never turns them.

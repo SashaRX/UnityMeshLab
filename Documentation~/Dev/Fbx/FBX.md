@@ -18,10 +18,11 @@ the user changed.
 |---|---|
 | The document: load a copy, save it with the source's FBX version in the project's format | `FbxSourceDocument` in `FbxDocumentEdit.cs`, `FbxWriteSettings` |
 | UV sets, vertex colours, normals, tangents, corner by corner | `FbxChannelWrite` |
-| Which Unity vertex a corner became | `FbxCornerMatch`, from a throwaway import (`FbxTempImport`, `FbxImportCache`) |
+| Which Unity vertex a corner became | `FbxCornerMatch`, from a throwaway import (`FbxTempImport`, `FbxTempFolder`, `FbxImportCache`) |
 | Generated LODs, collision, edited faces, welds, merges, splits, materials, pivots, LOD0 names | `FbxStructureWrite` (the plan), `FbxStructureEdit` (the SDK half) |
 | Geometry made in Unity, back in the file's space | `FbxSpaceFit`, `FbxMeshData`; polygons copied from the file value for value: `FbxPolygonCopy` |
 | Edits the SDK's C# wrapper cannot express: local polygon splits, smoothing, cleanup | `FbxPolygonSplit`, `FbxPolygonSplitFile` (the binary file's records) |
+| Whether a UV of a working mesh is an edit | `FbxUvCompare`, from the same import |
 | Names of UV sets, whether a mesh has smoothing | `FbxUvSetNames`, read from the file: the wrapper exposes neither |
 | Geometry faults and what a game model does not take | `FbxGeometryCleanup`, `FbxSceneCleanup`, on the records, nothing exported again |
 | Names, hierarchy, scale, pivots of nodes (reStruct) | `FbxNodeRename`, `FbxNodeAlign`, `FbxNodeScale`, `FbxModelScale`, with `FileIdRebind` for the scenes and prefabs |
@@ -118,7 +119,7 @@ the open editor its edits back afterwards. An edit that was not saved into the F
 | No cameras, lights, patches or IK effectors | A game model has no use for them; Prepare's Scene Cleanup takes cameras and lights out |
 | Collision meshes carry the `_COL` suffix | `MeshNaming` finds them by it |
 | **No generic mesh names** (`Scene`, `Geometry`, `Default`, empty): a mesh is named as its node | Max resets mesh names to `Scene`; Unity needs a stable name to keep the mesh's ID |
-| No empty leaf dummies | Left behind by edits; Scene Cleanup takes them out unless something uses them |
+| No empty leaf dummies | Left behind by edits; Scene Cleanup takes them out unless something uses them or an animation moves them |
 | Hidden nodes are collision or nothing | A hidden render mesh is a forgotten one |
 
 ## 6. Skin
@@ -189,7 +190,20 @@ carry no transform:
 Who writes such a file today: Remesh & Bake, when it overwrites its source or saves a welded result with Normalize
 transform on (`RemeshExporter`, `FbxExport.ConvertNormalizedFile`, which throws when a node still has a transform). The
 rebuild bakes the transforms too, but its file keeps the exporter's centimetres and axes. A document edit changes no
-unit and no axis. An import into a live 3ds Max was never checked: its batch start hung on the day.
+unit and no axis.
+
+Prepare's Fix changes the unit alone (`FbxUnits`, the recipe's Convert to Metres): every length in the file's own records is
+divided (`FbxPolygonSplitFile.ConvertToMetres`: points, shapes, places and pivots, the skin's and the bind pose's matrices, the
+curves that move a node, cameras and lights), and nothing is baked, turned or exported again. So the import, which multiplied
+by the unit before, comes out the same with the same IDs. Before the file is replaced both versions are imported and compared; a
+difference leaves the file as it was. The clips are compared key by key, uncompressed, and with the animation imported for the
+trial where the model leaves it out. When the converted file does not import, or not with the same clips, the original is put
+back. A camera's near and far planes are divided twice: Unity's import counts the file's unit into
+them twice (value × unit² / 100, the unit in centimetres; measured on five units), so in another program they stand nearer than
+they did. The comparison is made without Mesh Compression, which rounds the normals anew at the
+import. Points are multiplied as floats, the way Unity's import does it; where Unity still numbers the vertices anew, the
+model passes if every face is found again and nothing keeps data by vertex number. A text or pre-2011 file, a constraint, a point cache and a model with Convert Units off
+are refused, and so is a model whose `.meta` holds another tool's hash of the file. An import into a live 3ds Max was never checked: its batch start hung on the day.
 
 ## 12. What a write must not break
 
@@ -245,13 +259,19 @@ Read this before changing any code that writes an FBX.
 16. UV1 written means Generate Lightmap UVs off, or Unity replaces it on the next import. That holds for the whole
     model: every other mesh's generated UV1 is written too, or the save is refused. What a new UV2 turned off in the
     import settings is remembered until a write puts the UV2 into the file (`UvTransferInputPreparation.Remember`).
-17. The marks for the next import (skip the sidecar, replay it once, a raw read) are files under
-    `Library/MeshLab/ImportMarks`: with Parallel Import the postprocessor runs in another process, where a static set is
-    empty.
-18. Raising `Uv2AssetPostprocessor.GetVersion` reimports every model of every project. At most once a release. Its order
-    (10000) is after Bakery's, so the sidecar's UV2 wins.
-19. Sidecar UV2 Mode on: the sidecar is replayed on every import. Off: once, for the import of the save. UV2 stays in
-    the sidecar after an overwrite, since Bakery may unwrap the model again.
+17. The marks for the next import (skip the sidecar, a raw read) are files under `Library/MeshLab/ImportMarks`: with
+    Parallel Import the postprocessor runs in another process, where a static set is empty. Without sidecars nobody
+    takes a mark: whoever gives one takes it back.
+18. `Uv2AssetPostprocessor` is a postprocessor only with the define `MESHLAB_SIDECAR_IMPORT`, which comes with Sidecar
+    UV2 Mode (`PostprocessorDefineManager`): Unity reimports every model of a project as a class with a method for models
+    comes or goes, so installing Mesh Lab must bring none (`ModelImportStepTests`). Raising its `GetVersion` does the
+    same in every project with sidecars. At most once a release. Its name and assembly are part of what Unity compares:
+    leave them. Its order (10000) is after Bakery's, so the sidecar's UV2 wins.
+19. Sidecar UV2 Mode on: the sidecar is replayed on every import. Off: the UV2 is put on the imported meshes once, right
+    after the import, on the main thread (`Uv2ForOneImport`); it is in the editor's memory and not in Unity's import
+    cache. UV2 stays in the sidecar after an overwrite, since Bakery may unwrap the model again. A new FBX
+    written over an earlier one shows its own UV1, not that of the sidecar left there, unless a mesh gets from the
+    sidecar a UV1 that the file does not have, or another channel alone (its AO): an import takes a sidecar whole or not.
 
 **The hierarchy.**
 
@@ -264,6 +284,32 @@ Read this before changing any code that writes an FBX.
     positions, triangles, normals, nothing else.
 23. A collision node's offset is baked into the mesh only after a trial import has shown the surface where it was
     (`FbxCollisionPlacement`), and the objects that use the mesh are kept in place (`CollisionConsumers`).
+24. A save may give a mesh other submeshes than it had: with Keep Quads the first triangle of a material is a submesh
+    of its own. The objects with materials of their own keep each on the faces it was on (`MaterialSlotConsumers`):
+    the prefabs after the import, the scenes' objects at the end of the save, when each shows the mesh it keeps. An
+    object that still shows a working copy keeps the copy's materials (`FbxSceneSaveGuard` puts them on the file's
+    submeshes for a scene's save). Only a mesh whose submeshes changed in number or kind is followed, and only with
+    Keep Quads. A submesh is known by its material, where two slots have one by its faces, and where those moved too
+    the lists stay as they are unless the mesh has a submesh more. The relink of such a save gives these objects the
+    mesh alone; everywhere else `FbxExport.ShowImported` gives them the model's materials with it. Not covered: a
+    write whose import failed. The next save finds the new submeshes already in the file and moves nothing.
+
+**The passes of the asset database.**
+
+25. Every call that changes a file of the project (an import, a deletion, a new folder) ends in a refresh of its own, and
+    in a large project a refresh with nothing to import holds the editor for over half a second. A save has two: the
+    tagged copy's import, and the written file's, in which the copy goes too (`ModelImportPass`, `FbxTempFolder`). The
+    copy's folder is made on disk and comes in with the copy.
+26. Whether a UV of a working mesh is an edit is read from the tagged copy (`FbxUvCompare`). An untagged copy is imported
+    for that only where the tags cannot tell: a value within 0.004 of the file's that is not equal to it, which may be
+    two that Unity joined (rule 9); lightmap UVs that Unity generates, which are in no file; a UV of the import that the
+    file has no set for, or whose values are not the file's, which a postprocessor of the project may make on every
+    import; and faces on one another that differ in that UV and not in UV0. A model with Mesh Compression is never asked
+    of the tags: Unity rounds all UV sets of a mesh by one range, and the tags, one of them, widen it. Which corners of
+    an edited UV are written is asked of the tagged copy too, not of the file, whose values the postprocessor changed;
+    of the file only where the untagged copy shows others than the tagged one.
+27. One model is imported in the editor's own process, also with Parallel Import on: the editor waits for the import
+    worker either way. Several models go to the workers together.
 
 **Refusing.** A write that cannot prove its result refuses the file before anything is written and names the node. What
 it refuses, so that nobody "fixes" one of these into a silent guess:

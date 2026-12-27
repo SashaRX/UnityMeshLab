@@ -46,7 +46,7 @@ pwsh -NoProfile -File .\Tools~\run-editmode-tests.ps1 `
   -TemplateProject 'D:\Unity\MeshLabTemplate' `
   -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' `
   -Output 'D:\Temp\MeshLab-Structure' `
-  -TestFilter 'SashaRX.UnityMeshLab.Tests.ProbeStructureLifecycleTests;SashaRX.UnityMeshLab.Tests.ProbeStructureShellTests' `
+  -TestFilter 'SashaRX.MeshLab.Tests.ProbeStructureLifecycleTests;SashaRX.MeshLab.Tests.ProbeStructureShellTests' `
   -TimeoutSeconds 1800
 ```
 
@@ -79,7 +79,7 @@ set the present limits (pull request 991). Three runs:
 |---|---|---|
 | `A` | the baseline | the two stair files of your checkout laid over it; failed assertions are evidence, not an error |
 | `B` | your checkout | the same |
-| `B-Probe` | your checkout | everything under `SashaRX.UnityMeshLab.Tests.Probe` |
+| `B-Probe` | your checkout | everything under `SashaRX.MeshLab.Tests.Probe` |
 
 Read the results in `C:\UST\t-<id>\`:
 

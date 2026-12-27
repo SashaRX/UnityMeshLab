@@ -155,7 +155,7 @@ baseline = 'CONTRACT_BASELINE_SHA'
 inventory = os.environ.get('MESHLAB_METRIC_INVENTORY_OUTPUT')
 test = ('FurnitureMetricExperimentCorpusTests.InventoryPrivateFurnitureCorpus' if inventory
         else 'SyntheticLodReferenceCorpusTests.MeasureChecksOnPrivateFurnitureCorpus')
-required = 'SashaRX.UnityMeshLab.Tests.' + test
+required = 'SashaRX.MeshLab.Tests.' + test
 seen = {'project': str(project), 'filter': args['-testFilter'],
         'faces': os.environ['MESHLAB_SYNTHETIC_REFERENCE_FACES'],
         'stress': os.environ['MESHLAB_SYNTHETIC_REFERENCE_STRESS'],
@@ -206,7 +206,7 @@ skipped = '1' if case_result == 'Skipped' else '0'
 failure = '<failure><message>Intentional fake Unity failure</message></failure>' if result == 'Failed' else ''
 xml = f'''<test-run result="{result}" total="2" passed="{passed}" failed="{failed}" skipped="{skipped}" inconclusive="0">
 <test-suite result="{result}" site="Child"><test-case fullname="{required}" result="{case_result}">{failure}</test-case>
-<test-case fullname="SashaRX.UnityMeshLab.Tests.FurnitureMetricExperimentTests.FakeHarnessCheck" result="Passed"/>
+<test-case fullname="SashaRX.MeshLab.Tests.FurnitureMetricExperimentTests.FakeHarnessCheck" result="Passed"/>
 </test-suite></test-run>'''
 pathlib.Path(args['-testResults']).write_text(xml)
 sys.exit(2 if result == 'Failed' else 0)

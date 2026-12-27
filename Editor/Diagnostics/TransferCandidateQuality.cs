@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One geometry-based score for projection candidates and the final shell.</summary>
     [Serializable]
@@ -56,7 +56,7 @@ namespace SashaRX.UnityMeshLab
         {
             var atlas = UvAtlasDiagnostics.Measure(UvAtlasDiagnostics.ShellGeometry(shell.faceIndices, triangles,
                 vertex => candidate.TryGetValue(vertex, out var point) ? point : default),
-                CancellationToken.None, comparisonBudget: 200000);
+                CancellationToken.None, comparisonBudget: GroupedShellTransfer.OverlapScanBudget(shell.faceIndices.Count));
             overlapPairs = atlas.pairs; overlapArea = atlas.pairAreaSum; overlapScanComplete = atlas.complete;
         }
 

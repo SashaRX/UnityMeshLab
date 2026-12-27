@@ -15,7 +15,7 @@ using UnityEngine.Animations;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class FbxNestedPrefabDropTests
     {

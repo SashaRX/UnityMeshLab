@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Geometry adjacency and UV ancestry are separate: a donor chart can
     /// have disconnected descendants, while an intentional detail keeps its layer.</summary>
@@ -29,14 +29,7 @@ namespace SashaRX.UnityMeshLab
         }
 
         internal static (Vector3, Vector3) Key(Vector3 a, Vector3 b)
-            => Compare(a, b) <= 0 ? (a, b) : (b, a);
-
-        static int Compare(Vector3 a, Vector3 b)
-        {
-            int order = a.x.CompareTo(b.x);
-            if (order == 0) order = a.y.CompareTo(b.y);
-            return order == 0 ? a.z.CompareTo(b.z) : order;
-        }
+            => MeshGeometry.ComparePositions(a, b) <= 0 ? (a, b) : (b, a);
 
         internal static Graph Build(ReverseUvTransfer.Surface[] surfaces, CancellationToken token)
         {

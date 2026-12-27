@@ -3,7 +3,7 @@
 // transfer, the sample points. One place, so the tab's file names a colour and never mixes one.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class FoliagePalette
     {

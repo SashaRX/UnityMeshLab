@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A place where Unity reads the probes: the centre of the player's capsule over ground the player reaches, or the point a
     // renderer lit by the probes takes its light at (the centre of its bounds, or its anchor). An object's own geometry is

@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class MeshLabModuleTests
     {
@@ -54,7 +54,7 @@ namespace SashaRX.UnityMeshLab.Tests
         public void RemovedTabIdInSettingsIsIgnored()
         {
             // UV1 Hierarchy (uv1_hierarchy) was removed with its type; a project that switched it off still names it.
-            Assert.IsNull(typeof(UvToolHub).Assembly.GetType("SashaRX.UnityMeshLab.UvPackHierarchyTool"));
+            Assert.IsNull(typeof(UvToolHub).Assembly.GetType("SashaRX.MeshLab.UvPackHierarchyTool"));
             var plain = new MeshLabModuleRegistry().CreateTools(ToolTypes, null);
             var stale = new MeshLabModuleRegistry(disabledTools: new[] { "uv1_hierarchy" }).CreateTools(ToolTypes, null);
             CollectionAssert.AreEqual(plain.Select(t => t.ToolId).ToList(), stale.Select(t => t.ToolId).ToList());
@@ -320,6 +320,28 @@ namespace SashaRX.UnityMeshLab.Tests
                 UnityEngine.Object.DestroyImmediate(rootA); UnityEngine.Object.DestroyImmediate(rootB);
                 if (meshA != null) UnityEngine.Object.DestroyImmediate(meshA);
                 if (meshB != null) UnityEngine.Object.DestroyImmediate(meshB);
+            }
+        }
+
+        [Test]
+        public void OnlyTheMeshesNothingShowsAreTakenAway()
+        {
+            var filtered = new GameObject("Filter");
+            var skinned = new GameObject("Skinned");
+            var meshes = new[] { new Mesh(), new Mesh(), new Mesh(), new Mesh() };
+            filtered.AddComponent<MeshFilter>().sharedMesh = meshes[0];
+            skinned.AddComponent<SkinnedMeshRenderer>().sharedMesh = meshes[1];
+            try
+            {
+                LodGroupUtility.DestroyUnshown(meshes);
+                CollectionAssert.AreEqual(new[] { true, true, false, false }, Array.ConvertAll(meshes, mesh => mesh != null));
+                LodGroupUtility.DestroyUnshown(Array.Empty<Mesh>());
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(filtered); UnityEngine.Object.DestroyImmediate(skinned);
+                foreach (var mesh in meshes)
+                    if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
             }
         }
 

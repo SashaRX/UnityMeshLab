@@ -10,7 +10,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class PrepareCollidersTests
     {
@@ -28,6 +28,8 @@ namespace SashaRX.UnityMeshLab.Tests
         {
             internal readonly Dictionary<string, string> bound = new Dictionary<string, string>();
             public string Unavailable => null;
+
+            public void Begin() { /* it looks no asset up: nothing to forget */ }
 
             public void Bind(PrepareContext context, GameObject host, string surface, string origin, string subject, PrepareReport report, bool apply)
             {
@@ -572,6 +574,25 @@ namespace SashaRX.UnityMeshLab.Tests
         }
 
         [Test]
+        public void Apply_TakesTheCollisionOutOfTheLodGroup_LeavingNoEmptyEntry()
+        {
+            var root = Root("Crate");
+            var body = Node(root, "Body_LOD0", Box("Body_LOD0", 2)).GetComponent<MeshRenderer>();
+            var far = Node(root, "Body_LOD1", Box("Body_LOD1", 2)).GetComponent<MeshRenderer>();
+            var main = Node(root, "Body_LOD0_COL", Box("Body_LOD0_COL", 2)).GetComponent<MeshRenderer>();
+            var other = Node(root, "Cap_LOD0_COL", Box("Cap_LOD0_COL", 1)).GetComponent<MeshRenderer>();
+            var group = root.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(0.5f, new Renderer[] { body, main, other }), new LOD(0.1f, new Renderer[] { far }) });
+
+            Apply(root, new ColliderStep());
+
+            var levels = group.GetLODs();
+            CollectionAssert.AreEqual(new Renderer[] { body }, levels[0].renderers, "the main one's node is gone, the other's renderer");
+            CollectionAssert.AreEqual(new Renderer[] { far }, levels[1].renderers);
+            Assert.AreEqual(0.5f, levels[0].screenRelativeTransitionHeight, 1e-4f);
+        }
+
+        [Test]
         public void Preview_ChangesNothing()
         {
             var root = Root("Bench");
@@ -786,6 +807,73 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreSame(available, node.GetComponent<PrepareTestSurface>()?.Material);
             Assert.AreEqual(1, node.GetComponents<MeshCollider>().Length);
             Assert.IsFalse(Apply(root, new ColliderStep(binding)).Changes);
+        }
+
+        [Test]
+        public void ComponentBinding_LooksEachSurfaceUpOnceAPassHoweverManyHullsNameIt()
+        {
+            var wood = Surface("Wood");
+            var root = Root("Fence");
+            for (int i = 0; i < 4; i++) Node(root, $"Board{i}_Wood_COL", Box($"Board{i}", 1 + i), new Vector3(i * 5, 1, 0));
+            Node(root, "Foot_Concrete_COL", Box("Foot", 1), new Vector3(-5, 1, 0));
+            Node(root, "Post_Concrete_COL", Box("Post", 1), new Vector3(-9, 1, 0));
+            var asked = new List<string>();
+            var binding = new ComponentSurfaceBinding(BindingSettings(), (type, name, near) => { asked.Add(name); return name == "Wood" ? wood : null; });
+            var step = new ColliderStep(binding);
+
+            var preview = PrepareRunner.Preview(PrepareTarget.ForSceneObject(root), new[] { step });
+
+            CollectionAssert.AreEquivalent(new[] { "Wood", "Concrete" }, asked, "one the project has none of is not looked for again either");
+            var lines = preview.Steps.Single().Report.Lines.Where(l => l.check == ComponentSurfaceBinding.Check).ToList();
+            Assert.AreEqual(4, lines.Count(l => l.level == PrepareLevel.Changed), preview.ToString());
+            Assert.AreEqual(2, lines.Count(l => l.level == PrepareLevel.Warning), preview.ToString());
+
+            PrepareRunner.Preview(PrepareTarget.ForSceneObject(root), new[] { step });
+            Assert.AreEqual(4, asked.Count, "the next pass looks again: the asset may have been made meanwhile");
+        }
+
+        [Test]
+        public void ComponentBinding_ReadsEachPartsOwnRenderMaterialsInTheHierarchysOrder()
+        {
+            var assets = new[] { Surface("Wood"), Surface("Metal") };
+            var root = Root("Bench");
+            Node(root, "Seat_LOD0", Box("Seat", 1), Vector3.up, RenderMaterial("M_Atlas"));
+            Node(root, "SEAT_LOD1", Box("Seat1", 1), Vector3.up, RenderMaterial("M_Wood_Oak"));
+            Node(root, "Seat_LOD2", Box("Seat2", 1), Vector3.up, RenderMaterial("M_Metal"));
+            Node(root, "Leg_LOD0", Box("Leg", 1), Vector3.up, RenderMaterial("M_Metal"));
+            var seat = Node(root, "Seat_COL", Box("Seat_COL", 1), Vector3.up);
+            var leg = Node(root, "Leg_COL", Box("Leg_COL", 1), Vector3.up);
+            var arm = Node(root, "Arm_COL", Box("Arm_COL", 1), Vector3.up);
+            var binding = new ComponentSurfaceBinding(BindingSettings(), (type, name, near) => assets.FirstOrDefault(a => a.name == name));
+
+            var result = Apply(root, new ColliderStep(binding));
+
+            Assert.AreEqual("Wood", seat.GetComponent<PrepareTestSurface>()?.Material.name, result.ToString());
+            Assert.AreEqual("Metal", leg.GetComponent<PrepareTestSurface>()?.Material.name, result.ToString());
+            Assert.IsNull(arm.GetComponent<PrepareTestSurface>(), "no render node is of that part: " + result);
+        }
+
+        [Test]
+        public void ComponentBinding_FindsAPrivateFieldAndMissesAnUnknownOne_EachTimeItIsAsked()
+        {
+            var unknown = BindingSettings();
+            unknown.field = "_colour";
+            for (int i = 0; i < 2; i++)
+            {
+                Assert.IsNull(new ComponentSurfaceBinding(BindingSettings()).Unavailable);
+                StringAssert.Contains("no serialized field", new ComponentSurfaceBinding(unknown).Unavailable);
+            }
+        }
+
+        [Test]
+        public void FindType_GivesTheSameAnswerAskedAgain_AndKeepsTheBaseTypeApart()
+        {
+            foreach (string name in new[] { typeof(PrepareTestSurface).FullName, " " + nameof(PrepareTestSurface) + " " })
+                for (int i = 0; i < 2; i++)
+                {
+                    Assert.AreEqual(typeof(PrepareTestSurface), ComponentSurfaceBinding.FindType(name, typeof(Component)));
+                    Assert.IsNull(ComponentSurfaceBinding.FindType(name, typeof(ScriptableObject)), "a component is no asset type");
+                }
         }
 
         [Test]

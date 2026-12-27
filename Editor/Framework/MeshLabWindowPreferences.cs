@@ -2,7 +2,7 @@ using System;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // UI preferences are personal and project-specific, never scene or package assets.
     internal static class MeshLabWindowPreferences

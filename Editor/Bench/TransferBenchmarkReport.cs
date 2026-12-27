@@ -4,7 +4,7 @@ using System.Net;
 using System.Text;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class TransferBenchmarkReport
     {

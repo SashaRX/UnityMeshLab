@@ -2,12 +2,12 @@ using System.Collections.Generic;
 using System.Reflection;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class BenchmarkSweepTests
     {
         static System.Type SweepType =>
-            typeof(UvShellExtractor).Assembly.GetType("SashaRX.UnityMeshLab.BenchmarkSweep");
+            typeof(UvShellExtractor).Assembly.GetType("SashaRX.MeshLab.BenchmarkSweep");
 
         static string EscapeCsv(string value)
         {

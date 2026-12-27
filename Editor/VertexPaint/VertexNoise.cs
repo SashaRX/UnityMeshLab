@@ -1,7 +1,7 @@
 // VertexNoise.cs — the vertex paint library's 3D gradient noise, deterministic and thread-safe.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>3D gradient noise (Perlin's improved noise) and its octaves, deterministic and thread-safe.</summary>
     internal static class VertexNoise

@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Rooms calculated one at a time, put back together. Each run places the room's own probes and the far side of its openings;
     // the neighbour's run places the same far-side spots as its own, a few centimetres off (its grid is anchored at its own walls).

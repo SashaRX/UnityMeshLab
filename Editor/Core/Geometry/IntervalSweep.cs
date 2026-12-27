@@ -1,6 +1,6 @@
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The pairs of boxes that can overlap, found by sorting them along one axis and sweeping:

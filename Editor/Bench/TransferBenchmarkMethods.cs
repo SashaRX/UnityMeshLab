@@ -4,7 +4,7 @@ using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Comparison baselines only; these do not alter the production transfer strategy.</summary>
     internal static class TransferBenchmarkMethods

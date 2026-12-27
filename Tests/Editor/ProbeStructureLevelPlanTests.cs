@@ -12,7 +12,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Opt-in, real Level_Plan evidence. The runner supplies an isolated physical copy; no result is applied, no
     // LightProbeGroup is edited, and no scene is saved. Both feature modes run the same StartCalculation entry point.
@@ -56,6 +56,8 @@ namespace SashaRX.UnityMeshLab.Tests
             var originalActive = SceneManager.GetActiveScene();
             string preferenceKey = MeshLabWindowPreferences.Key("LightProbes");
             string preferences = EditorPrefs.HasKey(preferenceKey) ? EditorPrefs.GetString(preferenceKey) : null;
+            // Areas an older version kept under Library/ go into the project first: they are among the bytes put back at the end.
+            ProbeAreaSet.Load(scenePath);
             string areaPath = ProbeDraft.PathFor(ProbeAreaSet.Folder, scenePath);
             byte[] areaBytes = File.Exists(areaPath) ? File.ReadAllBytes(areaPath) : null;
             string sceneHash = HashFile(scenePath);

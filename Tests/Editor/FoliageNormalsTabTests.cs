@@ -12,9 +12,9 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 using Regex = System.Text.RegularExpressions.Regex;
-using Stage = SashaRX.UnityMeshLab.FoliageNormalsPipeline.Stage;
+using Stage = SashaRX.MeshLab.FoliageNormalsPipeline.Stage;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class FoliageNormalsTabTests
     {

@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Autodesk.Fbx;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Turns extracted embedded media into durable external references before a save.</summary>
     internal static class FbxExternalMedia

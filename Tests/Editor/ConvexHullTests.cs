@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The one convex hull: its corners are points of the set, its triangles face outwards, every
     // point of the set lies inside; a set without volume has no hull.

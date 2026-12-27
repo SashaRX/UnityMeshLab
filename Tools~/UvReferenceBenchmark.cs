@@ -13,13 +13,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 
 public static class UvReferenceBenchmark
 {
     const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
     static readonly Assembly Assembly = typeof(RemeshSettings).Assembly;
-    static readonly Type Native = Assembly.GetType("SashaRX.UnityMeshLab.RemeshNative");
+    static readonly Type Native = Assembly.GetType("SashaRX.MeshLab.RemeshNative");
     static object Get(object g, string n) => g.GetType().GetField(n, Flags).GetValue(g);
     static void Set(object g, string n, object value) => g.GetType().GetField(n, Flags).SetValue(g, value);
 
@@ -31,7 +31,7 @@ public static class UvReferenceBenchmark
 
     static int[] Charts(Vector3[] p, Vector2[] uv, int[] ix, out int count)
     {
-        var slots = (int[])typeof(UvtLog).Assembly.GetType("SashaRX.UnityMeshLab.MeshGeometry").GetMethod("WeldPositions", Flags)
+        var slots = (int[])typeof(UvtLog).Assembly.GetType("SashaRX.MeshLab.MeshGeometry").GetMethod("WeldPositions", Flags)
             .Invoke(null, new object[] { p, 0 });
         int[] parent = Enumerable.Range(0, ix.Length / 3).ToArray();
         var edges = new Dictionary<(int, int), List<(int face, int a, int b)>>();
@@ -117,7 +117,7 @@ public static class UvReferenceBenchmark
                 foreach (var n in mesh.normals) { writer.Write(n.x); writer.Write(n.y); writer.Write(n.z); }
             typeof(UvtLog).GetField("_cachedLevel", Flags).SetValue(null, UvtLog.Level.Info);
             _ = UvtLog.EnabledCategories;
-            var diagnostics = Assembly.GetType("SashaRX.UnityMeshLab.UvAtlasDiagnostics");
+            var diagnostics = Assembly.GetType("SashaRX.MeshLab.UvAtlasDiagnostics");
             diagnostics.GetMethod("Log", Flags).Invoke(null, new object[] { reference, name + " artist", CancellationToken.None, false });
             var input = Activator.CreateInstance(Native.GetNestedType("IndexedMesh", Flags), true);
             Set(input, "positions", p); Set(input, "indices", ix);

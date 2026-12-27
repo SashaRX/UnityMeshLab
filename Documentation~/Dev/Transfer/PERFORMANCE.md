@@ -314,7 +314,7 @@ fixture paths are:
 
 Set `MESHLAB_PAIRED_TRANSFER_OUTPUT` to a fresh output directory and run the
 EditMode filter
-`SashaRX.UnityMeshLab.Tests.PreviewLodSwitchTests.FrozenForwardReverseComparison.*32`.
+`SashaRX.MeshLab.Tests.PreviewLodSwitchTests.FrozenForwardReverseComparison.*32`.
 Exactly three cases must pass; a zero-test or skipped run is not a benchmark.
 Each case runs ordinary Transfer, then both reverse overlap policies on detached
 copies of the same forward result. Inputs and original FBX mesh streams are

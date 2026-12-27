@@ -5,14 +5,14 @@ using System.Reflection;
 using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 public static class SourceSignalsCapture {
  const BindingFlags F=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static|BindingFlags.Instance;
  static readonly Assembly A=typeof(RemeshSettings).Assembly;
  static object Get(object g,string n)=>g.GetType().GetField(n,F).GetValue(g);
  public static void Run(){GameObject root=null;try{
   root=UnityEngine.Object.Instantiate(AssetDatabase.LoadAssetAtPath<GameObject>(Environment.GetEnvironmentVariable("MESHLAB_SIGNAL_SOURCE_ASSET") ?? "Assets/Bust.fbx"));
-  var capture=A.GetType("SashaRX.UnityMeshLab.RemeshSource").GetMethod("Capture",F,null,new[]{typeof(Matrix4x4),typeof(IList<Renderer>),typeof(bool),typeof(bool),typeof(bool),typeof(RemeshSettings),typeof(bool)},null);
+  var capture=A.GetType("SashaRX.MeshLab.RemeshSource").GetMethod("Capture",F,null,new[]{typeof(Matrix4x4),typeof(IList<Renderer>),typeof(bool),typeof(bool),typeof(bool),typeof(RemeshSettings),typeof(bool)},null);
   var source=capture.Invoke(null,new object[]{root.transform.worldToLocalMatrix,root.GetComponentsInChildren<Renderer>(),true,true,false,null,false});
   var p=(Vector3[])Get(source,"positions");var n=(Vector3[])Get(source,"normals");var ix=(int[])Get(source,"indices");
   Vector3 low=p[0],high=p[0];foreach(var v in p){low=Vector3.Min(low,v);high=Vector3.Max(high,v);}float size=(high-low).magnitude;var center=(high+low)*.5f;

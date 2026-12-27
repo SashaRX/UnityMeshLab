@@ -7,7 +7,7 @@
 // root's scale aside); one made from a model is held to that model's file checks too (import
 // scale, units, smoothing groups, concave polygons), and one that is not lists none of them.
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class ValidateStep : ICheckStep
     {

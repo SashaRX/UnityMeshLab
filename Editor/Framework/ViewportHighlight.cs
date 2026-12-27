@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Shared semantics for the UV canvas and every 3D tool overlay.</summary>
     internal static class ViewportHighlight

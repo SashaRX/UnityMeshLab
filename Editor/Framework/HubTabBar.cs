@@ -6,7 +6,7 @@
 // a menu of every tab at the row's end).
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class HubTabBar
     {

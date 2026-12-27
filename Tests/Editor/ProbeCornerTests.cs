@@ -8,7 +8,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A street between two buildings and the probes the open space gets round it: the light a player takes walking round a
     // corner, through a door and under a deck, against the light that is there.

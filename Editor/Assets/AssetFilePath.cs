@@ -1,7 +1,7 @@
 // AssetFilePath.cs — where an asset path's file is on disk: a package's assets
 // (Packages/<name>/...) live in the package's own folder, wherever it is resolved.
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class AssetFilePath
     {

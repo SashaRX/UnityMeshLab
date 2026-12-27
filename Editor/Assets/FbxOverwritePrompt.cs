@@ -18,7 +18,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>One file a save would overwrite, and whether it is picked.</summary>
     internal sealed class FbxOverwriteRow

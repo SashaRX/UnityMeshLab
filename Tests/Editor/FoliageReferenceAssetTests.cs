@@ -9,7 +9,7 @@ using UnityEngine;
 using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Opt-in fixture for a user-provided model. No third-party model is distributed
     // with the package; ImportPackage keeps import work inside the test project.

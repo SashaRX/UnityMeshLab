@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab {
+namespace SashaRX.MeshLab {
     /// <summary>
     /// The foil alternative to the xatlas unwrap of Remesh &amp; Bake's Unwrap stage. foil returns a UV per
     /// corner; this turns it into the same split-vertex geometry the xatlas path returns (positions, averaged

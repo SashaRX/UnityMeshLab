@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A mesh's elements: the pieces of its surface that touch nowhere, numbered in the order of
     // their first triangle, each taken out as a mesh of its own or left in what is the rest.

@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Union used only by the packing proxy. LOD descendants and
     /// intentional overlays reserve pixels once; actual shell corners are never

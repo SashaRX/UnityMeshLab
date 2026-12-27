@@ -3,7 +3,7 @@ using Unity.Burst;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // ProbeGeometryIndex's rays and nearest-surface queries compiled by Burst: TriangleBvh.RaycastInGroups and
     // FindNearestInGroups step for step (the same nodes in the same order, the nearer child first), so each query gets the

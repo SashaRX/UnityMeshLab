@@ -1,6 +1,6 @@
 {
   "name": "SashaRX.UnityMeshLab.Probes",
-  "rootNamespace": "SashaRX.UnityMeshLab",
+  "rootNamespace": "SashaRX.MeshLab",
   "references": [
     "SashaRX.UnityMeshLab.Core"
   ],

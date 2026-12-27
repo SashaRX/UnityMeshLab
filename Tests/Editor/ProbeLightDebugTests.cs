@@ -6,7 +6,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The light debug dump: a cubemap's faces are read back as their mean colours, and the export writes its files for
     // whatever scene is open without changing it.

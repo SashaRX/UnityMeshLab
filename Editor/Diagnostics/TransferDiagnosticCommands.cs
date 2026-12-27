@@ -4,7 +4,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Menu entry points can also be invoked through Unity MCP execute_menu_item.</summary>
     internal static class TransferDiagnosticCommands

@@ -51,7 +51,7 @@
 В C# команда занимает одну строку и вызывается в главном потоке редактора. Ответ приходит в JSON:
 
 ```csharp
-string answer = SashaRX.UnityMeshLab.MeshLabAgent.Run("model.validate", "{\"models\": [\"Assets/Props\"]}");
+string answer = SashaRX.MeshLab.MeshLabAgent.Run("model.validate", "{\"models\": [\"Assets/Props\"]}");
 ```
 
 Команда, которой нужно больше времени, отвечает `"state": "running"` и даёт `run`: спрашивайте о ней через `MeshLabAgent.Status(run)`, останавливайте через `MeshLabAgent.Cancel(run)`.
@@ -59,7 +59,7 @@ string answer = SashaRX.UnityMeshLab.MeshLabAgent.Run("model.validate", "{\"mode
 Без открытого редактора, для сервера сборки:
 
 ```
-Unity -batchmode -projectPath <проект> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json
+Unity -batchmode -projectPath <проект> -executeMethod SashaRX.MeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json
 ```
 
 Оба файла ищутся в папке проекта Unity: если запускаете Unity из другого места, указывайте полные пути. Не добавляйте `-quit`, с ним команде будет отказано: редактор закроется сам. Код завершения 0 значит, что сделано всё, 1 — что не всё, 2 — что команде отказано.

@@ -4,7 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using UnityEngine.Profiling;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Where the time of a calculation goes, summed per phase over a run: Unity's tetrahedralization, the lookup of the
     // tetrahedra, the predictor of thinning and optimisation, the use points' check and the edges through walls. A phase that

@@ -83,7 +83,7 @@ finally { PrefabUtility.UnloadPrefabContents(contents); }
 ## Meshes
 
 - `sharedMesh`, never `MeshFilter.mesh`: in edit mode it makes a copy that nobody destroys.
-- The mesh of an imported model is never changed. Copy it, change the copy, assign the copy with Undo. For a mesh of the model shown in the window `MeshHygieneUtility.PrepareWritable` does this, a mesh that other renderers share included.
+- The mesh of an imported model is never changed. Copy it, change the copy, assign the copy with Undo. For a mesh of the model shown in the window `MeshHygieneUtility.PrepareWritable` does this, a mesh that other renderers share included; a fix of many meshes goes through `MeshEditBatch`, a copy a step of the job and all of them put in place in its last step.
 - A mesh the package made (a working copy, a preview, a stage's result) is destroyed when it is replaced or its owner goes, unless a scene object, an asset or an undo step still uses it.
 - `RestoreWorkingMeshes()` runs before the LODGroup context is cleared or changed: until then the scene's renderers show working meshes.
 

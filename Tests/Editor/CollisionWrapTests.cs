@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A collider as a shell wrapped around the model: one closed skin over parts that pass through
     // each other, nothing of what lies inside, small pieces left out, no farther from the model

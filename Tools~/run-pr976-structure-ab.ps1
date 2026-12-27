@@ -165,7 +165,7 @@ try {
         [Environment]::SetEnvironmentVariable('MESHLAB_STRUCTURE_MODE', $mode, 'Process')
         [Environment]::SetEnvironmentVariable('MESHLAB_STRUCTURE_OUTPUT', $output, 'Process')
         & $runner -Root $root -TemplateProject $template -UnityPath $unity -Output $output `
-            -TestFilter 'SashaRX.UnityMeshLab.Tests.ProbeStructureLevelPlanTests.NineDetectedRoomsCompleteTheCalculationWithoutChangingTheScene' `
+            -TestFilter 'SashaRX.MeshLab.Tests.ProbeStructureLevelPlanTests.NineDetectedRoomsCompleteTheCalculationWithoutChangingTheScene' `
             -TimeoutSeconds $TimeoutSeconds -WorkRoot $work
         [xml]$xml = Get-Content -LiteralPath (Join-Path $output 'tests.xml') -Raw
         $cases = @($xml.SelectNodes('//test-case'))

@@ -12,7 +12,7 @@ using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The test adapter presses the real Calculate action and advances its actual UiJob and ProbeRun. It never supplies
     // a scope, a room list or a calculation result. Only inputs (test geometry, preferences and project rules) are arranged.
@@ -305,7 +305,7 @@ namespace SashaRX.UnityMeshLab.Tests
                     Assert.IsTrue(System.Threading.Tasks.Task.WaitAll(ProbeDraft.ReadsAheadRunning(), TimeSpan.FromSeconds(10)), "A draft read-ahead did not stop.");
                     foreach (string path in paths)
                     {
-                        foreach (string cache in new[] { ProbeDraft.PathFor(ProbeAreaSet.Folder, path), ProbeDraft.PathFor(ProbeDraft.Folder, path) })
+                        foreach (string cache in new[] { ProbeDraft.PathFor(ProbeAreaSet.Folder, path), ProbeAreaSet.PendingPath(ProbeAreaSet.LocalFolder, path), ProbeDraft.PathFor(ProbeDraft.Folder, path) })
                             if (File.Exists(cache)) File.Delete(cache);
                     }
                     AssetDatabase.DeleteAsset(folder);

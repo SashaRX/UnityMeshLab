@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Bakery is optional: read its serialized components on the main thread without referencing its assemblies.
     internal static class ProbeBakeryLights

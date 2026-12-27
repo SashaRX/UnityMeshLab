@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Bounded disk decomposition by continuous planar arcs, including
     /// parallel planes. No inferred apex, donor movement or triangular fan fallback.</summary>

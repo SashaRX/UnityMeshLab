@@ -5,7 +5,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The guide beside the tabs: its Markdown read, a lesson taken step by step, a control found by its words.
     public class GuideTests

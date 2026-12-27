@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The measure the placements are compared by: an object lit by the probes takes its light at a point inside it, so its own
     // surfaces are no wall between it and the probes; any other separating surface still is.

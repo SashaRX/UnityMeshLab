@@ -4,7 +4,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.Rendering;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // After a bake: how well each baked probe is told by the probes around it. A probe is taken out and the light at its place
     // interpolated the way Unity does it, over the tetrahedron of the others that holds the place; the difference against its own

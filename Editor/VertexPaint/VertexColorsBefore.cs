@@ -14,7 +14,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class VertexColorsBefore
     {

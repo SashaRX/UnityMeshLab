@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Runs on captured arrays after projection/blending and before boundary splitting/tangents.
     internal static class FoliageNormalRelaxation

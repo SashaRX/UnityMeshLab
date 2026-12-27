@@ -6,7 +6,7 @@ using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A Vertex AO bake of many meshes goes in parts split in space, each with the occluders near its own meshes,
     // so a scene-sized selection is not refused for gathering every occluder around every target at once.

@@ -4,7 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A preview swaps a prefab instance's materials. A tool that records the renderer while it is
     // on (an Undo record, a prefab-modification record) records the preview's material as the
@@ -202,6 +202,33 @@ namespace SashaRX.UnityMeshLab.Tests
             using (CheckerTexturePreview.BatchReleases())
             {
                 ShellColorModelPreview.Restore();
+                Assert.IsTrue(clone != null, "The copy is kept until the batch's releases ran.");
+            }
+
+            Assert.IsTrue(clone == null, "The copy is destroyed once its override is released.");
+            Assert.AreEqual(authoredMesh, filter.sharedMesh);
+            Assert.IsFalse(PrefabUtility.GetPropertyModifications(instance).Any(m => m.target == source && m.propertyPath == "m_Mesh"),
+                "No override is left on the mesh, pointing at the copy or at nothing.");
+        }
+
+        [Test]
+        public void LodSetupsCopyLivesUntilTheBatchReleasedItsOverride()
+        {
+            var filter = instance.GetComponent<MeshFilter>();
+            var authoredMesh = filter.sharedMesh;
+            var ctx = new UvToolContext();
+            ctx.MeshEntries.Add(new MeshEntry { originalMesh = authoredMesh, fbxMesh = authoredMesh, meshFilter = filter, renderer = Renderer });
+            using var preview = new PrefabBuilderPreview();
+            preview.ActivateVertexColorPreview(ctx);
+            var clone = filter.sharedMesh;
+            Assert.AreNotSame(authoredMesh, clone, "The preview shows its own coloured copy.");
+            Undo.RecordObject(filter, "Edit while previewed");
+            PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
+            var source = PrefabUtility.GetCorrespondingObjectFromSource(filter);
+
+            using (CheckerTexturePreview.BatchReleases())
+            {
+                preview.Restore();
                 Assert.IsTrue(clone != null, "The copy is kept until the batch's releases ran.");
             }
 

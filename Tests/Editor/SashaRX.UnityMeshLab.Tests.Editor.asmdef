@@ -1,6 +1,6 @@
 {
   "name": "SashaRX.UnityMeshLab.Tests.Editor",
-  "rootNamespace": "SashaRX.UnityMeshLab.Tests",
+  "rootNamespace": "SashaRX.MeshLab.Tests",
   "references": [
     "SashaRX.UnityMeshLab.Editor",
     "SashaRX.UnityMeshLab.Core",

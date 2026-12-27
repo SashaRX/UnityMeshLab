@@ -6,7 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A LODGroup whose first LOD holds meshes of several names is judged a part per name (VisibilityScene.Listing.Parts):
     // a fence's back panel gets a verdict of its own, with its meshes of the same name in the later LODs, and what the parts

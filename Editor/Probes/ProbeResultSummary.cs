@@ -6,7 +6,7 @@ using System.Globalization;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // What a probe of the result is there for, as few classes as a person tells apart by colour. A class is what the probe
     // does for the light, whichever calculation placed it: a room's and the open space's probes share the classes.

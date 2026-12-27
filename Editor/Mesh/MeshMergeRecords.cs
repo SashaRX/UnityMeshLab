@@ -5,7 +5,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// What a Merge Same-Material of FBX-backed renderers made, by its merged mesh: the file, the
@@ -62,8 +62,6 @@ namespace SashaRX.UnityMeshLab
         }
 
         [SerializeField] List<Record> records = new List<Record>();
-
-        internal static int Count => instance.records.Count;
 
         /// <summary>Records <paramref name="record"/> for its merged mesh, replacing an earlier record of that mesh.</summary>
         internal static void Add(Record record)

@@ -18,7 +18,7 @@ using UnityEditor;
 using UnityEditor.Presets;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class PresetStep : IImporterStep
     {

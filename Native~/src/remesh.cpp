@@ -63,18 +63,18 @@ int ValidateMesh(const float* positions, uint32_t vertexCount, const uint32_t* i
 int Voxelize(const float* positions, uint32_t vertexCount, const uint32_t* indices, uint32_t indexCount,
     int resolution, unsigned int opts, PosMesh& out)
 {
-    size_t count = meshopt_remesh(nullptr, 0, indices, indexCount, positions, vertexCount, 12, resolution, opts);
+    // One call with room for the whole budget: asked for the count alone, the remesher does nearly all of its work,
+    // which the call that takes the triangles then repeats. Left uninitialized, so only the pages it fills are used;
+    // past the room it writes nothing and counts on.
+    std::unique_ptr<float[]> corners(new float[MaxTriangles * 9]);
+    const size_t count = meshopt_remesh(corners.get(), MaxTriangles, indices, indexCount, positions, vertexCount, 12, resolution, opts);
     if (!count) return Empty;
     if (count > MaxTriangles) return Budget;
-    std::vector<float> corners(count * 9);
-    count = meshopt_remesh(corners.data(), count, indices, indexCount, positions, vertexCount, 12, resolution, opts);
-    if (!count) return Empty;
-    corners.resize(count * 9);
     std::vector<unsigned int> remap(count * 3);
-    size_t unique = meshopt_generateVertexRemap(remap.data(), nullptr, count * 3, corners.data(), count * 3, 12);
+    size_t unique = meshopt_generateVertexRemap(remap.data(), nullptr, count * 3, corners.get(), count * 3, 12);
     out.pos.resize(unique * 3);
     out.idx.resize(count * 3);
-    meshopt_remapVertexBuffer(out.pos.data(), corners.data(), count * 3, 12, remap.data());
+    meshopt_remapVertexBuffer(out.pos.data(), corners.get(), count * 3, 12, remap.data());
     meshopt_remapIndexBuffer(out.idx.data(), nullptr, count * 3, remap.data());
     return Ok;
 }

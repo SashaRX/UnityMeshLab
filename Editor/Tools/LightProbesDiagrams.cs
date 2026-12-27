@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using static System.FormattableString;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The rules the pictures are drawn by, as pure data.
     internal static class ProbePicture

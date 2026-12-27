@@ -57,7 +57,7 @@ limits execution time and terminates only the process it started on timeout.
 ```
 
 The underlying entry point is
-`-batchmode -executeMethod SashaRX.UnityMeshLab.TransferBenchmarkCommands.RunBatch
+`-batchmode -executeMethod SashaRX.MeshLab.TransferBenchmarkCommands.RunBatch
 -meshLabTransferBench <config.json>`. **Do not pass `-quit`**: the async entry point
 exits after saving. Without a config it runs the synthetic corpus. Exit 0 means
 all requested comparisons completed with deterministic UV2/mapping and unchanged

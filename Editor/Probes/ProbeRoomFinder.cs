@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A place the geometry reads as inside a room (ProbePlaceKind.Room: a ceiling over it, walls on most sides, little sky):
     // its column on the open space's grid and its floor and ceiling.

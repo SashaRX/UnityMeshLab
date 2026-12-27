@@ -36,7 +36,7 @@ Self-hosted runners, because Unity no longer activates a Personal licence by han
 ```powershell
 pwsh -File .\Tools~\run-editmode-tests.ps1 -Root . -TemplateProject <template> `
     -UnityPath 'C:\Program Files\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe' `
-    -Output D:\Temp\EditMode -TestFilter SashaRX.UnityMeshLab.Tests.MeshNamingTests
+    -Output D:\Temp\EditMode -TestFilter SashaRX.MeshLab.Tests.MeshNamingTests
 ```
 
 The script copies the package into a project of its own; the checkout and the template stay as they are.

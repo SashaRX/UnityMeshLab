@@ -6,7 +6,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The probes' Burst kernels (Editor/Burst, when com.unity.burst is in the project) against the managed walk: the same
     // triangle, the same distance and the same point, bit for bit, query for query.
@@ -14,7 +14,7 @@ namespace SashaRX.UnityMeshLab.Tests
     {
         private static IDisposable CompilerScope() => ProbeRayAcceleration.beginTestScope?.Invoke();
 
-        // The indexes here hold the kernel to the managed walk: Embree, which answers first where its plugin loads, stays off.
+        // The indexes here hold the kernel to the managed walk: the meshlab-rays plugin, which answers first where it loads, stays off.
         private bool _useNative;
 
         [SetUp]

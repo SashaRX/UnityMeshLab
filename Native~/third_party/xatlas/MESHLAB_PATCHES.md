@@ -92,14 +92,17 @@ An atlas without a resolution limit stops at 2^32 pixels: the pack returns false
 and the bridge reports `kPackAtlasTooLarge` instead of growing a bit image past
 2 GB.
 
-`s_meshLabStop`, raised by `xatlasRequestStop` from any thread, is checked per chart,
-per rasterized face, per row of the brute-force scan and of the bilinear expansion,
-per random attempt, after each location search and while utilization is counted, so
-a pack ends within one of those steps. UV chart computation checks it per face, and
-the bridge's progress callback reports it to the 3D chart computation. A stopped pack
-returns false and leaves no output; `xatlasCreate` clears the request.
-`tests/pack_stop_test.cpp` stops a long brute-force pack from another thread and
-checks the size limit.
+`Context::meshLabStop` points at a flag of the atlas's owner, null for an atlas nobody
+stops. The bridge gives its own atlas one, raised by `xatlasRequestStop` from any thread;
+the atlas an unwrap of `src/remesh.cpp` makes has none, so a stopped pack never reaches
+it. The flag is checked per chart, per rasterized face, per row of the brute-force scan
+and of the bilinear expansion, per random attempt, after each location search and while
+utilization is counted, so a pack ends within one of those steps. UV chart computation
+checks it per face, and the bridge's progress callback reports it to the 3D chart
+computation. A stopped pack returns false and leaves no output; `xatlasCreate` clears
+the request.
+`tests/pack_stop_test.cpp` stops a long brute-force pack from another thread, unwraps a
+mesh while the request stands and checks the size limit.
 
 ## Waking the workers at shutdown
 

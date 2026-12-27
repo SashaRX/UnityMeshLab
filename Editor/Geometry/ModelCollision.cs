@@ -9,7 +9,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>What making a model's collision came to.</summary>
     internal sealed class ModelCollision
@@ -53,6 +53,27 @@ namespace SashaRX.UnityMeshLab
                 return true;
             }
             return false;
+        }
+
+        /// <summary>
+        /// Why collision by <paramref name="plan"/> cannot be made of the model at <paramref name="modelPath"/> or written into
+        /// its FBX, as far as its hierarchy tells before the making starts; null when nothing speaks against it.
+        /// <paramref name="rootMeshGetsNode"/>: Preserve Hierarchy is turned on before the making, so a mesh on the model's
+        /// root is none by then.
+        /// </summary>
+        internal static string Refusal(string modelPath, CollisionPlan.Model plan, bool rootMeshGetsNode = false)
+        {
+            var asset = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
+            if (asset == null) return null;
+            int groups = asset.GetComponentsInChildren<LODGroup>(true).Length;
+            if (groups > 1) return ModelInstance.SeveralGroups(groups, "a collider");
+            // The FBX's only top-level node is the model's root itself: the write puts no node beside it (FbxStructureWrite).
+            if (!rootMeshGetsNode && !MeshNaming.IsCollision(asset.name) && asset.GetComponent<MeshRenderer>() != null
+                && asset.TryGetComponent(out MeshFilter filter) && filter.sharedMesh != null
+                && CollisionPlan.Resolve(plan, "").method != CollisionPlan.Method.None)
+                return $"its mesh is on the model's root ('{asset.name}'), which stands for the file: collision is written beside a node under it. "
+                    + "Turn on Preserve Hierarchy in the FBX's import settings, which makes the mesh a node of its own";
+            return null;
         }
     }
 }

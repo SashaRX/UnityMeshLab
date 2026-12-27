@@ -9,7 +9,7 @@ using System.Linq;
 using System.Text;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class FbxPolygonSplitFileTests
     {
@@ -518,7 +518,7 @@ namespace SashaRX.UnityMeshLab.Tests
     }
 }
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
     /// <summary>Which corners get a control point of their own for a nearby lightmap seam.</summary>

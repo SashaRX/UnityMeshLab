@@ -9,7 +9,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class FileIdRebind
     {
@@ -42,6 +42,27 @@ namespace SashaRX.UnityMeshLab
             const string CachePath = "Library/MeshLab/ReferenceIndex.bin";
             static readonly object gate = new object();
             static ReferenceIndex shared;
+
+            static int saves, listings;
+
+            /// <summary>Counts the saves of files the index lists: Unity's own as it begins one, and those written here as text.</summary>
+            internal static int Saves => Volatile.Read(ref saves);
+
+            /// <summary>How often Assets/ was listed in this session.</summary>
+            internal static int Listings => Volatile.Read(ref listings);
+
+            /// <summary>To be called after a file the index lists was written without Unity's asset save.</summary>
+            internal static void Saved() => Interlocked.Increment(ref saves);
+
+            // Told by Unity of every asset, prefab and scene it is about to write: it finds the method by its name.
+            internal sealed class UnitySaves : UnityEditor.AssetModificationProcessor
+            {
+                internal static string[] OnWillSaveAssets(string[] paths)
+                {
+                    if (paths != null && paths.Any(Indexed)) Saved();
+                    return paths;
+                }
+            }
 
             readonly Dictionary<string, Entry> entries = new Dictionary<string, Entry>(StringComparer.Ordinal);
             Dictionary<string, string> fileOf;
@@ -80,8 +101,6 @@ namespace SashaRX.UnityMeshLab
             }
 
             internal bool TryGet(string file, out Entry entry) => entries.TryGetValue(file, out entry);
-
-            internal IEnumerable<string> BinaryFiles => entries.Where(e => e.Value.binary).Select(e => e.Key);
 
             /// <summary>The binary files whose names have not been read from the asset database yet, with their stamps.</summary>
             internal List<(string file, (long, long) stamp)> BinaryUnread()
@@ -147,6 +166,25 @@ namespace SashaRX.UnityMeshLab
                         if (users.Add(file) && entries[file].guid is string g && reached.Add(g)) pending.Enqueue(g);
                 }
                 return users;
+            }
+
+            /// <summary>
+            /// The files ending in one of <paramref name="extensions"/> that <paramref name="files"/> name, directly or through
+            /// one another.
+            /// </summary>
+            internal HashSet<string> Named(IEnumerable<string> files, string[] extensions)
+            {
+                Index();
+                var named = new HashSet<string>(StringComparer.Ordinal);
+                var pending = new Queue<string>(files);
+                while (pending.Count > 0)
+                {
+                    if (!entries.TryGetValue(pending.Dequeue(), out var entry)) continue;
+                    foreach (string g in entry.names)
+                        if (fileOf.TryGetValue(g, out string next) && extensions.Any(e => next.EndsWith(e, StringComparison.OrdinalIgnoreCase)) && named.Add(next))
+                            pending.Enqueue(next);
+                }
+                return named;
             }
 
             /// <summary>
@@ -246,6 +284,7 @@ namespace SashaRX.UnityMeshLab
             // Every file under Assets/ (assets and .meta files) with its size and time, by its project path.
             static Dictionary<string, (long, long)> Listing(CancellationToken token)
             {
+                Interlocked.Increment(ref listings);
                 var stamps = new Dictionary<string, (long, long)>(StringComparer.Ordinal);
                 var assets = new DirectoryInfo("Assets");
                 if (!assets.Exists) return stamps;

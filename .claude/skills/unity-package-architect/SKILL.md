@@ -26,13 +26,13 @@ A new entry at the root is named in `Tools~/upm_package.sh`: `SHIP` if a project
 ## package.json
 
 - `version`: three numbers, no suffix. `version-bump.yml` raises the patch after a merge, so a normal pull request leaves it alone.
-- `unity`: `6000.0`, the minimum. Raising it is a migration.
+- `unity`: `6000.0`, the minimum, with `unityRelease` `0f1`: every 6000.0. The Asset Store asks for both. Raising either is a migration.
 - `dependencies`: `com.unity.formats.fbx` alone, at an exact version (Unity takes the highest that any package asks for; a range is not valid). A package that is only useful when present is no dependency: it goes into `versionDefines`.
 - There is no `samples` array and no `Samples~/`. If one comes, each entry's `path` is a folder under `Samples~/`, and `Samples~` goes into `SHIP`.
 
 ## An asmdef
 
-- The file name equals `name`. `rootNamespace` is `SashaRX.UnityMeshLab` (tests: `.Tests`), the same for each assembly: the assemblies split what is compiled together, not the namespace.
+- The file name equals `name`. `rootNamespace` is `SashaRX.MeshLab` (tests: `.Tests`), the same for each assembly: the assemblies split what is compiled together, not the namespace.
 - `includePlatforms` and `excludePlatforms` are never both filled.
 - `versionDefines` defines a symbol when a package is there; `defineConstraints` drops the whole assembly when a symbol is missing. A symbol is known only inside the assembly that declares it: `MESHLAB_AI_MODULE` is declared in the Probes, the Editor and the tests' asmdef, `LIGHTMAP_UV_TOOL_FBX_EXPORTER` in the last two. See `_shared/version-gates.md`.
 - A reference to an assembly of a package that may be absent belongs in an assembly of its own behind `defineConstraints`, as `Editor/Burst` and `Editor/UnityCli` do. Unity ignores a missing reference, and the code that needs it then does not compile.

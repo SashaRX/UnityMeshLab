@@ -233,8 +233,9 @@ The harness calls both `TransferValidator.Validate` and the existing separate
 `shell-status`, `validator:Stretched` (its source-shell median) and the auto-tune
 score are unavailable. The other validator flags, geometric anisotropy and LOD0
 match are recomputed on the submitted UV2. Without source-shell diagnostics,
-overlap treats all intersecting shell pairs as different-source. Its existing
-500,000 face-pair budget and lack of within-shell overlap checks remain unchanged;
+overlap treats all intersecting shell pairs as different-source. It takes its pairs
+from `UvAtlasDiagnostics.Measure`, large charts included (until 2026-12-24 a pair of
+charts with over 500,000 face pairs was left out), and does not look within a shell;
 its missed defects remain misses, not proof that geometry is clear.
 
 The report separates the public `geometry` family as well as profile, scenario,

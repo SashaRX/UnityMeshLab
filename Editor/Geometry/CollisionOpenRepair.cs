@@ -4,7 +4,7 @@ using System.Globalization;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// The repair a collision mesh takes before it is simplified or decomposed, piece by piece

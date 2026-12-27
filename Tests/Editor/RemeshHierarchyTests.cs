@@ -6,7 +6,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests.Editor
+namespace SashaRX.MeshLab.Tests.Editor
 {
     /// <summary>Keep-hierarchy remesh: the renderer collection shared by the weld capture and the
     /// per-node scope, and the settings plumbing. Native remeshing itself is covered by the
@@ -285,7 +285,7 @@ namespace SashaRX.UnityMeshLab.Tests.Editor
             var root=GameObject.CreatePrimitive(PrimitiveType.Cube);
             var mesh=root.GetComponent<MeshFilter>().sharedMesh;
             var tool=new RemeshBakeTool(); tool.SetSource(root);
-            var window=ScriptableObject.CreateInstance<SashaRX.UnityMeshLab.Tests.ViewportSpotInputWindow>();
+            var window=ScriptableObject.CreateInstance<SashaRX.MeshLab.Tests.ViewportSpotInputWindow>();
             var entries=new List<MeshEntry>();
             var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
             var scheduled=typeof(RemeshBakeTool).GetField("sourcePreviewTicks",flags);

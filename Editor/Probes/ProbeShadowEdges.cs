@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Probes along the sun's shadow. A shadow is a volume: its side is where the light changes, at every height. A crossing is
     // a place of the open ground where the shadow's edge runs; it gets a probe on each side of the edge, ShadowEdgeSide off it,

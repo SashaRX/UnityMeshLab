@@ -1,8 +1,8 @@
 using System;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The interpolated TBN used by the material shader, rather than an
     /// orthonormal approximation. Array-only operations are safe on bake workers.</summary>

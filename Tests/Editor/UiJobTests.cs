@@ -6,7 +6,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// A tab's long operation as UiJob runs it: sliced on the main thread, on a worker,
@@ -775,6 +775,29 @@ namespace SashaRX.UnityMeshLab.Tests
             Assert.AreEqual(42, result);
             Assert.AreNotEqual(main, workThread, "The piece ran on a worker");
             Assert.AreEqual(main, takeThread, "Its result is taken on the main thread");
+        }
+
+        [Test]
+        public void StepsRunToTheirEndInOneCallAreDisposedAlsoWhenOneThrows()
+        {
+            int steps = 0, ended = 0;
+            IEnumerator<float> Run(bool throws)
+            {
+                try
+                {
+                    for (int i = 0; i < 3; i++)
+                    {
+                        steps++;
+                        if (throws && i == 1) throw new InvalidOperationException("stopped");
+                        yield return i / 3f;
+                    }
+                }
+                finally { ended++; }
+            }
+            UiJob.RunToEnd(Run(false));
+            Assert.AreEqual((3, 1), (steps, ended));
+            Assert.Throws<InvalidOperationException>(() => UiJob.RunToEnd(Run(true)));
+            Assert.AreEqual((5, 2), (steps, ended));
         }
 
         [Test]

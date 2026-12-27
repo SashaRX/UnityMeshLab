@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Normalize connected seed charts in world metric, then pack rigid
     /// rectangles. All seed charts may move; inherited charts never enter here.</summary>
@@ -20,10 +20,6 @@ namespace SashaRX.UnityMeshLab
             internal float density;
             internal (double length,double x,double y) rescueFrame;
         }
-
-        internal static Vector2[][] PackRigid(Vector2[][] coordinates, ReverseUvTransfer.Options options,
-            CancellationToken token, out int side, out float scale)
-            => ReverseUvFamilyPacking.Pack(coordinates,options,token,out side,out scale);
 
         internal static Vector2[] Prepare(Vector3[] positions, Vector2[] uv, float density,
             bool fixedDensity, ReverseUvTransfer.Options options, CancellationToken token, out int side, bool compact = true, int[] regions = null,

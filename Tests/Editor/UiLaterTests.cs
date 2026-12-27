@@ -9,7 +9,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>
     /// Work put off to the next editor update. Unity holds EditorApplication.delayCall back while its window is not in focus,
@@ -90,8 +90,7 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(new[] { "first" }, calls);
         }
 
-        // What may wait for the focus: warm-ups, a read ahead, a check that only logs, an old window's migration, which
-        // moves the focus itself.
+        // What may wait for the focus: warm-ups, a read ahead, an old window's migration, which moves the focus itself.
         static readonly string[] MayWaitForFocus =
         {
             "Editor/Burst/ProbeBurstRays.cs",
@@ -100,7 +99,6 @@ namespace SashaRX.UnityMeshLab.Tests
             "Editor/Burst/VisibilityBurstRays.cs",
             "Editor/Probes/ProbeDraft.cs",
             "Editor/Textures/TextureChannelPackerWindow.cs",
-            "Editor/Uv2AssetPostprocessor.cs",
         };
 
         [Test]

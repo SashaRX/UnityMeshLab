@@ -10,7 +10,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>How a stage of a model ended.</summary>
     internal enum SmokeStatus { Ok, Warning, Failed, Skipped, Cancelled }

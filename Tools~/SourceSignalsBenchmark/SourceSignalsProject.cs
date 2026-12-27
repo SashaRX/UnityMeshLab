@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 public static class SourceSignalsProject {
  const BindingFlags F=BindingFlags.Public|BindingFlags.NonPublic|BindingFlags.Static|BindingFlags.Instance;
  static readonly Assembly A=typeof(RemeshSettings).Assembly;
@@ -22,22 +22,22 @@ public static class SourceSignalsProject {
    using(var r=new BinaryReader(File.OpenRead(Path.Combine(root,"source-aligned.bin")))){int nv=r.ReadInt32(),ni=r.ReadInt32();p=new Vector3[nv];n=new Vector3[nv];ix=new int[ni];for(int i=0;i<nv;i++)p[i]=ReadV(r);for(int i=0;i<nv;i++)n[i]=ReadV(r);for(int i=0;i<ni;i++)ix[i]=r.ReadInt32();}
    float[,] fields;int fieldCount;
    using(var r=new BinaryReader(File.OpenRead(Path.Combine(root,"source-features.bin")))){int nv=r.ReadInt32();fieldCount=r.ReadInt32();fields=new float[nv,fieldCount];for(int i=0;i<nv;i++)for(int k=0;k<fieldCount;k++)fields[i,k]=r.ReadSingle();}
-   var bvh=new TriangleBvh(p,ix);var geometry=typeof(TriangleBvh).Assembly.GetType("SashaRX.UnityMeshLab.MeshGeometry");
+   var bvh=new TriangleBvh(p,ix);var geometry=typeof(TriangleBvh).Assembly.GetType("SashaRX.MeshLab.MeshGeometry");
    var faceN=(Vector3[])geometry.GetMethod("FaceNormals",F).Invoke(null,new object[]{p,ix});
-   int winding=(int)A.GetType("SashaRX.UnityMeshLab.RemeshBaker").GetMethod("ProbeWinding",F).Invoke(null,new object[]{bvh,p,faceN,null});
+   int winding=(int)A.GetType("SashaRX.MeshLab.RemeshBaker").GetMethod("ProbeWinding",F).Invoke(null,new object[]{bvh,p,faceN,null});
    if(winding<0)for(int i=0;i<faceN.Length;i++)faceN[i]=-faceN[i];
    Debug.Log("SOURCE_WINDING "+winding);
-   var sourceType=A.GetType("SashaRX.UnityMeshLab.RemeshSource");var source=Activator.CreateInstance(sourceType,true);
+   var sourceType=A.GetType("SashaRX.MeshLab.RemeshSource");var source=Activator.CreateInstance(sourceType,true);
    Set(source,"positions",p);Set(source,"normals",n);Set(source,"indices",ix);Set(source,"diagonal",1f);Set(source,"groundNormal",Vector3.up);Set(source,"faceMaterials",new int[ix.Length/3]);
    var surface=sourceType.GetNestedType("Surface",F);var surfaces=Array.CreateInstance(surface,1);surfaces.SetValue(Activator.CreateInstance(surface,true),0);Set(source,"materials",surfaces);
-   var aoType=A.GetType("SashaRX.UnityMeshLab.SourceAoBaker");var ao=new object[3];var sample=aoType.GetMethod("Sample",F);float[] radius={.01f,.05f,.2f};
+   var aoType=A.GetType("SashaRX.MeshLab.SourceAoBaker");var ao=new object[3];var sample=aoType.GetMethod("Sample",F);float[] radius={.01f,.05f,.2f};
    for(int k=0;k<3;k++)ao[k]=Activator.CreateInstance(aoType,F,null,new object[]{source,bvh,faceN,null,new SourceAoSettings{samples=128,radius=radius[k],normalMap=false,groundPlane=false,bias=.0001f}},CultureInfo.InvariantCulture);
    foreach(string name in new[]{"reference","simplify"}){
     string queryPath=Path.Combine(root,name=="reference"?"queries.bin":"simplify-queries.bin");if(!File.Exists(queryPath))continue;
-    var target=Activator.CreateInstance(A.GetType("SashaRX.UnityMeshLab.RemeshNative").GetNestedType("Geometry",F),true);
+    var target=Activator.CreateInstance(A.GetType("SashaRX.MeshLab.RemeshNative").GetNestedType("Geometry",F),true);
     using(var r=new BinaryReader(File.OpenRead(Path.Combine(root,name+"-target.bin")))){int nv=r.ReadInt32(),ni=r.ReadInt32();var tp=new Vector3[nv];var ti=new int[ni];for(int i=0;i<nv;i++)tp[i]=ReadV(r);for(int i=0;i<ni;i++)ti[i]=r.ReadInt32();Set(target,"positions",tp);Set(target,"indices",ti);}
     Set(target,"normals",geometry.GetMethod("AveragedNormals",F).Invoke(null,new object[]{Get(target,"positions"),Get(target,"indices"),CancellationToken.None}));
-    var cage=A.GetType("SashaRX.UnityMeshLab.RemeshBaker").GetMethod("BuildCage",F).Invoke(null,new object[]{target,.02f,2f,bvh,null,CancellationToken.None});
+    var cage=A.GetType("SashaRX.MeshLab.RemeshBaker").GetMethod("BuildCage",F).Invoke(null,new object[]{target,.02f,2f,bvh,null,CancellationToken.None});
     var direction=cage.GetType().GetMethod("Direction",F);var reachMethod=cage.GetType().GetMethod("Reach",F);
     Query[] queries;
     using(var r=new BinaryReader(File.OpenRead(queryPath))){queries=new Query[r.ReadInt32()];for(int i=0;i<queries.Length;i++)queries[i]=new Query{edge=r.ReadInt32(),side=r.ReadInt32(),face=r.ReadInt32(),position=ReadV(r),normal=ReadV(r),weights=ReadV(r)};}

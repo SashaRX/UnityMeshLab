@@ -13,7 +13,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class XatlasRepackTests
     {
@@ -23,6 +23,7 @@ namespace SashaRX.UnityMeshLab.Tests
         static bool NativeAvailable()
         {
             if (s_nativeProbed) return s_nativeAvailable;
+            if (!XatlasRepack.TryAcquireNativeSession()) return false;
             s_nativeProbed = true;
             try
             {
@@ -38,6 +39,7 @@ namespace SashaRX.UnityMeshLab.Tests
             {
                 s_nativeAvailable = false;
             }
+            finally { XatlasRepack.ReleaseNativeSession(); }
             return s_nativeAvailable;
         }
 

@@ -7,7 +7,7 @@ using System.IO;
 using UnityEngine;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // No [CreateAssetMenu] here — the asset is a developer/benchmarking
     // artefact and shouldn't pollute the Assets ▸ Create menu for production

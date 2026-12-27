@@ -1,7 +1,7 @@
 using System.Collections.Generic;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Group disconnected geometry by proximity and principal plane.
     /// This preserves independently oriented structures before convex decomposition.</summary>

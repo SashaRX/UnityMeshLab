@@ -7,7 +7,7 @@ using System;
 using UnityEngine;
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class ShellQuality
     {

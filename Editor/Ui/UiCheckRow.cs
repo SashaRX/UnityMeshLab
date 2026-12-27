@@ -12,7 +12,7 @@
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Whether a check has run on what is shown.</summary>
     internal enum UiCheckRun

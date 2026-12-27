@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>Truth independence and invalid-review controls for the optional furniture experiment.</summary>
     public class FurnitureMetricExperimentTests

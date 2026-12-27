@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // MeshGeometry.WeldPositions on a large mesh goes through meshoptimizer's position remap (xatlas-unity plugin): the same
     // slots as the managed weld by bits, and a mesh holding -0 or NaN (where the two tests differ) keeps the managed weld.

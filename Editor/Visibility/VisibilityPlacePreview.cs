@@ -13,7 +13,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal sealed class VisibilityPlacePreview
     {
@@ -144,6 +144,18 @@ namespace SashaRX.UnityMeshLab
             layoutKey = null;
             loading = null;
             loadingKey = loadedKey = null;
+        }
+
+        /// <summary>
+        /// Ends what is under way (the window closes): nobody takes its answer, and nobody watches the scenes a read goes
+        /// through, so what it gives is not kept.
+        /// </summary>
+        public void Stop()
+        {
+            readStamp++;
+            reading?.Cancel();
+            placingCancel?.Cancel();
+            loading = null;
         }
 
         // A load of a kept walking from disk under way, for this key.

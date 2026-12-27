@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A sweep host that can also be pointed at another LODGroup for the duration of a case.</summary>
     internal interface IBenchmarkHost : ISweepHost
@@ -237,13 +237,19 @@ namespace SashaRX.UnityMeshLab
             if (tech.hierarchicalProbe)
             {
                 yield return .7f;
-                try
+                using var probe = HierarchicalDiag.Probing(lg, hierDir, _ => didAnything = true);
+                while (true)
                 {
-                    Directory.CreateDirectory(hierDir);
-                    HierarchicalDiag.ProbeLodGroup(lg, hierDir);
-                    didAnything = true;
+                    bool more;
+                    try { more = probe.MoveNext(); }
+                    catch (Exception ex)
+                    {
+                        UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' probe threw: {ex.Message}");
+                        break;
+                    }
+                    if (!more) break;
+                    yield return .7f + .1f * probe.Current;
                 }
-                catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Bench] Case {ci} '{label}' probe threw: {ex.Message}"); }
             }
             if (tech.hierarchicalRepack)
             {

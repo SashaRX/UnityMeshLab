@@ -18,7 +18,7 @@ Press **Model** in the first row of tabs, then **Collision** in the second.
 
 The part **What Is It?** appears at the top of the tab. If something else stands there:
 
-- "has no LODGroup": press **Add LODGroup to** (the button ends in your model's name). A LODGroup is the component that holds the levels of detail, and the tab needs one. Undo takes it off again.
+- "has no LODGroup": press the button under it. It says **Make Collision for** and the model's name, and takes the model as it is. If the meshes are named as LODs it says **Add LODGroup to**: that adds the component that holds the levels of detail, and Undo takes it off again.
 - "is more than one model": you selected the object over several models. Click one of them.
 
 ## Say what the object is

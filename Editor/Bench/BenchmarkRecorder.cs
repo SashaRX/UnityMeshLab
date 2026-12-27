@@ -10,7 +10,7 @@ using System.IO;
 using System.Text;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Collects per-mesh metrics during a pipeline run and writes CSV + JSON on Dispose.
@@ -296,13 +296,8 @@ namespace SashaRX.UnityMeshLab
         {
             if (mesh.vertexCount > UvPngWriter.MaxUvCount) return false;
 
-            ulong indexCount = 0;
-            for (int subMesh = 0; subMesh < mesh.subMeshCount; subMesh++)
-            {
-                indexCount += mesh.GetIndexCount(subMesh);
-                if (indexCount > UvPngWriter.MaxTriangleIndexCount) return false;
-            }
-            return indexCount >= 3;
+            long indexCount = MeshFaces.TriangleCount(mesh) * 3;
+            return indexCount >= 3 && indexCount <= UvPngWriter.MaxTriangleIndexCount;
         }
 
         // ── Dispose writes artefacts ──

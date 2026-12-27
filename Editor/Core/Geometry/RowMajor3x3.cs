@@ -1,4 +1,4 @@
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A 3×3 matrix of doubles stored row by row (m[row * 3 + column]), as the FBX writers keep a

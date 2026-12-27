@@ -5,7 +5,7 @@
 //
 // Interactive: Tools > Mesh Lab > Diagnostics > Visibility Walking Timing (the open scenes, the tab's default settings).
 // Batch (no -quit, no -nographics: the read runs from the editor update; the editor exits when the report is written):
-//   Unity.exe -batchmode -projectPath P -executeMethod SashaRX.UnityMeshLab.VisibilityWalkingBench.RunBatch
+//   Unity.exe -batchmode -projectPath P -executeMethod SashaRX.MeshLab.VisibilityWalkingBench.RunBatch
 //     -walkBenchScenes "Assets/Copy/Level_Plan.unity;Assets/Copy/Level_Plan_Interiors.unity"   first Single, the rest Additive
 //     [-walkBenchOut D:\Temp\walking.json]     report (default: Library/MeshLab/VisibilityWalkingBench.json)
 //     [-walkBenchSettings D:\Temp\vis.json]    VisibilitySettings as JsonUtility writes them (default: the tab's defaults)
@@ -23,7 +23,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public static class VisibilityWalkingBench
     {

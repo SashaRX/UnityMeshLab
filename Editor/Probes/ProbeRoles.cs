@@ -10,7 +10,7 @@
 
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal enum ProbeRole : byte
     {

@@ -7,7 +7,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class UnityCliCommandsTests
     {

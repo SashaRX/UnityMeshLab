@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Recover a planar donor's affine geometry metric without depending
     /// on a lower LOD's differently distorted UV0. No atlas region is allocated.</summary>

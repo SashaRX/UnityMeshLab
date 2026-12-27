@@ -3,7 +3,7 @@ using NUnit.Framework;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Cleanup and UV2 Transfer word how many meshes a model without a LODGroup takes: counted in steps, the count is the one
     // UvToolContext.StandaloneRenderers gives in one call.

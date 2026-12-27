@@ -4,7 +4,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The last step of a calculation, over the whole set: close probes of different parts of it merged, probes in colliders
     // moved out, and both taken back wherever a place that passed the common measure fails after them.

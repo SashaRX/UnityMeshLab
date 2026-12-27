@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Exercise Unity's actual Undo stack and the hub's subscribed OnUndoRedo callback.
     // Calling Cleanup.OnRefresh directly would hide a missing hub invalidation.
@@ -205,6 +205,41 @@ namespace SashaRX.UnityMeshLab.Tests
             CollectionAssert.AreEqual(afterFix, TransferMeshSnapshot.Capture(redone));
             CollectionAssert.AreEqual(original, TransferMeshSnapshot.Capture(source));
             AssertInvalidatedByUndo();
+        }
+
+        // Ctrl+Z in the middle of a long fix: the meshes it holds are of the model before the Undo, so it must not go on.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void UndoStopsTheRunInFlight(bool standalone)
+        {
+            OpenFixture(standalone);
+            RemoveDegenerateFace();
+            static IEnumerator<float> Waiting()
+            {
+                for (int step = 0; step < 1000; step++)
+                {
+                    UiJob.RestOfFrame();
+                    yield return 0f;
+                }
+            }
+            var job = new UiJob("Cleanup test").InSlices("Waiting", Waiting);
+            Call(tool, "RunMeshJob", job, "Test");
+            try
+            {
+                job.Advance();
+                Assert.IsTrue(tool.Busy);
+
+                Undo.PerformUndo();
+                Assert.AreSame(source, filter.sharedMesh);
+                AssertInvalidatedByUndo();
+                job.Advance();
+                Assert.IsFalse(tool.Busy, "the run stopped with the model it worked on");
+            }
+            finally
+            {
+                job.Cancel();
+                job.Advance();
+            }
         }
 
         [TestCase(false)]

@@ -51,7 +51,7 @@ For whoever writes a script, or wonders what the agent does. `help` gives each c
 In C# a command is one line, on the editor's main thread. The answer is JSON:
 
 ```csharp
-string answer = SashaRX.UnityMeshLab.MeshLabAgent.Run("model.validate", "{\"models\": [\"Assets/Props\"]}");
+string answer = SashaRX.MeshLab.MeshLabAgent.Run("model.validate", "{\"models\": [\"Assets/Props\"]}");
 ```
 
 One that takes longer answers with `"state": "running"` and a `run`: ask with `MeshLabAgent.Status(run)`, stop it with `MeshLabAgent.Cancel(run)`.
@@ -59,7 +59,7 @@ One that takes longer answers with `"state": "running"` and a `run`: ask with `M
 Without an open editor, for a build server:
 
 ```
-Unity -batchmode -projectPath <project> -executeMethod SashaRX.UnityMeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json
+Unity -batchmode -projectPath <project> -executeMethod SashaRX.MeshLab.MeshLabAgent.RunBatch -meshLabCommand model.validate -meshLabArguments arguments.json -meshLabAnswer answer.json
 ```
 
 Both files are looked for in the Unity project's folder: give full paths when you start Unity from elsewhere. Leave `-quit` out, the command is refused with it: the editor closes by itself. It ends with the code 0 when everything was done, 1 when not all of it was, 2 when the command was refused.

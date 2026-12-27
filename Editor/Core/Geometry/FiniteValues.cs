@@ -1,11 +1,11 @@
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Whether a number or every component of a vector is finite (neither NaN nor infinite): the
     /// one check every pass makes before it trusts a position, a UV or a setting. A file takes it
-    /// as <c>using static SashaRX.UnityMeshLab.FiniteValues;</c> and calls <c>Finite(x)</c>; never
+    /// as <c>using static SashaRX.MeshLab.FiniteValues;</c> and calls <c>Finite(x)</c>; never
     /// a local copy.
     /// </summary>
     internal static class FiniteValues

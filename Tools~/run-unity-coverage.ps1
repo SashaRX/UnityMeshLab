@@ -81,7 +81,12 @@ try {
     $prepareSuites = @('MeshNamingTagsTests','GeometryChecksTests','ModelFileChecksTests','ModelLodChecksTests',
         'ModelValidationTests','FindCollisionObjectsTests','CollisionRootPlacementTests','FbxCollisionPlacementTests',
         'PrepareCollidersTests','PreparePrefabTests','PrepareMaterialsTests','PrepareRecipesTests','PrepareValidateTests')
-    $requiredSuites = $texturePackingSuites + $assetTransferSuites + $viewportSuites + $transferPreparationSuites + $prepareSuites
+    # Light Probes: without them Sonar counts every change to the placement as new code with no cover, and the gate
+    # of main fails on its coverage. Only the four lightest suites: with sixteen the run did not end within the time
+    # limit, and a run that times out leaves main with no analysis at all. Add a suite only after measuring how long
+    # the run takes with it.
+    $probeSuites = @('ProbeOutdoorTests','ProbeDraftTests','ProbeAreaUiRegressionTests','ProbeRoomStructureTests')
+    $requiredSuites = $texturePackingSuites + $assetTransferSuites + $viewportSuites + $transferPreparationSuites + $prepareSuites + $probeSuites
     $testFilter = 'LodChainTests;LodCoreGenerateTests;LodMeasureTests;LodGenerationToolTests;CollisionElementTests;CollisionMeshToolTests;' + ($requiredSuites -join ';')
     $testFilter += ';' + (($viewportRegressions | ForEach-Object { "PreviewLodSwitchTests.$_" }) -join ';')
     $testFilter += ';' + (($assetPreviewRegressions.Keys | ForEach-Object { "FbxChannelWriteTests.$_" }) -join ';')

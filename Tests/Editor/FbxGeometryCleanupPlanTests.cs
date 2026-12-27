@@ -8,7 +8,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEditor.PackageManager;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class FbxGeometryCleanupPlanTests
     {

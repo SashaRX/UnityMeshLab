@@ -1,7 +1,7 @@
 using System;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public enum RemeshClosureMode { Caps, Bridge, Automatic, SurfaceCaps }
     /// <summary>Where the result mesh gets hard (split) normals.</summary>

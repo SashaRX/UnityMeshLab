@@ -3,7 +3,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A collider as a few simple shapes: a box where a box follows the part, parts apart kept
     // apart, a part no convex shape follows cut along the model's axes, nothing standing in the

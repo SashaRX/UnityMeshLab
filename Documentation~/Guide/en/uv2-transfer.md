@@ -95,7 +95,7 @@ What the bars mean for the bake:
 - Not placed: part of the LOD found no island of LOD0. It gets wrong light. Usually its texture UVs are cut differently.
 - Collapsed: a face has only one pixel or none. A dark or flat spot.
 - Outside the square: its light is cut off or comes from elsewhere.
-- Overlapping: two places show each other's light.
+- Overlapping: two places show each other's light. "Not every overlap looked for" means that the check reached its limit of comparisons and stopped before the end, so there may be more. It happens where thousands of faces lie on one another or close together.
 - Stretched: a face is far larger or smaller in the lightmap than its neighbours. Shadows look blurred or blocky there.
 - Other density: a face gets far more or fewer pixels for its size than the rest of the mesh.
 - Mirrored: no harm to a bake.
@@ -111,6 +111,7 @@ The mark **UV quality** over the canvas rates the layout you look at, LOD0 too, 
 With two meshes or more a list stands at the right of the canvas. As it comes, all meshes share one layout: right for a model that is one object.
 
 - To see one mesh, click its name. Click again for all of them.
+- To make the UVs of one mesh alone, click its name and press **Make Selected Only** under the main button. The other meshes keep the UVs they have. Meshes you select in the **Hierarchy** work too, when none is picked in the list. While all share one layout, the mesh is packed over the whole square and can lie over the others there: right for a try, or when only this mesh needs new UVs and gets a lightmap of its own.
 - To give each mesh a layout over the whole square, tick **Atlas per mesh** and make the UVs again. It takes a lightmap for each mesh, and one mesh can be made again without the others. Good for a building of large pieces.
 - To leave a mesh as it is, take its tick off: it keeps the UVs it has. Do this with **Atlas per mesh** on. In a shared layout the ticked meshes would be packed over the one left out.
 
@@ -125,7 +126,7 @@ If LOD0 was laid out for lightmaps by hand in the 3D program, the tab can give t
 
 ## Change a setting afterwards
 
-Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings.
+Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings. After **Make Selected Only** or ↻ it speaks of the mesh just made: the others keep what the settings before gave them.
 
 A run begins by dropping the new UVs of the meshes it works on. Cancel it, and they are gone too if you had not saved them. The line then says "Cancelled: nothing new was made. The new UV2 made before, not saved, is gone too." Save first if the result before was good.
 
@@ -139,7 +140,7 @@ With the default way of saving you can bake once without touching the FBX:
 
 The try also turns off Generate Lightmap UVs in the model's import settings, or Unity's own UVs would take the place of the new ones. **Remove Saved UV2** puts the import settings back as they were.
 
-The next import of the model takes the tried UVs away. They are only on your computer. If you make one mesh again and try again, the other meshes keep the UVs you tried on them.
+The next import of the model takes the tried UVs away. They are only on your computer, in the open editor: save them before you build the game. If you make one mesh again and try again, the other meshes keep the UVs you tried on them.
 
 ## Go back
 
@@ -179,6 +180,7 @@ The next import of the model takes the tried UVs away. They are only on your com
 | **Its own** | Default. Unity bakes every LOD into a place of its own. The safe choice. |
 | **LOD0's** | Only LOD0 is baked, the others show its lightmap. Saves lightmap memory. Needs Bakery or a script that gives LOD0's lightmap to the others: Unity alone does not. |
 | **Make Lightmap UVs** | Makes the layout from LOD0 and lays it on the other LODs, with the settings of Fine-tuning. A number after it, as in "(2 / 5)", says how many meshes are ticked in the list. You can go on using Unity meanwhile. |
+| **Make Selected Only** | For a model of two meshes or more: makes the UVs of one mesh with its LODs, the others keep theirs. It takes the mesh you clicked in the list at the right, or the ones selected in the Hierarchy; its name stands on the button. Copies of the mesh take its UVs too. Off until a mesh is selected. While all share one layout, a mesh made alone can lie over the others: the line under the button says so. |
 | **Save UV2 into FBX** | Writes the UVs into the model's FBX, of every mesh that has new ones, ticked or not. Asks first. It is the same save as **Overwrite FBX**, so it also writes what other tabs changed on this model. |
 | **Save UV2 (Sidecar)** | Stands here instead when Sidecar UV2 Mode is on in Project Settings. Keeps the UVs in a file beside the FBX and puts them on the model at each import. Takes every mesh that has new ones, ticked or not. The FBX is not changed. |
 | **Fine-tuning** | Fold with the five steps of the run and their settings, closed at first. The next two tables are about it. |
@@ -223,9 +225,8 @@ The last line of the fold says where the settings are kept. A model with a file 
 | **Fix from a stretch of** | From what stretch an island is flattened again. Default 1.5. Lower: more islands, slower. |
 | **Flattening steps** | How long each of them is worked on. Default 50. 100 to 200 for strongly twisted ones, and slower. |
 | **Filled share** | How much of the square the islands are sized to fill. Default 0.75. Higher: larger islands, and a risk that all have to be made smaller to fit. Lower: room to spare. Needs **Even density**. |
-| **Filtering & compression** | Fold: room for what the graphics card does with the lightmap. |
+| **Filtering** | Fold: room for the smoothing the graphics card does when it shows the lightmap. |
 | **Extra pixel for filtering** | A pixel more around each island, so smoothing does not take a neighbour's light. On by default. |
-| **Align to 4×4 blocks** | Puts islands on the blocks of texture compression, so a block never mixes two of them. Costs 3 to 8 % of the room. For BC, DXT and ETC. The block sizes of ASTC are not supported. |
 | **Repack Only** | Packs LOD0 again and does nothing else. The other LODs keep the old layout until you press **Transfer to LODs**. |
 
 ### Experimental
@@ -278,7 +279,7 @@ The list at the right of the canvas, for a model of two meshes or more. Up and D
 | **Show its LODs** | The arrow before a mesh. It opens the levels of the mesh, each with a tick of its own. |
 | **Work on this mesh** | The tick before a mesh. With it a run works on this mesh and its LODs. Without it the mesh keeps the UVs it has. A dash means that only some of its LODs are ticked: a click ticks them all. |
 | **Work on this LOD** | The tick before one level of a mesh. Without it this level keeps the UVs it has. |
-| **↻** | Makes this mesh again. While all share one layout, it asks: a mesh packed alone would lie over the others. |
+| **↻** | Makes this mesh again. While all share one layout, it offers to make the whole model instead: a mesh packed alone would lie over the others. To do that all the same, press **Make Selected Only**. |
 
 A click on a name shows that mesh alone.
 
@@ -302,6 +303,7 @@ If you select another model, the window keeps this one until you decide, see [Wi
 
 - "No mesh is ticked in the list at the right." or "LOD0 is not ticked, and the layout is made from it.": press **All** in the list. For a model of one mesh the ticks are in Fine-tuning, **LODs to work on**.
 - "1 of 3 meshes has no new UV2: Door_LOD2 (no texture UV (UV0))": that mesh was never unwrapped. Do it in the 3D program, or make the level again in LOD Gen.
+- "… (no triangles)": that mesh is empty. Take its tick off or delete the object: there is nothing to unwrap.
 - "… (no island of it matches LOD0)": the texture UVs of that level are cut differently or lie elsewhere. Make the level from LOD0 in LOD Gen, or try **Run Reverse UV**.
 - "Not run. The model must first be reimported …": some meshes or some of their LODs are not ticked, and the reimport would drop their UVs. Press **All** in the list and run once. For a model of one mesh, tick every level in **LODs to work on** instead. After that you can make single meshes again.
 - "Wait for … to finish, or cancel it": a run of this tab or other work of Mesh Lab is not over, a save for example. The buttons that change the model or save it are off until it ends. Its progress and **Cancel** are at the bottom of the window.

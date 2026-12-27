@@ -3,7 +3,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>The Visibility tab's lists as CSV and JSON: a header, a line per object, numbers with a dot, names kept as text.</summary>
     public sealed class VisibilityExportTests

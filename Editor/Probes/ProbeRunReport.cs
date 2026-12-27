@@ -5,7 +5,7 @@ using System.Linq;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A finished run as a text file: what was asked, what the scene gave, every place that is not enclosed with what stands
     // around it, the wall openings the player cannot pass, the places the layout left with a problem and every candidate with

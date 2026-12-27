@@ -6,7 +6,7 @@
 using System.Reflection;
 using NUnit.Framework;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     public class UvHashUtilTests
     {
@@ -16,7 +16,7 @@ namespace SashaRX.UnityMeshLab.Tests
         static int NonNegativeColorKey(int colorKey)
         {
             var type = typeof(UvShellExtractor).Assembly.GetType(
-                "SashaRX.UnityMeshLab.UvHashUtil");
+                "SashaRX.MeshLab.UvHashUtil");
             Assert.IsNotNull(type, "UvHashUtil not found in the editor assembly");
             var method = type.GetMethod(
                 "NonNegativeColorKey", BindingFlags.NonPublic | BindingFlags.Static);

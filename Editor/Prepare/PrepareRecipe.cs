@@ -16,7 +16,7 @@ using System.IO;
 using System.Linq;
 using UnityEditor.Presets;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The targets a recipe is for and the steps it takes them through.</summary>
     [Serializable]
@@ -62,6 +62,12 @@ namespace SashaRX.UnityMeshLab
         public FbxSceneFaults fixScene = DefaultCleanup;
 
         internal const FbxSceneFaults DefaultCleanup = FbxSceneFaults.CamerasAndLights | FbxSceneFaults.EmptyDummies | FbxSceneFaults.EmbeddedMedia;
+
+        /// <summary>
+        /// Whether the Fix step converts a file in centimetres (or another unit) to metres, the model in Unity staying as it is
+        /// (FbxUnits).
+        /// </summary>
+        public bool fixUnits = true;
 
         public bool preset = true;
 
@@ -174,7 +180,7 @@ namespace SashaRX.UnityMeshLab
             return new List<IPrepareStep>
             {
                 validate ? new ValidateStep(requirements) : (IPrepareStep)new SkippedStep(new ValidateStep(), off),
-                fix ? new FixStep(fixLightmapClamp, scene: fixScene) : (IPrepareStep)new SkippedStep(new FixStep(), off),
+                fix ? new FixStep(fixLightmapClamp, scene: fixScene, metres: fixUnits) : (IPrepareStep)new SkippedStep(new FixStep(), off),
                 preset ? new PresetStep(importerPreset, presetLodScreenPercentages) : (IPrepareStep)new SkippedStep(new PresetStep(null), off),
                 materials ? new MaterialStep() : (IPrepareStep)new SkippedStep(new MaterialStep(), off),
                 lods ? new LodStep(lodCount) : (IPrepareStep)new SkippedStep(new LodStep(), off),

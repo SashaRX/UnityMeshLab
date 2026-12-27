@@ -6,7 +6,7 @@ using NUnit.Framework;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The lookup of Unity's tetrahedra is made lazily and reused on an unchanged set. These compare it with the lookup as it was
     // (every cell of every box filled on each build, nothing reused): the same tetrahedron, the same corner probes and the same

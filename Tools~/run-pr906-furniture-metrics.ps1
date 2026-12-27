@@ -313,11 +313,11 @@ try {
     }
     foreach ($name in $environmentNames) { [Environment]::SetEnvironmentVariable($name, $values[$name], 'Process') }
     $requiredTest = if ($InventoryOnly) {
-        'SashaRX.UnityMeshLab.Tests.FurnitureMetricExperimentCorpusTests.InventoryPrivateFurnitureCorpus'
+        'SashaRX.MeshLab.Tests.FurnitureMetricExperimentCorpusTests.InventoryPrivateFurnitureCorpus'
     } else {
-        'SashaRX.UnityMeshLab.Tests.SyntheticLodReferenceCorpusTests.MeasureChecksOnPrivateFurnitureCorpus'
+        'SashaRX.MeshLab.Tests.SyntheticLodReferenceCorpusTests.MeasureChecksOnPrivateFurnitureCorpus'
     }
-    $testFilter = $requiredTest + ';SashaRX.UnityMeshLab.Tests.FurnitureMetricExperimentTests'
+    $testFilter = $requiredTest + ';SashaRX.MeshLab.Tests.FurnitureMetricExperimentTests'
     $validation.unityTestRunAttempted = $true
     & $runner -Root $Root -TemplateProject $TemplateProject -UnityPath $UnityPath `
         -Output (Join-Path $Output 'tests') -TestFilter $testFilter -TimeoutSeconds $TimeoutSeconds -WorkRoot $WorkRoot |

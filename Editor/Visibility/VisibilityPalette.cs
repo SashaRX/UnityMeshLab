@@ -5,7 +5,7 @@
 // selected object) has its colour here, in one place.
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static class VisibilityPalette
     {
@@ -36,8 +36,6 @@ namespace SashaRX.UnityMeshLab
             result.state == VisibilityState.Hidden && result.tooFar ? UiState.NotRun : Ui(result.state);
 
         internal static Color Of(VisibilityState state) => UiTheme.StateColor(Ui(state));
-
-        internal static Color Of(VisibilityResult result) => UiTheme.StateColor(Ui(result));
 
         internal static Color Fill(VisibilityState state, bool throughWalls) => Fill(Ui(state), throughWalls);
 

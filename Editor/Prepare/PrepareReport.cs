@@ -6,7 +6,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>How a check or step left its subject. Ordered: the worst line is the report's level.</summary>
     internal enum PrepareLevel { Unchanged, Changed, Warning, Error }

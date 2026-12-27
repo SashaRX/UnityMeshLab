@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // How a project lays out a scene the probes are placed in: which objects are rooms, which hold the walls, what one piece
     // of furniture is, what counts as glass. Project Settings ▸ Mesh Lab ▸ Scene Rules holds one; the defaults are the

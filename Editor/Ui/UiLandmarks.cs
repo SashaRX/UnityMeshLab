@@ -17,7 +17,7 @@ using System.Text;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>A control as it was drawn at the last repaint.</summary>
     internal struct UiLandmark

@@ -29,7 +29,7 @@ New-Item -ItemType Directory -Path $perfRoot -Force | Out-Null
 # The three paired fixtures only: the TransferDiagnostics cases of the same test are ignored
 # without MESHLAB_TRANSFER_USER_SETTINGS and are not part of this comparison.
 $perfModelPattern="FrozenForwardReverseComparison\(.Assets/(JunctionFixtures|TransferBenchmarkInputs|KamazFixtures)/[^,]+,$Density\)"
-$perfFilter="SashaRX\.UnityMeshLab\.Tests\.PreviewLodSwitchTests\.$perfModelPattern"
+$perfFilter="SashaRX\.MeshLab\.Tests\.PreviewLodSwitchTests\.$perfModelPattern"
 if($AdditionalTestFilter) {$perfFilter+=';'+$AdditionalTestFilter}
 $savedOutput=$env:MESHLAB_PAIRED_TRANSFER_OUTPUT
 $savedCache=$env:MESHLAB_DISABLE_FOOTPRINT_CACHE

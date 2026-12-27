@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A model as one convex shape: its hull on a few corners, a box where a box follows it, or
     // the primitive that stands closest, each around every point of the model.

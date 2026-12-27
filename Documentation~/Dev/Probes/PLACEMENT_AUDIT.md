@@ -166,7 +166,7 @@ site carries its role from where it is made.
 
 ### 4.2 `ProbeSites`: structure once
 
-One pass over the scene's geometry (Embree through `ProbeGeometryIndex`), not
+One pass over the scene's geometry (rays through `ProbeGeometryIndex`), not
 per room and not per column:
 
 - **Openings** from the leaks and portals of the space analysis and from the

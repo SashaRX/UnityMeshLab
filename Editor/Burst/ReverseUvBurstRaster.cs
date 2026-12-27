@@ -9,7 +9,7 @@ using Unity.Jobs;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [InitializeOnLoad]
     internal static class ReverseUvBurstRaster

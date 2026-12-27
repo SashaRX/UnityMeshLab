@@ -7,10 +7,24 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class FileIdRebind
     {
+        /// <summary>
+        /// What the binary files depend on read for <paramref name="files"/> (<see cref="ReadBinaryNames(double, Action)"/>),
+        /// then kept in Library/ with the model's users taken again: file work, on a worker when <paramref name="sliced"/>.
+        /// </summary>
+        internal static IEnumerator<float> ReadBinaryNames(ProjectFiles files, double stepSeconds, bool sliced)
+        {
+            bool added = false;
+            using (var names = ReadBinaryNames(stepSeconds, () => added = true))
+                while (names.MoveNext()) yield return .9f * names.Current;
+            if (!added) yield break;
+            using var kept = UiJob.WaitIf(sliced, "keeping what the binary files depend on", _ => files.KeepNames(), .95f);
+            while (kept.MoveNext()) yield return kept.Current;
+        }
+
         /// <summary>
         /// Reads into the reference index what each binary file it has not read yet depends on directly, as the asset
         /// database says, a file per call and <paramref name="stepSeconds"/> per step. Main thread. When anything was read,

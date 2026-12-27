@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using BigInteger = System.Numerics.BigInteger;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Exact predicates over float32 coordinates. Shared vertices/edges are
     /// allowed only when the entire triangle contact lies on that shared simplex.</summary>

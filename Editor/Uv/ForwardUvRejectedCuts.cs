@@ -4,7 +4,7 @@ using System.Linq;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     internal static partial class ReverseUvTransfer
     {
@@ -126,10 +126,7 @@ namespace SashaRX.UnityMeshLab
         {
             var a = input.positions[input.indices[face * 3 + edge]];
             var b = input.positions[input.indices[face * 3 + (edge + 1) % 3]];
-            int compare = a.x.CompareTo(b.x);
-            if (compare == 0) compare = a.y.CompareTo(b.y);
-            if (compare == 0) compare = a.z.CompareTo(b.z);
-            return compare <= 0 ? (a,b) : (b,a);
+            return ReverseUvCorrespondenceGraph.Key(a, b);
         }
 
         static RejectedForwardOutput RejectedCutOutput(RejectedForwardInput input, HashSet<int> restore, CancellationToken token)
@@ -194,7 +191,7 @@ namespace SashaRX.UnityMeshLab
             double current = ForwardAnisotropy(ReverseUvRefinedMesh.InterpolatePosition(p,q,r,output.barycentrics[c]),
                 ReverseUvRefinedMesh.InterpolatePosition(p,q,r,output.barycentrics[c + 1]),
                 ReverseUvRefinedMesh.InterpolatePosition(p,q,r,output.barycentrics[c + 2]),output.uv[c],output.uv[c + 1],output.uv[c + 2],frame);
-            double beforeArea = ((double)ub.x - ua.x) * ((double)ud.y - ua.y) - ((double)ub.y - ua.y) * ((double)ud.x - ua.x);
+            double beforeArea = MeshGeometry.DoubledUvArea(ua, ub, ud);
             double afterArea = ForwardSignedUvArea(output.uv, c);
             return !(beforeArea > 0 && afterArea < 0 || beforeArea < 0 && afterArea > 0)
                 && (before > 4 || current <= 4) && UvTransferTolerance.MetricFits(current, before);

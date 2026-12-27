@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [Serializable]
     internal sealed class TransferMatchTrace

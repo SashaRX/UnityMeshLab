@@ -1,7 +1,7 @@
 using System;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // A box of a room's shape that may be turned about the world's up axis: a room built at a slant to the world's axes is one
     // box along its own walls, not a staircase of boxes along the world's. yaw: degrees about up, the box's own x axis from the

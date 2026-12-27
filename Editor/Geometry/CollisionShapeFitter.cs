@@ -1,9 +1,9 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
-using static SashaRX.UnityMeshLab.FiniteValues;
+using static SashaRX.MeshLab.FiniteValues;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Fit final boxes or extruded profiles before a 3D voxel decomposition.
     /// Fit distances and projected gaps are sampled estimates, not exact Hausdorff bounds.</summary>

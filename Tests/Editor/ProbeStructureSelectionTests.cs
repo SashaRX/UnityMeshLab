@@ -6,7 +6,7 @@ using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Selection precedes support fill and refinement. A site lost here cannot be restored by the visibility check in
     // Refine. Exercise the real selector against real triangle geometry, without a scene or tetrahedralization.

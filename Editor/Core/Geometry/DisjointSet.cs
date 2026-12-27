@@ -1,6 +1,6 @@
 using System;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A union-find over the integers 0..Count-1. The representative of a set is its

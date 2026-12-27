@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // Procedural scenes built from boxes. Every vertex and query point goes through one world matrix, so a test can rotate the whole scene.
     internal sealed class ProbeTestGeometry

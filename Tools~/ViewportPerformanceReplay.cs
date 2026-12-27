@@ -9,7 +9,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection;
-using SashaRX.UnityMeshLab;
+using SashaRX.MeshLab;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Profiling;

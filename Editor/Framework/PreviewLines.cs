@@ -5,7 +5,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Camera-independent line ribbons. Expansion and coverage are evaluated in render
     // target pixels by PreviewLines.shader; orbiting never rebuilds these buffers.

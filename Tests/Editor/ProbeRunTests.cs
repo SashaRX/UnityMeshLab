@@ -9,7 +9,7 @@ using UnityEngine.Rendering;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // The test rooms as scene objects, laid out by the default scene rules, far from the origin in whatever scene is open.
     public sealed class ProbeRunTests

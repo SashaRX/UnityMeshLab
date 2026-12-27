@@ -12,7 +12,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool(HubTabGroups.StartId, MeshLabLibraries.Core)]
     internal sealed class StartTool : MeshLabTab, IUvToolFullWindow

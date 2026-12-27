@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>Declare libraries, never another tab, as a tool's required dependencies.</summary>
     [AttributeUsage(AttributeTargets.Class, Inherited = false)]

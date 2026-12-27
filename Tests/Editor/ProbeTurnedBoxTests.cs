@@ -1,7 +1,7 @@
 using NUnit.Framework;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     // A box turned about up (a found room at a slant): what it holds, the world box round it, what it overlaps.
     public sealed class ProbeTurnedBoxTests

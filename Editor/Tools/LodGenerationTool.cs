@@ -18,7 +18,7 @@ using UnityEngine;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("lod_generation", MeshLabLibraries.Simplification, MeshLabLibraries.Hierarchy, MeshLabLibraries.Assets)]
     internal sealed partial class LodGenerationTool : MeshLabTab, IUvToolWindowPreferences, IUvToolPreviewLod, IUvToolSave
@@ -48,24 +48,10 @@ namespace SashaRX.UnityMeshLab
         // ── Result ──
         string lastGenerationError;
         UiState lastGenerationState;
-        readonly List<GeneratedLodInfo> lastResults = new List<GeneratedLodInfo>();
+        readonly List<LodPipelineOps.LodInfo> lastResults = new List<LodPipelineOps.LodInfo>();
         /// <summary>The source objects the last run gave the suffix _LOD0, as the Result box says it; null for none.</summary>
         string lastRenamed;
         List<GameObject> generatedObjects => Context.GeneratedLodObjects;
-
-        struct GeneratedLodInfo
-        {
-            public string meshName;
-            public int simplifiedTris;
-            public int lodLevel;
-            public float targetRatio;
-            public float actualRatio;
-            public int targetTris;
-            public bool targetNotReached;
-            public string reductionNote;
-            /// <summary>The core's account of the level.</summary>
-            public LodLevel core;
-        }
 
         // ── What the tab shows of the group and the selection, read on an event ──
         internal struct LevelRow { public int lod, triangles, vertices; public bool source, made; }
@@ -138,7 +124,7 @@ namespace SashaRX.UnityMeshLab
             EditorApplication.hierarchyChanged -= MarkAllStale;
             SaveWindowPreferences();
             // The preview is only for showing the tab: it goes with it, and comes back when the tab shows again.
-            StopPreview();
+            EndPreview();
             previewStale = true;
         }
 
@@ -146,7 +132,7 @@ namespace SashaRX.UnityMeshLab
         {
             SelectionChanges(MarkSelectionStale, false);
             EditorApplication.hierarchyChanged -= MarkAllStale;
-            StopPreview();
+            EndPreview();
         }
 
         // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
@@ -329,6 +315,7 @@ namespace SashaRX.UnityMeshLab
             DrawLevels();
             UiSection.Gap();
             NormalizeRatios();
+            if (Event.current.type == EventType.Layout) drawnPreviewKey = null;
             EditorGUI.BeginChangeCheck();
             UiSection.Draw("New levels", DrawNewLevels,
                 "How many levels to make, and for each the most triangles it may keep and the error it may make.");
@@ -467,7 +454,7 @@ namespace SashaRX.UnityMeshLab
                     foreach (var r in renderers)
                     {
                         var mf = r.GetComponent<MeshFilter>();
-                        tris += GetTriangleCount(mf != null ? mf.sharedMesh : null);
+                        tris += LodMeshData.TriangleCount(mf != null ? mf.sharedMesh : null);
                     }
                     foundLines.Add($"LOD{lodIndex}: {go.name} ({renderers.Length} renderer{(renderers.Length != 1 ? "s" : "")}, {UiNumber.Count(tris)} tris)");
                 }
@@ -482,7 +469,7 @@ namespace SashaRX.UnityMeshLab
         void CreateFromSiblings()
         {
             if (foundSiblings == null || foundSiblings.Count == 0) return;
-            var lodGroup = CreateLodGroupStatic(foundSiblings);
+            var lodGroup = LodGroupUtility.CreateLodGroupStatic(foundSiblings);
             if (lodGroup == null) return;
             int levels = foundSiblings.Select(sibling => sibling.lodIndex).Distinct().Count();
             Context.Refresh(lodGroup);
@@ -519,7 +506,7 @@ namespace SashaRX.UnityMeshLab
         internal void ReadGroup()
         {
             groupStale = false;
-            PreviewGroupChanged();
+            PreviewGroupRead();
             ReadStart();
             var ctx = Context;
             var generated = new HashSet<GameObject>(generatedObjects.Where(go => go != null));
@@ -537,7 +524,7 @@ namespace SashaRX.UnityMeshLab
                     Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
                     if (m == null) continue;
                     row.made |= e.renderer != null && generated.Contains(e.renderer.gameObject);
-                    row.triangles += GetTriangleCount(m);
+                    row.triangles += LodMeshData.TriangleCount(m);
                     row.vertices += m.vertexCount;
                     if (row.source && LodSourceReductions.FullOf(e.originalMesh) != null) sourceReduced = true;
                 }
@@ -660,7 +647,7 @@ namespace SashaRX.UnityMeshLab
                     if (li == ctx.SourceLodIndex && e.repackedMesh == null) m = LodSourceReductions.FullOf(e.originalMesh) ?? m;
                     if (m == null) continue;
                     hasExistingMesh = true;
-                    tris += GetTriangleCount(m);
+                    tris += LodMeshData.TriangleCount(m);
                 }
                 if (!hasExistingMesh) continue;
                 lastExistingLod = li;
@@ -937,7 +924,7 @@ namespace SashaRX.UnityMeshLab
         /// A core level's account: its state, its triangles, and the note that
         /// says what held it where it stopped above its limit.
         /// </summary>
-        static void DrawCoreResult(GeneratedLodInfo r)
+        static void DrawCoreResult(LodPipelineOps.LodInfo r)
         {
             var level = r.core;
             UiStatus.Line(CoreState(level), $"LOD{r.lodLevel}: {r.meshName}: {UiNumber.Count(level.triangles)} tris ({Percent(r.actualRatio)} of the source)",
@@ -958,12 +945,6 @@ namespace SashaRX.UnityMeshLab
             if (level.triangles > level.ceiling || level.noLighter || level.overTolerance || LodReport.LightmapSeamsLetGo(level)) return UiState.Warning;
             return UiState.Ok;
         }
-
-        /// <summary>
-        /// A level asked to be well below its source that kept nearly all of it: the reducer
-        /// returned the source, or was held to it. A target of 90% or more is not such a level.
-        /// </summary>
-        internal static bool NearlyUnreduced(float actualRatio, float targetRatio) => actualRatio >= .95f && targetRatio < .9f;
 
         internal void ClearGeneratedLods()
         {
@@ -1124,19 +1105,7 @@ namespace SashaRX.UnityMeshLab
                 // The levels before the start stayed, and so does what their own run said of them.
                 int first = result.perLod.Min(info => info.lodLevel);
                 lastResults.RemoveAll(r => r.lodLevel >= first || Context == null || first <= Context.SourceLodIndex + 1);
-                foreach (var info in result.perLod)
-                    lastResults.Add(new GeneratedLodInfo
-                    {
-                        meshName = info.meshName,
-                        simplifiedTris = info.simplifiedTris,
-                        lodLevel = info.lodLevel,
-                        targetRatio = info.targetRatio,
-                        actualRatio = info.actualRatio,
-                        targetTris = info.targetTris,
-                        targetNotReached = info.targetNotReached,
-                        reductionNote = info.reductionNote,
-                        core = info.core
-                    });
+                lastResults.AddRange(result.perLod);
                 lastRenamed = Renamed(result.renamed);
                 createdGroup = null;
                 // After a save the levels belong to the model: the next run still starts where these stand. Not where the run
@@ -1184,23 +1153,6 @@ namespace SashaRX.UnityMeshLab
             var ratios = new float[count];
             for (int i = 0; i < count; i++) ratios[i] = sourceRatio/Mathf.Pow(reduction,i+1);
             return ratios;
-        }
-
-        // ── LOD siblings ──
-
-        /// <summary>
-        /// Given a GameObject whose name ends with a LOD suffix (e.g. Gazebo_LOD0), the sibling
-        /// GameObjects that share its base name with other LOD indices; null when the name has no
-        /// LOD suffix. A LODGroup holds at most eight levels: indices outside that are left out.
-        /// </summary>
-        internal static List<(GameObject go, int lodIndex)> FindLodSiblings(GameObject go) => LodGroupUtility.FindLodSiblings(go);
-        internal static LODGroup CreateLodGroupStatic(List<(GameObject go, int lodIndex)> siblings) => LodGroupUtility.CreateLodGroupStatic(siblings);
-        internal static void NormalizeSingleLodTransitionForGeneration(List<LOD> lods, int startLod) => LodGroupUtility.NormalizeSingleLodTransitionForGeneration(lods, startLod);
-
-        static int GetTriangleCount(Mesh mesh)
-        {
-            if (mesh == null) return 0;
-            return LodMeshData.TriangleCount(mesh);
         }
     }
 }

@@ -7,6 +7,7 @@
 extern "C" void xatlasCreate();
 extern "C" void xatlasDestroy();
 extern "C" int xatlasAddUvMesh(const float*, uint32_t, const uint32_t*, uint32_t, const uint32_t*, uint32_t);
+extern "C" int xatlasAddMesh(const float*, const float*, uint32_t, const uint32_t*, uint32_t);
 extern "C" void xatlasComputeCharts();
 extern "C" void xatlasPackCharts(int, uint32_t, float, uint32_t, int, int, int, int, int);
 extern "C" void xatlasPackChartsPreserveShape(int, uint32_t, float, uint32_t, int, int, int, int, int);
@@ -59,6 +60,18 @@ static void invalidTriangle(float side, bool nonfinite)
     xatlasDestroy();
 }
 
+static void withoutTriangles()
+{
+    const float uv[] = {0,0,1,0,1,1}, positions[] = {0,0,0, 1,0,0, 1,1,0};
+    const uint32_t none[] = {0};
+    xatlasCreate();
+    check(xatlasAddUvMesh(uv, 3, none, 0, none, 0) != 0, "no triangles: a UV mesh is refused");
+    xatlasDestroy();
+    xatlasCreate();
+    check(xatlasAddMesh(positions, nullptr, 3, none, 0) != 0, "no triangles: a mesh is refused");
+    xatlasDestroy();
+}
+
 static void skinnyShape(bool blocks, bool rotated)
 {
     const float uv[] = {0,0,1,0,1,.0001f,0,.0001f};
@@ -85,6 +98,7 @@ int main()
         smallQuad(1e-4f, .75f, mirrored);
     }
     invalidTriangle(1, false); invalidTriangle(1e-8f, false); invalidTriangle(1, true);
+    withoutTriangles();
     for(bool blocks:{false,true}) for(bool rotated:{false,true}) skinnyShape(blocks,rotated);
-    std::cout << "UV input: small and mirrored faces pack, degenerate and non-finite faces remain ignored\n";
+    std::cout << "UV input: small and mirrored faces pack, degenerate and non-finite faces remain ignored, a mesh without triangles is refused\n";
 }

@@ -2,7 +2,7 @@ using System;
 using System.Threading;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // The optional Burst assembly registers a pure bulk evaluator. Core code
     // does not reference Burst/Collections and always retains its scalar path.

@@ -8,7 +8,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
-namespace SashaRX.UnityMeshLab.Tests
+namespace SashaRX.MeshLab.Tests
 {
     /// <summary>What the Texture Packer tab says and does around the packing: whose images stand in the slots, and what a changed file means.</summary>
     public class TextureChannelPackerTabTests

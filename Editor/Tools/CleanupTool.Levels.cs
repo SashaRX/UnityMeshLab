@@ -6,11 +6,11 @@
 
 using System.Linq;
 
-using MaterialIssue = SashaRX.UnityMeshLab.CleanupMaterials.Issue;
-using ColliderIssue = SashaRX.UnityMeshLab.CleanupColliders.Issue;
-using SceneIssue = SashaRX.UnityMeshLab.CleanupScene.Issue;
+using MaterialIssue = SashaRX.MeshLab.CleanupMaterials.Issue;
+using ColliderIssue = SashaRX.MeshLab.CleanupColliders.Issue;
+using SceneIssue = SashaRX.MeshLab.CleanupScene.Issue;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     public partial class CleanupTool
     {

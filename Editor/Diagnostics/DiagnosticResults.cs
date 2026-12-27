@@ -3,7 +3,7 @@
 using System;
 using System.Collections.Generic;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     /// <summary>The box of the Diagnostics tab a result is told in.</summary>
     internal enum DiagnosticGroup { Capture, Bench, Reports }

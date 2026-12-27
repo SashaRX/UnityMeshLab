@@ -13,7 +13,7 @@ using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEditor;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     [MeshLabTool("vertex_color_baking", MeshLabLibraries.Baking, MeshLabLibraries.Assets)]
     internal sealed partial class VertexColorBakingTool : MeshLabTab, IUvToolAssetLifecycle, IUvTool3D, IUvToolUvContent,
@@ -1337,7 +1337,7 @@ namespace SashaRX.UnityMeshLab
                 return;
             }
 
-            applySelectedSubmeshOnly = UiFields.Check("One Submesh Only", "Write only the vertices of one submesh, the part of the object under one material.",
+            applySelectedSubmeshOnly = UiFields.Check("One Submesh Only", "Write only the vertices of one submesh, the part of the object under one material. In a model imported with Keep Quads the quads and the triangles of one material are two submeshes.",
                 applySelectedSubmeshOnly);
             if (applySelectedSubmeshOnly)
                 selectedSubmeshIndex = UiFields.IntSlider("Submesh", "The submesh written, in the order of the object's materials.",

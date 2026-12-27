@@ -4,7 +4,7 @@ using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 
-namespace SashaRX.UnityMeshLab
+namespace SashaRX.MeshLab
 {
     // Vertices and triangles of a mesh for the snapshots. A mesh that is not readable gives empty arrays and an error in the
     // console, and a run on it would quietly miss walls; then the read-only mesh data is tried, and if that is empty too the
@@ -119,7 +119,7 @@ namespace SashaRX.UnityMeshLab
         {
             var submeshes = new int[mesh.subMeshCount][];
             for (int submesh = 0; submesh < submeshes.Length; submesh++)
-                submeshes[submesh] = mesh.GetTopology(submesh) == MeshTopology.Triangles ? mesh.GetTriangles(submesh) : Array.Empty<int>();
+                submeshes[submesh] = MeshFaces.Triangles(mesh, submesh);
             return submeshes;
         }
 
@@ -151,14 +151,14 @@ namespace SashaRX.UnityMeshLab
             for (int submesh = 0; submesh < submeshes.Length; submesh++)
             {
                 var descriptor = data.GetSubMesh(submesh);
-                if (descriptor.topology != MeshTopology.Triangles)
+                if (!MeshFaces.Is(descriptor.topology))
                 {
                     submeshes[submesh] = Array.Empty<int>();
                     continue;
                 }
                 using var indices = new NativeArray<int>(descriptor.indexCount, Allocator.Temp);
                 data.GetIndices(indices, submesh);
-                submeshes[submesh] = indices.ToArray();
+                submeshes[submesh] = MeshFaces.Triangles(indices.ToArray(), descriptor.topology);
             }
             return true;
         }
