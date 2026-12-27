@@ -49,6 +49,9 @@ namespace SashaRX.MeshLab
         // The probes a problem's receiver sees through a wall, each with its weight in the receiver's blend: who lights it
         // from behind one (receivers inside the probes with light from behind a wall only).
         public readonly Dictionary<ProbeReceiver, List<(Vector3 probe, float weight)>> Behind = new Dictionary<ProbeReceiver, List<(Vector3, float)>>();
+        // The light from behind a wall that is under the threshold, no problem of its receiver, by the receiver's position (none
+        // written: no such light): how far a place's light moved between two measures is read from it.
+        public readonly Dictionary<Vector3, float> Slight = new Dictionary<Vector3, float>(ExactVector3Comparer.Instance);
 
         public int Problematic => PlayersOutside + PlayersLeaking + ObjectsOutside + ObjectsLeaking;
     }
@@ -376,7 +379,11 @@ namespace SashaRX.MeshLab
                 List<(Vector3, float)> behind = null;
                 float leak = inside ? LeakAt(hull, found, weights, receiver, geometry, barrier, ownPassThrough, out wall, ref behind) : 0f;
                 if (inside && !(leak > settings.LeakThreshold))
+                {
+                    if (leak > 0f)
+                        report.Slight[receiver.position] = leak;
                     continue;
+                }
                 CountProblem(report, receiver, inside);
                 report.Problems.Add((receiver, inside, leak, wall));
                 if (behind != null)

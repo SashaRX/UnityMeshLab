@@ -1615,8 +1615,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(ProbeCandidateStatus.Accepted, referee.status);
         }
 
-        // A place under the measure's threshold before is missing from its problems: its rise from just under the threshold
-        // to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
+        // A place under the measure's threshold before is missing from its problems, its light kept as slight: its rise from
+        // just under the threshold to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
         [Test]
         public void TheRefereeKeepsAProbeBesideAPlaceThatJustCrossedTheThreshold()
         {
@@ -1624,6 +1624,7 @@ namespace SashaRX.MeshLab.Tests
             ProbeReceiver Room(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_5" };
             var before = new ProbeQualityReport();
             before.Problems.Add((Room(2f), true, .4f, 3));
+            before.Slight[Room(0f).position] = threshold * .9f;
             var after = new ProbeQualityReport();
             after.Problems.Add((Room(0f), true, threshold * 1.5f, 3));
             after.Problems.Add((Room(2f), true, .4f, 3));
@@ -1634,6 +1635,30 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.AreEqual(0, takenBack);
             Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+        }
+
+        // Places with no light from behind a wall before, each lit a little by a probe put for another: together they weigh
+        // more than its good (a broken window's probe on the facade lit ten places of the room behind it .17 each).
+        [Test]
+        public void TheRefereeCountsAPlacesWholeRiseFromNoLight()
+        {
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_6" };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), true, .79f, 3));
+            var after = new ProbeQualityReport();
+            after.Slight[At(0f).position] = .07f;
+            var probe = new ProbeCandidate { position = new Vector3(0f, 1.4f, .3f), found = new Vector3(0f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            for (int i = 1; i <= 10; i++)
+            {
+                var place = At(i);
+                after.Problems.Add((place, true, .17f, 3));
+                after.Behind[place] = new List<(Vector3, float)> { (probe.position, .17f) };
+            }
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, 1f)), null, null);
+
+            Assert.AreEqual(1, takenBack, "ten places .17 each against it, .72 for it");
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, probe.status);
         }
 
         // A new probe turns the tetrahedra around it: a place beside it that got worse through a wall, from another probe of

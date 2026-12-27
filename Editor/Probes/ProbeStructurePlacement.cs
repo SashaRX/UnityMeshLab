@@ -1513,7 +1513,7 @@ namespace SashaRX.MeshLab
                 if (receiver.IsObject && !objects)
                     continue;
                 now[receiver] = (inside, leak);
-                float oldLeak = was.TryGetValue(receiver, out var old) ? (old.inside ? old.leak : 0f) : threshold;
+                float oldLeak = was.TryGetValue(receiver, out var old) ? (old.inside ? old.leak : 0f) : Slight(before, receiver);
                 if (inside && leak > oldLeak + threshold && after.Behind.TryGetValue(receiver, out var behind))
                     Blame(receiver, behind, at, score, oldLeak, leak);
             }
@@ -1522,7 +1522,7 @@ namespace SashaRX.MeshLab
                 if ((i++ & 0xFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 bool isThere = now.TryGetValue(receiver, out var current);
-                float newLeak = isThere ? current.leak : threshold;
+                float newLeak = isThere ? current.leak : Slight(after, receiver);
                 if (!inside && (!isThere || current.inside))
                     Credit(receiver, reads(receiver.position), at, geometry, barrier, score, 1f);
                 else if (inside && (!isThere || current.leak < leak - threshold))
@@ -1562,6 +1562,9 @@ namespace SashaRX.MeshLab
                 leaks[problem.receiver] = (problem.inside, problem.leak);
             return leaks;
         }
+
+        // The light from behind a wall of a receiver that is no problem of a measure.
+        private static float Slight(ProbeQualityReport quality, ProbeReceiver receiver) => quality.Slight.TryGetValue(receiver.position, out float leak) ? leak : 0f;
 
         // Player places compared by position alone: the two measures build their own receivers.
         private sealed class PlaceComparer : IEqualityComparer<ProbeReceiver>
