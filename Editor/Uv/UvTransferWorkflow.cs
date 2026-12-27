@@ -187,8 +187,8 @@ namespace SashaRX.MeshLab
         readonly StageStatus[] stageOutcome = new StageStatus[kStageCount];
 
         // In-flight gate for fire-and-forget async pipeline operations.
-        // The buttons Make Lightmap UVs, Repack Only, Transfer to LODs and
-        // ↻ all schedule async work that yields during native
+        // The buttons Make Lightmap UVs, Make Selected Only, Repack Only,
+        // Transfer to LODs and ↻ all schedule async work that yields during native
         // pack / shell transfer. Without a gate, a second click while the
         // first run is in flight launches an interleaving second run that
         // mutates shared state (stageOutcome, MeshEntries, caches,
@@ -1206,6 +1206,7 @@ namespace SashaRX.MeshLab
             // Reset per-stage outcome state — fresh run, fresh icons. The settings each stage runs with are taken
             // here, so every way into the pipeline (the button, a captured run) can tell a result out of date later.
             ForgetRunProblems();
+            if (pipelineScope == null) leftAside = null;
             for (int i = 0; i < stageOutcome.Length; i++)
             {
                 stageOutcome[i] = StageStatus.Idle;
@@ -2097,9 +2098,10 @@ namespace SashaRX.MeshLab
         /// Whether Transfer has a source UV2 for every source entry: its repacked atlas, or
         /// its own UV2 (an authored lightmap unwrap read without Repack).
         /// </summary>
-        bool HasTransferSource()
+        bool HasTransferSource() => HaveUv2ToGive(ctx.ForLod(ctx.SourceLodIndex));
+
+        static bool HaveUv2ToGive(List<MeshEntry> sources)
         {
-            var sources=ctx.ForLod(ctx.SourceLodIndex);
             return sources.Count>0 && sources.All(e=>e.repackedMesh!=null || HasOwnUv2(e));
         }
 

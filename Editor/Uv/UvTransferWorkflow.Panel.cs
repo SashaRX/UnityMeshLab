@@ -54,6 +54,7 @@ namespace SashaRX.MeshLab
             DrawLayoutSize();
             if (ctx.LodGroup != null) DrawWhoseLightmap();
             DrawRun();
+            DrawRunSelected();
             DrawRunResult();
             EditorGUILayout.Space(UiTheme.RowGap);
             DrawSaveButton();
@@ -152,13 +153,59 @@ namespace SashaRX.MeshLab
             {
                 // Off without a line of its own: the line under it says what runs, and the column keeps its height.
                 using (new EditorGUI.DisabledScope(true)) UiActions.Primary(label, Busy);
-                if (Event.current.type == EventType.Repaint)
-                    UiSteps.DrawProgress(GUILayoutUtility.GetLastRect(), UiState.Running, UvProgress.IsActive ? UvProgress.Current.fraction : -1f);
+                if (runInFlight != MakeSelectedOnly) DrawRunProgress();
                 return;
             }
             string blocked = RunPipelineBlockedBy(tickedOnly);
             if (UiActions.Primary(label, tooltip, blocked)) FireAndForget(ExecRunPipelineAsync, "Make Lightmap UVs");
         }
+
+        // The run in flight, on the button that started it.
+        static void DrawRunProgress()
+        {
+            if (Event.current.type == EventType.Repaint)
+                UiSteps.DrawProgress(GUILayoutUtility.GetLastRect(), UiState.Running, UvProgress.IsActive ? UvProgress.Current.fraction : -1f);
+        }
+
+        // The meshes Make Selected Only takes, read once per layout event.
+        List<string> selectedMeshes;
+
+        // For a model of several meshes a second button under the main one: the selected mesh alone. It always stands there,
+        // off until a mesh is selected (why is its tooltip), so nothing moves when a row is clicked.
+        void DrawRunSelected()
+        {
+            if (Event.current.type == EventType.Layout && (!_pipelineInFlight || selectedMeshes == null)) selectedMeshes = SelectedMeshes();
+            var keys = selectedMeshes;
+            if (keys == null) return;
+            // A long name is cut by the button, never widens the column.
+            if (UiActions.Button(SelectedOnlyLabel(keys, MeshParts(ShownEntries).Count), SelectedOnlyTooltip(keys), UiRole.Neutral,
+                    SelectedOnlyBlockedBy(keys), GUILayout.MinWidth(UiTheme.SmallLabelWidth)))
+                FireAndForget(() => ExecRunSelectedAsync(keys), MakeSelectedOnly);
+            if (_pipelineInFlight && runInFlight == MakeSelectedOnly) DrawRunProgress();
+            if (!ctx.RepackPerMesh) UiStatus.Note(SharedLayoutNote);
+        }
+
+        internal const string SharedLayoutNote =
+            "All meshes share one layout: one made alone can lie over the others there. With Atlas per mesh it cannot.";
+
+        internal static string SelectedOnlyLabel(List<string> keys, int meshes)
+        {
+            if (keys.Count == 0) return MakeSelectedOnly;
+            return MakeSelectedOnly + " (" + (keys.Count == 1 ? keys[0] : keys.Count + " / " + meshes) + ")";
+        }
+
+        string SelectedOnlyTooltip(List<string> keys) =>
+            "Makes the lightmap UVs of the selected mesh alone" + (keys.Count == 0 ? "" : " (" + Names(keys) + ")") + ", with its ticked LODs and the settings here: "
+            + "the one picked in the Meshes list, or the meshes of the model selected in the Hierarchy. The others keep the UV2 they have, "
+            + "except copies of it, which take its result. Nothing is saved until you save.\n"
+            + (ctx.RepackPerMesh ? "Each mesh gets a layout of its own (Atlas per mesh)."
+                : "The meshes made share one new layout of their own over the whole square. Where the others stay in the layout of the whole model, they can lie "
+                    + "over one another: make the whole model again, or turn on Atlas per mesh and make every mesh once.");
+
+        // Why Make Selected Only cannot run over keys, the meshes selected now, or null.
+        string SelectedOnlyBlockedBy(List<string> keys) =>
+            RunBlockedBy ?? (keys.Count == 0 ? "No mesh is selected. Click a mesh's name in the list at the right, or select it in the Hierarchy." : null)
+            ?? NoSourceTicked(keys) ?? NothingToMake;
 
         // Why Make Lightmap UVs cannot run over the meshes ticked now, tickedOnly (null: every mesh), or null.
         string RunPipelineBlockedBy(List<string> tickedOnly) =>
@@ -477,7 +524,7 @@ namespace SashaRX.MeshLab
 
         // Whether the page sends to Setup for the source LOD's layout first. With no other LODs a result held is all there is
         // to make, also where a mesh got none: the line over this names it and says why.
-        bool SourceMissing => !HasTransferSource() && !(NoOtherLods && HoldsResult);
+        bool SourceMissing => !HaveUv2ToGive(ctx.ForLod(ctx.SourceLodIndex).Where(e => !LeftWithoutUv2(e)).ToList()) && !(NoOtherLods && HoldsResult);
 
         void DrawQuality()
         {
