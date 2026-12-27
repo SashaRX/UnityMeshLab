@@ -61,8 +61,8 @@ namespace SashaRX.MeshLab
         // after that.
         [NonSerialized] private ProbeAreaSet _uncompared;
 
-        // The copy could not follow the project's file (held by another program): the offer's file stays until it does, since the
-        // areas put back stand in no other file of this computer.
+        // The copy could not follow the project's file (held by another program): the files of the offer and of the answer stay
+        // until it does, since the areas put back stand in no other file of this computer.
         [NonSerialized] private bool _copyBehind;
 
         // What taking the lost areas back would bring. Empty when that is only the area a calculation adds by itself.
@@ -175,15 +175,16 @@ namespace SashaRX.MeshLab
         {
             if (LostIsTaken)
             {
+                if (_copyBehind)
+                    return;
                 ForgetAnswer(own, this);
-                if (!_copyBehind)
-                    File.Delete(own + LostEnding);
+                File.Delete(own + LostEnding);
             }
             else if (Lost != null)
             {
-                ForgetAnswer(own, Lost);
                 if (!File.Exists(own + LostEnding))
                     Lost.WriteLost(own);
+                ForgetAnswer(own, Lost);
             }
         }
 

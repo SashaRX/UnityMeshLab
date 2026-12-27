@@ -431,10 +431,15 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
         }
 
-        // Undone while another program held the copy the restore had just written: the offer is on disk all the same.
-        [Test]
-        public void ARestoreTakenBackWhileTheCopyIsHeldIsOfferedAgain()
+        // Undone while another program held the copy the restore had just written, or an earlier answer: the offer is on disk
+        // all the same.
+        [TestCase(ProbeAreaSet.CopyEnding)]
+        [TestCase(ProbeAreaSet.AnsweredEnding)]
+        public void ARestoreTakenBackWhileAFileIsHeldIsOfferedAgain(string held)
         {
+            With("Old").Save(Project, Local);
+            File.Delete(ProjectFile);
+            Load().LeaveLost(Local);
             With("Street").Save(Project, Local);
             File.Delete(ProjectFile);
             var set = Load();
@@ -442,7 +447,9 @@ namespace SashaRX.MeshLab.Tests
             set.Save(Project, Local);
             set.areas.Clear();
             set.LostIsTaken = false;
-            using (Held(LocalFile(ProbeAreaSet.CopyEnding)))
+            if (held == ProbeAreaSet.AnsweredEnding)
+                LogAssert.Expect(LogType.Error, new Regex("could not read"));
+            using (Held(LocalFile(held)))
                 set.Save(Project, Local);
             CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
         }
