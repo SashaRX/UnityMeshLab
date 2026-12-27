@@ -1178,6 +1178,7 @@ namespace SashaRX.MeshLab
                 var result = copied.repackedMesh ? copied.repackedMesh : copied.transferredMesh;
                 if (!result) continue;
                 copy.uv2Run = copied.uv2Run;
+                copy.transferSettings = copied.transferSettings;
                 if (copy.lodIndex == ctx.SourceLodIndex)
                 {
                     copy.repackedMesh = CopyOf(result);
@@ -2851,6 +2852,7 @@ namespace SashaRX.MeshLab
             DestroyWorkingMesh(ref tgt.transferredMesh);
             tgt.transferredMesh = om;
             tgt.uv2Run = uv2Runs;
+            tgt.transferSettings = TransferSettings();
             if (!string.IsNullOrEmpty(tgt.reverseTransferJson)) DestroyWorkingMesh(ref tgt.repackedMesh);
             tgt.reverseTransferJson = null;
             tgt.shellTransferResult = tr;

@@ -121,6 +121,9 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal int uv2Run;
 
+        /// <summary>The Transfer's own settings its last new UV2 from the source LOD was made with; null when none was, or by Reverse UV.</summary>
+        internal string transferSettings;
+
         /// <summary>
         /// Whether a save of the model takes this mesh: it is ticked, or it holds something no file has yet. A save ends
         /// by releasing every working mesh, so a result left out of it because its mesh was unticked after it was made

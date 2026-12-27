@@ -158,6 +158,7 @@ namespace SashaRX.MeshLab
                         else entry.transferredMesh = result.meshes[level][node];
                         result.meshes[level][node] = null;
                         entry.uv2Run = uv2Runs;
+                        entry.transferSettings = null;
                         entry.repackedAtlasWidth = entry.repackedAtlasHeight = (uint)result.report.nodes[reportNode].AtlasSide(result.report);
                         entry.shellTransferResult = null; entry.validationReport = null;
                         entry.reverseTransferJson = json[reportNode++];

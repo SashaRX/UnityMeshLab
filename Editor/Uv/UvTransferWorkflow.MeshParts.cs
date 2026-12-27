@@ -36,27 +36,24 @@ namespace SashaRX.MeshLab
         bool LeftWithoutUv2(MeshEntry e) => leftAside != null && leftAside.Contains(e) && !HasNewUv2(e);
 
         // After a run over scope, the ticks put back: what the meshes left alone hold is judged as before the run.
-        // transferDated: the Transfer they hold was made with other settings of its own than the run began with.
-        void JudgeLeftAside(HashSet<MeshEntry> scope, bool transferDated)
+        void JudgeLeftAside(HashSet<MeshEntry> scope)
         {
             static string Key(MeshEntry e) => PartKey(e) ?? string.Empty;
             var made = new HashSet<string>(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)).Select(Key));
             leftAside?.RemoveWhere(e => made.Contains(Key(e)));
 
             if (stageOutcome[5] == StageStatus.Failed) return;
-            // The run's meshes have no other LODs, so it skipped the Transfer the others still hold: that one is judged by its
-            // own settings, not as skipped.
-            if (stageOutcome[5] == StageStatus.Skipped && stageRunTransfer
-                && ctx.MeshEntries.Any(e => e != null && e.include && !scope.Contains(e) && e.transferredMesh != null))
-            {
-                stageOutcome[5] = StageStatus.Idle;
-                if (transferDated) ForgetTransferOutcome();
-            }
+            var left = ctx.MeshEntries.Where(e => e != null && e.include && !scope.Contains(e) && e.lodIndex != ctx.SourceLodIndex && HasNewUv2(e)).ToList();
+            // The run's meshes have no other LODs, so it skipped the Transfer the others still hold: that one is judged by the
+            // settings it was made with, not as skipped, nor by the run's, which made none.
+            bool onlyLeft = stageOutcome[5] == StageStatus.Skipped && stageRunTransfer && left.Any(e => e.transferredMesh != null);
+            if (onlyLeft) stageOutcome[5] = StageStatus.Idle;
+            string settings = TransferSettings();
             // A LOD left alone whose source lost the atlas it was made from to a later run (this one, or Repack Only): the run's
             // settings, taken for the whole model, would pass it as up to date. The ticked sources first, as Transfer takes them.
             var sources = ctx.MeshEntries.Where(e => e != null && e.lodIndex == ctx.SourceLodIndex).OrderByDescending(e => e.include).ToList();
-            if (sources.Count > 0 && ctx.MeshEntries.Any(e => e != null && e.include && !scope.Contains(e)
-                    && e.lodIndex != ctx.SourceLodIndex && HasNewUv2(e) && SourceFor(e, sources).uv2Run > e.uv2Run))
+            if (left.Any(e => onlyLeft && e.transferSettings != null && e.transferSettings != settings
+                    || sources.Count > 0 && SourceFor(e, sources).uv2Run > e.uv2Run))
                 ForgetTransferOutcome();
         }
 
@@ -552,7 +549,6 @@ namespace SashaRX.MeshLab
             var included = ctx.MeshEntries.Where(e => e != null).ToDictionary(e => e, e => e.include);
             UvtLog.Info($"[Pipeline] {what}: {scope.Count} mesh{(scope.Count == 1 ? "" : "es")} run, the other meshes keep their results.");
             leftAside = new HashSet<MeshEntry>(included.Keys.Where(e => e.include && !scope.Contains(e)));
-            bool transferDated = stageSettingsAtRun[5] != null && !stageSettingsAtRun[5].StartsWith(TransferSettings(), System.StringComparison.Ordinal);
             foreach (var e in leftAside) e.include = false;
             pipelineScope = scope;
             bool completed = false;
@@ -566,7 +562,7 @@ namespace SashaRX.MeshLab
                 // The run's flags spoke of these meshes only.
                 ctx.HasRepack = ctx.MeshEntries.Any(e => e.repackedMesh != null);
                 ctx.HasTransfer = ctx.MeshEntries.Any(e => e.transferredMesh != null);
-                JudgeLeftAside(scope, transferDated);
+                JudgeLeftAside(scope);
                 ctx.ClearAllCaches();
                 RequestRepaint?.Invoke();
             }

@@ -270,7 +270,7 @@ namespace SashaRX.MeshLab.Tests
         [UnityTest]
         public IEnumerator AMeshWithoutOtherLodsIsMadeWhole()
         {
-            Model(false, false, "Handle", "Wall");
+            Model(false, false, "Handle", "Wall", "Door");
             Entry("Handle", 1).include = false;
             yield return Await((Task)Call("ExecRunPipelineAsync"));
             ctx.IsolatedMeshGroupKey = "Handle";
@@ -283,6 +283,12 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(UiState.Stale, Stage(5).State, "Wall_LOD1 was made for the other choice");
             yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
             Assert.AreEqual(UiState.Stale, Stage(5).State, "a run that made no Transfer leaves it so");
+            ctx.LodsShareLod0Lightmap = !ctx.LodsShareLod0Lightmap;
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+            Assert.AreEqual(UiState.Ok, Stage(5).State, "Wall_LOD1 holds what this choice makes");
+            Entry("Door", 1).include = false;
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+            Assert.AreEqual(UiState.Ok, Stage(5).State, "a LOD without a tick is no other setting");
         }
 
         [UnityTest]
