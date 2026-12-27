@@ -218,8 +218,8 @@ light at one point, most often the middle of its model, where no probe can stand
 from behind a wall gets a probe in the nearest free air that point sees past its own surfaces, at its height and at most
 2 m off; none where another object's probe stands within `ObjectSpacing` (2 m) in its sight. `TakeBackHarm` holds them to
 the objects and the player's places alike. On a real level: 36 probes, 47 objects with a heavy leak down to 15, and with
-the light counted as above 574 places lit from behind a wall down to 551. Left as they are: a lamp against a ceiling
-and a thing low on the floor, with no free air at their height.
+the light counted as above 574 places lit from behind a wall down to 551. Two lamps against
+a ceiling and a pouf on the floor got none, most likely for want of free air at their height (inferred, not logged).
 
 **Clearing from colliders** is one query, the same in the run, in the measure and in the refinement after a bake:
 `Physics.CheckSphere` of 0.05 m in the scene's physics world, on the default raycast layers. A volume on Ignore
