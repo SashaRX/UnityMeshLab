@@ -270,8 +270,8 @@ Read this before changing any code that writes an FBX.
 19. Sidecar UV2 Mode on: the sidecar is replayed on every import. Off: the UV2 is put on the imported meshes once, right
     after the import, on the main thread (`Uv2ForOneImport`); it is in the editor's memory and not in Unity's import
     cache. UV2 stays in the sidecar after an overwrite, since Bakery may unwrap the model again. A new FBX
-    written over an earlier one shows its own UV1, not that of the sidecar left there, unless a mesh without any gets one
-    from the sidecar.
+    written over an earlier one shows its own UV1, not that of the sidecar left there, unless a mesh gets from the
+    sidecar a UV1 that the file does not have, or another channel alone (its AO): an import takes a sidecar whole or not.
 
 **The hierarchy.**
 
@@ -296,7 +296,9 @@ Read this before changing any code that writes an FBX.
     two that Unity joined (rule 9); lightmap UVs that Unity generates, which are in no file; a UV of the import that the
     file has no set for, or whose values are not the file's, which a postprocessor of the project may make on every
     import; and faces on one another that differ in that UV and not in UV0. A model with Mesh Compression is never asked
-    of the tags: Unity rounds all UV sets of a mesh by one range, and the tags, one of them, widen it.
+    of the tags: Unity rounds all UV sets of a mesh by one range, and the tags, one of them, widen it. Which corners of
+    an edited UV are written is asked of the tagged copy too, not of the file, whose values the postprocessor changed;
+    of the file only where the untagged copy shows others than the tagged one.
 26. One model is imported in the editor's own process, also with Parallel Import on: the editor waits for the import
     worker either way. Several models go to the workers together.
 

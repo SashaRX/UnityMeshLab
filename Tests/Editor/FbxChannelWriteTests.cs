@@ -2015,6 +2015,64 @@ namespace SashaRX.MeshLab.Tests
             finally { MeshAccessImportWatch.EveryModel = null; }
         }
 
+        // One that changes the UVs of every import has changed those of the asset mesh as well. Where that mesh itself is saved,
+        // the UVs it holds are neither the file's nor an edit, but for the vertex a tool moved.
+        [TestCase(false)] [TestCase(true)]
+        public void ChannelWrite_UvsThatAPostprocessorChangesOnEveryImportAreNoEditOfTheAssetMesh(bool oneIsMoved)
+            => AssertOnlyTheMovedUvIsWritten(always: true, oneIsMoved, imported =>
+            {
+                imported.colors = Enumerable.Repeat(Color.red, imported.vertexCount).ToArray();
+                if (oneIsMoved) imported.uv = imported.uv.Select((uv, v) => v == 0 ? new Vector2(.71875f, .625f) : uv).ToArray();
+                return new MeshEntry { fbxMesh = imported, originalMesh = imported,
+                    writtenChannels = FbxExportIntent.VertexColors | (oneIsMoved ? FbxExportIntent.UV0 : FbxExportIntent.None) };
+            });
+
+        // One that leaves a mesh with a second UV set alone does not run on the tagged copy, which has one more than the file.
+        [Test]
+        public void ChannelWrite_UvsThatAPostprocessorChangesOnUntaggedImportsAreNoEditOfAWeldedMesh()
+            => AssertOnlyTheMovedUvIsWritten(always: false, oneIsMoved: false, imported =>
+            {
+                var working = WithItsFirstVertexTwice(imported);
+                working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+                return new MeshEntry { fbxMesh = imported, originalMesh = working };
+            });
+
+        // A model saved whose UVs a postprocessor changes on every import, or on those of the file as it is alone.
+        void AssertOnlyTheMovedUvIsWritten(bool always, bool oneIsMoved, Func<Mesh, MeshEntry> edit)
+        {
+            using var mode = ModelImportPass.InEditor();
+            FbxImportCache.Clear();
+            MeshAccessImportWatch.EveryModel = root =>
+            {
+                foreach (var mesh in root.GetComponentsInChildren<MeshFilter>(true).Select(filter => filter.sharedMesh))
+                    if (always || !mesh.HasVertexAttribute(VertexAttribute.TexCoord1))
+                        mesh.uv = mesh.uv.Select(uv => uv * .5f + new Vector2(.125f, .25f)).ToArray();
+            };
+            try
+            {
+                using var asset = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
+                double[] Stored()
+                {
+                    using var document = FbxSourceDocument.Load(Path.GetFullPath(asset.Path));
+                    var mesh = document.Meshes.Single();
+                    return FbxLayerChannels.ReadUv(FbxLayerChannels.UvElements(mesh).Single(), new FbxLayerChannels.Topology(mesh));
+                }
+                var before = Stored();
+                var entry = edit(asset.entry.fbxMesh);
+                if (entry.originalMesh != entry.fbxMesh) asset.Own(entry.originalMesh);
+
+                Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(asset.Path, new[] { entry }, FbxChannelWrite.ChannelsOnly, null, null));
+
+                var after = Stored();
+                Assert.AreEqual(before.Length, after.Length);
+                var written = Enumerable.Range(0, before.Length / 2).Where(c => before[c * 2] != after[c * 2] || before[c * 2 + 1] != after[c * 2 + 1]).ToArray();
+                foreach (int c in written) Assert.AreEqual(new Vector2(.71875f, .625f), new Vector2((float)after[c * 2], (float)after[c * 2 + 1]), $"Corner {c}");
+                Assert.AreEqual(oneIsMoved, written.Length > 0);
+                Assert.IsTrue(AssetDatabase.LoadAllAssetsAtPath(asset.Path).OfType<Mesh>().Single().colors.All(color => color == Color.red));
+            }
+            finally { MeshAccessImportWatch.EveryModel = null; FbxImportCache.Clear(); }
+        }
+
         // The colours of the last of the meshes are edited, the one mesh saved; the UVs in the file stay its own to the last bit.
         static void AssertAColourEditLeavesTheUvs(int parts, ModelImporterMeshCompression compression, bool otherVertices = false)
         {
@@ -2118,24 +2176,39 @@ namespace SashaRX.MeshLab.Tests
         }
 
         // Of a new file with two meshes one has lightmap UVs of its own. The other keeps those the sidecar gives it, also
-        // under the name it had before: the import finds it by its geometry. An old entry of the first one alone is held off.
-        [TestCase("Bare")] [TestCase("Own")]
-        public void ChannelWrite_ANewFileKeepsTheSidecarsUvsOfARenamedMeshWithoutAny(string inSidecar)
+        // under the name it had before: the import finds it by its geometry. So it keeps an AO that only the sidecar has, in a
+        // channel past the lightmap's, also beside an old entry of the first one. That entry alone is held off: the meshes have
+        // the same number of triangles, but it is the first one's by name.
+        [TestCase("Bare", 1)] [TestCase("Bare", 2)] [TestCase("Own", 1)]
+        public void ChannelWrite_ANewFileKeepsTheSidecarsUvsOfARenamedMeshWithoutAny(string inSidecar, int channel)
         {
             string assetFolder = "Assets/MeshLabMixedUvs_" + Guid.NewGuid().ToString("N");
             string source = assetFolder + "/source.fbx", output = assetFolder + "/saved.fbx";
             var owned = new List<Mesh>();
             Mesh Copy(Mesh mesh) { owned.Add(UnityEngine.Object.Instantiate(mesh)); return owned[owned.Count - 1]; }
             Mesh Shown(string path, string name) => AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == name);
+            Vector2[] Saved()
+            {
+                var values = new List<Vector2>();
+                Shown(output, inSidecar).GetUVs(channel, values);
+                return values.ToArray();
+            }
+            MeshUv2Entry Entry(string name, int ch)
+            {
+                var old = Copy(Shown(output, name));
+                old.SetUVs(ch, old.vertices.Select(TransferredUv).ToArray());
+                Assert.IsTrue(SidecarStore.TryBuildEntry(new MeshEntry { fbxMesh = Shown(output, name), originalMesh = Shown(output, name), transferredMesh = old },
+                    old, false, ch == 1 ? SidecarStore.AoUvTarget.None : new SidecarStore.AoUvTarget(ch, 0), out var entry));
+                Assert.AreEqual(ch, entry.targetUvChannel);
+                if (name == "Bare") entry.meshName = "Another name";
+                return entry;
+            }
             bool before = PostprocessorDefineManager.IsEnabled();
             AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
             try
             {
-                var bare = new FbxMeshData {
-                    controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,100,0 },
-                    polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 }
-                };
-                bare.uvNames.Add("map1"); bare.uvs.Add(new double[] { 0,0, 1,0, 1,1, 0,1 });
+                var bare = LightmappedGrid(1);
+                bare.uvNames.RemoveAt(1); bare.uvs.RemoveAt(1);
                 WriteMeshes(source, ("Own", LightmappedGrid(0)), ("Bare", bare));
                 AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
                 var importer = (ModelImporter)AssetImporter.GetAtPath(source);
@@ -2151,23 +2224,18 @@ namespace SashaRX.MeshLab.Tests
                 }).ToArray();
                 FbxWriteOutcome Export() => FbxChannelWrite.WriteOutcome(source, entries, FbxExportIntent.UV1 | FbxExportIntent.VertexColors, output, null);
                 Assert.AreEqual(FbxWriteOutcome.Written, Export());
-                var written = Shown(output, inSidecar).uv2;
+                var written = Saved();
                 Assert.AreEqual(inSidecar == "Bare", written.Length == 0);
 
                 PostprocessorDefineManager.SetEnabled(true);
-                var old = Copy(Shown(output, inSidecar));
-                old.uv2 = old.vertices.Select(TransferredUv).ToArray();
-                Assert.IsTrue(SidecarStore.TryBuildEntry(new MeshEntry { fbxMesh = Shown(output, inSidecar), originalMesh = Shown(output, inSidecar), transferredMesh = old },
-                    old, false, default, out var entry));
-                if (inSidecar == "Bare") entry.meshName = "Another name";
-                SidecarStore.SaveEntries(output, new[] { entry });
+                SidecarStore.SaveEntries(output, channel == 1 ? new[] { Entry(inSidecar, 1) } : new[] { Entry(inSidecar, channel), Entry("Own", 1) });
                 AssetDatabase.ImportAsset(output, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
-                var replayed = Shown(output, inSidecar).uv2;
+                var replayed = Saved();
                 Assert.IsNotEmpty(replayed);
                 CollectionAssert.AreNotEqual(written, replayed, "The sidecar is replayed on an import of its own.");
 
                 Assert.AreEqual(FbxWriteOutcome.Written, Export());
-                CollectionAssert.AreEqual(inSidecar == "Bare" ? replayed : written, Shown(output, inSidecar).uv2);
+                CollectionAssert.AreEqual(inSidecar == "Bare" ? replayed : written, Saved());
             }
             finally
             {

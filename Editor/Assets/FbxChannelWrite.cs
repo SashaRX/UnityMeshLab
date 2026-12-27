@@ -98,7 +98,10 @@ namespace SashaRX.MeshLab
             public readonly bool[] removedUvs = new bool[8];
             /// <summary>UV channels the import has; a channel it lacks was added after the import.</summary>
             public readonly bool[] importedUvs = new bool[8];
-            public bool mayBeImportedUv1, checkStoredUvs;
+            /// <summary>UV channels that may be what the import shows, though the tagged copy shows others.</summary>
+            public readonly bool[] mayBeImported = new bool[8];
+            /// <summary>UV channels of which the tagged copy shows other values than an untagged import: compared with the file's own.</summary>
+            public readonly bool[] otherOnTags = new bool[8];
             public bool removedColors, removedNormals, removedTangents;
             /// <summary>The channels a tool says it wrote: edits whatever they hold.</summary>
             public FbxExportIntent written;
@@ -167,6 +170,9 @@ namespace SashaRX.MeshLab
                 for (int ch = 0; ch < uvs.Length; ch++) copy.uvs[ch] = (Vector2[])uvs[ch]?.Clone();
                 return copy;
             }
+
+            /// <summary>The triangles of the import's faces, a quad two.</summary>
+            public int TriangleCount => submeshCorners.Select((corners, s) => corners.Length / submeshFaceSizes[s] * (submeshFaceSizes[s] - 2)).Sum();
 
             /// <summary>The import's faces as triangles (quads split along their first diagonal), as FBX corners.</summary>
             public int[] TriangleCorners()
@@ -435,8 +441,6 @@ namespace SashaRX.MeshLab
                         continue;
                     }
                     int corners;
-                    // A fallback or explicit edit must not be discarded by comparing with the same suspect tags again.
-                    donor.checkStoredUvs = againstTags && (capture.uv1Baseline != null || donor.written != FbxExportIntent.None);
                     try { corners = WriteMesh(mesh, donor, tag, swapUv, document.HasSmoothing(mesh.GetName()) == false, channelsWritten); }
                     catch (CornerPairingException ex) when (unloaded.Contains(donor.name))
                     {
@@ -565,7 +569,7 @@ namespace SashaRX.MeshLab
             if (validationOnly) { run.outcome = FbxWriteOutcome.Written; run.over = true; yield break; }
             // A variant has its source's UV1 whether or not it is an edit: a sidecar left beside an earlier file of that
             // name holds other values.
-            bool holdSidecar = uv1Changed || (isVariant && intent.IncludesUv(1) && ShowsItsOwnUv1(document, targetFbxPath, generatedUv1, FbxUvSet(1, swapUv)));
+            bool holdSidecar = uv1Changed || (isVariant && intent.IncludesUv(1) && ShowsItsOwnUv1(document, targetFbxPath, generatedUv1, FbxUvSet(1, swapUv), tagged));
             // A variant written over one already imported has an importer to set up before the
             // file's one import; a new file has one only once imported, and is imported again.
             bool variantImporter = isVariant && inProject && AssetImporter.GetAtPath(targetFbxPath) is ModelImporter;
@@ -1124,25 +1128,42 @@ namespace SashaRX.MeshLab
             return new HashSet<string>(sidecar.entries.Where(e => e != null && e.meshName != null).Select(e => e.meshName), StringComparer.Ordinal);
         }
 
-        // Whether the file's import has lightmap UVs of its own to show before those of the sidecar left beside it. Not when a
-        // mesh without any gets them from the sidecar: it keeps them, as on every import, and so do the others.
-        static bool ShowsItsOwnUv1(FbxSourceDocument document, string fbxPath, bool generatedUv1, int uvSet)
+        // Whether the file's import has lightmap UVs of its own to show before those of the sidecar left beside it. The import
+        // takes a sidecar whole or not at all: not when a mesh gets from it lightmap UVs that the file does not have, or another
+        // channel alone (its AO). That mesh keeps them, as on every import, and the others show the sidecar's too.
+        static bool ShowsItsOwnUv1(FbxSourceDocument document, string fbxPath, bool generatedUv1, int uvSet, Dictionary<string, Tagged> tagged)
         {
-            var entries = SidecarStore.Load(fbxPath)?.entries;
-            if (entries == null) return false;
-            if (generatedUv1) return true;
-            var given = entries.Where(e => e?.uv2 != null && (e.targetUvChannel == 1 || (e.auxiliaryUv != null && e.auxiliaryTargetUvChannel == 1))).ToList();
-            var without = document.Meshes.Where(m => FbxLayerChannels.UvElements(m).Count <= uvSet).ToList();
-            return without.Count < document.Meshes.Count && !without.Any(m => MayBeGiven(m, given));
+            var entries = SidecarStore.Load(fbxPath)?.entries?.Where(e => e?.uv2 != null).ToList();
+            if (entries == null || !entries.Any(GivesUv1)) return false;
+            var others = entries.Where(e => !GivesUv1(e)).ToList();
+            var inFile = document.Meshes.SelectMany(NodeNames).ToHashSet(StringComparer.Ordinal);
+            bool shows = false;
+            foreach (var mesh in document.Meshes)
+            {
+                bool own = generatedUv1 || FbxLayerChannels.UvElements(mesh).Count > uvSet;
+                if (MayBeGiven(mesh, own ? others : entries, inFile, tagged)) return false;
+                shows |= own;
+            }
+            return shows;
         }
 
-        // Whether an import may find one of the entries for the mesh, by a node's name or else by the geometry (FindRobust),
-        // of which the file tells the number of triangles.
-        static bool MayBeGiven(Autodesk.Fbx.FbxMesh mesh, List<MeshUv2Entry> entries)
+        static bool GivesUv1(MeshUv2Entry entry)
+            => entry.targetUvChannel == 1 || (entry.HasAuxiliaryUv && entry.auxiliaryTargetUvChannel == 1);
+
+        // The names an import may give the mesh: Unity names it after a node that shows it.
+        static IEnumerable<string> NodeNames(Autodesk.Fbx.FbxMesh mesh) => Enumerable.Range(0, mesh.GetNodeCount()).Select(i => mesh.GetNode(i).GetName());
+
+        // Whether an import may find one of the entries for the mesh, by its name or else, where no mesh of the file has the
+        // entry's, by the geometry (FindRobust). Of that the number of triangles is known: the file's, or fewer where Unity
+        // leaves a polygon out, as the tagged copy shows.
+        static bool MayBeGiven(Autodesk.Fbx.FbxMesh mesh, List<MeshUv2Entry> entries, HashSet<string> inFile, Dictionary<string, Tagged> tagged)
         {
-            var names = Enumerable.Range(0, mesh.GetNodeCount()).Select(i => mesh.GetNode(i).GetName()).ToHashSet(StringComparer.Ordinal);
-            int triangles = FbxPolygonCopy.Triangles(mesh, Enumerable.Range(0, mesh.GetPolygonCount()));
-            return entries.Any(e => names.Contains(e.meshName) || e.sourceFingerprint?.triangleCount == triangles);
+            if (entries.Count == 0) return false;
+            var names = NodeNames(mesh).ToHashSet(StringComparer.Ordinal);
+            var triangles = names.Where(tagged.ContainsKey).Select(name => tagged[name].TriangleCount).ToHashSet();
+            triangles.Add(FbxPolygonCopy.Triangles(mesh, Enumerable.Range(0, mesh.GetPolygonCount())));
+            return entries.Any(e => names.Contains(e.meshName)
+                || (e.sourceFingerprint != null && !inFile.Contains(e.meshName) && triangles.Contains(e.sourceFingerprint.triangleCount)));
         }
 
         sealed class Uv1Baseline
@@ -1177,16 +1198,29 @@ namespace SashaRX.MeshLab
             public bool HasOtherVertices(Donor donor) => uvs.Length == positions.Length && donor.positions.Length != positions.Length * 3;
 
             /// <summary>Whether the donor has this import's faces with its lightmap UVs, on whatever vertices. Safe on a worker.</summary>
-            public bool KeepsFaces(Donor donor)
+            public bool KeepsFaces(Donor donor) => FbxUvCompare.Keeps(
+                new FbxUvCompare.Side { positions = donor.positions, values = donor.uvs[1], faces = donor.faces, faceSizes = donor.faceSizes }, Shown(uvs));
+
+            /// <summary>
+            /// Whether the tagged copy shows other values in a UV channel than this import: a postprocessor of the project tells
+            /// the two apart, and what the copy shows is not what the model does. Safe on a worker.
+            /// </summary>
+            public bool DiffersFrom(Tagged tag, int ch)
+            {
+                if (tag.uvs[ch] == null || channels[ch] == null) return true;
+                var copy = tag.UvSide(ch);
+                copy.uv0 = null;
+                return FbxUvCompare.Compare(Shown(channels[ch]), copy) == FbxUvCompare.Answer.Edited;
+            }
+
+            FbxUvCompare.Side Shown(Vector2[] values)
             {
                 var points = new float[positions.Length * 3];
                 for (int i = 0; i < positions.Length; i++)
                 {
                     points[i * 3] = positions[i].x; points[i * 3 + 1] = positions[i].y; points[i * 3 + 2] = positions[i].z;
                 }
-                return FbxUvCompare.Keeps(
-                    new FbxUvCompare.Side { positions = donor.positions, values = donor.uvs[1], faces = donor.faces, faceSizes = donor.faceSizes },
-                    new FbxUvCompare.Side { positions = points, values = uvs, faces = faces, faceSizes = faceSizes });
+                return new FbxUvCompare.Side { positions = points, values = values, faces = faces, faceSizes = faceSizes };
             }
 
             public bool Matches(Mesh mesh, List<Vector2> values)
@@ -1285,8 +1319,25 @@ namespace SashaRX.MeshLab
                 yield break;
             }
             UvtLog.Verbose($"[FBX Export] {unsure}: the FBX is imported once more to tell whether it is an edit.");
-            using var read = CaptureAgainstImportSteps(sourceFbxPath, entries, capture, skip, true, 0.49f, sliced, take);
-            while (read.MoveNext()) yield return read.Current;
+            List<Donor> again = null;
+            using (var read = CaptureAgainstImportSteps(sourceFbxPath, entries, capture, skip, true, 0.49f, sliced, d => again = d))
+                while (read.MoveNext()) yield return read.Current;
+            using (var compare = document.Work("Comparing the UVs with " + Path.GetFileName(sourceFbxPath),
+                () => CompareImports(again, tagged, capture.uv1Baseline), 0.49f, sliced))
+                while (compare.MoveNext()) yield return compare.Current;
+            FbxSavePhases.Mark("comparing the UVs");
+            take(again);
+        }
+
+        // Which UVs of the donors the tagged copy shows otherwise than the untagged import. No Unity object: safe on a worker.
+        static void CompareImports(List<Donor> donors, Dictionary<string, Tagged> tagged, Dictionary<string, Uv1Baseline> untagged)
+        {
+            foreach (var donor in donors)
+            {
+                if (!tagged.TryGetValue(donor.name, out var tag) || tag.ambiguous || !untagged.TryGetValue(donor.name, out var import) || import == null) continue;
+                for (int ch = 0; ch < donor.uvs.Length; ch++)
+                    donor.otherOnTags[ch] = donor.uvs[ch] != null && import.DiffersFrom(tag, ch);
+            }
         }
 
         // Takes out of the donors the UVs that are the file's, and the donors left with nothing to write. The first UV that
@@ -1296,8 +1347,7 @@ namespace SashaRX.MeshLab
             var kept = new List<(Donor donor, int channel)>();
             foreach (var donor in donors)
             {
-                // A channel the tool says it wrote is an edit, whatever the file holds.
-                foreach (int ch in Enumerable.Range(0, 8).Where(c => donor.uvs[c] != null && !donor.written.IncludesUv(c)))
+                foreach (int ch in Enumerable.Range(0, 8).Where(c => donor.uvs[c] != null))
                 {
                     var answer = AgainstTags(document, donor, ch, tagged, swapUv);
                     if (answer == FbxUvCompare.Answer.Unsure) return $"'{donor.name}': UV{ch} cannot be told from the file's by the corner tags";
@@ -1319,15 +1369,29 @@ namespace SashaRX.MeshLab
             donors.RemoveAll(d => Channels(d) == FbxExportIntent.None);
         }
 
+        // The answer for a channel the tool says it wrote: an edit whatever the file holds. An untagged import has to say what the
+        // corners nobody edited hold (Uv1Baseline.DiffersFrom) where the tagged copy shows other values than the file.
+        static FbxUvCompare.Answer AnswerForWritten(Tagged tag, int ch, Func<double[]> own)
+        {
+            var copy = tag.UvSide(ch);
+            if (copy.values == null) return FbxUvCompare.Answer.Unsure;
+            // The faces of corners that are not known tell nothing here, nor would an import.
+            return Array.IndexOf(copy.faces, -1) >= 0 || FbxUvCompare.ShowsOwnValues(copy, own())
+                ? FbxUvCompare.Answer.Edited : FbxUvCompare.Answer.Unsure;
+        }
+
         static FbxUvCompare.Answer AgainstTags(FbxSourceDocument document, Donor donor, int ch, Dictionary<string, Tagged> tagged, bool swapUv)
         {
             if (!tagged.TryGetValue(donor.name, out var tag) || tag.ambiguous) return FbxUvCompare.Answer.Unsure;
             var fbxMesh = document.Meshes[tag.ordinal];
             var sets = FbxLayerChannels.UvElements(fbxMesh);
             int set = FbxUvSet(ch, swapUv);
+            bool written = donor.written.IncludesUv(ch);
             // Even a matching sidecar name proves neither which channel it targets nor that replay succeeded.
             if (set >= sets.Count)
-                return donor.importedUvs[ch] ? FbxUvCompare.Answer.Unsure : FbxUvCompare.Answer.Edited;
+                return donor.importedUvs[ch] && !written ? FbxUvCompare.Answer.Unsure : FbxUvCompare.Answer.Edited;
+            double[] Own() => FbxLayerChannels.ReadUv(sets[set], new FbxLayerChannels.Topology(fbxMesh));
+            if (written) return AnswerForWritten(tag, ch, Own);
             var mesh = new FbxUvCompare.Side
             {
                 positions = donor.positions, faces = donor.faces, faceSizes = donor.faceSizes,
@@ -1339,9 +1403,9 @@ namespace SashaRX.MeshLab
             var answer = FbxUvCompare.Compare(mesh, file);
             if (answer == FbxUvCompare.Answer.Unsure) return answer;
             // A postprocessor can run only on untagged imports, or only on the tagged one.
-            if (ch == 1 && donor.mayBeImportedUv1 && answer == FbxUvCompare.Answer.Edited)
+            if (donor.mayBeImported[ch] && answer == FbxUvCompare.Answer.Edited)
                 return FbxUvCompare.Answer.Unsure;
-            return FbxUvCompare.ShowsOwnValues(file, FbxLayerChannels.ReadUv(sets[set], new FbxLayerChannels.Topology(fbxMesh)))
+            return FbxUvCompare.ShowsOwnValues(file, Own())
                 ? answer : FbxUvCompare.Answer.Unsure;
         }
 
@@ -1627,11 +1691,11 @@ namespace SashaRX.MeshLab
                 {
                     if (capture.uv1Baseline == null && !capture.bakeUv1)
                     {
-                        donor.mayBeImportedUv1 = donor.importedUvs[1];
+                        donor.mayBeImported[1] = donor.importedUvs[1];
                         if (imported != null)
                         {
                             imported.GetUVs(ch, importedList);
-                            donor.mayBeImportedUv1 = importedList.SequenceEqual(list);
+                            donor.mayBeImported[1] = importedList.SequenceEqual(list);
                         }
                     }
                     if (!capture.bakeUv1 && capture.uv1Baseline != null
@@ -1656,6 +1720,7 @@ namespace SashaRX.MeshLab
                     donor.signatureUvs[ch] = list.ToArray();
                     continue;
                 }
+                else donor.mayBeImported[ch] = donor.importedUvs[ch];
                 donor.uvs[ch] = list.ToArray();
                 any = true;
             }
@@ -2400,7 +2465,9 @@ namespace SashaRX.MeshLab
                 int set = FbxUvSet(ch, swapUv);
                 bool exists = set < existingUvSets.Count;
                 var stored = exists ? tag.uvs[ch] : null;
-                if (exists && donor.checkStoredUvs)
+                // The corners nobody edited hold what the import shows, which is not the file's where a postprocessor of the
+                // project changes it on every import: the tagged copy's, unless that import shows others than the copy.
+                if (exists && donor.otherOnTags[ch])
                     stored = PerCornerUvs(FbxLayerChannels.ReadUv(existingUvSets[set], topology), topology.CornerCount);
                 if (exists && stored == null)
                     UvtLog.Verbose($"[FBX Export] '{donor.name}': UV{ch} cannot be compared with the stored set (the tagged copy used that channel); it is written whole.");
