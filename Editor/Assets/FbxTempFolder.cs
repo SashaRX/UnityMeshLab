@@ -107,7 +107,7 @@ namespace SashaRX.MeshLab
             if (HoldsOnlySpent()) DeleteFolder();
             else foreach (string path in spent.ToArray()) Delete(path);
             // One that could not be deleted is tried again with the next import.
-            spent.RemoveWhere(path => !File.Exists(path) && !File.Exists(path + MetaSuffix));
+            spent.RemoveWhere(path => !File.Exists(Path.GetFullPath(path)) && !File.Exists(Path.GetFullPath(path + MetaSuffix)));
         }
 
         // Nothing in the folder but copies already read and their .meta files; true for an empty one or none.

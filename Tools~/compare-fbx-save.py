@@ -1,4 +1,5 @@
-"""Usage: python compare-fbx-save.py A.csv B.csv. No third party dependencies."""
+"""Usage: python compare-fbx-save.py A.csv B.csv, A of the revision before PR 1035 (it imports a baseline on every
+save), B of the one after (only where the corner tags cannot tell). No third party dependencies."""
 import csv, math, statistics as stats, sys
 from collections import defaultdict
 from pathlib import Path

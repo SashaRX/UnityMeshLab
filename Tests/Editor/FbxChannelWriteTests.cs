@@ -2002,6 +2002,7 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void ChannelWrite_LightmapUvsThatAPostprocessorMakesOnEveryImportAreNoEdit()
         {
+            using var mode = ModelImportPass.InEditor();
             MeshAccessImportWatch.EveryModel = root =>
             {
                 foreach (var filter in root.GetComponentsInChildren<MeshFilter>(true))
@@ -2542,6 +2543,8 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void ChannelWrite_AUvThatAPostprocessorAddsIsNoEditOfAWeldedMesh()
         {
+            // An import worker does not have the callback below.
+            using var mode = ModelImportPass.InEditor();
             using var first = new PreviewMaterialAsset(WriteSource(true, withMaterial: true));
             Assert.AreEqual(FbxWriteOutcome.Written, FbxChannelWrite.WriteOutcome(first.Path, new[] { first.entry }, FbxExportIntent.UV1, null, null));
             MeshAccessImportWatch.EveryModel = root =>
