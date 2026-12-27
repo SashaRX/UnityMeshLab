@@ -187,8 +187,8 @@ namespace SashaRX.MeshLab
         readonly StageStatus[] stageOutcome = new StageStatus[kStageCount];
 
         // In-flight gate for fire-and-forget async pipeline operations.
-        // The buttons Make Lightmap UVs, Repack Only, Transfer to LODs and
-        // ↻ all schedule async work that yields during native
+        // The buttons Make Lightmap UVs, Make Selected Only, Repack Only,
+        // Transfer to LODs and ↻ all schedule async work that yields during native
         // pack / shell transfer. Without a gate, a second click while the
         // first run is in flight launches an interleaving second run that
         // mutates shared state (stageOutcome, MeshEntries, caches,
@@ -433,6 +433,8 @@ namespace SashaRX.MeshLab
             canvas.OnDoubleClickShell = FocusSceneViewOnSpot;
             canvas.PreviewReady -= PickAwaitedSceneSpot;
             canvas.PreviewReady += PickAwaitedSceneSpot;
+            ForgetSelectedObjects();
+            SelectionChanges(ForgetSelectedObjects, true);
             importChangesRead = false;
             UpdateSelectedSidecar();
             ReadSettings();
@@ -450,6 +452,7 @@ namespace SashaRX.MeshLab
             fillData.Stop();
             sceneSpotAwaited = null;
             if (canvas != null) canvas.PreviewReady -= PickAwaitedSceneSpot;
+            SelectionChanges(ForgetSelectedObjects, false);
         }
 
         internal void InvalidateTransferSource(Mesh mesh)
@@ -1175,6 +1178,7 @@ namespace SashaRX.MeshLab
                 var result = copied.repackedMesh ? copied.repackedMesh : copied.transferredMesh;
                 if (!result) continue;
                 copy.uv2Run = copied.uv2Run;
+                copy.transferSettings = copied.transferSettings;
                 if (copy.lodIndex == ctx.SourceLodIndex)
                 {
                     copy.repackedMesh = CopyOf(result);
@@ -1206,6 +1210,7 @@ namespace SashaRX.MeshLab
             // Reset per-stage outcome state — fresh run, fresh icons. The settings each stage runs with are taken
             // here, so every way into the pipeline (the button, a captured run) can tell a result out of date later.
             ForgetRunProblems();
+            if (pipelineScope == null) leftAside = null;
             for (int i = 0; i < stageOutcome.Length; i++)
             {
                 stageOutcome[i] = StageStatus.Idle;
@@ -2083,6 +2088,8 @@ namespace SashaRX.MeshLab
             }
             e.repackedAtlasWidth = 0;
             e.repackedAtlasHeight = 0;
+            // Also when no new pack comes of it: what the LODs took from the atlas before is older than this from now on.
+            e.uv2Run = uv2Runs;
         }
 
         Task ExecTransferAllAsync() => ExecTransferAllImpl(useAsync: true);
@@ -2097,9 +2104,10 @@ namespace SashaRX.MeshLab
         /// Whether Transfer has a source UV2 for every source entry: its repacked atlas, or
         /// its own UV2 (an authored lightmap unwrap read without Repack).
         /// </summary>
-        bool HasTransferSource()
+        bool HasTransferSource() => HaveUv2ToGive(ctx.ForLod(ctx.SourceLodIndex));
+
+        static bool HaveUv2ToGive(List<MeshEntry> sources)
         {
-            var sources=ctx.ForLod(ctx.SourceLodIndex);
             return sources.Count>0 && sources.All(e=>e.repackedMesh!=null || HasOwnUv2(e));
         }
 
@@ -2844,6 +2852,7 @@ namespace SashaRX.MeshLab
             DestroyWorkingMesh(ref tgt.transferredMesh);
             tgt.transferredMesh = om;
             tgt.uv2Run = uv2Runs;
+            tgt.transferSettings = TransferSettings();
             if (!string.IsNullOrEmpty(tgt.reverseTransferJson)) DestroyWorkingMesh(ref tgt.repackedMesh);
             tgt.reverseTransferJson = null;
             tgt.shellTransferResult = tr;
