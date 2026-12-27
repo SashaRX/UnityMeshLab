@@ -108,7 +108,7 @@ namespace SashaRX.MeshLab
 
         bool Take(PrepareTarget target)
         {
-            string key = target.SceneObject != null ? ScenePrefix + target.SceneObject.GetInstanceID() : target.AssetPath;
+            string key = target.SceneObject != null ? ScenePrefix + target.SceneObject.SessionId() : target.AssetPath;
             if (!known.Add(key)) return false;
             All.Add(target);
             return true;

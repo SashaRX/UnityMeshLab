@@ -191,7 +191,7 @@ namespace SashaRX.MeshLab
             void Add(object value) => key.Append(value is float f
                 ? BitConverter.SingleToInt32Bits(f).ToString(CultureInfo.InvariantCulture)
                 : Convert.ToString(value, CultureInfo.InvariantCulture)).Append('|');
-            Add(c.LodGroup ? c.LodGroup.GetInstanceID() : 0); Add(c.SourceLodIndex);
+            Add(c.LodGroup ? c.LodGroup.SessionId() : 0); Add(c.SourceLodIndex);
             Add(c.AtlasResolution); Add(c.ShellPaddingPx); Add(c.BorderPaddingPx); Add(c.RepackPerMesh);
             Add(c.RepackResolutionMode); Add(c.LightmapDensity); Add(c.XatlasMaxChartSize); Add(c.XatlasBilinear);
             Add(c.XatlasBlockAlign); Add(c.XatlasBlockSize); Add(c.XatlasTexelsPerUnit); Add(c.XatlasBruteForce);

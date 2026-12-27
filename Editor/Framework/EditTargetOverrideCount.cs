@@ -48,7 +48,7 @@ namespace SashaRX.MeshLab
         internal static void Start(EditTargetLink link, Action done)
         {
             if (link == null || link.Overrides != EditTargetLink.NotCounted || link.Root == null || Holds(link)) return;
-            if (tooSlow.Contains(link.Root.GetInstanceID()))
+            if (tooSlow.Contains(link.Root.SessionId()))
             {
                 link.Overrides = EditTargetLink.TooLarge;
                 return;
@@ -102,7 +102,7 @@ namespace SashaRX.MeshLab
             if (watch.Elapsed.TotalSeconds > StepLimitSeconds)
             {
                 UvtLog.Info($"[Mesh Lab] The overrides of '{link.Name}' are not counted: one part of the count took {watch.Elapsed.TotalMilliseconds:0} ms, and it would hold the editor again after every edit.");
-                tooSlow.Add(link.Root.GetInstanceID());
+                tooSlow.Add(link.Root.SessionId());
                 link.Overrides = EditTargetLink.TooLarge;
                 Stop(link);
                 count.done?.Invoke();

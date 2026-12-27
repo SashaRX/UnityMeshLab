@@ -64,7 +64,7 @@ namespace SashaRX.MeshLab
         internal Mesh Get(Mesh source, bool useColors = true)
         {
             if (!source) return null;
-            long key = ((long)source.GetInstanceID() << 1) | (useColors ? 1L : 0L);
+            long key = ((long)source.SessionId() << 1) | (useColors ? 1L : 0L);
             if (entries.TryGetValue(key, out var cached)) {
                 if (cached.source == source && cached.vertices == source.vertexCount) return cached.ribbons;
                 Remove(source);
@@ -88,7 +88,7 @@ namespace SashaRX.MeshLab
         internal void Remove(Mesh source)
         {
             if (!source) return;
-            long key = (long)source.GetInstanceID() << 1;
+            long key = (long)source.SessionId() << 1;
             for (int color = 0; color < 2; ++color)
                 if (entries.Remove(key + color, out var entry)) entry.Dispose();
         }

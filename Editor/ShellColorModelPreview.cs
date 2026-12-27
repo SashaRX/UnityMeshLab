@@ -34,7 +34,7 @@ namespace SashaRX.MeshLab
             {
                 if (mesh == null) return null;
 
-                int id = mesh.GetInstanceID();
+                int id = mesh.SessionId();
                 if (triangleShellIdsByMesh.TryGetValue(id, out var cached))
                     return cached;
 

@@ -196,7 +196,7 @@ namespace SashaRX.MeshLab
         public int[] GetFaceToShell(Mesh mesh, int channel, Vector2[] uv, int[] triangles)
         {
             if (mesh == null || uv == null || triangles == null) return null;
-            long key = (((long)mesh.GetInstanceID()) << 8) ^ (uint)channel;
+            long key = (((long)mesh.SessionId()) << 8) ^ (uint)channel;
             if (faceToShellByMeshAndChannel.TryGetValue(key, out var cached))
                 return cached;
 

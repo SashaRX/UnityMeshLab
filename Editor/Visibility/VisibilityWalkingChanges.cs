@@ -52,13 +52,13 @@ namespace SashaRX.MeshLab
             {
                 Mesh mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
                     : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
-                if (mesh != null) RegionMeshes[mesh.GetInstanceID()] = mesh.bounds;
+                if (mesh != null) RegionMeshes[mesh.SessionId()] = mesh.bounds;
             }
         }
 
         // Whether a mesh that set a build region has bounds other than those read.
         static bool RegionMeshMoved(Mesh mesh) =>
-            RegionMeshes.TryGetValue(mesh.GetInstanceID(), out var bounds) && bounds != mesh.bounds;
+            RegionMeshes.TryGetValue(mesh.SessionId(), out var bounds) && bounds != mesh.bounds;
 
         /// <summary>
         /// A walking was read or taken anew (main thread): objects created before it are judged by what they are now, so a
@@ -81,8 +81,8 @@ namespace SashaRX.MeshLab
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                     {
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e);
-                        var changed = EditorUtility.InstanceIDToObject(e.instanceId);
-                        if (toggled != null && toggled.TryGetValue(e.instanceId, out var signature)
+                        var changed = SessionIds.ToObject(e.SessionId());
+                        if (toggled != null && toggled.TryGetValue(e.SessionId(), out var signature)
                             && changed is Renderer renderer && VisibilityScene.ViewSignature(renderer) == signature)
                             continue;
                         if (Changed(changed, read ?? (read = List(walkings)))) return true;
@@ -91,16 +91,16 @@ namespace SashaRX.MeshLab
                     case ObjectChangeKind.CreateGameObjectHierarchy:
                     {
                         stream.GetCreateGameObjectHierarchyEvent(i, out var e);
-                        var created = EditorUtility.InstanceIDToObject(e.instanceId) as GameObject;
+                        var created = SessionIds.ToObject(e.SessionId()) as GameObject;
                         if (created == null || Subtree(created, read ?? (read = List(walkings)))) return true;
                         if (CreatedApart.Count >= MostCreated) CreatedApart.Clear();
-                        CreatedApart.Add(e.instanceId);
+                        CreatedApart.Add(e.SessionId());
                         break;
                     }
                     case ObjectChangeKind.ChangeGameObjectParent:
                     {
                         stream.GetChangeGameObjectParentEvent(i, out var e);
-                        var moved = EditorUtility.InstanceIDToObject(e.instanceId) as GameObject;
+                        var moved = SessionIds.ToObject(e.SessionId()) as GameObject;
                         if (moved == null || Subtree(moved, read ?? (read = List(walkings)))) return true;
                         break;
                     }
@@ -109,13 +109,13 @@ namespace SashaRX.MeshLab
                         stream.GetDestroyGameObjectHierarchyEvent(i, out var e);
                         // Looked up, not taken out: one batch is judged more than once (the cache, the tab), and an
                         // instance id is never given again in a session; the set empties at the next read.
-                        if (!CreatedApart.Contains(e.instanceId)) return true;
+                        if (!CreatedApart.Contains(e.SessionId())) return true;
                         break;
                     }
                     case ObjectChangeKind.ChangeAssetObjectProperties:
                     {
                         stream.GetChangeAssetObjectPropertiesEvent(i, out var e);
-                        if (AssetTouches(EditorUtility.InstanceIDToObject(e.instanceId), read ?? (read = List(walkings)))) return true;
+                        if (AssetTouches(SessionIds.ToObject(e.SessionId()), read ?? (read = List(walkings)))) return true;
                         break;
                     }
                     case ObjectChangeKind.CreateAssetObject:
@@ -228,7 +228,7 @@ namespace SashaRX.MeshLab
             {
                 if (stream.GetEventType(i) != ObjectChangeKind.ChangeAssetObjectProperties) continue;
                 stream.GetChangeAssetObjectPropertiesEvent(i, out var e);
-                if (EditorUtility.InstanceIDToObject(e.instanceId) is Mesh mesh) VisibilityWalls.ForgetMesh(mesh);
+                if (SessionIds.ToObject(e.SessionId()) is Mesh mesh) VisibilityWalls.ForgetMesh(mesh);
             }
         }
 
@@ -242,7 +242,7 @@ namespace SashaRX.MeshLab
             if (asset is TerrainData) return true;
             if (asset is Mesh mesh)
                 return walkings == null || walkings.Exists(w => w.fromDisk)
-                    || VisibilityWalls.ReadColliderMesh(mesh) || ColliderMeshes.Contains(mesh.GetInstanceID())
+                    || VisibilityWalls.ReadColliderMesh(mesh) || ColliderMeshes.Contains(mesh.SessionId())
                     || RegionMeshMoved(mesh);
             return asset.GetType().Name == "NavMeshData";
         }
@@ -258,7 +258,7 @@ namespace SashaRX.MeshLab
                 for (int i = 0; i < walking.regions.Count; i++)
                 {
                     var region = walking.regions[i];
-                    if (region.handle != scene.handle || region.scene == key) continue;
+                    if (region.handle != scene.SessionId() || region.scene == key) continue;
                     region.scene = key;
                     walking.regions[i] = region;
                 }
@@ -272,13 +272,13 @@ namespace SashaRX.MeshLab
                 var region = walking.regions[i];
                 var scene = SceneManager.GetSceneByPath(region.scene);
                 if (!scene.IsValid()) continue;
-                region.handle = scene.handle;
+                region.handle = scene.SessionId();
                 walking.regions[i] = region;
             }
         }
 
         /// <summary>A scene as a walking's region names it: its path, or for an unsaved one its handle.</summary>
         internal static string SceneKey(Scene scene) =>
-            string.IsNullOrEmpty(scene.path) ? "#" + scene.handle.ToString(System.Globalization.CultureInfo.InvariantCulture) : scene.path;
+            string.IsNullOrEmpty(scene.path) ? "#" + scene.SessionId().ToString(System.Globalization.CultureInfo.InvariantCulture) : scene.path;
     }
 }

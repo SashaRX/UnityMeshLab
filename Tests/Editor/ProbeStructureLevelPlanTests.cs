@@ -283,7 +283,7 @@ namespace SashaRX.MeshLab.Tests
                 foreach (var renderer in renderers.Skip(1)) bounds.Encapsulate(renderer.bounds);
                 if (boxes.TryGetValue(room, out var resolvedBox)) bounds = resolvedBox;
                 var geometry = ProbeSceneCapture.Capture(SceneManager.GetActiveScene(), bounds, rules);
-                var renderIds = new HashSet<int>(renderers.Select(renderer => renderer.GetInstanceID()));
+                var renderIds = new HashSet<int>(renderers.Select(renderer => renderer.SessionId()));
                 var sources = geometry.Sources.Where(source => renderIds.Contains(source.rendererId)).ToList();
                 var player = points.Where(point => point.zone == identity.key && string.IsNullOrEmpty(point.name)).ToArray();
                 var own = accepted.Where(probe => probe.zone == identity.key).ToList();
@@ -334,7 +334,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNotEmpty(renderers, "An inferred shell has no active renderer: " + ProbeSceneCapture.PathOf(shell));
             Bounds bounds = renderers[0].bounds;
             foreach (var renderer in renderers.Skip(1)) bounds.Encapsulate(renderer.bounds);
-            var ids = new HashSet<int>(renderers.Select(renderer => renderer.GetInstanceID()));
+            var ids = new HashSet<int>(renderers.Select(renderer => renderer.SessionId()));
             var opaque = ProbeSceneCapture.Capture(SceneManager.GetActiveScene(), bounds, rules).Sources
                 .Where(source => ids.Contains(source.rendererId) && !source.transparent).ToArray();
             return new ShellMetric
@@ -392,8 +392,8 @@ namespace SashaRX.MeshLab.Tests
         }
 
         static string ProbeGroups(Scene scene) => string.Join("\n", scene.GetRootGameObjects()
-            .SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true)).OrderBy(group => group.GetInstanceID())
-            .Select(group => group.GetInstanceID() + " " + EditorJsonUtility.ToJson(group)));
+            .SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true)).OrderBy(group => group.SessionId())
+            .Select(group => group.SessionId() + " " + EditorJsonUtility.ToJson(group)));
 
         [Serializable] sealed class RoomIdentity { public string path, key, objectId, kind; }
         [Serializable] sealed class Inventory { public RoomIdentity[] rooms; }

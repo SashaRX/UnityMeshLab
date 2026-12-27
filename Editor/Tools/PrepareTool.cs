@@ -152,7 +152,7 @@ namespace SashaRX.MeshLab
             => new HashSet<string>(targets.Select(t => TargetKey(t.target)), StringComparer.Ordinal);
 
         static string TargetKey(PrepareTarget target)
-            => target.SceneObject != null ? "scene:" + target.SceneObject.GetInstanceID() : "asset:" + target.AssetPath;
+            => target.SceneObject != null ? "scene:" + target.SceneObject.SessionId() : "asset:" + target.AssetPath;
 
         public void OnDrawWindowContent() => UiColumns.Draw(ColumnsKey, ref settingsScroll, DrawChainColumn, DrawResultPane, DrawActions);
 

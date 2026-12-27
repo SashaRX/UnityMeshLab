@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Added
+- Unity 6.4 and newer: Mesh Lab works there too, checked in Unity 6.7. Unity names objects and scenes there by 64-bit ids and refuses the calls that take or give a number, so Mesh Lab numbers them itself while the editor is open. On Unity 6.3 the versions since 10 December 2026 did not compile, and do again; on 6.0 to 6.2 nothing changes.
 - Prepare, Fix: **Convert to Metres** (a recipe setting, on; older recipes get it too). An FBX exported in centimetres or another unit is converted to metres in the file itself, so the Units check passes, and the model in Unity stays as it was: size, places, meshes and their IDs, normals, UVs, bones, blend shapes, animation, and with them the prefabs and scenes that use it. The file is imported both ways and compared before it is replaced; on any difference it is left alone, with the reason. Mesh Compression rounds a compressed model's normals anew, within the error it had; the plan says so.
 - The window: tabs in two rows. The first row is what you work on (**Model**, **Surface**, **Level**), the second holds that group's tabs in the order the work is usually done; before, 13 tabs stood in one row in no order. Each group opens the tab it was left on, and a tab's tooltip says what it is for.
 - The **Start** tab: every job Mesh Lab does as a card in plain words, with the tab that does it. It opens the first time the window is used.

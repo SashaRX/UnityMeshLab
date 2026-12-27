@@ -424,7 +424,7 @@ namespace SashaRX.MeshLab
             {
                 if (renderers == null) return;
                 foreach (var r in renderers)
-                    if (r != null) scene.readRenderers[r.GetInstanceID()] = ViewSignature(r).GetHashCode();
+                    if (r != null) scene.readRenderers[r.SessionId()] = ViewSignature(r).GetHashCode();
             }
 
             /// <summary>
@@ -758,7 +758,7 @@ namespace SashaRX.MeshLab
                 {
                     isGlass = settings.glassClear && (rules.IsGlass(material) || SetUpTransparent(material));
                     clear[material] = isGlass;
-                    surfaces[material.GetInstanceID()] = SurfaceSignature(material);
+                    surfaces[material.SessionId()] = SurfaceSignature(material);
                     if (isGlass) glass.Add(material.name);
                 }
                 if (isGlass || material.renderQueue >= (int)RenderQueue.Transparent) return VisibilityCutout.Clear;
@@ -1618,9 +1618,9 @@ namespace SashaRX.MeshLab
             var parts = new List<string>();
             // A skinned renderer holds its mesh itself (a MeshRenderer's is on its MeshFilter, another component's change).
             if (renderer is SkinnedMeshRenderer skinned)
-                parts.Add(skinned.sharedMesh == null ? "mesh:0" : "mesh:" + skinned.sharedMesh.GetInstanceID());
+                parts.Add(skinned.sharedMesh == null ? "mesh:0" : "mesh:" + skinned.sharedMesh.SessionId());
             foreach (var material in renderer.sharedMaterials)
-                parts.Add(material == null ? "0" : material.GetInstanceID() + ":" + material.renderQueue);
+                parts.Add(material == null ? "0" : material.SessionId() + ":" + material.renderQueue);
             return string.Join("|", parts);
         }
 
@@ -1633,7 +1633,7 @@ namespace SashaRX.MeshLab
             var invariant = System.Globalization.CultureInfo.InvariantCulture;
             return string.Join("|", surface, VisibilityCutout.Cutoff(material).ToString("R", invariant),
                 VisibilityCutout.ColourAlpha(material).ToString("R", invariant),
-                texture == null ? "" : texture.GetInstanceID() + "|" + VisibilityCutout.Tiling(material, property).ToString("F4"));
+                texture == null ? "" : texture.SessionId() + "|" + VisibilityCutout.Tiling(material, property).ToString("F4"));
         }
 
         internal static string PathOf(Transform t)

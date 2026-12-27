@@ -186,7 +186,7 @@ namespace SashaRX.MeshLab.Tests
             return result;
         }
 
-        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(data => data.GetInstanceID()).OrderBy(id => id).ToArray();
+        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(data => data.SessionId()).OrderBy(id => id).ToArray();
 
         static int NavMeshTriangles() => NavMesh.CalculateTriangulation().indices.Length / 3;
 

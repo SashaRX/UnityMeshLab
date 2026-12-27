@@ -58,7 +58,7 @@ namespace SashaRX.MeshLab
                     if (parts > 1) report.split.Add(new SplitCandidate { entry = e, parts = PartNames(ctx, e, mesh, mats) });
                     if (parts == 1 && mats.Length == mesh.subMeshCount && mats[0] != null)
                     {
-                        var key = (li, mats[0].GetInstanceID());
+                        var key = (li, mats[0].SessionId());
                         if (!mergeMap.TryGetValue(key, out var group))
                             mergeMap[key] = group = new MergeGroup { lodIndex = li, material = mats[0] };
                         group.entries.Add(e);

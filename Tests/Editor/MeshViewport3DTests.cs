@@ -48,12 +48,12 @@ namespace SashaRX.MeshLab.Tests
                 foreach (var mesh in gone.Append(kept))
                 {
                     var clone = new Mesh(); clones.Add(clone);
-                    cache[((long)mesh.GetInstanceID() << 8) | 1] = clone;
+                    cache[((long)mesh.SessionId() << 8) | 1] = clone;
                 }
                 VertexChannels.RaiseChanged(gone);
                 UiDestroyLater.DestroyAll();
                 Assert.AreEqual(1, cache.Count, "Only the encoding of the mesh that stays is kept.");
-                Assert.IsTrue(cache.ContainsKey(((long)kept.GetInstanceID() << 8) | 1));
+                Assert.IsTrue(cache.ContainsKey(((long)kept.SessionId() << 8) | 1));
                 Assert.IsTrue(clones[clones.Count - 1]);
                 Assert.IsTrue(clones.Take(gone.Count).All(clone => !clone), "The dropped encodings are destroyed.");
             }
@@ -965,7 +965,7 @@ namespace SashaRX.MeshLab.Tests
             var entry = new MeshEntry { originalMesh = mesh, renderer = renderer };
             var context = new UvToolContext { PreviewUvChannel = 1 };
             var canvas = new UvCanvasView { SpotMode = true, CurrentPreviewMode = UvCanvasView.PreviewMode.Lightmap };
-            context.PreviewShellDataCache[((long)mesh.GetInstanceID() << 8) | 1] = UvTopology.BuildShellData(mesh.uv2, mesh.triangles);
+            context.PreviewShellDataCache[((long)mesh.SessionId() << 8) | 1] = UvTopology.BuildShellData(mesh.uv2, mesh.triangles);
             var target = new RenderTexture(128, 128, 0, RenderTextureFormat.ARGB32); target.Create();
             var pixels = new Texture2D(128, 128, TextureFormat.RGBA32, false, true);
             var previous = RenderTexture.active;

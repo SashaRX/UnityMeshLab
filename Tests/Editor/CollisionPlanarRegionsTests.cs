@@ -152,7 +152,7 @@ namespace SashaRX.MeshLab.Tests
                     Assert.AreEqual(0, CollisionPlanarRegions.NonDelaunayEdges(hull.vertices, hull.triangles,
                         new CollisionPlanarRegions.Settings { angle = 1, planeTolerance = hull.bounds.size.magnitude * 1e-4f }));
                     Assert.LessOrEqual(hull.triangles.Length / 3, CollisionMeshBuilder.MaxConvexTriangles);
-                    Physics.BakeMesh(hull.GetInstanceID(), true);
+                    Physics.BakeMesh(SessionIds.UnityId(hull.SessionId()), true);
                 }
             }
             finally

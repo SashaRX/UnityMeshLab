@@ -280,9 +280,9 @@ namespace SashaRX.MeshLab
                 while (open.Count > 0)
                 {
                     var transform = open.Pop();
-                    scope.Add(transform.gameObject.GetInstanceID());
+                    scope.Add(transform.gameObject.SessionId());
                     foreach (var component in transform.GetComponents<Component>())
-                        if (component != null) scope.Add(component.GetInstanceID());
+                        if (component != null) scope.Add(component.SessionId());
                     for (int i = 0; i < transform.childCount; i++) open.Push(transform.GetChild(i));
                     if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds) { yield return 0; watch.Restart(); }
                 }
@@ -297,7 +297,7 @@ namespace SashaRX.MeshLab
                 for (int i = 0; i < entries.arraySize; i++)
                 {
                     var entry = entries.GetArrayElementAtIndex(i);
-                    if (entry.propertyType == SerializedPropertyType.ObjectReference && scope.Contains(entry.objectReferenceInstanceIDValue)) counted++;
+                    if (entry.propertyType == SerializedPropertyType.ObjectReference && scope.Contains(entry.ReferenceId())) counted++;
                     if (watch.Elapsed.TotalSeconds > UiJob.SliceSeconds) { yield return counted; counted = 0; watch.Restart(); }
                 }
                 yield return counted;
@@ -332,7 +332,7 @@ namespace SashaRX.MeshLab
             {
                 var element = modifications.GetArrayElementAtIndex(i);
                 var targetProperty = element.FindPropertyRelative("target");
-                int target = targetProperty != null ? targetProperty.objectReferenceInstanceIDValue : 0;
+                int target = targetProperty != null ? targetProperty.ReferenceId() : 0;
                 if (target != 0 && !changed.Contains(target) && (scope == null || scope.Contains(target)))
                 {
                     var targetObject = targetProperty.objectReferenceValue;

@@ -271,7 +271,7 @@ namespace SashaRX.MeshLab
 
         static float TabWidth(string name, GUIStyle style)
         {
-            var key = (name ?? "", style.fontStyle, style.fontSize, style.font ? style.font.GetInstanceID() : 0);
+            var key = (name ?? "", style.fontStyle, style.fontSize, style.font ? style.font.SessionId() : 0);
             if (!tabWidths.TryGetValue(key, out float width))
                 tabWidths[key] = width = Mathf.Max(80, style.CalcSize(new GUIContent(key.Item1)).x);
             return width;

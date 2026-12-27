@@ -116,7 +116,7 @@ namespace SashaRX.MeshLab.Tests
             int filterDirty = EditorUtility.GetDirtyCount(entry.meshFilter);
             int group = Undo.GetCurrentGroup();
             string groupName = Undo.GetCurrentGroupName();
-            var meshes = Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()).ToArray();
+            var meshes = Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.SessionId()).ToArray();
             int changes = 0;
             void Changed(Mesh changed) { if (changed == mesh) changes++; }
             VertexChannels.Changed += Changed;
@@ -137,7 +137,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(groupName, Undo.GetCurrentGroupName());
             Assert.Zero(changes, "a check emits no mesh rewrite notification");
             CollectionAssert.AreEquivalent(meshes,
-                Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()).ToArray(),
+                Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.SessionId()).ToArray(),
                 "a check retains no new mesh and destroys no existing mesh");
         }
 

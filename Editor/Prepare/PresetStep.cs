@@ -110,7 +110,7 @@ namespace SashaRX.MeshLab
 
         /// <summary>What a preset sets and what it leaves out, as one text: the same text sets the same, edited and saved or not.</summary>
         internal static string Sets(Preset preset) => string.Join("\n", (preset.excludedProperties ?? Array.Empty<string>())
-            .Concat(preset.PropertyModifications.Select(m => $"{m.propertyPath}={m.value} {(m.objectReference != null ? m.objectReference.GetInstanceID() : 0)}")));
+            .Concat(preset.PropertyModifications.Select(m => $"{m.propertyPath}={m.value} {(m.objectReference != null ? m.objectReference.SessionId() : 0)}")));
 
         static bool Same(SerializedProperty property, PropertyModification modification)
         {

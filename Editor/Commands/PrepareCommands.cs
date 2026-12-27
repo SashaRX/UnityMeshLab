@@ -227,7 +227,7 @@ namespace SashaRX.MeshLab
             run.Kept["targets"] = outcome.results.Where(r => r.Changes && !r.BlocksApply).Select(r => (object)new Dictionary<string, object>
             {
                 ["name"] = PrepareAnswers.NameOf(r.Target),
-                ["object"] = r.Target.SceneObject == null ? 0 : r.Target.SceneObject.GetInstanceID(),
+                ["object"] = r.Target.SceneObject == null ? 0 : r.Target.SceneObject.SessionId(),
                 [PrepareAnswers.Files] = stamps[r.Target].files,
                 ["recipe"] = stamps[r.Target].recipe,
                 ["plan"] = PreparePromise.Of(r).Select(p => (object)p.Kept()).ToList(),
@@ -427,7 +427,7 @@ namespace SashaRX.MeshLab
         // Makes a target's chain again, as its preview made it; what no longer holds, or null.
         static string Differs(Agreed of, Consent consent)
         {
-            of.target = of.id == 0 ? PrepareTarget.ForAsset(of.name) : PrepareTarget.ForSceneObject(EditorUtility.InstanceIDToObject(of.id) as GameObject);
+            of.target = of.id == 0 ? PrepareTarget.ForAsset(of.name) : PrepareTarget.ForSceneObject(SessionIds.ToObject(of.id) as GameObject);
             if (of.target == null) return $"{of.name} is gone since the preview: preview again.";
             var chain = consent.choice.Chain(of.target);
             var (now, recipe) = PrepareRunStamp.Kept(of.target, chain);

@@ -247,10 +247,10 @@ namespace SashaRX.MeshLab
         public static string Key(Stage stage, RemeshSettings s, GameObject source)
         {
             switch (stage) {
-                case Stage.Prepare: return $"{(source ? source.GetInstanceID() : 0)}|{s.lod0Only}|{s.keepHierarchy}|{s.sourceShape}|{s.shell}|" +
+                case Stage.Prepare: return $"{(source ? source.SessionId() : 0)}|{s.lod0Only}|{s.keepHierarchy}|{s.sourceShape}|{s.shell}|" +
                     $"{s.minPartSize:R}|{s.minRodVoxels:R}|{s.voxelResolution}|{s.hullResolution}|{s.sourceBackfaces}|" +
                     $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}|{PreparationSourceKey(source, s.lod0Only)}";
-                case Stage.Remesh: return $"voxel{RemeshNative.VoxelRevision}|{(source ? source.GetInstanceID() : 0)}|{s.voxelResolution}|{s.solve}|{s.shell}|{s.lod0Only}|{s.keepHierarchy}|" +
+                case Stage.Remesh: return $"voxel{RemeshNative.VoxelRevision}|{(source ? source.SessionId() : 0)}|{s.voxelResolution}|{s.solve}|{s.shell}|{s.lod0Only}|{s.keepHierarchy}|" +
                     $"{s.sourceShape}|{s.hullResolution}|{s.hullTriangles}|{s.minPartSize:R}|{s.minRodVoxels:R}|{s.voxelResolution}|{s.trimToSource}|{s.sourceBackfaces}|" +
                     $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}";
                 case Stage.Simplify: return $"fit{RemeshSurfaceRefine.Revision}|{s.simplify}|{s.targetTriangles}|{s.maximumError}|{s.regularize}|{s.preserveFolds}|{s.pruneSmallParts}";
@@ -274,11 +274,11 @@ namespace SashaRX.MeshLab
             var rootPose = root.transform.localToWorldMatrix;
             hash.Append(ref rootPose);
             foreach (var renderer in RemeshSource.CollectRenderers(root, lod0Only)) {
-                hash.Append(renderer.GetInstanceID());
+                hash.Append(renderer.SessionId());
                 hash.Append(renderer.name);
                 hash.Append(renderer.gameObject.layer);
                 var parent = renderer.transform.parent;
-                hash.Append(parent ? parent.GetInstanceID() : 0);
+                hash.Append(parent ? parent.SessionId() : 0);
                 var pose = renderer.localToWorldMatrix;
                 hash.Append(ref pose);
                 var skin = renderer as SkinnedMeshRenderer;
@@ -293,7 +293,7 @@ namespace SashaRX.MeshLab
 
         static void AppendPreparationAsset(ref Hash128 hash, Object asset)
         {
-            hash.Append(asset ? asset.GetInstanceID() : 0);
+            hash.Append(asset ? asset.SessionId() : 0);
             hash.Append(asset ? EditorUtility.GetDirtyCount(asset) : 0);
         }
 
@@ -316,7 +316,7 @@ namespace SashaRX.MeshLab
         static void AppendPreparationPose(ref Hash128 hash, SkinnedMeshRenderer skin)
         {
             foreach (var bone in skin.bones) {
-                hash.Append(bone ? bone.GetInstanceID() : 0);
+                hash.Append(bone ? bone.SessionId() : 0);
                 if (!bone) continue;
                 var pose = bone.localToWorldMatrix;
                 hash.Append(ref pose);

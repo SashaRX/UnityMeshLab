@@ -115,7 +115,7 @@ namespace SashaRX.MeshLab.Tests
 
             project.Publish((ref ObjectChangeEventStream.Builder builder) =>
             {
-                var change = new ChangeGameObjectParentEventArgs(moved.GetInstanceID(), previous, 0, next, 0);
+                var change = new ChangeGameObjectParentEventArgs(SessionIds.UnityId(moved.SessionId()), previous, SessionIds.UnityId(0), next, SessionIds.UnityId(0));
                 builder.PushChangeGameObjectParentEvent(ref change);
             });
 
@@ -222,7 +222,7 @@ namespace SashaRX.MeshLab.Tests
             internal int Generation(Scene scene) => (int)Call("ChangesIn", scene);
             internal bool? Answer(Scene scene) => (bool?)Call("Answer", scene);
             internal void RememberNegative(Scene scene)
-                => ((Dictionary<int, bool>)Type.GetField("scenes", Members).GetValue(project))[scene.handle] = false;
+                => ((Dictionary<int, bool>)Type.GetField("scenes", Members).GetValue(project))[scene.SessionId()] = false;
 
             internal void SetActiveWalk(object walk)
             {
@@ -239,13 +239,13 @@ namespace SashaRX.MeshLab.Tests
 
             internal void AssetChange() => Publish((ref ObjectChangeEventStream.Builder builder) =>
             {
-                var change = new ChangeAssetObjectPropertiesEventArgs(default, 0, default);
+                var change = new ChangeAssetObjectPropertiesEventArgs(default, SessionIds.UnityId(0), default);
                 builder.PushChangeAssetObjectPropertiesEvent(ref change);
             });
 
             internal void PropertyChange(Component component) => Publish((ref ObjectChangeEventStream.Builder builder) =>
             {
-                var change = new ChangeGameObjectOrComponentPropertiesEventArgs(component.GetInstanceID(), component.gameObject.scene);
+                var change = new ChangeGameObjectOrComponentPropertiesEventArgs(SessionIds.UnityId(component.SessionId()), component.gameObject.scene);
                 builder.PushChangeGameObjectOrComponentPropertiesEvent(ref change);
             });
 

@@ -730,7 +730,7 @@ namespace SashaRX.MeshLab.Tests
 
                 var saved = Enumerable.Repeat(new Color(.4f, .4f, .4f, 1f), 3).ToArray();
                 Assert.AreEqual(VertexColorsBefore.Held.Result, Get<VertexColorsBefore>(tool, "layerBefore")
-                    .Start(new[] { "id:" + edit.GetInstanceID() }, saved, out var start, out _));
+                    .Start(new[] { "id:" + edit.SessionId() }, saved, out var start, out _));
                 Assert.AreEqual(.8f, start[0].r, ByteStep);
             }
             finally { Call(tool, "ForgetLayers"); }

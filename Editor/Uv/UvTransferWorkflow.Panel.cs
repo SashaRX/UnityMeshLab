@@ -410,7 +410,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         (List<(GameObject go, int lodIndex)> siblings, int meshes) SetupStandaloneSelection(GameObject selected)
         {
-            int selectionId = selected != null ? selected.GetInstanceID() : -1;
+            int selectionId = selected != null ? selected.SessionId() : -1;
             if (selectionId != setupStandaloneSelectionId)
             {
                 setupStandaloneSelectionId = selectionId;

@@ -58,7 +58,7 @@ namespace SashaRX.MeshLab.Tests
 
         static Push Moved(Object changed) => (ref ObjectChangeEventStream.Builder builder) =>
         {
-            var args = new ChangeGameObjectOrComponentPropertiesEventArgs(changed.GetInstanceID(), Scene);
+            var args = new ChangeGameObjectOrComponentPropertiesEventArgs(SessionIds.UnityId(changed.SessionId()), Scene);
             builder.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
         };
 
@@ -88,12 +88,12 @@ namespace SashaRX.MeshLab.Tests
             part.transform.SetParent(elsewhere.transform, false);
             Assert.AreEqual(EditTargetChanges.Effect.Chain, Judge(shown, (ref ObjectChangeEventStream.Builder builder) =>
             {
-                var args = new ChangeGameObjectParentEventArgs(part.GetInstanceID(), Scene, shown.GetInstanceID(), Scene, elsewhere.GetInstanceID());
+                var args = new ChangeGameObjectParentEventArgs(SessionIds.UnityId(part.SessionId()), Scene, SessionIds.UnityId(shown.SessionId()), Scene, SessionIds.UnityId(elsewhere.SessionId()));
                 builder.PushChangeGameObjectParentEvent(ref args);
             }));
             Assert.AreEqual(EditTargetChanges.Effect.None, Judge(shown, (ref ObjectChangeEventStream.Builder builder) =>
             {
-                var args = new ChangeGameObjectParentEventArgs(part.GetInstanceID(), Scene, elsewhere.GetInstanceID(), Scene, 0);
+                var args = new ChangeGameObjectParentEventArgs(SessionIds.UnityId(part.SessionId()), Scene, SessionIds.UnityId(elsewhere.SessionId()), Scene, SessionIds.UnityId(0));
                 builder.PushChangeGameObjectParentEvent(ref args);
             }), "moved from an object outside the shown one to the scene's root");
         }
@@ -103,7 +103,7 @@ namespace SashaRX.MeshLab.Tests
         {
             Assert.AreEqual(EditTargetChanges.Effect.Chain, Judge(shown, (ref ObjectChangeEventStream.Builder builder) =>
             {
-                var args = new DestroyGameObjectHierarchyEventArgs(elsewhere.GetInstanceID(), Scene);
+                var args = new DestroyGameObjectHierarchyEventArgs(SessionIds.UnityId(elsewhere.SessionId()), Scene);
                 builder.PushDestroyGameObjectHierarchyEvent(ref args);
             }));
         }

@@ -126,7 +126,7 @@ namespace SashaRX.MeshLab
                 edits += EditorUtility.GetDirtyCount(component);
                 if (component is Transform node) edits += EditorUtility.GetDirtyCount(node.gameObject);
             }
-            return FormattableString.Invariant($"{stamp} {root.GetInstanceID()} {parts} {edits}");
+            return FormattableString.Invariant($"{stamp} {root.SessionId()} {parts} {edits}");
         }
     }
 }

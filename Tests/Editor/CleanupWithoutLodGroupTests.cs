@@ -303,9 +303,9 @@ namespace SashaRX.MeshLab.Tests
             => split ? MeshSplitMerge.SplitSteps(ctx, report.split, "split", stands, done) : MeshSplitMerge.MergeSteps(ctx, report.merge, "merge", stands, done);
 
         static string[] Shown(GameObject root) => root.GetComponentsInChildren<MeshFilter>()
-            .Select(f => $"{f.name} {f.sharedMesh.GetInstanceID()} {f.sharedMesh.subMeshCount}").ToArray();
+            .Select(f => $"{f.name} {f.sharedMesh.SessionId()} {f.sharedMesh.subMeshCount}").ToArray();
 
-        static int[] LoadedMeshes() => Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()).ToArray();
+        static int[] LoadedMeshes() => Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.SessionId()).ToArray();
 
         // Cancel can come after any step but the last one, which changes the scene.
         [Test]

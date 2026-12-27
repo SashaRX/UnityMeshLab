@@ -51,7 +51,7 @@ namespace SashaRX.MeshLab
         static readonly ConditionalWeakTable<Vector3[], Tuple<Vector3[], int[]>> Hulls = new ConditionalWeakTable<Vector3[], Tuple<Vector3[], int[]>>();
 
         /// <summary>Whether the mesh was read as a collider's: an edit of it touches the walls (main thread).</summary>
-        internal static bool ReadColliderMesh(Mesh mesh) => mesh != null && MeshReads.ContainsKey(mesh.GetInstanceID());
+        internal static bool ReadColliderMesh(Mesh mesh) => mesh != null && MeshReads.ContainsKey(mesh.SessionId());
 
         /// <summary>Forgets the meshes read (an asset a collider is made of was imported): main thread.</summary>
         internal static void ForgetMeshes()
@@ -66,9 +66,9 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static void ForgetMesh(Mesh mesh)
         {
-            if (mesh == null || !MeshReads.TryGetValue(mesh.GetInstanceID(), out var kept)) return;
+            if (mesh == null || !MeshReads.TryGetValue(mesh.SessionId(), out var kept)) return;
             kept.dirty = Stale;
-            MeshReads[mesh.GetInstanceID()] = kept;
+            MeshReads[mesh.SessionId()] = kept;
         }
 
         // A dirty count no mesh has: the kept read is out of date.
@@ -164,7 +164,7 @@ namespace SashaRX.MeshLab
             // A collider mesh's buffers: the ones kept while the mesh stands as it was, else read now (main thread).
             static (Vector3[] vertices, int[] indices) MeshOf(Mesh mesh)
             {
-                int id = mesh.GetInstanceID(), dirty = EditorUtility.GetDirtyCount(mesh), count = mesh.vertexCount;
+                int id = mesh.SessionId(), dirty = EditorUtility.GetDirtyCount(mesh), count = mesh.vertexCount;
                 var bounds = mesh.bounds;
                 // The dirty count alone can come back to a kept value after a save: the vertex count and bounds must match too.
                 if (MeshReads.TryGetValue(id, out var kept) && kept.dirty == dirty && kept.vertexCount == count && kept.bounds == bounds)

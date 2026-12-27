@@ -44,7 +44,7 @@ namespace SashaRX.MeshLab
                 Selection.selectionChanged += OnHierarchyChanged;
                 watching = true;
             }
-            int id = root.GetInstanceID();
+            int id = root.SessionId();
             bool has = known.TryGetValue(id, out var value);
             if (has && !stale.Contains(id)) return value.meshes;
             if (!asked.Contains(root) && root != countingRoot) asked.Add(root);
@@ -55,7 +55,7 @@ namespace SashaRX.MeshLab
 
         /// <summary>The skinned meshes under <paramref name="root"/>, as counted with its meshes (<see cref="Of"/>); 0 before that.</summary>
         internal static int SkinnedOf(GameObject root) =>
-            root != null && known.TryGetValue(root.GetInstanceID(), out var value) ? value.skinned : 0;
+            root != null && known.TryGetValue(root.SessionId(), out var value) ? value.skinned : 0;
 
         /// <summary>A skinned mesh that is drawn and in no LODGroup: such a one's meshes are asked for at its LODGroup.</summary>
         internal static bool CountsAsSkinned(SkinnedMeshRenderer renderer) => renderer != null && renderer.enabled
@@ -81,7 +81,7 @@ namespace SashaRX.MeshLab
                 if (counting.MoveNext()) continue;
                 if (countingRoot != null)
                 {
-                    int id = countingRoot.GetInstanceID();
+                    int id = countingRoot.SessionId();
                     known[id] = (count, skinned);
                     if (changedMeanwhile) stale.Add(id);
                     else stale.Remove(id);

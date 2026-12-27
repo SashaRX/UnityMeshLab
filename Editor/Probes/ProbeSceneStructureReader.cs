@@ -61,7 +61,7 @@ namespace SashaRX.MeshLab
             {
                 int key = 17 + parent.childCount;
                 for (int i = 0; i < parent.childCount; i++)
-                    key = key * 31 + parent.GetChild(i).GetInstanceID();
+                    key = key * 31 + parent.GetChild(i).SessionId();
                 return key == 0 ? 1 : key;
             }
         }

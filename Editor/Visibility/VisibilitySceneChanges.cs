@@ -72,36 +72,37 @@ namespace SashaRX.MeshLab
             {
                 case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                     stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                    return Changed(EditorUtility.InstanceIDToObject(properties.instanceId), read);
+                    return Changed(SessionIds.ToObject(properties.SessionId()), read);
                 case ObjectChangeKind.CreateGameObjectHierarchy:
                 {
                     stream.GetCreateGameObjectHierarchyEvent(i, out var e);
-                    var made = EditorUtility.InstanceIDToObject(e.instanceId) as GameObject;
+                    var made = SessionIds.ToObject(e.SessionId()) as GameObject;
                     // Made and gone again within the batch.
                     if (made == null) return null;
                     if (HasGeometry(made, false)) return Named(made) + " was added";
                     if (CreatedEmpty.Count >= MostCreated) CreatedEmpty.Clear();
-                    CreatedEmpty.Add(e.instanceId);
+                    CreatedEmpty.Add(e.SessionId());
                     return null;
                 }
                 case ObjectChangeKind.DestroyGameObjectHierarchy:
                     stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
-                    return Deleted(destroyed.instanceId, read);
+                    return Deleted(destroyed.SessionId(), read);
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
-                    return Of(parent.instanceId, "was put under another object", read, mayLose: false);
+                    return Of(parent.SessionId(), "was put under another object", read, mayLose: false);
                 case ObjectChangeKind.ChangeGameObjectStructure:
                     stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                    return StructureChanged(structure.instanceId, read);
+                    return StructureChanged(structure.SessionId(), read);
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                    return Of(hierarchy.instanceId, "changed with what is under it", read, mayLose: true);
+                    return Of(hierarchy.SessionId(), "changed with what is under it", read, mayLose: true);
                 case ObjectChangeKind.UpdatePrefabInstances:
                 {
                     stream.GetUpdatePrefabInstancesEvent(i, out var e);
-                    for (int n = 0; n < e.instanceIds.Length; n++)
+                    var updated = e.UpdatedIds();
+                    for (int n = 0; n < updated.Length; n++)
                     {
-                        string what = Of(e.instanceIds[n], "was updated from its prefab", read, mayLose: true);
+                        string what = Of(updated[n], "was updated from its prefab", read, mayLose: true);
                         if (what != null) return what;
                     }
                     return null;
@@ -112,7 +113,7 @@ namespace SashaRX.MeshLab
                     return ProbeSceneChanges.TellsOfAWrite(ref stream, whole.scene) ? null : "scene '" + whole.scene.name + "' changed as a whole";
                 case ObjectChangeKind.ChangeAssetObjectProperties:
                     stream.GetChangeAssetObjectPropertiesEvent(i, out var asset);
-                    return AssetChanged(EditorUtility.InstanceIDToObject(asset.instanceId), read);
+                    return AssetChanged(SessionIds.ToObject(asset.SessionId()), read);
                 default:
                     // Children in another order, an asset made or deleted (what uses it says so itself).
                     return null;
@@ -127,7 +128,7 @@ namespace SashaRX.MeshLab
         // held some that is gone now.
         static string Of(int id, string words, in Read read, bool mayLose)
         {
-            var go = EditorUtility.InstanceIDToObject(id) as GameObject;
+            var go = SessionIds.ToObject(id) as GameObject;
             if (go == null) return Deleted(id, read);
             bool counts = HasGeometry(go, true) || mayLose && !CreatedEmpty.Contains(id) && read.MayHaveHeld(id);
             return counts ? Named(go) + " " + words : null;
@@ -140,7 +141,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static string StructureChanged(int id, in Read read)
         {
-            var go = EditorUtility.InstanceIDToObject(id) as GameObject;
+            var go = SessionIds.ToObject(id) as GameObject;
             if (go == null) return Deleted(id, read);
             string words = "a component of " + Named(go) + " was added or removed";
             if (!read.Known) return HasGeometry(go, true) || !CreatedEmpty.Contains(id) ? words : null;
@@ -172,7 +173,7 @@ namespace SashaRX.MeshLab
         static bool SameView(Renderer renderer, in Read read)
         {
             string now = VisibilityScene.ViewSignature(renderer);
-            int id = renderer.GetInstanceID();
+            int id = renderer.SessionId();
             if (read.toggled != null && read.toggled.TryGetValue(id, out var signature) && signature == now) return true;
             if (read.renderers == null || read.settings == null) return false;
             bool was = read.renderers.TryGetValue(id, out int hash), shown = Shown(renderer, read.settings);
@@ -203,7 +204,7 @@ namespace SashaRX.MeshLab
             if (renderers.Length > MostRenderers) return true;
             foreach (var renderer in renderers)
             {
-                int id = renderer.GetInstanceID();
+                int id = renderer.SessionId();
                 if (read.toggled != null && read.toggled.ContainsKey(id)) continue;
                 if (read.renderers.ContainsKey(id) != Shown(renderer, read.settings)) return true;
             }
@@ -224,7 +225,7 @@ namespace SashaRX.MeshLab
             if (asset is Material material)
             {
                 if (read.materials == null) return "the material '" + material.name + "' changed";
-                return read.materials.TryGetValue(material.GetInstanceID(), out var was) && was != VisibilityScene.SurfaceSignature(material)
+                return read.materials.TryGetValue(material.SessionId(), out var was) && was != VisibilityScene.SurfaceSignature(material)
                     ? "the material '" + material.name + "' changed" : null;
             }
             if (asset is Mesh mesh) return "the mesh '" + mesh.name + "' changed";
