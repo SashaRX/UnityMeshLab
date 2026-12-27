@@ -311,7 +311,9 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual("1 area to restore", tool.StepState(LightProbesTool.Step.Areas));
             Assert.AreEqual(LightProbesNext.Kind.Areas, Next());
 
+            Undo.IncrementCurrentGroup();
             tool.RestoreAreas();
+            Undo.IncrementCurrentGroup();
             tool.ReadLostAreas();
             Assert.AreEqual("Street", tool.Areas().areas.Single().name);
             Assert.AreEqual(UiState.Ok, StateOfAreas());
