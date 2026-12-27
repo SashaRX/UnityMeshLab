@@ -281,6 +281,8 @@ namespace SashaRX.MeshLab.Tests
             StringAssert.StartsWith("New UV2 made for 2 LODs.", ResultWords(), "no Transfer was needed, so none is missing");
             ctx.LodsShareLod0Lightmap = !ctx.LodsShareLod0Lightmap;
             Assert.AreEqual(UiState.Stale, Stage(5).State, "Wall_LOD1 was made for the other choice");
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+            Assert.AreEqual(UiState.Stale, Stage(5).State, "a run that made no Transfer leaves it so");
         }
 
         [UnityTest]

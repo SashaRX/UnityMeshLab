@@ -462,11 +462,14 @@ namespace SashaRX.MeshLab
                         ctx.XatlasBilinear, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
                         ctx.XatlasTexelsPerUnit.ToString(c));
                 case 5:
-                    return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex, TargetMeshesKey(),
-                        TransferBoundaryToleranceTexels.ToString(c), StageSettings(4));
+                    return TransferSettings() + StageSettings(4);
             }
             return null;
         }
+
+        // The Transfer's own settings, without those of the atlas it takes: the start of stage 5's.
+        string TransferSettings() => string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex, TargetMeshesKey(),
+            TransferBoundaryToleranceTexels.ToString(CultureInfo.InvariantCulture)) + "|";
 
         // The source LOD's meshes in the pack: a mesh included after the Repack has no atlas yet.
         string SourceMeshesKey() => IncludedMeshesKey(e => e.lodIndex == ctx.SourceLodIndex);
