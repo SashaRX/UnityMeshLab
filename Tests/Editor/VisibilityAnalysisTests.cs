@@ -450,7 +450,7 @@ namespace SashaRX.MeshLab.Tests
             var cabinet = new Bounds(new Vector3(.5f, 1f, 0f), new Vector3(1f, 2f, 1f));
             var ground = new[] { new Vector3(-.75f, 0f, 0f), new Vector3(-.75f, 3.2f, 0f), new Vector3(.75f, 3.2f, 0f) };
 
-            Assert.IsFalse(VisibilityAnalysis.Under(cabinet, ground, 1.5f));
+            Assert.IsFalse(VisibilityAnalysis.Under(cabinet, new VisibilityEyeGrid(ground), 1.5f));
         }
 
         [Test]
@@ -460,7 +460,7 @@ namespace SashaRX.MeshLab.Tests
             var rock = new Bounds(new Vector3(0f, -.5f, 0f), new Vector3(1f, 1f, 1f));
             var ground = new[] { new Vector3(-.75f, .5f, 0f), new Vector3(.75f, -.6f, 0f), new Vector3(2f, -1.4f, 0f) };
 
-            Assert.IsTrue(VisibilityAnalysis.Under(rock, ground, 1.5f));
+            Assert.IsTrue(VisibilityAnalysis.Under(rock, new VisibilityEyeGrid(ground), 1.5f));
         }
 
         [Test]
@@ -471,7 +471,7 @@ namespace SashaRX.MeshLab.Tests
             var foundation = new Bounds(new Vector3(0f, -3.5f, 0f), new Vector3(4f, 5f, 4f));
             var ground = new[] { new Vector3(0f, 0f, 0f), new Vector3(0f, -4f, 0f) };
 
-            Assert.IsTrue(VisibilityAnalysis.Under(foundation, ground, 1.5f));
+            Assert.IsTrue(VisibilityAnalysis.Under(foundation, new VisibilityEyeGrid(ground), 1.5f));
         }
 
         [Test]
@@ -480,7 +480,32 @@ namespace SashaRX.MeshLab.Tests
             var box = new Bounds(new Vector3(0f, .5f, 0f), Vector3.one);
             var ground = new[] { new Vector3(-.75f, 0f, 0f), new Vector3(.75f, 0f, 0f) };
 
-            Assert.IsFalse(VisibilityAnalysis.Under(box, ground, 1.5f));
+            Assert.IsFalse(VisibilityAnalysis.Under(box, new VisibilityEyeGrid(ground), 1.5f));
+        }
+
+        [Test]
+        public void ARunTellsWhatIsUnderTheGroundFromWhatIsBehindAWall()
+        {
+            var vertices = new List<Vector3>();
+            var occluders = new List<int>(Quad(vertices, new Vector3(0, -.1f, 0), Vector3.up, 50f));
+            occluders.AddRange(Quad(vertices, new Vector3(0, 1.7f, 10), Vector3.back, 20f));
+            var sunk = Quad(vertices, new Vector3(0, -3f, 5), Vector3.up, .5f);
+            var behind = Quad(vertices, new Vector3(0, 1.7f, 15), Vector3.back, .5f);
+            var scene = new VisibilityScene
+            {
+                vertices = vertices.ToArray(), occluders = occluders.ToArray(), ground = new[] { Vector3.zero }, spacingUsed = 3f,
+                // The fine grid the place was picked from reaches over both.
+                floor = new[] { Vector3.zero, new Vector3(0, 0, 5), new Vector3(0, 0, 15) }, floorSpacing = 1f,
+            };
+            scene.targets.Add(Target("sunk", sunk, new Vector3(0, -3f, 5), .5f));
+            scene.targets.Add(Target("behind", behind, new Vector3(0, 1.7f, 15), .5f));
+            // It has no surface to see a point of, and is told of all the same.
+            scene.targets.Add(Target("sunk, no area", new[] { 0, 0, 0 }, new Vector3(0, -3f, 5), .5f));
+
+            var results = Run(scene, new VisibilitySettings());
+
+            CollectionAssert.AreEqual(new[] { true, true, true }, results.ConvertAll(r => r.NeverSeen));
+            CollectionAssert.AreEqual(new[] { true, false, true }, results.ConvertAll(r => r.underGround));
         }
 
         [Test]

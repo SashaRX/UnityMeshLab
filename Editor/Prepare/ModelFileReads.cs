@@ -1,7 +1,8 @@
 // ModelFileReads.cs — what Prepare reads from a model's FBX itself (its smoothing elements, its
 // concave polygons, its scene for Fix), read once per version of the file and kept. A tab reads them ahead on a worker
 // (Prefetch, inside a sliced step) so the checks on the main thread find them read; batch mode and
-// tests read them where the check runs.
+// tests read them where the check runs. Where Fix's scene has something to take out, Prefetch also has the
+// project's files that use the model read (ModelUsers).
 
 using System;
 using System.Collections.Generic;
@@ -85,33 +86,50 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static IEnumerator<float> Prefetch(string modelPath, PrepareChain chain, float progress)
         {
-            if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) yield break;
             // Only the reads the run's checks make: none when Validate is off this run, each one its level turns on.
             ModelRequirements requirements = null;
-            bool scene = false, cleanup = false;
+            var scene = FbxSceneFaults.None;
+            bool unit = false;
             foreach (var step in chain.Steps)
             {
                 if (step is ValidateStep validate) requirements = validate.Requirements;
                 if (step is not FixStep fix) continue;
-                cleanup |= fix.Scene != FbxSceneFaults.None;
-                scene |= cleanup || fix.Metres;
+                scene |= fix.Scene;
+                unit |= fix.Metres;
             }
+            return Prefetch(modelPath, requirements, scene, progress, unit);
+        }
+
+        /// <summary>
+        /// The same for the checks a model is held to (none with null <paramref name="requirements"/>) and for what Fix's
+        /// Scene Cleanup takes out (<paramref name="scene"/>; None, and no conversion of the file's <paramref name="unit"/>: the
+        /// scene is not read). A step that wrote the FBX made a new version of it: the checks after it have nothing kept until
+        /// it is read again.
+        /// </summary>
+        internal static IEnumerator<float> Prefetch(string modelPath, ModelRequirements requirements, FbxSceneFaults scene, float progress, bool unit = false)
+        {
+            if (string.IsNullOrEmpty(modelPath) || !modelPath.EndsWith(".fbx", StringComparison.OrdinalIgnoreCase)) yield break;
             bool smoothing = requirements != null && requirements.smoothingGroups != RequirementLevel.Off;
             bool concave = requirements != null && requirements.concaveFaces != RequirementLevel.Off;
-            if (!smoothing && !concave && !scene) yield break;
+            bool readScene = unit || scene != FbxSceneFaults.None;
+            if (!smoothing && !concave && !readScene) yield break;
             string physical = AssetFilePath.Physical(modelPath);
             if (!File.Exists(physical)) yield break;
+            FbxSceneGraph graph = null;
             using var wait = UiJob.Wait("Reading " + Path.GetFileName(modelPath), _ =>
             {
                 try { if (smoothing) Smoothing(physical); } catch (Exception) { }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
                 try { if (concave) Concave(physical); } catch (Exception) { }
 #endif
-                try { if (scene) Scene(physical); } catch (Exception) { /* a failed prefetch is read again where it is needed */ }
-                return true;
-            }, _ => { }, progress);
+                try { return readScene ? Scene(physical) : null; }
+                catch (Exception) { return null; /* a failed prefetch is read again where it is needed */ }
+            }, read => graph = read, progress);
             while (wait.MoveNext()) yield return wait.Current;
-            if (!cleanup) yield break;
+            if (scene == FbxSceneFaults.None) yield break;
+            // And which of the project's scenes and prefabs use the model: every one is read for it, on a worker.
+            using (var users = ModelUsers.ReadAhead(modelPath, graph, scene, progress))
+                while (users.MoveNext()) yield return users.Current;
             // Fix's Scene Cleanup also asks whether an open scene with unsaved changes uses the model: walked a few ms a
             // step here, the plan finds the answer while no object changes (FbxSceneCleanup.ReadScenesAhead).
             // Best effort, as the reads above: a walk that fails leaves no answer, and the plan walks the scenes itself.

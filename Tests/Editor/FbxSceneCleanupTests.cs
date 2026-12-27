@@ -515,6 +515,24 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsEmpty(AssetDatabase.LoadAllAssetsAtPath(model).OfType<AnimationClip>().Where(c => !c.name.StartsWith("__preview__")));
         }
 
+        // In a job's run the files that use the model and its meshes are read before the plan: it says what one call says.
+        [Test]
+        public void APreviewInTheStepsOfAJob_SaysOfAnObjectAPrefabUsesWhatOneCallSays()
+        {
+            string model = ImportedModel(lightmapU: -0.01);
+            SaveAPrefabMovingCam(model, project + "/Holder.prefab");
+            IPrepareStep[] Steps() => new IPrepareStep[] { new FixStep(scene: FbxSceneFaults.All) };
+
+            var atOnce = PrepareRunner.Preview(PrepareTarget.ForAsset(model), Steps());
+            PrepareResult inSteps = null;
+            using (var run = PrepareJob.Targets(new[] { (PrepareTarget.ForAsset(model), new PrepareChain(null, "given", Steps())) }, false, r => inSteps = r))
+                while (run.MoveNext()) { /* each step does its work */ }
+
+            StringAssert.Contains("Holder.prefab", Lines(atOnce));
+            StringAssert.Contains("Changed 'Seat' Lightmap UV", Lines(atOnce));
+            Assert.AreEqual(Lines(atOnce), Lines(inSteps));
+        }
+
         // The model written into a folder of its own under Assets/ and imported, the map beside it when asked; the folder
         // goes in TearDown.
         string ImportedModel(bool withMap = false, double? lightmapU = null)

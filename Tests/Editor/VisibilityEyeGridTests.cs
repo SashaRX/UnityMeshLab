@@ -56,6 +56,37 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // Whether an object is under the ground asks only the places around it: none over it may be left out.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void EveryPointOverARectangleIsAmongTheOnesAroundIt(bool lattice)
+        {
+            var random = new System.Random(lattice ? 3 : 4);
+            float Next(float from, float to) => from + (float)random.NextDouble() * (to - from);
+            for (int run = 0; run < 20; run++)
+            {
+                var points = new Vector3[random.Next(0, 3000)];
+                for (int i = 0; i < points.Length; i++)
+                    points[i] = lattice
+                        ? new Vector3(random.Next(-30, 30) + .5f, random.Next(0, 3) * 3f, random.Next(0, 50) + .5f)
+                        : new Vector3(Next(-300f, 100f), Next(-5f, 20f), Next(1000f, 1100f));
+                var grid = new VisibilityEyeGrid(points);
+                for (int q = 0; q < 50; q++)
+                {
+                    float x0 = lattice ? random.Next(-35, 35) + .5f : Next(-350f, 150f), z0 = lattice ? random.Next(-5, 55) + .5f : Next(950f, 1150f);
+                    float x1 = x0 + (lattice ? random.Next(0, 12) : Next(0f, 60f)), z1 = z0 + (lattice ? random.Next(0, 12) : Next(0f, 60f));
+                    if (q == 0) (x0, x1) = (float.NegativeInfinity, float.PositiveInfinity);
+                    bool Over(Vector3 p) => p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1;
+
+                    var around = new List<Vector3>();
+                    grid.Around(x0, x1, z0, z1, around.Add);
+
+                    CollectionAssert.AreEquivalent(points.Where(Over).ToArray(), around.Where(Over).ToArray());
+                    Assert.LessOrEqual(around.Count, points.Length, "Each point once.");
+                }
+            }
+        }
+
         [Test]
         public void InReachOfSomeEyesKeepsOnlyThemLessTheOnesTried()
         {

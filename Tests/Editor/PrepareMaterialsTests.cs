@@ -27,6 +27,30 @@ namespace SashaRX.MeshLab.Tests
                 MaterialStep.Nearest(paths, null), "no model path: by path");
         }
 
+        [Test]
+        public void ManyNamesLookedUpInOneListing_GiveWhatASearchForEachGives()
+        {
+            string names = "Assets/__MeshLabPrepareNames_" + Guid.NewGuid().ToString("N");
+            AssetDatabase.CreateFolder("Assets", names.Substring("Assets/".Length));
+            AssetDatabase.CreateFolder(names, "Oak");
+            try
+            {
+                foreach (string path in new[] { "M_Oak.mat", "Oak/M_Oak.mat", "M_Oak_Dark.mat", "m_oak_low.mat" })
+                    AssetDatabase.CreateAsset(new Material(Shader.Find("Standard")), $"{names}/{path}");
+                AssetDatabase.CreateAsset(new Mesh(), names + "/M_Steel.asset");
+
+                var one = MaterialStep.ProjectMaterials(1);
+                var many = MaterialStep.ProjectMaterials(40);
+
+                // Only this test's folder: the project may hold materials of these names.
+                List<string> Under(IEnumerable<string> paths) => paths.Where(p => p.StartsWith(names + "/", StringComparison.Ordinal)).OrderBy(p => p, StringComparer.Ordinal).ToList();
+                CollectionAssert.AreEqual(new[] { names + "/M_Oak.mat", names + "/Oak/M_Oak.mat" }, Under(many("M_Oak")));
+                foreach (string name in new[] { "M_Oak", "M_Oak_Dark", "M_Oak_Low", "m_oak_low", "M_Steel", "Oak", "M_Pine" })
+                    CollectionAssert.AreEqual(Under(one(name)), Under(many(name)), name);
+            }
+            finally { AssetDatabase.DeleteAsset(names); }
+        }
+
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
         readonly List<Object> owned = new List<Object>();
         string folder;
@@ -358,6 +382,7 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.IsNull(PrepareOnImport.Chain(fbxPath, new[] { BenchRecipe() }, out _), "its recipe does not run on import");
             Assert.IsNull(PrepareOnImport.JobFor(new[] { fbxPath }, new[] { BenchRecipe() }), "so there is no job to run");
+            Assert.IsNull(PrepareOnImport.Chain(fbxPath, new[] { BenchRecipe(), BenchRecipe(runOnImport: true) }, out _), "the first recipe that takes it decides");
             Assert.IsNull(PrepareOnImport.JobFor(new[] { $"{folder}/Gone.fbx" }, new[] { BenchRecipe(runOnImport: true) }), "a model that is no more is none to prepare");
             Assert.IsNull(AssetDatabase.LoadAssetAtPath<GameObject>($"{folder}/Bench.prefab"));
 

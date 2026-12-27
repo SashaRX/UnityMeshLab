@@ -3,7 +3,7 @@
 // scenes again (a read builds NavMeshes and casts wall rays: seconds to minutes on a large level).
 //
 // Kept in memory by the settings the walking depends on (VisibilityWalking.Key) and, for saved scenes, under Library/ by
-// the open scenes as they stand (their paths, saved files, baked NavMesh folders and whether they hold unsaved changes) and
+// the open scenes as they stand (their paths, saved files, baked NavMesh folders and which unsaved changes they hold) and
 // the same settings. A change to the objects of the open scenes that touches where the player walks (ObjectChangeEvents,
 // watched here always, also with the window closed; VisibilityWalkingChanges says which do: a collider, a NavMesh, a
 // renderer reaching past the region built over, not a working mesh swapped in or a light), a scene opened, closed or
@@ -28,13 +28,18 @@ namespace SashaRX.MeshLab
 {
     internal static class VisibilityWalkingCache
     {
-        // The most files kept: the oldest go first.
-        const int MaxFiles = 12;
+        // The most files kept: the oldest go first. As many walkings in memory, and no more than MostVertices together (a
+        // triangle's three and their indices are 48 bytes: 128 MB): the ones longest not asked for go first, the last one
+        // read always stays.
+        internal const int MaxFiles = 12;
+        const long MostVertices = 8L << 20;
         const int Magic = 0x4B4C5756; // "VWLK"
         // 4: parkour climbs onto a raised floor of the unwalkable part (VisibilityScene.UnwalkableClimb).
         const int Version = 4;
 
         static readonly Dictionary<string, VisibilityWalking> Memory = new Dictionary<string, VisibilityWalking>();
+        // The keys of what Memory holds, the last asked for at the end.
+        static readonly List<string> Order = new List<string>();
         static string folder;
         // Files of the scenes as they stand may be on disk (a put, a save, or since the editor started): a change looks for
         // them once, not on every edit.
@@ -105,7 +110,7 @@ namespace SashaRX.MeshLab
             string stamp = ScenesStamp();
             if (stamp != null) DeleteStamp(stamp, new HashSet<string>(Memory.Keys.Select(key => FileOf(stamp, key)), StringComparer.Ordinal));
             // The memory's own files stay (filesMayHold: a later change that touches them deletes them); files of other
-            // settings come back only with other scenes, or with a read, which goes into memory.
+            // settings come back only with other scenes, or when one goes out of memory (Keep).
             othersMayHold = false;
         }
 
@@ -115,9 +120,22 @@ namespace SashaRX.MeshLab
         // Counts the files of other settings dropped while memory stood: a load started before is not taken.
         static int DiskDrops;
 
-        static void Opened(Scene scene, OpenSceneMode mode) => Drop(forgetFiles: false);
+        static void Opened(Scene scene, OpenSceneMode mode)
+        {
+            // The changes it held unsaved, if any, were discarded.
+            SessionState.EraseString(EditsKey + scene.path);
+            if (mode == OpenSceneMode.Single) VisibilityWalls.ForgetMeshes();
+            Drop(forgetFiles: false);
+        }
+
+        // One of several scenes: the collider meshes read for the others are still theirs.
         static void Closed(Scene scene) => Drop(forgetFiles: false);
-        static void Created(Scene scene, NewSceneSetup setup, NewSceneMode mode) => Drop(forgetFiles: false);
+
+        static void Created(Scene scene, NewSceneSetup setup, NewSceneMode mode)
+        {
+            if (mode == NewSceneMode.Single) VisibilityWalls.ForgetMeshes();
+            Drop(forgetFiles: false);
+        }
 
         // A save changes no object: what is kept in memory is kept on disk again under the scenes as they now stand.
         static void Saved(Scene scene)
@@ -148,16 +166,52 @@ namespace SashaRX.MeshLab
                 // Every file of these scenes as they stand, for any settings: found by the stamp's hash.
                 string stamp = ScenesStamp();
                 if (stamp != null) DeleteStamp(stamp);
+                ForgetEdits();
             }
+            ForgetAll();
+        }
+
+        static void ForgetAll()
+        {
             Memory.Clear();
+            Order.Clear();
+        }
+
+        // Into memory, the walkings past its limits out of it.
+        static void Keep(VisibilityWalking walking)
+        {
+            Memory[walking.key] = walking;
+            Used(walking.key);
+            long vertices = Memory.Values.Sum(kept => (long)kept.vertices.Length);
+            while (Order.Count > 1 && (Order.Count > MaxFiles || vertices > MostVertices))
+            {
+                string oldest = Order[0];
+                vertices -= Memory[oldest].vertices.Length;
+                Order.RemoveAt(0);
+                Memory.Remove(oldest);
+                // Its file may be there still, and no change is held against its region any more.
+                othersMayHold = true;
+            }
+        }
+
+        // The key was asked for: it goes out of memory last.
+        static void Used(string key)
+        {
+            Order.Remove(key);
+            Order.Add(key);
         }
 
         /// <summary>The walking kept for these settings' key, in memory (main thread); null: none.</summary>
         internal static VisibilityWalking Find(string key)
         {
             RulesChanged();
-            return key != null && Memory.TryGetValue(key, out var walking) ? walking : null;
+            if (key == null || !Memory.TryGetValue(key, out var walking)) return null;
+            Used(key);
+            return walking;
         }
+
+        /// <summary>A walking is kept in memory for these settings' key: only looked at, so that drawing can ask (main thread).</summary>
+        internal static bool Holds(string key) => key != null && Memory.ContainsKey(key);
 
         /// <summary>
         /// The walking kept on disk for the open scenes as they stand and these settings' key, read on a worker; null when
@@ -194,7 +248,7 @@ namespace SashaRX.MeshLab
         {
             if (walking?.key == null || generation != Generation || walking.fromDisk && walking.diskDrops != DiskDrops) return false;
             VisibilityWalkingChanges.Opened(walking);
-            Memory[walking.key] = walking;
+            Keep(walking);
             VisibilityWalkingChanges.Read();
             return true;
         }
@@ -203,7 +257,7 @@ namespace SashaRX.MeshLab
         internal static void Put(VisibilityWalking walking)
         {
             if (walking?.key == null) return;
-            Memory[walking.key] = walking;
+            Keep(walking);
             VisibilityWalkingChanges.Read();
             string stamp = ScenesStamp();
             if (stamp != null) Write(stamp, walking);
@@ -215,14 +269,35 @@ namespace SashaRX.MeshLab
             if (key == null) return;
             Generation++;
             Memory.Remove(key);
+            Order.Remove(key);
             string stamp = ScenesStamp();
             if (stamp != null) Delete(FileOf(stamp, key));
         }
 
+        // The unsaved changes of a scene, told from others by a mark of their own, kept through a reload of the scripts and
+        // no longer than the editor runs: that the scene is changed, and its file's time, are the same again when these are
+        // discarded and others made. A scene opened again starts anew, and so do all open ones at a change that drops the
+        // walkings: a file kept while other scenes were open beside them is not found by the stamp of the scenes now.
+        const string EditsKey = "MeshLab.VisibilityWalking.Edits.";
+
+        static string EditsOf(string path)
+        {
+            string mark = SessionState.GetString(EditsKey + path, "");
+            if (mark.Length > 0) return mark;
+            mark = Guid.NewGuid().ToString("N");
+            SessionState.SetString(EditsKey + path, mark);
+            return mark;
+        }
+
+        static void ForgetEdits()
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++) SessionState.EraseString(EditsKey + SceneManager.GetSceneAt(i).path);
+        }
+
         /// <summary>
         /// The open scenes as they stand (main thread): each loaded scene's path, its saved file's time, its baked NavMesh
-        /// folder's time and whether it holds unsaved changes. Null when a loaded scene was never saved: such a walking is
-        /// kept in memory only.
+        /// folder's time and whether it holds unsaved changes, and which. Null when a loaded scene was never saved: such a
+        /// walking is kept in memory only.
         /// </summary>
         internal static string ScenesStamp()
         {
@@ -235,7 +310,7 @@ namespace SashaRX.MeshLab
                 string file = Path.GetFullPath(scene.path);
                 // A bake writes its NavMesh into the folder named after the scene, beside it.
                 string baked = Path.Combine(Path.GetDirectoryName(file) ?? "", Path.GetFileNameWithoutExtension(file));
-                parts.Add(string.Join(",", scene.path, scene.isDirty ? "dirty" : "saved", Time(file), FolderTime(baked)));
+                parts.Add(string.Join(",", scene.path, scene.isDirty ? "dirty " + EditsOf(scene.path) : "saved", Time(file), FolderTime(baked)));
             }
             if (parts.Count == 0) return null;
             // The assets the scenes' colliders are made of (meshes, terrain data, prefabs) change outside the scenes: any
@@ -336,7 +411,7 @@ namespace SashaRX.MeshLab
             assetChanges = now;
             VisibilityWalls.ForgetMeshes();
             Generation++;
-            Memory.Clear();
+            ForgetAll();
             string path = Path.Combine(Folder, "asset-changes.txt");
             string folderNow = Folder;
             InLine(() =>

@@ -8,6 +8,7 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using static SashaRX.MeshLab.FiniteValues;
 
 namespace SashaRX.MeshLab
 {
@@ -32,9 +33,6 @@ namespace SashaRX.MeshLab
         {
             foreach (var t in triangles) Add(t.a, t.b, t.c);
         }
-
-        /// <summary>How many columns hold a triangle.</summary>
-        internal int Count => columns.Count;
 
         /// <summary>Adds a triangle to the columns its box stands over.</summary>
         internal void Add(Vector3 a, Vector3 b, Vector3 c)
@@ -81,8 +79,6 @@ namespace SashaRX.MeshLab
         }
 
         int Column(float v) => Mathf.FloorToInt(v / size);
-
-        static bool Finite(float v) => !float.IsNaN(v) && !float.IsInfinity(v);
 
         /// <summary>A triangle's hash: its corners' bits, in their order.</summary>
         internal static ulong Triangle(Vector3 a, Vector3 b, Vector3 c)

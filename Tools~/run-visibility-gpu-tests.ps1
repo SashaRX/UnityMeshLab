@@ -16,6 +16,9 @@ Activated Unity 6000.2.6f2 executable. Defaults to UNITY_EDITOR_PATH, otherwise
 the standard Windows Unity Hub installation.
 .PARAMETER ArtifactsPath
 Parent of a new GUID-named results folder. Defaults to the temporary project.
+.PARAMETER CaptureProfile
+Record the Unity CPU timeline in profile.raw and memory statistics in unity.log.
+This includes project import. Use a separate run for unprofiled timings.
 .PARAMETER TimeoutSeconds
 Maximum time for import, compilation and tests.
 .EXAMPLE
@@ -33,7 +36,8 @@ param(
     [string]$PackagePath = (Split-Path -Parent $PSScriptRoot),
     [string]$UnityEditor = $(if ($env:UNITY_EDITOR_PATH) { $env:UNITY_EDITOR_PATH } else { "$env:ProgramFiles\Unity\Hub\Editor\6000.2.6f2\Editor\Unity.exe" }),
     [string]$ArtifactsPath,
-    [ValidateRange(60, 7200)][int]$TimeoutSeconds = 1200
+    [ValidateRange(60, 7200)][int]$TimeoutSeconds = 1200,
+    [switch]$CaptureProfile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -51,10 +55,10 @@ foreach ($visFile in @('VisibilityAnalysisTests.cs', 'VisibilityGpuVerificationT
 $visExpectedCases = [ordered]@{
     'SashaRX.MeshLab.Tests.VisibilityAnalysisTests' = 28
     'SashaRX.MeshLab.Tests.VisibilityGpuVerificationTests' = 18
-    'SashaRX.MeshLab.Tests.VisibilityTurnOffTests' = 6
+    'SashaRX.MeshLab.Tests.VisibilityTurnOffTests' = 30
 }
 if ($Mode -eq 'Gpu') {
-    $visExpectedCases['SashaRX.MeshLab.Tests.VisibilityRasterVerificationTests'] = 3
+    $visExpectedCases['SashaRX.MeshLab.Tests.VisibilityRasterVerificationTests'] = 6
 }
 
 $visRunName = "UnityMeshLab-Visibility-$Mode-" + [Guid]::NewGuid().ToString('N')
@@ -108,6 +112,10 @@ $visArguments = @('-batchmode', '-projectPath', $visProject,
     '-testResults', $visXmlPath, '-logFile', $visLogPath)
 if ($Mode -eq 'Headless') { $visArguments += '-nographics' }
 elseif ($ForceD3D11) { $visArguments += '-force-d3d11' }
+if ($CaptureProfile) {
+    $visProfile = Join-Path $visResults 'profile.raw'
+    $visArguments += @('-profiler-enable', '-profiler-log-file', $visProfile, '-log-memory-performance-stats')
+}
 @{
     mode = $Mode
     package = $visPackage
@@ -116,6 +124,7 @@ elseif ($ForceD3D11) { $visArguments += '-force-d3d11' }
     unityEditor = $visUnity
     requiredUnityVersion = '6000.2.6f2'
     arguments = $visArguments
+    captureProfile = [bool]$CaptureProfile
     expectedCases = $visExpectedCases
 } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $visResults 'run-info.json') -Encoding UTF8
 # Include shaders, compute kernels, plugins and metadata as well as C# sources:
@@ -178,5 +187,8 @@ $visNotPassed = @($visCases | Where-Object { $_.result -ne 'Passed' })
 foreach ($visCase in $visNotPassed) { Write-Output "$($visCase.result): $($visCase.fullname) $($visCase.InnerText.Trim())" }
 if ($visExitCode -ne 0 -or $visXml.'test-run'.result -ne 'Passed' -or $visNotPassed.Count -ne 0) {
     throw "Visibility regressions failed, skipped or were inconclusive (Unity exit $visExitCode). Results: $visResults"
+}
+if ($CaptureProfile -and (!(Test-Path -LiteralPath $visProfile) -or (Get-Item -LiteralPath $visProfile).Length -eq 0)) {
+    throw "Missing Unity profile. Inspect $visLogPath"
 }
 Write-Output "Passed all $($visCases.Count) Visibility $Mode cases on Unity 6000.2.6f2. XML: $visXmlPath"

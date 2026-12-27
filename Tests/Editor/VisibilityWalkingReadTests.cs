@@ -4,8 +4,6 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
-using System.Threading;
-using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -19,8 +17,8 @@ namespace SashaRX.MeshLab.Tests
 {
     // The walking read in steps (VisibilityScene.WalkingRead, the Visibility tab's "Reading where the player walks"): the
     // same walking as the read in one call, short main-thread steps, Cancel and a scene opened mid-read leave nothing
-    // behind and give no walking, a read after a cancelled one gives the walking again. Native NavMesh builds in additive
-    // fixture scenes, as VisibilityNavMeshTests.
+    // behind and give no walking, a read after a cancelled one gives the walking again; a terrain read a few rows a step is
+    // the one read whole. Native NavMesh builds in additive fixture scenes, as VisibilityNavMeshTests.
     public sealed class VisibilityWalkingReadTests
     {
         const int FixtureLayer = 31;
@@ -139,6 +137,24 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNotNull(data);
             owned.Add(data);
             instances.Add(NavMesh.AddNavMeshData(data));
+        }
+
+        // A terrain of 256 cells a side, higher sample by sample along both, with a hole in its second band of rows.
+        TerrainCollider Ground(Scene scene)
+        {
+            const int samples = 257;
+            var data = new TerrainData { heightmapResolution = samples, size = new Vector3(64f, 10f, 64f) };
+            owned.Add(data);
+            var heights = new float[samples, samples];
+            for (int z = 0; z < samples; z++)
+                for (int x = 0; x < samples; x++) heights[z, x] = (z + 2 * x) / (3f * samples);
+            data.SetHeights(0, 0, heights);
+            data.SetHoles(10, 200, new bool[1, 1]);
+            var ground = InScene(scene, "Ground", Origin);
+            ground.AddComponent<Terrain>().terrainData = data;
+            var collider = ground.AddComponent<TerrainCollider>();
+            collider.terrainData = data;
+            return collider;
         }
 
         // A level of two scenes: one with its own bake and colliders past its edge (a room behind a door, built and joined),
@@ -264,72 +280,6 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void WallTestsAskedByAWorkerAreMadeOnTheMainThread()
-        {
-            int main = Thread.CurrentThread.ManagedThreadId;
-            using (var cancel = new CancellationTokenSource())
-            {
-                var calls = new VisibilityScene.MainCalls(cancel.Token, inline: false);
-                var threads = new List<int>();
-                var worker = Task.Run(() =>
-                {
-                    int yes = 0;
-                    for (int i = 0; i < 200; i++)
-                        if (calls.Call(() => { threads.Add(Thread.CurrentThread.ManagedThreadId); return i % 2 == 0; })) yes++;
-                    return yes;
-                });
-                var clock = System.Diagnostics.Stopwatch.StartNew();
-                while (!worker.IsCompleted && clock.Elapsed.TotalSeconds < 10) calls.Pump(1.0, worker);
-                Assert.IsTrue(worker.IsCompleted);
-                Assert.AreEqual(100, worker.Result);
-                Assert.AreEqual(200, threads.Count);
-                Assert.IsTrue(threads.All(id => id == main), "Every call is made on the thread that pumps.");
-            }
-        }
-
-        [Test]
-        public void WallTestsAskedByManyWorkersAtOnceAreAllMadeOnTheMainThread()
-        {
-            int main = Thread.CurrentThread.ManagedThreadId;
-            using (var cancel = new CancellationTokenSource())
-            {
-                var calls = new VisibilityScene.MainCalls(cancel.Token, inline: false);
-                Assert.GreaterOrEqual(calls.Workers, 1);
-                int wrongThread = 0;
-                var worker = Task.Run(() =>
-                {
-                    int yes = 0;
-                    Parallel.For(0, 400, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
-                    {
-                        if (calls.Call(() =>
-                            {
-                                if (Thread.CurrentThread.ManagedThreadId != main) Interlocked.Increment(ref wrongThread);
-                                return i % 4 == 0;
-                            }))
-                            Interlocked.Increment(ref yes);
-                    });
-                    return yes;
-                });
-                try
-                {
-                    var clock = System.Diagnostics.Stopwatch.StartNew();
-                    while (!worker.IsCompleted && clock.Elapsed.TotalSeconds < 10) calls.Pump(1.0, worker);
-                    Assert.IsTrue(worker.IsCompleted);
-                    Assert.AreEqual(100, worker.Result, "Each worker gets its own call's answer.");
-                    Assert.AreEqual(400, calls.Answered);
-                    Assert.AreEqual(0, wrongThread, "Every call is made on the thread that pumps.");
-                }
-                finally
-                {
-                    // A failed check leaves no worker waiting on a call: they stop at the token before it goes.
-                    cancel.Cancel();
-                    try { worker.Wait(2000); }
-                    catch (AggregateException) { /* cancelled while waiting: expected after a failure */ }
-                }
-            }
-        }
-
-        [Test]
         public void RoomsAndParkourFoundOnManyWorkersMatchOneWorker()
         {
             ProbeTriangle T(Vector3 a, Vector3 b, Vector3 c) => new ProbeTriangle(a, b, c, Vector3.up, 0, false);
@@ -362,19 +312,6 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void AWorkerWaitingForAWallTestStopsOnCancel()
-        {
-            var cancel = new CancellationTokenSource();
-            var calls = new VisibilityScene.MainCalls(cancel.Token, inline: false);
-            var worker = Task.Run(() => calls.Call(() => true));
-            Thread.Sleep(20);
-            cancel.Cancel();
-            Assert.Throws<AggregateException>(() => worker.Wait(2000));
-            Assert.IsTrue(worker.IsCanceled || worker.IsFaulted);
-            cancel.Dispose();
-        }
-
-        [Test]
         public void AStepThatRestsEndsItsFrame()
         {
             int steps = 0;
@@ -395,6 +332,74 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2, steps);
             for (int i = 0; i < 10 && job.IsRunning; i++) job.Advance();
             Assert.IsFalse(job.IsRunning);
+        }
+
+        [Test]
+        public void ATerrainReadRowByRowIsTheWallItIsReadWhole()
+        {
+            var ground = Ground(AddScene("Terrain"));
+            var whole = new VisibilityWalls.Capture(collider => collider == ground);
+            whole.Add(ground);
+            var stepped = new VisibilityWalls.Capture(collider => collider == ground);
+            int steps = 0;
+            using (var run = stepped.Run(() => true))
+                while (run.MoveNext()) steps++;
+
+            Assert.Greater(steps, 2 * 256, "A row a step.");
+            Assert.AreEqual(1, whole.Colliders);
+            Assert.AreEqual(1, stepped.Colliders);
+            CollectionAssert.AreEqual(whole.meshes.Single().vertices, stepped.meshes.Single().vertices);
+            CollectionAssert.AreEqual(whole.meshes.Single().indices, stepped.meshes.Single().indices);
+            Assert.AreEqual(whole.meshes.Single().matrix, stepped.meshes.Single().matrix);
+        }
+
+        [Test]
+        public void ATerrainGoneWhileItIsReadIsNoWall()
+        {
+            var ground = Ground(AddScene("Terrain"));
+            var capture = new VisibilityWalls.Capture(collider => collider == ground);
+            using (var run = capture.Run(() => true))
+            {
+                for (int i = 0; i < 10; i++) Assert.IsTrue(run.MoveNext());
+                Object.DestroyImmediate(ground.terrainData);
+                Assert.DoesNotThrow(() => { while (run.MoveNext()) { } });
+            }
+            Assert.AreEqual(0, capture.Colliders);
+            Assert.IsEmpty(capture.meshes);
+        }
+
+        [Test]
+        public void ATerrainReadInBandsBlocksTheViewAsItStands()
+        {
+            var scene = AddScene("Terrain");
+            var data = Ground(scene).terrainData;
+            Quad(scene, "Target", Origin + Vector3.up * 12f, .4f);
+            var settings = Settings();
+            var walking = new VisibilityWalking
+            {
+                vertices = new[] { Origin, Origin + Vector3.forward * 8f, Origin + new Vector3(8f, 0f, 8f) },
+                indices = new[] { 0, 1, 2 },
+                key = VisibilityWalking.Key(settings),
+            };
+            var reading = new VisibilityScene.Reading(settings, walking);
+            int steps = 0;
+            using (var objects = reading.Objects())
+                while (objects.MoveNext())
+                    if (objects.Current > 0f) steps++;
+            reading.Walking();
+            reading.Places();
+            Assert.IsNull(reading.Error);
+
+            Assert.AreEqual(1 + 3, steps, "The target, and the terrain in three bands.");
+            const int samples = 257;
+            var heights = data.GetHeights(0, 0, samples, samples);
+            var read = reading.Scene.vertices.Skip(reading.Scene.vertices.Length - samples * samples).ToArray();
+            for (int z = 1; z < samples - 1; z++)
+                for (int x = 1; x < samples - 1; x++)
+                    // A sample stands at the lowest of the nine around it.
+                    Assert.AreEqual(Origin.y + heights[z - 1, x - 1] * 10f, read[z * samples + x].y, 1e-4f, $"Row {z}, sample {x}");
+            int solid = data.GetHoles(0, 0, samples - 1, samples - 1).Cast<bool>().Count(cell => cell);
+            Assert.AreEqual((2 + solid * 2) * 3, reading.Scene.occluders.Length, "The hole is open.");
         }
 
         [Test]
