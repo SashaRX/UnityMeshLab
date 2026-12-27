@@ -37,6 +37,13 @@ namespace SashaRX.MeshLab
         /// <summary>The number of an object, also of one that is destroyed.</summary>
         internal static int SessionId(this Object of) => Number(of.GetEntityId());
         internal static int SessionId(this Scene of) => Scenes.Number(of.handle.GetRawData());
+        internal static int SessionId(this ChangeGameObjectOrComponentPropertiesEventArgs of) => Number(of.entityId);
+        internal static int SessionId(this ChangeGameObjectStructureEventArgs of) => Number(of.entityId);
+        internal static int SessionId(this ChangeGameObjectStructureHierarchyEventArgs of) => Number(of.entityId);
+        internal static int SessionId(this CreateGameObjectHierarchyEventArgs of) => Number(of.entityId);
+        internal static int SessionId(this DestroyGameObjectHierarchyEventArgs of) => Number(of.entityId);
+        internal static int SessionId(this ChangeAssetObjectPropertiesEventArgs of) => Number(of.entityId);
+        internal static int SessionId(this ChangeGameObjectParentEventArgs of) => Number(of.entityId);
 
         /// <summary>The number of the object a property refers to: 0 for none, not 0 for one that is missing.</summary>
         internal static int ReferenceId(this SerializedProperty of) => Number(of.objectReferenceEntityIdValue);
@@ -47,13 +54,6 @@ namespace SashaRX.MeshLab
         /// <summary>The object of a number: null where there is no id, and for an object that is gone.</summary>
         internal static Object ToObject(int number) => EditorUtility.EntityIdToObject(UnityId(number));
 
-        internal static int SessionId(this ChangeGameObjectOrComponentPropertiesEventArgs of) => Number(of.entityId);
-        internal static int SessionId(this ChangeGameObjectStructureEventArgs of) => Number(of.entityId);
-        internal static int SessionId(this ChangeGameObjectStructureHierarchyEventArgs of) => Number(of.entityId);
-        internal static int SessionId(this CreateGameObjectHierarchyEventArgs of) => Number(of.entityId);
-        internal static int SessionId(this DestroyGameObjectHierarchyEventArgs of) => Number(of.entityId);
-        internal static int SessionId(this ChangeAssetObjectPropertiesEventArgs of) => Number(of.entityId);
-        internal static int SessionId(this ChangeGameObjectParentEventArgs of) => Number(of.entityId);
         internal static int PreviousParentId(this ChangeGameObjectParentEventArgs of) => Number(of.previousParentEntityId);
         internal static Updated UpdatedIds(this UpdatePrefabInstancesEventArgs of) => new Updated(of.entityIds);
 
@@ -138,10 +138,6 @@ namespace SashaRX.MeshLab
 #else
         internal static int SessionId(this Object of) => of.GetInstanceID();
         internal static int SessionId(this Scene of) => of.handle;
-        internal static int ReferenceId(this SerializedProperty of) => of.objectReferenceInstanceIDValue;
-        internal static int UnityId(int number) => number;
-        internal static Object ToObject(int number) => EditorUtility.InstanceIDToObject(number);
-
         internal static int SessionId(this ChangeGameObjectOrComponentPropertiesEventArgs of) => of.instanceId;
         internal static int SessionId(this ChangeGameObjectStructureEventArgs of) => of.instanceId;
         internal static int SessionId(this ChangeGameObjectStructureHierarchyEventArgs of) => of.instanceId;
@@ -149,6 +145,10 @@ namespace SashaRX.MeshLab
         internal static int SessionId(this DestroyGameObjectHierarchyEventArgs of) => of.instanceId;
         internal static int SessionId(this ChangeAssetObjectPropertiesEventArgs of) => of.instanceId;
         internal static int SessionId(this ChangeGameObjectParentEventArgs of) => of.instanceId;
+
+        internal static int ReferenceId(this SerializedProperty of) => of.objectReferenceInstanceIDValue;
+        internal static int UnityId(int number) => number;
+        internal static Object ToObject(int number) => EditorUtility.InstanceIDToObject(number);
         internal static int PreviousParentId(this ChangeGameObjectParentEventArgs of) => of.previousParentInstanceId;
         internal static Unity.Collections.NativeArray<int>.ReadOnly UpdatedIds(this UpdatePrefabInstancesEventArgs of) => of.instanceIds;
 #endif
