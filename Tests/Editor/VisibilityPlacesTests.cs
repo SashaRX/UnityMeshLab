@@ -121,7 +121,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2 * 12 * 12, layout.floor.Length);
             // An object between the storeys stands on the lower one: not sunk under the ground, whichever places were kept.
             var between = new Bounds(new Vector3(6f, 1.5f, 6f), Vector3.one);
-            Assert.IsFalse(VisibilityAnalysis.Under(between, layout.floor, layout.edgeSpacing * .5f));
+            Assert.IsFalse(VisibilityAnalysis.Under(between, new VisibilityEyeGrid(layout.floor), layout.edgeSpacing * .5f));
         }
 
         [Test]

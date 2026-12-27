@@ -83,6 +83,9 @@ namespace SashaRX.MeshLab
             scene.eyes = eyes;
             // The eyes near each object, without a walk over all of them per object.
             var grid = new VisibilityEyeGrid(eyes);
+            // The places near each never seen object, for whether it stands under the ground.
+            var floor = new VisibilityEyeGrid(scene.floor ?? scene.ground);
+            float floorMargin = (scene.floor != null ? scene.floorSpacing : scene.spacingUsed) * .5f;
 
             VisibilitySeen seen = null;
             if (render != null && eyes.Length > 0)
@@ -106,19 +109,12 @@ namespace SashaRX.MeshLab
             var castClock = System.Diagnostics.Stopwatch.StartNew();
             Parallel.For(0, scene.targets.Count, options, i =>
             {
-                results[i] = Judge(i, scene, eyes, grid, seen, settings, bvh, progress, cancel);
+                var result = Judge(i, scene, eyes, grid, seen, settings, bvh, progress, cancel);
+                if (result.NeverSeen) result.underGround = Under(result.target.bounds, floor, floorMargin);
+                results[i] = result;
                 Interlocked.Increment(ref progress.done);
             });
             progress.castSeconds = castClock.Elapsed.TotalSeconds;
-
-            foreach (var result in results)
-            {
-                cancel.ThrowIfCancellationRequested();
-                if (result.NeverSeen)
-                    result.underGround = scene.floor != null
-                        ? Under(result.target.bounds, scene.floor, scene.floorSpacing * .5f)
-                        : Under(result.target.bounds, scene.ground, scene.spacingUsed * .5f);
-            }
             return new List<VisibilityResult>(results);
         }
 
@@ -540,19 +536,19 @@ namespace SashaRX.MeshLab
         // lower storey has its storey's floor below and the upper one above; one sunk under the ground, even on a slope (one
         // place per column), has no floor beneath it, and a floor inside its height (a large buried object around a basement)
         // is not one it stands on.
-        internal static bool Under(Bounds bounds, Vector3[] ground, float margin)
+        internal static bool Under(Bounds bounds, VisibilityEyeGrid ground, float margin)
         {
             Vector3 min = bounds.min, max = bounds.max;
             // The columns of the places over it, so each place under its top is one lookup (a slope under a large object holds
             // thousands of each).
             var above = new HashSet<(int, int)>();
             var below = new List<Vector3>();
-            foreach (var g in ground)
+            ground.Around(min.x - margin, max.x + margin, min.z - margin, max.z + margin, g =>
             {
-                if (g.x < min.x - margin || g.x > max.x + margin || g.z < min.z - margin || g.z > max.z + margin) continue;
+                if (g.x < min.x - margin || g.x > max.x + margin || g.z < min.z - margin || g.z > max.z + margin) return;
                 if (g.y > max.y + AboveGap) above.Add(Column(g));
                 else if (g.y < max.y && g.y <= min.y + FloorReach) below.Add(g);
-            }
+            });
             if (above.Count == 0) return false;
             foreach (var floor in below)
                 if (above.Contains(Column(floor))) return false;

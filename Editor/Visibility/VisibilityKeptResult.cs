@@ -113,9 +113,6 @@ namespace SashaRX.MeshLab
 
         // ── To disk ──
 
-        // Objects whose lasting ids are asked for at once: the question is slow, and a few hundred hold the editor visibly.
-        const int IdsAtOnce = 32;
-
         /// <summary>
         /// The result as it is kept, gathered into <paramref name="kept"/> a few objects a step (their ids are the slow part).
         /// An object of no lasting id is left out. Main thread.
@@ -135,8 +132,8 @@ namespace SashaRX.MeshLab
                     objects.AddRange(target.renderers);
                     if (target.groupRest != null) objects.AddRange(target.groupRest);
                 }
-                if (objects.Count < IdsAtOnce && i < results.Count - 1) continue;
-                var ids = Ids(objects);
+                if (objects.Count < VisibilityHiddenRecord.IdsAtOnce && i < results.Count - 1) continue;
+                var ids = VisibilityHiddenRecord.IdsOf(objects);
                 foreach (var (row, first) in rows)
                     if (Fill(row, ids, first)) kept.rows.Add(row);
                 objects.Clear();
@@ -164,21 +161,12 @@ namespace SashaRX.MeshLab
         // The row's ids out of the batch's, in the order Gather put its objects in; false when the object has none.
         static bool Fill(Row row, string[] ids, int first)
         {
-            row.id = ids[first];
-            row.group = ids[first + 1];
-            for (int i = 0; i < row.renderers.Count; i++) row.renderers[i] = ids[first + 2 + i];
-            for (int i = 0; i < row.groupRest.Count; i++) row.groupRest[i] = ids[first + 2 + row.renderers.Count + i];
+            string Id(int at) => ids[first + at] ?? "";
+            row.id = Id(0);
+            row.group = Id(1);
+            for (int i = 0; i < row.renderers.Count; i++) row.renderers[i] = Id(2 + i);
+            for (int i = 0; i < row.groupRest.Count; i++) row.groupRest[i] = Id(2 + row.renderers.Count + i);
             return !string.IsNullOrEmpty(row.id);
-        }
-
-        static string[] Ids(List<Object> objects)
-        {
-            var asked = new GlobalObjectId[objects.Count];
-            GlobalObjectId.GetGlobalObjectIdsSlow(objects.ToArray(), asked);
-            var ids = new string[objects.Count];
-            for (int i = 0; i < ids.Length; i++)
-                ids[i] = objects[i] == null || asked[i].identifierType == 0 || asked[i].targetObjectId == 0 ? "" : asked[i].ToString();
-            return ids;
         }
 
         /// <summary>Writes the result whole, for its scenes, over the one kept before. Pure data: safe on a worker.</summary>

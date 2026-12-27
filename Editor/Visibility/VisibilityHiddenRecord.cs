@@ -53,7 +53,9 @@ namespace SashaRX.MeshLab
         }
 
         public readonly string scenePath;
+        // Changed only here, with byId: each entry by its id.
         public readonly List<Entry> entries = new List<Entry>();
+        readonly Dictionary<string, Entry> byId = new Dictionary<string, Entry>(StringComparer.Ordinal);
         // The file could not be read (held by another program): it is set aside by the first save, not overwritten.
         bool keepOldFile;
 
@@ -82,8 +84,8 @@ namespace SashaRX.MeshLab
                 {
                     entry.renderers ??= new List<string>();
                     entry.shadows ??= new List<KeptShadow>();
+                    record.Add(entry);
                 }
-                record.entries.AddRange(saved.entries);
             });
             record.keepOldFile = read == ProbeJsonRead.Unreadable;
             return record;
@@ -117,20 +119,22 @@ namespace SashaRX.MeshLab
         internal void Add(Entry entry)
         {
             if (entry == null || string.IsNullOrEmpty(entry.id)) return;
-            int at = entries.FindIndex(e => e.id == entry.id);
-            if (at < 0) { entries.Add(entry); return; }
-            var before = entries[at];
+            bool again = byId.TryGetValue(entry.id, out var before);
+            byId[entry.id] = entry;
+            if (!again) { entries.Add(entry); return; }
             foreach (var rid in before.renderers)
             {
                 if (entry.renderers.Contains(rid)) continue;
                 entry.renderers.Add(rid);
                 entry.shadows.AddRange(before.shadows.FindAll(s => s.renderer == rid));
             }
-            entries[at] = entry;
+            entries[entries.IndexOf(before)] = entry;
         }
 
         /// <summary>Drops the object's entry; true when there was one.</summary>
-        internal bool Remove(string id) => entries.RemoveAll(e => e.id == id) > 0;
+        internal bool Remove(string id) => byId.TryGetValue(id, out var entry) && Remove(entry);
+
+        bool Remove(Entry entry) => byId.Remove(entry.id) && entries.Remove(entry);
 
         /// <summary>
         /// Drops the renderers from the object's entry (they are on again), and the entry once it holds none; true when the
@@ -138,17 +142,14 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal bool RemoveRenderers(string id, IEnumerable<string> rendererIds)
         {
-            int at = entries.FindIndex(e => e.id == id);
-            if (at < 0) return false;
-            var entry = entries[at];
+            if (!byId.TryGetValue(id, out var entry)) return false;
             int before = entry.renderers.Count;
             foreach (var rid in rendererIds)
             {
                 entry.renderers.Remove(rid);
                 entry.shadows.RemoveAll(s => s.renderer == rid);
             }
-            if (entry.renderers.Count == 0) { entries.RemoveAt(at); return true; }
-            return entry.renderers.Count != before;
+            return entry.renderers.Count == 0 ? Remove(entry) : entry.renderers.Count != before;
         }
 
         /// <summary>
@@ -163,7 +164,7 @@ namespace SashaRX.MeshLab
                 foreach (var rid in e.renderers) entry.renderers.Add(Rebind(rid, oldGuid, newGuid));
                 foreach (var kept in e.shadows)
                     entry.shadows.Add(new KeptShadow { renderer = Rebind(kept.renderer, oldGuid, newGuid), former = kept.former });
-                if (entries.FindIndex(x => x.id == entry.id) < 0) entries.Add(entry);
+                if (!byId.ContainsKey(entry.id)) Add(entry);
             }
         }
 
@@ -178,14 +179,60 @@ namespace SashaRX.MeshLab
 
         // ── Unity objects, main thread ──
 
+        // Objects whose lasting ids are asked for at once: the question is slow, and a few hundred hold the editor visibly.
+        internal const int IdsAtOnce = 32;
+
         /// <summary>The object's lasting id; null when it has none (an unsaved scene, an object not in a scene).</summary>
-        internal static string IdOf(UnityEngine.Object target)
+        internal static string IdOf(UnityEngine.Object target) => IdsOf(new[] { target })[0];
+
+        /// <summary>
+        /// The objects' lasting ids in their order, null for one that has none. One question to Unity: more than IdsAtOnce
+        /// objects are asked for in steps (Asking).
+        /// </summary>
+        internal static string[] IdsOf(IReadOnlyList<UnityEngine.Object> objects)
         {
-            if (target == null) return null;
-            if (target is Component c && string.IsNullOrEmpty(c.gameObject.scene.path)) return null;
-            if (target is GameObject g && string.IsNullOrEmpty(g.scene.path)) return null;
-            var id = GlobalObjectId.GetGlobalObjectIdSlow(target);
-            return id.identifierType == 0 || id.targetObjectId == 0 ? null : id.ToString();
+            if (objects.Count == 0) return Array.Empty<string>();
+            var asked = new UnityEngine.Object[objects.Count];
+            for (int i = 0; i < asked.Length; i++)
+                if (InASavedScene(objects[i])) asked[i] = objects[i];
+            var answers = new GlobalObjectId[asked.Length];
+            GlobalObjectId.GetGlobalObjectIdsSlow(asked, answers);
+            var ids = new string[asked.Length];
+            for (int i = 0; i < ids.Length; i++)
+                if (asked[i] != null && answers[i].identifierType != 0 && answers[i].targetObjectId != 0) ids[i] = answers[i].ToString();
+            return ids;
+        }
+
+        static bool InASavedScene(UnityEngine.Object target)
+        {
+            if (target == null) return false;
+            var gameObject = target is Component component ? component.gameObject : target as GameObject;
+            return gameObject == null || !string.IsNullOrEmpty(gameObject.scene.path);
+        }
+
+        /// <summary>
+        /// The objects' lasting ids into <paramref name="ids"/>, IdsAtOnce a step, the step's value the share done; null for one
+        /// that has none. One destroyed between two steps is left out.
+        /// </summary>
+        internal static IEnumerator<float> Asking(IReadOnlyList<UnityEngine.Object> objects, Dictionary<UnityEngine.Object, string> ids)
+        {
+            var some = new List<UnityEngine.Object>(IdsAtOnce);
+            for (int i = 0; i < objects.Count; i++)
+            {
+                if (objects[i] != null) some.Add(objects[i]);
+                if (some.Count < IdsAtOnce && i < objects.Count - 1) continue;
+                Ask(some, ids);
+                some.Clear();
+                yield return (i + 1f) / objects.Count;
+            }
+        }
+
+        /// <summary>The objects' lasting ids into <paramref name="ids"/>, in one question.</summary>
+        internal static void Ask(IReadOnlyList<UnityEngine.Object> objects, Dictionary<UnityEngine.Object, string> ids)
+        {
+            var asked = IdsOf(objects);
+            for (int i = 0; i < asked.Length; i++)
+                if (objects[i] != null) ids[objects[i]] = asked[i];
         }
 
         /// <summary>The objects of the ids, in their order; null for one that is not loaded or gone.</summary>
@@ -204,18 +251,16 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// The entry for an object the tab turns off: its id and its renderers' ids, its name and path now. Null when the
         /// object has no lasting id (its scene was never saved). former: the shadow mode, by instance id, of each renderer
-        /// that stayed on for its shadow alone.
+        /// that stayed on for its shadow alone. ids: the lasting ids of the object and the renderers (Ask).
         /// </summary>
-        internal static Entry EntryFor(GameObject gameObject, IEnumerable<Renderer> renderers, string path, string state,
-            IReadOnlyDictionary<int, ShadowCastingMode> former = null)
+        internal static Entry EntryFor(GameObject gameObject, IReadOnlyList<Renderer> renderers, string path, string state,
+            Dictionary<UnityEngine.Object, string> ids, IReadOnlyDictionary<int, ShadowCastingMode> former = null)
         {
-            string id = IdOf(gameObject);
-            if (id == null) return null;
+            if (gameObject == null || !ids.TryGetValue(gameObject, out string id) || id == null) return null;
             var entry = new Entry { id = id, name = gameObject.name, path = path, state = state, when = DateTime.UtcNow.ToString("o") };
             foreach (var r in renderers)
             {
-                string rid = IdOf(r);
-                if (rid == null || entry.renderers.Contains(rid)) continue;
+                if (r == null || !ids.TryGetValue(r, out string rid) || rid == null || entry.renderers.Contains(rid)) continue;
                 entry.renderers.Add(rid);
                 if (former != null && r.shadowCastingMode == ShadowCastingMode.ShadowsOnly && former.TryGetValue(r.GetInstanceID(), out var mode))
                     entry.shadows.Add(new KeptShadow { renderer = rid, former = (int)mode });

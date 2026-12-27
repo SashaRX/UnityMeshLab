@@ -132,13 +132,14 @@ namespace SashaRX.MeshLab
                 foreach (var p in part.vertices) vertices[v++] = matrix.MultiplyPoint3x4(p);
                 foreach (int index in part.indices) indices[i++] = first + index;
             }
-            var tree = indices.Length > 0 ? TriangleRays.Build(vertices, indices, cancel) : null;
             var cells = new VisibilityCellHashes(VisibilityCellHashes.WallCell);
             for (int t = 0; t + 2 < indices.Length; t += 3)
             {
                 if ((t & 16383) == 0) cancel.ThrowIfCancellationRequested();
                 cells.Add(vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]]);
             }
+            // The tree last: a cancel after it was built would leave its native scene with no one to free it.
+            var tree = indices.Length > 0 ? TriangleRays.Build(vertices, indices, cancel) : null;
             return new VisibilityWalls(tree, indices.Length / 3, capture.Colliders, cells);
         }
 
@@ -179,10 +180,7 @@ namespace SashaRX.MeshLab
             /// <summary>How many colliders are walls.</summary>
             internal int Colliders { get; private set; }
 
-            /// <summary>How many walls are of a kind that gives no triangles (a wheel).</summary>
-            internal int Skipped { get; private set; }
-
-            /// <summary>Every open scene's colliders, a root's a step: due says when the step has had its share.</summary>
+            /// <summary>Every open scene's colliders, one after another, a terrain's row by row: due says when the step has had its share.</summary>
             internal IEnumerator<float> Run(Func<bool> due)
             {
                 int sceneCount = SceneManager.sceneCount;
@@ -194,21 +192,29 @@ namespace SashaRX.MeshLab
                     for (int r = 0; r < roots.Length; r++)
                     {
                         if (roots[r] == null) continue;
+                        float share = (s + (r + 1f) / roots.Length) / sceneCount;
                         foreach (var collider in roots[r].GetComponentsInChildren<Collider>(false))
                         {
-                            Add(collider);
-                            if (due()) yield return (s + (r + 1f) / roots.Length) / sceneCount;
+                            if (collider is TerrainCollider terrain && IsWall(terrain) && terrain.terrainData != null)
+                            {
+                                var rows = AddTerrain(terrain.terrainData, terrain.transform.position, due);
+                                while (rows.MoveNext()) yield return share;
+                            }
+                            else Add(collider);
+                            if (due()) yield return share;
                         }
-                        if (due()) yield return (s + (r + 1f) / roots.Length) / sceneCount;
+                        if (due()) yield return share;
                     }
                 }
             }
 
-            /// <summary>One collider, when it is a wall (main thread).</summary>
+            // An inactive object's collider (an inactive root's own comes with GetComponentsInChildren) stops no one.
+            bool IsWall(Collider collider) => collider != null && collider.gameObject.activeInHierarchy && blocks(collider);
+
+            /// <summary>One collider, when it is a wall, in one call (main thread).</summary>
             internal void Add(Collider collider)
             {
-                // An inactive object's collider (an inactive root's own comes with GetComponentsInChildren) stops no one.
-                if (collider == null || !collider.gameObject.activeInHierarchy || !blocks(collider)) return;
+                if (!IsWall(collider)) return;
                 var transform = collider.transform;
                 var matrix = transform.localToWorldMatrix;
                 switch (collider)
@@ -242,20 +248,21 @@ namespace SashaRX.MeshLab
                         break;
                     }
                     case TerrainCollider terrain when terrain.terrainData != null:
-                        AddTerrain(terrain.terrainData, transform.position);
-                        break;
+                        ProbeHierarchyWalk.Drain(AddTerrain(terrain.terrainData, transform.position, () => false));
+                        return;
                     default:
-                        Skipped++;
                         return;
                 }
                 Colliders++;
             }
 
-            // A terrain's ground as a grid of triangles, its heights read once at no more than TerrainSamples a side.
-            void AddTerrain(TerrainData data, Vector3 position)
+            // A terrain's ground as a grid of triangles, its heights read once at no more than TerrainSamples a side, a row at a
+            // time: due says when the step has had its share. One destroyed or resized between two steps is left out.
+            IEnumerator<float> AddTerrain(TerrainData data, Vector3 position, Func<bool> due)
             {
                 int resolution = data.heightmapResolution;
-                if (resolution < 2) return;
+                if (resolution < 2) yield break;
+                bool Changed() => data == null || data.heightmapResolution != resolution;
                 int step = Mathf.Max(1, Mathf.CeilToInt((resolution - 1) / (float)(TerrainSamples - 1)));
                 int side = (resolution - 1) / step + 1;
                 // The far edge too when the step does not divide the heightmap.
@@ -272,6 +279,9 @@ namespace SashaRX.MeshLab
                         int hx = Mathf.Min(resolution - 1, x * step);
                         vertices[z * side + x] = new Vector3(hx / (float)(resolution - 1) * size.x, row[0, hx] * size.y, hz / (float)(resolution - 1) * size.z);
                     }
+                    if (!due()) continue;
+                    yield return z / (2f * side);
+                    if (Changed()) yield break;
                 }
                 var indices = new int[(side - 1) * (side - 1) * 6];
                 int at = 0;
@@ -284,23 +294,18 @@ namespace SashaRX.MeshLab
                     {
                         int x0 = Mathf.Min(resolution - 1, x * step), x1 = Mathf.Min(resolution - 1, (x + 1) * step);
                         // A quad over any hole is left out: an opening in the ground (a cave's mouth) stays open.
-                        if (solid != null && AnyHole(solid, x0, x1)) continue;
+                        if (solid != null && VisibilityScene.AnyHole(solid, 0, z1 - z0, x0, x1)) continue;
                         int a = z * side + x, b = a + 1, c = a + side, d = c + 1;
                         indices[at++] = a; indices[at++] = c; indices[at++] = b;
                         indices[at++] = b; indices[at++] = c; indices[at++] = d;
                     }
+                    if (!due()) continue;
+                    yield return .5f + z / (2f * side);
+                    if (Changed()) yield break;
                 }
                 if (at < indices.Length) Array.Resize(ref indices, at);
                 meshes.Add((vertices, indices, Matrix4x4.Translate(position)));
-            }
-
-            // Whether a band of hole rows has a hole in the cells from x0 up to x1.
-            static bool AnyHole(bool[,] solid, int x0, int x1)
-            {
-                for (int z = 0; z < solid.GetLength(0); z++)
-                    for (int x = x0; x < x1 && x < solid.GetLength(1); x++)
-                        if (!solid[z, x]) return true;
-                return false;
+                Colliders++;
             }
         }
     }

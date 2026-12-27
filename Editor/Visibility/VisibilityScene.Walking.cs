@@ -11,7 +11,6 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor.SceneManagement;
@@ -32,8 +31,6 @@ namespace SashaRX.MeshLab
             internal const double SliceSeconds = .006;
             // A main-thread step's share of time before it gives the frame back, ms. The job's slice holds several.
             const double StepMs = 1.0;
-            // A frame's time for the wall tests a worker asks for, per step, ms.
-            const double PumpMs = 1.0;
 
             readonly VisibilitySettings settings;
             readonly Func<Collider, bool> walls;
@@ -43,7 +40,6 @@ namespace SashaRX.MeshLab
             readonly VisibilityScene region;
             readonly bool regionGiven;
             readonly CancellationTokenSource cancel = new CancellationTokenSource();
-            readonly MainCalls calls;
             readonly Stopwatch step = new Stopwatch();
             Task working;
             // The build region of each scene that needed one: a renderer that reaches past it later changes the walking
@@ -71,7 +67,6 @@ namespace SashaRX.MeshLab
                 this.region = region;
                 this.regionGiven = regionGiven;
                 this.captureLevel = captureLevel;
-                calls = new MainCalls(cancel.Token, inline: !inSteps);
             }
 
             /// <summary>The walking; null until the read ended well.</summary>
@@ -145,8 +140,8 @@ namespace SashaRX.MeshLab
                 foreach (var build in builds) build.Dispose();
                 builds.Clear();
                 Timings.Finish();
-                // A worker still at its data when the read is given up ends on its own (it reads its token often, and a wall
-                // test it waits for is cancelled); nothing of it is used, and scripts reload once it has ended.
+                // A worker still at its data when the read is given up ends on its own (it reads its token often); nothing of
+                // it is used, and scripts reload once it has ended.
                 if (working != null && !working.IsCompleted)
                 {
                     try { working.Wait(2, CancellationToken.None); }
@@ -202,8 +197,8 @@ namespace SashaRX.MeshLab
                 return Timings.Begin(scene, name);
             }
 
-            // Plain-data work on a worker (in the call, read whole), its answer to take on the main thread. The frames it
-            // runs answer the wall tests it asks for.
+            // Plain-data work on a worker (in the call, read whole), its answer to take on the main thread. The frames it runs
+            // in are the editor's.
             IEnumerator<float> Pure<T>(string scene, string name, Func<CancellationToken, T> work, Action<T> take)
             {
                 var part = Begin(scene, name);
@@ -222,7 +217,7 @@ namespace SashaRX.MeshLab
                 working = task;
                 while (!task.IsCompleted)
                 {
-                    if (!calls.Pump(PumpMs, task)) UiJob.RestOfFrame();
+                    UiJob.RestOfFrame();
                     yield return progress;
                 }
                 working = null;
@@ -719,90 +714,6 @@ namespace SashaRX.MeshLab
                     if (build.Waiting) UiJob.RestOfFrame();
                     yield return progress;
                 }
-            }
-        }
-
-        /// <summary>
-        /// Calls workers need made on the main thread (a physics ray): a worker asks and waits, the main thread answers
-        /// in its steps, a short share of a frame each (Pump), every call asked meanwhile, from any number of workers at once.
-        /// Read whole (inline) a call is made where it is asked.
-        /// </summary>
-        internal sealed class MainCalls
-        {
-            // How long Pump waits for the workers' next call before it gives the frame back, ms.
-            const double WaitMs = .1;
-
-            sealed class Asked
-            {
-                internal Func<bool> made;
-                internal bool answer;
-                internal Exception failure;
-                internal readonly SemaphoreSlim done = new SemaphoreSlim(0);
-            }
-
-            readonly CancellationToken token;
-            readonly bool inline;
-            readonly System.Collections.Concurrent.ConcurrentQueue<Asked> queue = new System.Collections.Concurrent.ConcurrentQueue<Asked>();
-            long answered;
-
-            internal MainCalls(CancellationToken token, bool inline)
-            {
-                this.token = token;
-                this.inline = inline;
-            }
-
-            /// <summary>How many calls were answered.</summary>
-            internal long Answered => Interlocked.Read(ref answered);
-
-            /// <summary>
-            /// How many workers may ask at once: one here when the calls are made where they are asked (they are on the main
-            /// thread then), else as many as the machine has cores to spare.
-            /// </summary>
-            internal int Workers => inline ? 1 : Math.Max(1, Math.Min(8, Environment.ProcessorCount - 1));
-
-            /// <summary>On a worker: the call made on the main thread, its answer once it is made. Throws when cancelled.</summary>
-            internal bool Call(Func<bool> made)
-            {
-                if (inline) return made();
-                token.ThrowIfCancellationRequested();
-                var asked = new Asked { made = made };
-                queue.Enqueue(asked);
-                // A call asked but never answered (the read is cancelled) is let go by the token; Pump answers none after.
-                asked.done.Wait(token);
-                asked.done.Dispose();
-                if (asked.failure != null) ExceptionDispatchInfo.Capture(asked.failure).Throw();
-                return asked.answer;
-            }
-
-            /// <summary>
-            /// On the main thread: makes the calls the workers ask for, for up to budget ms; true when it made any. Gives
-            /// the frame back as soon as no worker has asked for a moment (they are at their own work) or the work has ended.
-            /// </summary>
-            internal bool Pump(double budget, Task worker)
-            {
-                var clock = Stopwatch.StartNew();
-                bool any = false;
-                while (clock.Elapsed.TotalMilliseconds < budget && !token.IsCancellationRequested)
-                {
-                    if (!queue.TryDequeue(out var asked))
-                    {
-                        double from = clock.Elapsed.TotalMilliseconds;
-                        bool got = false;
-                        while (!worker.IsCompleted && clock.Elapsed.TotalMilliseconds - from < WaitMs)
-                        {
-                            if (queue.TryDequeue(out asked)) { got = true; break; }
-                            Thread.SpinWait(20);
-                        }
-                        if (!got) break;
-                    }
-                    try { asked.answer = asked.made(); }
-                    catch (Exception error) { asked.failure = error; asked.answer = false; }
-                    Interlocked.Increment(ref answered);
-                    any = true;
-                    try { asked.done.Release(); }
-                    catch (ObjectDisposedException) { /* the worker stopped waiting: the read was cancelled */ }
-                }
-                return any;
             }
         }
     }

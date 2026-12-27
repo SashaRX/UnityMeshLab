@@ -65,9 +65,8 @@ namespace SashaRX.MeshLab
             if (node.TryGetComponent(out SkinnedMeshRenderer renderer) && renderer.sharedMesh != null) meshes.Add(renderer.sharedMesh);
             meshes.AddRange(node.GetComponents<MeshCollider>().Select(c => c.sharedMesh).Where(m => m != null));
             if (meshes.Count == 0) return null;
-            // 'path' (mesh 'Name'): the second quoted name; without it the mesh is named as its node.
-            var quoted = (subject ?? "").Split('\'');
-            string name = quoted.Length > 3 ? quoted[3] : node.name;
+            // A mesh the subject does not name has the name of its node.
+            string name = PrepareHelp.SubjectMeshName(subject) ?? node.name;
             var mesh = meshes.FirstOrDefault(m => m.name == name) ?? meshes[0];
             if (renderer != null && renderer.sharedMesh == mesh) skinned = renderer;
             return mesh;

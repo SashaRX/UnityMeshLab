@@ -98,6 +98,12 @@ namespace SashaRX.MeshLab
             }
             if (!Directory.Exists(Notes)) return;
             var recipes = MeshLabProjectSettings.Instance.recipes;
+            // No recipe runs on import, as in a project that never asked for it: no model's importer is opened to find that out.
+            if (recipes == null || !recipes.Any(r => r != null && r.runOnImport))
+            {
+                foreach (string note in Directory.GetFiles(Notes, "*.txt")) Remove(note);
+                return;
+            }
             var notes = new List<string>();
             var paths = new List<string>();
             foreach (string note in Directory.GetFiles(Notes, "*.txt"))
@@ -228,8 +234,9 @@ namespace SashaRX.MeshLab
         {
             target = PrepareTarget.ForAsset(path);
             if (target == null || target.Kind != PrepareTargetKind.ModelAsset) return null;
-            var chain = PrepareRecipes.Chain(target, recipes ?? Array.Empty<PrepareRecipe>());
-            return chain.Recipe != null && chain.Recipe.runOnImport ? chain : null;
+            // The first recipe that matches has the word, as in every run; the steps are built only for one that runs on import.
+            var recipe = PrepareRecipes.Match(PrepareRecipes.Subjects(target), recipes).recipe;
+            return recipe != null && recipe.runOnImport ? PrepareRecipes.Chain(target, recipes) : null;
         }
     }
 
