@@ -137,6 +137,34 @@ namespace SashaRX.MeshLab.Tests
             finally { Forget(); }
         }
 
+        // A tab lets go of its meshes and a window writes its draft after the tables were kept.
+        [Test]
+        public void ANumberGivenAfterTheTableWasKeptOutlivesTheReloadToo()
+        {
+            try
+            {
+                var table = new SessionIds.Table(Key);
+                int first = table.Number(5);
+                table.Keep();
+                Assert.AreEqual(first + 1, table.Number(ulong.MaxValue));
+                Assert.AreEqual(first + 2, table.Number(7));
+
+                var reloaded = new SessionIds.Table(Key);
+                Assert.AreEqual(first, reloaded.Number(5));
+                Assert.AreEqual(ulong.MaxValue, reloaded.Id(first + 1));
+                Assert.AreEqual(first + 2, reloaded.Number(7));
+                Assert.AreEqual(first + 3, reloaded.Number(8));
+
+                reloaded.Keep();
+                Assert.AreEqual(first + 4, reloaded.Number(9));
+                var again = new SessionIds.Table(Key);
+                ulong[] ids = { 5, ulong.MaxValue, 7, 8, 9 };
+                for (int i = 0; i < ids.Length; i++) Assert.AreEqual(ids[i], again.Id(first + i));
+                Assert.AreEqual(first + ids.Length, again.Number(10));
+            }
+            finally { Forget(); }
+        }
+
         // The record of a preview is a file: its numbers must not name an object of the next session, which nobody was shown.
         [Test]
         public void ANumberOfAnEarlierSessionIsNobodys()
@@ -150,8 +178,11 @@ namespace SashaRX.MeshLab.Tests
 
         static void Forget()
         {
+            // Also erases what is stored by itself.
+            new SessionIds.Table(Key).Keep();
             SessionState.EraseString(Key);
             SessionState.EraseInt(Key + ".First");
+            SessionState.EraseInt(Key + ".Late");
         }
 #endif
     }

@@ -11,6 +11,7 @@ using UnityEngine.SceneManagement;
 #if UNITY_6000_4_OR_NEWER
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using Unity.Collections;
 using Object = UnityEngine.Object;
 #endif
@@ -23,14 +24,10 @@ namespace SashaRX.MeshLab
         static readonly Table Objects = new Table("SashaRX.UnityMeshLab.SessionIds.Objects");
         static readonly Table Scenes = new Table("SashaRX.UnityMeshLab.SessionIds.Scenes");
 
-        // The scripts reload: windows and other handlers may still ask for a number after the tables were kept.
-        static bool unloading;
-
         // On load also because the tables read SessionState, which only the main thread may do.
         [InitializeOnLoadMethod]
         static void KeepOverReloads() => AssemblyReloadEvents.beforeAssemblyReload += () =>
         {
-            unloading = true;
             Objects.Keep();
             Scenes.Keep();
         };
@@ -77,6 +74,7 @@ namespace SashaRX.MeshLab
             readonly int first;
             readonly List<ulong> ids = new List<ulong>();
             readonly Dictionary<ulong, int> numbers = new Dictionary<ulong, int>();
+            bool kept;
 
             /// <summary>The table as it was last kept in this editor session under <paramref name="key"/>.</summary>
             internal Table(string key)
@@ -84,8 +82,9 @@ namespace SashaRX.MeshLab
                 this.key = key;
                 first = SessionState.GetInt(FirstKey, 0);
                 if (first == 0) first = 1 + (Guid.NewGuid().GetHashCode() & 0x3FFFFFFF);
-                byte[] kept = Convert.FromBase64String(SessionState.GetString(key, ""));
-                for (int at = 0; at < kept.Length; at += sizeof(ulong)) Add(BitConverter.ToUInt64(kept, at));
+                byte[] whole = Convert.FromBase64String(SessionState.GetString(key, ""));
+                for (int at = 0; at < whole.Length; at += sizeof(ulong)) Add(BitConverter.ToUInt64(whole, at));
+                for (int at = 0, late = Late; at < late; at++) Add(ulong.Parse(SessionState.GetString(LateKey(at), "0"), CultureInfo.InvariantCulture));
             }
 
             internal int Number(ulong id)
@@ -93,20 +92,41 @@ namespace SashaRX.MeshLab
                 if (id == 0) return 0;
                 if (numbers.TryGetValue(id, out int number)) return number;
                 number = Add(id);
-                if (unloading) Keep();
+                if (kept) KeepLate(id);
                 return number;
             }
 
             internal ulong Id(int number) => number >= first && number - first < ids.Count ? ids[number - first] : 0;
 
+            /// <summary>Stores the table for the next reload of the scripts, and from then on each id that is still numbered.</summary>
             internal void Keep()
             {
-                var kept = new byte[ids.Count * sizeof(ulong)];
-                Buffer.BlockCopy(ids.ToArray(), 0, kept, 0, kept.Length);
-                SessionState.SetString(key, Convert.ToBase64String(kept));
+                var whole = new byte[ids.Count * sizeof(ulong)];
+                Buffer.BlockCopy(ids.ToArray(), 0, whole, 0, whole.Length);
+                SessionState.SetString(key, Convert.ToBase64String(whole));
                 SessionState.SetInt(FirstKey, first);
+                for (int at = Late - 1; at >= 0; at--) SessionState.EraseString(LateKey(at));
+                Late = 0;
+                kept = true;
             }
 
+            // Windows and other handlers ask for numbers after the table was kept, thousands where a tab lets go of a whole
+            // level: each id is stored by itself, never the table again.
+            void KeepLate(ulong id)
+            {
+                int at = Late;
+                SessionState.SetString(LateKey(at), id.ToString(CultureInfo.InvariantCulture));
+                Late = at + 1;
+            }
+
+            /// <summary>How many ids are stored by themselves, after those of the whole table.</summary>
+            int Late
+            {
+                get => SessionState.GetInt(key + ".Late", 0);
+                set => SessionState.SetInt(key + ".Late", value);
+            }
+
+            string LateKey(int at) => key + ".Late." + at.ToString(CultureInfo.InvariantCulture);
             string FirstKey => key + ".First";
 
             int Add(ulong id)
