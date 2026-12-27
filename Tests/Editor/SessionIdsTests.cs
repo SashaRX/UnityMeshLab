@@ -116,9 +116,11 @@ namespace SashaRX.MeshLab.Tests
         public void OnlySessionIdsAsksUnityForANumber()
         {
             string root = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UvToolHub).Assembly).resolvedPath;
-            var unitysNumber = new Regex(@"[iI]nstanceID|\.\s*(instanceIds?|previousParentInstanceId)\b|[sS]cene\s*\.\s*handle\b");
-            var found = Directory.GetFiles(Path.Combine(root, "Editor"), "*.cs", SearchOption.AllDirectories)
-                .Where(file => Path.GetFileName(file) != "SessionIds.cs")
+            // A handle is a scene's, whatever the variable is called, but for the two of our own.
+            var unitysNumber = new Regex(@"[iI]nstanceID|\.\s*\w*[iI]nstanceIds?\b|(?<!\b(this|region)\s*)\.\s*handle\b");
+            var found = new[] { "Editor", "Tests" }
+                .SelectMany(folder => Directory.GetFiles(Path.Combine(root, folder), "*.cs", SearchOption.AllDirectories))
+                .Where(file => Path.GetFileName(file) != "SessionIds.cs" && Path.GetFileName(file) != "SessionIdsTests.cs")
                 .SelectMany(file => File.ReadLines(file).Where(line => unitysNumber.IsMatch(line)).Select(line => Path.GetFileName(file) + ": " + line.Trim()));
             CollectionAssert.IsEmpty(found, "Unity 6.4 and newer have no such number: use SessionIds");
         }
