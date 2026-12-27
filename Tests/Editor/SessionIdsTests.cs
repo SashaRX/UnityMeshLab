@@ -119,22 +119,39 @@ namespace SashaRX.MeshLab.Tests
             {
                 var table = new SessionIds.Table(Key);
                 ulong[] ids = { ulong.MaxValue, 1, 0x1_0000_0001 };
-                for (int i = 0; i < ids.Length; i++) Assert.AreEqual(i + 1, table.Number(ids[i]));
+                int first = table.Number(ids[0]);
+                Assert.Greater(first, 0);
+                for (int i = 0; i < ids.Length; i++) Assert.AreEqual(first + i, table.Number(ids[i]));
                 table.Keep();
 
                 var reloaded = new SessionIds.Table(Key);
                 for (int i = ids.Length - 1; i >= 0; i--)
                 {
-                    Assert.AreEqual(ids[i], reloaded.Id(i + 1));
-                    Assert.AreEqual(i + 1, reloaded.Number(ids[i]));
+                    Assert.AreEqual(ids[i], reloaded.Id(first + i));
+                    Assert.AreEqual(first + i, reloaded.Number(ids[i]));
                 }
-                Assert.AreEqual(4, reloaded.Number(2), "a new object gets a number nobody has");
+                Assert.AreEqual(first + 3, reloaded.Number(2), "a new object gets a number nobody has");
                 Assert.AreEqual(0, reloaded.Number(0));
-                Assert.AreEqual(0ul, reloaded.Id(0));
-                Assert.AreEqual(0ul, reloaded.Id(5));
-                Assert.AreEqual(0ul, reloaded.Id(-1));
+                foreach (int nobodys in new[] { 0, -1, first - 1, first + 4, int.MinValue, int.MaxValue }) Assert.AreEqual(0ul, reloaded.Id(nobodys));
             }
-            finally { SessionState.EraseString(Key); }
+            finally { Forget(); }
+        }
+
+        // The record of a preview is a file: its numbers must not name an object of the next session, which nobody was shown.
+        [Test]
+        public void ANumberOfAnEarlierSessionIsNobodys()
+        {
+            Forget();
+            int earlier = new SessionIds.Table(Key).Number(1);
+            var now = new SessionIds.Table(Key);
+            now.Number(2);
+            Assert.AreEqual(0ul, now.Id(earlier));
+        }
+
+        static void Forget()
+        {
+            SessionState.EraseString(Key);
+            SessionState.EraseInt(Key + ".First");
         }
 #endif
     }

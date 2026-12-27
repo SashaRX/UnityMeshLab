@@ -2,7 +2,8 @@
 // drafts and the records of the commands hold them as int. Up to Unity 6.3 the number is Unity's own instance id or
 // scene handle. Unity 6.4 names an object by a 64-bit EntityId and a scene by a SceneHandle, and later versions refuse
 // every call that takes or gives an int: there an object or a scene gets the next free number when it is first asked for.
-// The numbers last as long as Unity's own: over a reload of the scripts (SessionState), until the editor is closed.
+// The numbers last as long as Unity's own: over a reload of the scripts (SessionState), until the editor is closed. Each
+// session counts from a random one, so a number an earlier session left in a file (the record of a preview) is nobody's.
 
 using UnityEditor;
 using UnityEngine;
@@ -68,10 +69,12 @@ namespace SashaRX.MeshLab
             internal int this[int at] => Number(ids[at]);
         }
 
-        /// <summary>Unity's 64-bit ids by the number they were given, 1 for the first; 0 is no id.</summary>
+        /// <summary>Unity's 64-bit ids by the number they were given; 0 is no id.</summary>
         internal sealed class Table
         {
             readonly string key;
+            /// <summary>The number of the first id.</summary>
+            readonly int first;
             readonly List<ulong> ids = new List<ulong>();
             readonly Dictionary<ulong, int> numbers = new Dictionary<ulong, int>();
 
@@ -79,6 +82,8 @@ namespace SashaRX.MeshLab
             internal Table(string key)
             {
                 this.key = key;
+                first = SessionState.GetInt(FirstKey, 0);
+                if (first == 0) first = 1 + (Guid.NewGuid().GetHashCode() & 0x3FFFFFFF);
                 byte[] kept = Convert.FromBase64String(SessionState.GetString(key, ""));
                 for (int at = 0; at < kept.Length; at += sizeof(ulong)) Add(BitConverter.ToUInt64(kept, at));
             }
@@ -92,19 +97,22 @@ namespace SashaRX.MeshLab
                 return number;
             }
 
-            internal ulong Id(int number) => number > 0 && number <= ids.Count ? ids[number - 1] : 0;
+            internal ulong Id(int number) => number >= first && number - first < ids.Count ? ids[number - first] : 0;
 
             internal void Keep()
             {
                 var kept = new byte[ids.Count * sizeof(ulong)];
                 Buffer.BlockCopy(ids.ToArray(), 0, kept, 0, kept.Length);
                 SessionState.SetString(key, Convert.ToBase64String(kept));
+                SessionState.SetInt(FirstKey, first);
             }
+
+            string FirstKey => key + ".First";
 
             int Add(ulong id)
             {
                 ids.Add(id);
-                return numbers[id] = ids.Count;
+                return numbers[id] = first + ids.Count - 1;
             }
         }
 #else
