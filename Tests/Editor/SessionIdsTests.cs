@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Unity.Collections;
 using UnityEditor;
@@ -106,6 +109,18 @@ namespace SashaRX.MeshLab.Tests
                 finally { stream.Dispose(); }
             }
             finally { builder.Dispose(); }
+        }
+
+        // CI's Unity takes these calls, a newer one refuses them with an error and the package does not compile there.
+        [Test]
+        public void OnlySessionIdsAsksUnityForANumber()
+        {
+            string root = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(UvToolHub).Assembly).resolvedPath;
+            var unitysNumber = new Regex(@"[iI]nstanceID|\.\s*(instanceIds?|previousParentInstanceId)\b|[sS]cene\s*\.\s*handle\b");
+            var found = Directory.GetFiles(Path.Combine(root, "Editor"), "*.cs", SearchOption.AllDirectories)
+                .Where(file => Path.GetFileName(file) != "SessionIds.cs")
+                .SelectMany(file => File.ReadLines(file).Where(line => unitysNumber.IsMatch(line)).Select(line => Path.GetFileName(file) + ": " + line.Trim()));
+            CollectionAssert.IsEmpty(found, "Unity 6.4 and newer have no such number: use SessionIds");
         }
 
 #if UNITY_6000_4_OR_NEWER

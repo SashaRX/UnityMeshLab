@@ -927,11 +927,11 @@ namespace SashaRX.MeshLab
                     foreach (int id in ids)
                     {
                         var t = TransformOf(SessionIds.ToObject(id));
-                        if (t != null && t.gameObject.scene.handle == scene.handle) objects.Add(t);
+                        if (t != null && t.gameObject.scene == scene) objects.Add(t);
                     }
                 }
                 if (held && witnesses.TryGetValue(scene.SessionId(), out var witness) && witness != null
-                    && witness.gameObject.scene.handle == scene.handle) objects.Add(witness);
+                    && witness.gameObject.scene == scene) objects.Add(witness);
                 return objects;
             }
 

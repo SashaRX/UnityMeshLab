@@ -15,7 +15,7 @@ There is no `_OR_NEWER` symbol for a patch release. CI runs the tests on `6000.2
 
 ## Ids of objects and scenes
 
-Unity 6.4 names an object by a 64-bit `EntityId` and a scene by a `SceneHandle`; later versions refuse the calls that take or give an `int` (`GetInstanceID`, `InstanceIDToObject`, `instanceId` of a change event, `scene.handle` as a number) with an error. `SessionIds` passes Unity's own number through up to 6.3 and numbers objects and scenes itself from 6.4 on. The rest of the package knows only its `int`. CI does not compile the half for 6.4 and newer: after a change there, run the tests in such an editor.
+Unity 6.4 names an object by a 64-bit `EntityId` and a scene by a `SceneHandle`; later versions refuse the calls that take or give an `int` (`GetInstanceID`, `InstanceIDToObject`, `instanceId` of a change event, `scene.handle` as a number) with an error. `SessionIds` passes Unity's own number through up to 6.3 and numbers objects and scenes itself from 6.4 on. The rest of the package knows only its `int`; `SessionIdsTests.OnlySessionIdsAsksUnityForANumber` fails on such a call elsewhere. CI does not compile the half for 6.4 and newer: after a change there, run the tests in such an editor.
 
 ## The licence-free compile
 
