@@ -346,6 +346,32 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(ProbeAreaSet.Load(firstPath).Lost);
         }
 
+        [Test]
+        public void TheWordsOfALossStayWithItsScene()
+        {
+            LoseTheStreet();
+            Assert.That(tool.StatusText, Does.Contain("gone from the project's files"));
+            NewScene();
+            tool.ReadLostAreas();
+            Assert.That(tool.StatusText ?? "", Does.Not.Contain("gone from the project's files"));
+            Assert.AreEqual(UiState.Skipped, StateOfAreas());
+        }
+
+        // The scene opened with another file in the project than this computer knew: said by the first read too.
+        [Test]
+        public void AreasReplacedWhileTheTabWasClosedAreSaid()
+        {
+            tool.Areas().areas.Add(new ProbeArea { name = "Street", kind = ProbeAreaKind.Street });
+            tool.Areas().Save();
+            File.WriteAllText(ProbeDraft.PathFor(ProbeAreaSet.Folder, firstPath), JsonUtility.ToJson(new ProbeAreaSet { scenePath = firstPath }, true));
+            NewScene();
+            tool.ReadLostAreas();
+            SceneManager.SetActiveScene(SceneManager.GetSceneByPath(firstPath));
+            tool.ReadLostAreas();
+            Assert.IsEmpty(tool.Areas().areas);
+            Assert.That(tool.StatusText, Does.Contain("Those known here before are kept"));
+        }
+
         UiState? StateOfAreas() => tool.StateOf(LightProbesTool.Step.Areas, false);
 
         LightProbesNext.Kind Next()

@@ -20,10 +20,27 @@ namespace SashaRX.MeshLab
         internal const string CopyEnding = ".copy", LostEnding = ".lost", AnsweredEnding = ".answered", ReplacedEnding = ".replaced";
 
         // The areas of this scene the project lost and this computer still has; null: none, or answered.
-        public ProbeAreaSet Lost { get; private set; }
+        public ProbeAreaSet Lost
+        {
+            get => _left ? null : _lost;
+            private set => (_lost, _left) = (value, false);
+        }
 
-        // The lost areas were put back (TakeLost). With the areas in the Undo steps: an Undo of that has them offered again.
-        public bool LostIsTaken { get; set; }
+        [NonSerialized] private ProbeAreaSet _lost;
+        [NonSerialized] private bool _left, _taken;
+
+        // The lost areas were put back (TakeLost). With the areas in the Undo steps: an Undo of that has them offered again. The
+        // last word counts: put back by a Redo after they were left, they are left no more.
+        public bool LostIsTaken
+        {
+            get => _taken;
+            set
+            {
+                _taken = value;
+                if (value)
+                    _left = false;
+            }
+        }
 
         // The areas were gone from the project when this set was read; else they went earlier, or nothing is lost.
         public bool LossFound { get; private set; }
@@ -71,7 +88,19 @@ namespace SashaRX.MeshLab
                 ProbeJsonFile.Write(own + AnsweredEnding, JsonUtility.ToJson(answered, true));
                 File.Delete(own + LostEnding);
             }, "the answer about the lost areas could not be kept");
-            Lost = null;
+            _left = true;
+        }
+
+        // Areas the user took back after all are no longer among those left: lost once more, they are offered once more.
+        private void ForgetAnswer(string own)
+        {
+            string path = own + AnsweredEnding;
+            if (!File.Exists(path) || !(Kept(path) is ProbeAreaSet answered) || answered.areas.RemoveAll(Has) == 0)
+                return;
+            if (answered.areas.Count > 0)
+                ProbeJsonFile.Write(path, JsonUtility.ToJson(answered, true));
+            else
+                File.Delete(path);
         }
 
         private bool Has(ProbeArea area)
@@ -120,11 +149,12 @@ namespace SashaRX.MeshLab
                 int asked = 0;
                 if (text != null && TextAt(own + CopyEnding) != text)
                     ProbeJsonFile.Write(own + CopyEnding, text, overwrite: true, giveUp: () => ++asked > CopyAsked);
-                if (Lost == null)
-                    return;
                 if (LostIsTaken)
+                {
+                    ForgetAnswer(own);
                     File.Delete(own + LostEnding);
-                else if (!File.Exists(own + LostEnding))
+                }
+                else if (Lost != null && !File.Exists(own + LostEnding))
                     Lost.WriteLost(own);
             }, "this computer's copy of the areas could not be kept");
         }

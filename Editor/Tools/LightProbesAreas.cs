@@ -78,6 +78,11 @@ namespace SashaRX.MeshLab
                 missingObjects = null;
                 (volumeProblem, volumeProblemOf) = (null, null);
                 (lostAreas, lostWords) = (null, null);
+                if (areas.ReplacedKept)
+                    SetStatus(AreasReplaced, false);
+                // Said of the areas shown until now.
+                else if (status == AreasGone || status == AreasBack || status == AreasReplaced)
+                    SetStatus(resultLine, false);
             }
             // Made before any edit: the first step undoes to the areas as they are now.
             if (areasUndo == null && IsActive)
@@ -103,8 +108,7 @@ namespace SashaRX.MeshLab
             Areas();
             ForgetZones();
             SceneView.RepaintAll();
-            SetStatus(areas.LossFound ? AreasGone : "The areas of this scene were changed in the project's files and are read again."
-                + (areas.ReplacedKept ? " Those known here before are kept in Library/MeshLab/ProbeAreas." : ""), false);
+            SetStatus(areas.LossFound ? AreasGone : areas.ReplacedKept ? AreasReplaced : AreasReadAgain, false);
         }
 
         // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
@@ -475,6 +479,8 @@ namespace SashaRX.MeshLab
         // frame on Layout; null: nothing to offer.
         List<ProbeArea> lostAreas;
         string lostWords;
+        const string AreasReadAgain = "The areas of this scene were changed in the project's files and are read again.";
+        const string AreasReplaced = AreasReadAgain + " Those known here before are kept in Library/MeshLab/ProbeAreas.";
         const string AreasGone = "The areas of this scene are gone from the project's files. Step 1 offers them back.";
         const string AreasBack = "The lost areas are back in the project. Commit the file in " + ProbeAreaSet.ProjectFolder + ", so that version control keeps them.";
 

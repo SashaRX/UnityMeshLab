@@ -339,6 +339,40 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(Load().Lost);
         }
 
+        // The last word counts: areas left once and taken back later, by a Redo or with others lost after them, are the user's again.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AreasTakenBackAfterTheyWereLeftAreOfferedWhenLostAgain(bool byRedo)
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            var set = Load();
+            set.LeaveLost(Local);
+            if (byRedo)
+            {
+                // What a Redo of the restore, undone before the answer, puts into the set.
+                set.areas.AddRange(With("Street").areas);
+                set.LostIsTaken = true;
+                set.Save(Project, Local);
+                set.areas.Clear();
+                set.LostIsTaken = false;
+                CollectionAssert.AreEqual(new[] { "Street" }, LostNames(set), "Undone once more, offered once more");
+                set.TakeLost();
+            }
+            else
+            {
+                With("Street", "Yard").Save(Project, Local);
+                File.Delete(ProjectFile);
+                set = Load();
+                set.TakeLost();
+                set.areas.RemoveAt(1);
+            }
+            set.Save(Project, Local);
+            Assert.IsFalse(File.Exists(LocalFile(ProbeAreaSet.AnsweredEnding)));
+            File.Delete(ProjectFile);
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
+        }
+
         // Restored while the project's file could not be written: the next save that goes through ends the offer.
         [Test]
         public void ARestoreSavedLaterEndsTheOfferToo()
