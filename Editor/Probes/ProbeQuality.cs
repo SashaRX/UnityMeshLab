@@ -23,6 +23,15 @@ namespace SashaRX.MeshLab
         public HashSet<int> ownRenderers;
 
         public bool IsObject => name != null;
+
+        // One receiver in two measures of a run: by its point and the object it is of (none: the player's place). Each measure
+        // has receivers of its own, and a player's place or two objects can share a point.
+        public sealed class SamePlace : IEqualityComparer<ProbeReceiver>
+        {
+            public static readonly SamePlace Instance = new SamePlace();
+            public bool Equals(ProbeReceiver a, ProbeReceiver b) => ExactVector3Comparer.Instance.Equals(a.position, b.position) && a.name == b.name;
+            public int GetHashCode(ProbeReceiver receiver) => ExactVector3Comparer.Instance.GetHashCode(receiver.position);
+        }
     }
 
     // How the probes serve the receivers, the measure every way of placing them is compared by (docs: the probes' rethink).
@@ -49,6 +58,8 @@ namespace SashaRX.MeshLab
         // The probes a problem's receiver sees through a wall, each with its weight in the receiver's blend: who lights it
         // from behind one (receivers inside the probes with light from behind a wall only).
         public readonly Dictionary<ProbeReceiver, List<(Vector3 probe, float weight)>> Behind = new Dictionary<ProbeReceiver, List<(Vector3, float)>>();
+        // The light from behind a wall that is under the threshold, no problem of its receiver (none written: no such light): how far a place's light moved between two measures is read from it.
+        public readonly Dictionary<ProbeReceiver, float> Slight = new Dictionary<ProbeReceiver, float>(ProbeReceiver.SamePlace.Instance);
 
         public int Problematic => PlayersOutside + PlayersLeaking + ObjectsOutside + ObjectsLeaking;
     }
@@ -376,7 +387,11 @@ namespace SashaRX.MeshLab
                 List<(Vector3, float)> behind = null;
                 float leak = inside ? LeakAt(hull, found, weights, receiver, geometry, barrier, ownPassThrough, out wall, ref behind) : 0f;
                 if (inside && !(leak > settings.LeakThreshold))
+                {
+                    if (leak > 0f)
+                        report.Slight[receiver] = leak;
                     continue;
+                }
                 CountProblem(report, receiver, inside);
                 report.Problems.Add((receiver, inside, leak, wall));
                 if (behind != null)

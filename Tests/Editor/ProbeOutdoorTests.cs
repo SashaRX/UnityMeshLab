@@ -1439,6 +1439,105 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, off, new List<ProbeCandidate>(), ProbeRun.OutdoorZone));
         }
 
+        // Five places whose light together is just enough, the one in the middle in an Exclude area: its light still counts and
+        // the probe goes to another of them.
+        [Test]
+        public void AGroupsPlaceWhereNoProbeCanStandStillCounts()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var surface = ProbeOutdoorSurface.Build(Ground(out _).Build(), Region, null, null, settings, CancellationToken.None,
+                new List<ProbeTurnedBox> { new ProbeTurnedBox(new Vector3(20f, 1.5f, 20f), new Vector3(.1f, 3f, .1f)) });
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            foreach (float x in new[] { 20f, 16.5f, 18f, 22f, 23.5f })
+            {
+                var place = new ProbeReceiver { position = new Vector3(x, 1.4f, 20f), zone = "Market" };
+                quality.Problems.Add((place, true, .21f, 3));
+                quality.Behind[place] = new List<(Vector3, float)> { (new Vector3(20f, 1f, 26f), .21f) };
+            }
+            var candidates = new List<ProbeCandidate>();
+
+            Assert.AreEqual(0, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone), "the ends reach four of the five");
+            var wide = new ProbeStructurePlacementSettings { RefereeSpacing = 6f };
+            Assert.AreEqual(1, ProbeStructurePlacement.LeakGroups(quality, air, null, settings, wide, candidates, ProbeRun.OutdoorZone));
+            Assert.AreNotEqual(20f, candidates[0].position.x);
+        }
+
+        // A column by a wall, lit from behind it: a probe beside the column, out of its model, on its own side of the wall. One
+        // lit a little gets none, and neither does one an earlier column's probe stands beside.
+        [Test]
+        public void AnObjectLitFromBehindAWallGetsAProbeOnItsOwnSide()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(15f, 0f, 21f), new Vector3(35f, 5f, 21.4f), ground);
+            scene.Box(new Vector3(19.8f, 0f, 19.8f), new Vector3(20.2f, 4f, 20.2f), ground);
+            var geometry = scene.Build();
+            var air = ProbeAirField.Build(Build(scene, settings: settings), null, null, settings, null, CancellationToken.None);
+            ProbeReceiver Column(float x) => new ProbeReceiver { position = new Vector3(x, 2f, 20f), name = "Column" };
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((Column(20f), true, .9f, 3));
+            quality.Problems.Add((Column(21f), true, .5f, 3));
+            quality.Problems.Add((Column(30f), true, .2f, 3));
+            var candidates = new List<ProbeCandidate>();
+
+            int added = ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, candidates);
+
+            Assert.AreEqual(1, added);
+            var probe = candidates[0].position;
+            Assert.IsTrue(geometry.IsFree(probe, settings.MinClearance), "out of the column");
+            Assert.Less(probe.z, 21f, "on the column's side of the wall");
+            Assert.LessOrEqual((probe - new Vector3(20f, 2f, 20f)).magnitude, 1f, "beside it");
+            var before = new ProbeQualityReport();
+            before.Problems.Add((Column(20f), true, .9f, 3));
+            Assert.AreEqual(0, ProbeStructurePlacement.TakeBackHarm(before, new ProbeQualityReport(), candidates, Reads((20f, candidates[0], .8f)), null, null,
+                default, candidates, true), "the object's light got better with it");
+        }
+
+        // An object at the edge of the calculation's volume: its probe stays inside, though the air outside is as free.
+        [Test]
+        public void AnObjectsProbeStaysInTheCalculationsVolume()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(19f, 0f, 20.5f), new Vector3(19.6f, 4f, 21f), ground);
+            var geometry = scene.Build();
+            var volume = new List<ProbeTurnedBox> { new ProbeBox(new Vector3(5f, -1f, 5f), new Vector3(20f, 10f, 35f)) };
+            var surface = ProbeOutdoorSurface.Build(geometry, Region, null, null, settings, CancellationToken.None, null, volume);
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(19.9f, 2f, 20f), name = "Lamp" }, true, .9f, 3));
+            var candidates = new List<ProbeCandidate>();
+
+            Assert.AreEqual(1, ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, candidates));
+            Assert.LessOrEqual(candidates[0].position.x, 20f);
+        }
+
+        // Two objects that take their light at one point, and a player's place there: each is held against itself in the two
+        // measures, so the probe that helped one of them stays whatever the others' light is.
+        [Test]
+        public void ReceiversOfOnePointAreHeldEachAgainstItself()
+        {
+            var point = new Vector3(0f, 1.4f, 0f);
+            ProbeReceiver Of(string name) => new ProbeReceiver { position = point, name = name };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((Of("Lamp"), true, .6f, 3));
+            before.Problems.Add((Of("Crate"), true, .2f, 3));
+            before.Slight[Of(null)] = .09f;
+            before.Slight[Of("Box")] = .01f;
+            var after = new ProbeQualityReport();
+            after.Problems.Add((Of("Lamp"), true, .28f, 3));
+            after.Problems.Add((Of("Crate"), true, .15f, 3));
+            after.Problems.Add((Of(null), true, .15f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(.3f, 1.4f, 0f), found = new Vector3(5f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[2].receiver] = new List<(Vector3, float)> { (probe.position, .15f) };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, .5f)), null, null,
+                default, new[] { probe }, true);
+
+            Assert.AreEqual(0, takenBack, "the lamp .6 to .28; the player's place only .09 to .15");
+        }
+
         // A shore: the water's surface, one-sided, over the low probe of a place that stands over it. The probe goes up over the
         // water, still under the place; a later round leaves the places inside alone and puts no probe where one stands.
         [Test]
@@ -1560,8 +1659,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(ProbeCandidateStatus.Accepted, referee.status);
         }
 
-        // A place under the measure's threshold before is missing from its problems: its rise from just under the threshold
-        // to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
+        // A place under the measure's threshold before is missing from its problems, its light kept as slight: its rise from
+        // just under the threshold to just over it is no harm, and the probe beside it stays (Graphify on PR 995).
         [Test]
         public void TheRefereeKeepsAProbeBesideAPlaceThatJustCrossedTheThreshold()
         {
@@ -1569,6 +1668,7 @@ namespace SashaRX.MeshLab.Tests
             ProbeReceiver Room(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_5" };
             var before = new ProbeQualityReport();
             before.Problems.Add((Room(2f), true, .4f, 3));
+            before.Slight[Room(0f)] = threshold * .9f;
             var after = new ProbeQualityReport();
             after.Problems.Add((Room(0f), true, threshold * 1.5f, 3));
             after.Problems.Add((Room(2f), true, .4f, 3));
@@ -1579,6 +1679,30 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.AreEqual(0, takenBack);
             Assert.AreEqual(ProbeCandidateStatus.Accepted, probe.status);
+        }
+
+        // Places with no light from behind a wall before, each lit a little by a probe put for another: together they weigh
+        // more than its good (a broken window's probe on the facade lit ten places of the room behind it .17 each).
+        [Test]
+        public void TheRefereeCountsAPlacesWholeRiseFromNoLight()
+        {
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_6" };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), true, .79f, 3));
+            var after = new ProbeQualityReport();
+            after.Slight[At(0f)] = .07f;
+            var probe = new ProbeCandidate { position = new Vector3(0f, 1.4f, .3f), found = new Vector3(0f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            for (int i = 1; i <= 10; i++)
+            {
+                var place = At(i);
+                after.Problems.Add((place, true, .17f, 3));
+                after.Behind[place] = new List<(Vector3, float)> { (probe.position, .17f) };
+            }
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, 1f)), null, null);
+
+            Assert.AreEqual(1, takenBack, "ten places .17 each against it, .72 for it");
+            Assert.AreEqual(ProbeCandidateStatus.Rejected, probe.status);
         }
 
         // A new probe turns the tetrahedra around it: a place beside it that got worse through a wall, from another probe of
