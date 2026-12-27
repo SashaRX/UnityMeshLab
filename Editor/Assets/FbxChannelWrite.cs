@@ -1131,11 +1131,18 @@ namespace SashaRX.MeshLab
             var entries = SidecarStore.Load(fbxPath)?.entries;
             if (entries == null) return false;
             if (generatedUv1) return true;
-            var given = entries.Where(e => e?.uv2 != null && (e.targetUvChannel == 1 || (e.auxiliaryUv != null && e.auxiliaryTargetUvChannel == 1)))
-                .Select(e => e.meshName).ToHashSet(StringComparer.Ordinal);
+            var given = entries.Where(e => e?.uv2 != null && (e.targetUvChannel == 1 || (e.auxiliaryUv != null && e.auxiliaryTargetUvChannel == 1))).ToList();
             var without = document.Meshes.Where(m => FbxLayerChannels.UvElements(m).Count <= uvSet).ToList();
-            return without.Count < document.Meshes.Count
-                && !without.Any(m => Enumerable.Range(0, m.GetNodeCount()).Any(i => given.Contains(m.GetNode(i).GetName())));
+            return without.Count < document.Meshes.Count && !without.Any(m => MayBeGiven(m, given));
+        }
+
+        // Whether an import may find one of the entries for the mesh, by a node's name or else by the geometry (FindRobust),
+        // of which the file tells the number of triangles.
+        static bool MayBeGiven(Autodesk.Fbx.FbxMesh mesh, List<MeshUv2Entry> entries)
+        {
+            var names = Enumerable.Range(0, mesh.GetNodeCount()).Select(i => mesh.GetNode(i).GetName()).ToHashSet(StringComparer.Ordinal);
+            int triangles = FbxPolygonCopy.Triangles(mesh, Enumerable.Range(0, mesh.GetPolygonCount()));
+            return entries.Any(e => names.Contains(e.meshName) || e.sourceFingerprint?.triangleCount == triangles);
         }
 
         sealed class Uv1Baseline

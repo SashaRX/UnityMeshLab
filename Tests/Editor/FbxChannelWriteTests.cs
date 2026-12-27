@@ -2117,6 +2117,66 @@ namespace SashaRX.MeshLab.Tests
             finally { PostprocessorDefineManager.SetEnabled(before); }
         }
 
+        // Of a new file with two meshes one has lightmap UVs of its own. The other keeps those the sidecar gives it, also
+        // under the name it had before: the import finds it by its geometry. An old entry of the first one alone is held off.
+        [TestCase("Bare")] [TestCase("Own")]
+        public void ChannelWrite_ANewFileKeepsTheSidecarsUvsOfARenamedMeshWithoutAny(string inSidecar)
+        {
+            string assetFolder = "Assets/MeshLabMixedUvs_" + Guid.NewGuid().ToString("N");
+            string source = assetFolder + "/source.fbx", output = assetFolder + "/saved.fbx";
+            var owned = new List<Mesh>();
+            Mesh Copy(Mesh mesh) { owned.Add(UnityEngine.Object.Instantiate(mesh)); return owned[owned.Count - 1]; }
+            Mesh Shown(string path, string name) => AssetDatabase.LoadAllAssetsAtPath(path).OfType<Mesh>().Single(m => m.name == name);
+            bool before = PostprocessorDefineManager.IsEnabled();
+            AssetDatabase.CreateFolder("Assets", assetFolder.Substring("Assets/".Length));
+            try
+            {
+                var bare = new FbxMeshData {
+                    controlPoints = new double[] { 0,0,0, 100,0,0, 100,100,0, 0,100,0 },
+                    polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 }
+                };
+                bare.uvNames.Add("map1"); bare.uvs.Add(new double[] { 0,0, 1,0, 1,1, 0,1 });
+                WriteMeshes(source, ("Own", LightmappedGrid(0)), ("Bare", bare));
+                AssetDatabase.ImportAsset(source, ImportAssetOptions.ForceSynchronousImport);
+                var importer = (ModelImporter)AssetImporter.GetAtPath(source);
+                importer.isReadable = true;
+                importer.generateSecondaryUV = false;
+                importer.meshCompression = ModelImporterMeshCompression.Off;
+                importer.SaveAndReimport();
+                var entries = new[] { "Own", "Bare" }.Select(name =>
+                {
+                    var working = Copy(Shown(source, name));
+                    working.colors = Enumerable.Repeat(Color.red, working.vertexCount).ToArray();
+                    return new MeshEntry { fbxMesh = Shown(source, name), originalMesh = working };
+                }).ToArray();
+                FbxWriteOutcome Export() => FbxChannelWrite.WriteOutcome(source, entries, FbxExportIntent.UV1 | FbxExportIntent.VertexColors, output, null);
+                Assert.AreEqual(FbxWriteOutcome.Written, Export());
+                var written = Shown(output, inSidecar).uv2;
+                Assert.AreEqual(inSidecar == "Bare", written.Length == 0);
+
+                PostprocessorDefineManager.SetEnabled(true);
+                var old = Copy(Shown(output, inSidecar));
+                old.uv2 = old.vertices.Select(TransferredUv).ToArray();
+                Assert.IsTrue(SidecarStore.TryBuildEntry(new MeshEntry { fbxMesh = Shown(output, inSidecar), originalMesh = Shown(output, inSidecar), transferredMesh = old },
+                    old, false, default, out var entry));
+                if (inSidecar == "Bare") entry.meshName = "Another name";
+                SidecarStore.SaveEntries(output, new[] { entry });
+                AssetDatabase.ImportAsset(output, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
+                var replayed = Shown(output, inSidecar).uv2;
+                Assert.IsNotEmpty(replayed);
+                CollectionAssert.AreNotEqual(written, replayed, "The sidecar is replayed on an import of its own.");
+
+                Assert.AreEqual(FbxWriteOutcome.Written, Export());
+                CollectionAssert.AreEqual(inSidecar == "Bare" ? replayed : written, Shown(output, inSidecar).uv2);
+            }
+            finally
+            {
+                PostprocessorDefineManager.SetEnabled(before);
+                foreach (var mesh in owned) UnityEngine.Object.DestroyImmediate(mesh);
+                AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
         // A quad for a seam of UV1 to run through, and two triangles that repeat the points of their shared edge.
         static void WriteSplitAndWeld(string path, double[] weldLightmap = null)
         {
