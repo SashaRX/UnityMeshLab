@@ -184,6 +184,8 @@ To look before anything changes, press **Find Dark Probes** or **Find Missing an
 | **Rooms** | Blue. The selected objects are rooms; one that holds named rooms is their group. In step 2 the box of this name says which rooms are calculated. |
 | **Exclude** | Red. Left out: the objects are not read, and no probe outside stands in its boxes. It wins over Street. |
 | **Volume** | Violet. Only what is inside is calculated. |
+| **Restore Areas** | Only after the file with this scene's areas went missing from the project, until you press one of the two buttons: puts them back from the copy on this computer, into the list and into the project. Areas you drew since stay. |
+| **Don't Restore** | Goes on without them. The same areas are not offered again. |
 | **Name**, **Kind** | Of the area you clicked. In step 4 Kind narrows the dark probes: no light data, black, or darker than their neighbours. |
 | **Calculate This Street** | Calculates this street and nothing else. |
 | **Add Selected** | Adds the objects selected in the Hierarchy, with everything under them. |
@@ -321,6 +323,7 @@ While **Show Debug UI** is on in the project settings there is also the setting 
 
 - **Into the scene** go only the written group, the ticks in Groups and Remove Duplicates. Ctrl+Z takes each back. Save the scene, or they are lost.
 - **The areas** are saved by themselves in `ProjectSettings/MeshLab/ProbeAreas`, a file for each scene. They belong to the project: commit the file with the scene, and your team works with the same areas. When someone else's areas arrive while the window is open, it reads them again.
+- **A copy of the areas** stays on this computer, in `Library/MeshLab/ProbeAreas`. If the project loses their file before you commit it (Discard All Changes, for example), the tab offers to put them back.
 - **The draft** is saved by itself in the `Library` folder of the project, for each scene. Your team does not get it, and deleting `Library` deletes it.
 - In a scene that was never saved the areas and the draft are only in memory: both are gone when you open another scene or press Play, and when scripts compile. The areas also go when you close the window. Save the scene first.
 - **Ctrl+Z** takes back what you did to the draft and the areas, also after you were on another tab. It does not bring back a cleared draft or a deleted area once you closed the scene or the window, pressed Play or scripts compiled.
@@ -333,6 +336,7 @@ While **Show Debug UI** is on in the project settings there is also the setting 
 
 - **"The scene has no collider that stops the player: there is no ground to stand on."** Add colliders to the floors, or set the right **Player Layer** in Scene Rules.
 - **"The Volume … has no bounds, so the whole scene is outside: …"** Nothing is calculated until this is right. The object in the area has no mesh and no Box Collider, or it is flat, so there is no box to calculate in. In **1 Areas** choose the area and press **Add Box**, or untick it in the list to calculate the whole scene.
+- **"Areas of this scene are gone from the project: …"** Their file in `ProjectSettings/MeshLab/ProbeAreas` went missing: it was not committed and you discarded your changes, or this branch does not have it. **Restore Areas** puts them back from the copy on this computer. Then commit the file. If you do not need them, press **Don't Restore**.
 - **A room has "no probes".** Its floor has no collider, or the player does not fit into it in the pose you chose. The notes under the result say which.
 - **"The ground here is a Unity Terrain, or another kind of collider that is not read yet."** Lay a simple mesh or a box with a collider over the ground, or place these probes by hand.
 - **"The rooms are too large to read at once: …"** Tick fewer rooms, or raise **Cell size, m** in Fine-tuning.

@@ -87,12 +87,12 @@ namespace SashaRX.MeshLab
         }
 
         // What a step shows in the list under its name.
-        string StepState(Step step)
+        internal string StepState(Step step)
         {
             switch (step)
             {
                 case Step.Areas:
-                    return AreasSummary(Areas().areas);
+                    return lostAreas != null ? MeshValidation.Plural(lostAreas.Count, "area", "areas") + " to restore" : AreasSummary(Areas().areas);
                 case Step.Calculate:
                     int ticked = TickedRooms();
                     string asked = ticked > 0 ? $"{MeshValidation.Plural(ticked, "room", "rooms")} + open ground"
@@ -167,13 +167,13 @@ namespace SashaRX.MeshLab
         }
 
         // The icon before a step's name. The Groups step is a view of the scene, no stage of the work: it has none.
-        UiState? StateOf(Step step, bool running)
+        internal UiState? StateOf(Step step, bool running)
         {
             switch (step)
             {
                 case Step.Areas:
                     // The areas are optional: without them the whole scene is taken.
-                    if (volumeProblem != null)
+                    if (volumeProblem != null || lostAreas != null)
                         return UiState.Warning;
                     return Areas().areas.Any(area => area.enabled) ? UiState.Ok : UiState.Skipped;
                 case Step.Calculate:
@@ -284,6 +284,7 @@ namespace SashaRX.MeshLab
             UiSection.Gap();
             UiStatus.Message(UiState.Warning, TerrainWords(Terrains()));
             UiStatus.Message(UiState.Warning, volumeProblem);
+            DrawLostAreas();
             int fromGroup = DraftFromGroup();
             if (fromGroup > 0)
                 UiStatus.Line(UiState.Warning, $"The draft holds {MeshValidation.Plural(fromGroup, Probe, Probes)} opened from a group.",
