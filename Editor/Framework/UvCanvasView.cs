@@ -219,7 +219,7 @@ namespace SashaRX.MeshLab
         internal void FillArrived() { fillsArrived++; RequestRepaint?.Invoke(); }
         internal static PreviewShellData PreparedShells(UvToolContext ctx, Mesh mesh, int channel)
         {
-            ctx.PreviewShellDataCache.TryGetValue(((long)mesh.GetInstanceID() << 8) ^ (uint)channel, out var data);
+            ctx.PreviewShellDataCache.TryGetValue(((long)mesh.SessionId() << 8) ^ (uint)channel, out var data);
             return data;
         }
         readonly Dictionary<MeshEntry, (Vector2[] source, Vector4 transform, Vector2[] display)> displayUvs =
@@ -799,7 +799,7 @@ namespace SashaRX.MeshLab
 
         public Vector2[] RdUvCached(Mesh m, int ch)
         {
-            long key = ((long)m.GetInstanceID() << 8) ^ (uint)ch;
+            long key = ((long)m.SessionId() << 8) ^ (uint)ch;
             if (cachedUvs.TryGetValue(key, out var uv)) return uv;
             uv = RdUv(m, ch);
             cachedUvs[key] = uv;
@@ -808,7 +808,7 @@ namespace SashaRX.MeshLab
 
         public int[] GetTrianglesCached(Mesh m)
         {
-            int id = m.GetInstanceID();
+            int id = m.SessionId();
             if (cachedTriangles.TryGetValue(id, out var tri)) return tri;
             tri = m.triangles;
             cachedTriangles[id] = tri;
@@ -982,7 +982,7 @@ namespace SashaRX.MeshLab
         void InvalidateInspection(Mesh mesh)
         {
             if (mesh) {
-                int id = mesh.GetInstanceID();
+                int id = mesh.SessionId();
                 foreach (var ctx in previewContexts) {
                     ++ctx.PreviewCacheVersion;
                     ctx.PreviewBvhCache.Remove(id); ctx.Uv0ShellMapCache.Remove(id); ctx.UvPreviewShellCache.Clear();
@@ -1056,7 +1056,7 @@ namespace SashaRX.MeshLab
 
         void GlAttributeFill(float ox, float oy, float sz, Mesh mesh, Vector2[] uv, int[] triangles)
         {
-            long key = ((long)mesh.GetInstanceID() << 8) | (byte)InspectionShading;
+            long key = ((long)mesh.SessionId() << 8) | (byte)InspectionShading;
             if (!inspectionColors.TryGetValue(key, out var colors)) {
                 colors = MeshViewport3D.EncodeColors(mesh, InspectionShading);
                 inspectionColors[key] = colors;
@@ -1337,7 +1337,7 @@ namespace SashaRX.MeshLab
         void QueuePreview(UvToolContext ctx, Mesh mesh, int channel)
         {
             if (disposed || !mesh || channel < 0 || channel > 7) return;
-            long key = ((long)mesh.GetInstanceID() << 8) ^ (uint)channel;
+            long key = ((long)mesh.SessionId() << 8) ^ (uint)channel;
             if (queuedPreviews.TryGetValue((ctx, key), out var queued) && PreviewRequestIsCurrent(queued.generation, queued.contextVersion, ctx)) return;
             var request = new PreviewRequest { context = ctx, mesh = mesh, key = key,
                 channel = channel, generation = previewGeneration, contextVersion = ctx.PreviewCacheVersion };
@@ -1370,7 +1370,7 @@ namespace SashaRX.MeshLab
                     ctx.PreviewShellDataCache[request.key] = result.shells;
                     ctx.UvBoundaryEdgeCache[request.key] = result.boundaries;
                     ctx.OccupiedTilesPerMesh[request.key] = result.tiles;
-                    int meshId = request.mesh.GetInstanceID();
+                    int meshId = request.mesh.SessionId();
                     ctx.PreviewBvhCache[meshId] = result.bvh;
                     if (request.channel == 0) ctx.Uv0ShellMapCache[meshId] = (result.vertexShells, result.descriptors);
                     foreach (var color in result.colors) ctx.ShellColorKeyCache[((long)meshId << 32) | (uint)color.Key] = color.Value;
@@ -1393,7 +1393,7 @@ namespace SashaRX.MeshLab
                     var vertices = mesh.vertices;
                     if (cachedUvs.TryGetValue(request.key, out var previousUv)) geometry.InvalidateUv(previousUv);
                     cachedUvs[request.key] = uv;
-                    cachedTriangles[mesh.GetInstanceID()] = triangles;
+                    cachedTriangles[mesh.SessionId()] = triangles;
                     activePreview = request;
                     previewTask = Task.Run(() => PreparePreview(vertices, uv, triangles));
                 }
@@ -1436,7 +1436,7 @@ namespace SashaRX.MeshLab
         {
             previewContexts.Add(ctx);
             if (mesh == null) return null;
-            long key = ((long)mesh.GetInstanceID() << 8) ^ (uint)channel;
+            long key = ((long)mesh.SessionId() << 8) ^ (uint)channel;
             if (ctx.PreviewShellDataCache.TryGetValue(key, out var cached)) return cached;
             QueuePreview(ctx, mesh, channel);
             return null;
@@ -1444,14 +1444,14 @@ namespace SashaRX.MeshLab
 
         internal TriangleBvh GetPreviewBvh(UvToolContext ctx, Mesh mesh, int channel)
         {
-            if (ctx.PreviewBvhCache.TryGetValue(mesh.GetInstanceID(), out var bvh)) return bvh;
+            if (ctx.PreviewBvhCache.TryGetValue(mesh.SessionId(), out var bvh)) return bvh;
             QueuePreview(ctx, mesh, channel);
             return null;
         }
 
         internal int[] GetPreviewBoundary(UvToolContext ctx, Mesh mesh, int channel)
         {
-            long key = ((long)mesh.GetInstanceID() << 8) ^ (uint)channel;
+            long key = ((long)mesh.SessionId() << 8) ^ (uint)channel;
             if (ctx.UvBoundaryEdgeCache.TryGetValue(key, out var cached)) return cached;
             QueuePreview(ctx, mesh, channel);
             return null;
@@ -1461,7 +1461,7 @@ namespace SashaRX.MeshLab
         {
             var tiles = new HashSet<Vector2Int>();
             foreach (var item in draws) {
-                long key = ((long)item.Item1.GetInstanceID() << 8) ^ (uint)channel;
+                long key = ((long)item.Item1.SessionId() << 8) ^ (uint)channel;
                 if (ctx.OccupiedTilesPerMesh.TryGetValue(key, out var cached)) tiles.UnionWith(cached);
                 else QueuePreview(ctx, item.Item1, channel);
             }
@@ -1479,7 +1479,7 @@ namespace SashaRX.MeshLab
         internal int[] FaceColorKeys(UvToolContext ctx, Mesh mesh, MeshEntry entry)
         {
             bool immediate = mesh.vertexCount <= 2048;
-            long key = ((long)mesh.GetInstanceID() << 8) ^ (uint)ctx.PreviewUvChannel;
+            long key = ((long)mesh.SessionId() << 8) ^ (uint)ctx.PreviewUvChannel;
             if (!ctx.PreviewShellDataCache.TryGetValue(key, out var data) && immediate) {
                 // Retain the immediate scene-preview behavior for small meshes.
                 // Dense meshes still prepare outside the paint loop on workers.
@@ -1503,7 +1503,7 @@ namespace SashaRX.MeshLab
         public (int[] vertToShell, ShellDescriptor[] descs) GetUv0ShellMap(UvToolContext ctx, Mesh mesh)
         {
             if (mesh == null) return (null, null);
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             if (ctx.Uv0ShellMapCache.TryGetValue(id, out var cached)) return cached;
             QueuePreview(ctx, mesh, 0);
             return (null, null);

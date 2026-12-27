@@ -89,7 +89,7 @@ namespace SashaRX.MeshLab
         {
             if (heldObject == null || !heldObject.scene.IsValid()) return;
             scenePath = heldObject.scene.path;
-            sceneHandle = heldObject.scene.handle;
+            sceneHandle = heldObject.scene.SessionId();
             placeName = heldObject.name;
             var indices = new List<int>();
             for (var t = heldObject.transform; t != null; t = t.parent) indices.Add(t.GetSiblingIndex());
@@ -103,7 +103,7 @@ namespace SashaRX.MeshLab
             var scene = SceneManager.GetSceneByPath(scenePath);
             if (!scene.IsValid() || !scene.isLoaded) return null;
             // Not opened again since: the object was deleted, and what moved into its place is another one of its name.
-            if (scene.handle == sceneHandle) return null;
+            if (scene.SessionId() == sceneHandle) return null;
             var roots = scene.GetRootGameObjects();
             if (place[0] >= roots.Length) return null;
             var t = roots[place[0]].transform;

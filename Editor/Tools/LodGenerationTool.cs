@@ -576,21 +576,21 @@ namespace SashaRX.MeshLab
             var lods = Context.LodGroup.GetLODs();
             for (int li = 0; li < lods.Length; li++)
                 foreach (var renderer in lods[li].renderers ?? Array.Empty<Renderer>())
-                    if (renderer) (li == lod ? here : elsewhere).Add(renderer.GetInstanceID());
+                    if (renderer) (li == lod ? here : elsewhere).Add(renderer.SessionId());
             // A part can stand at two levels.
             elsewhere.ExceptWith(here);
-            startByGroup[Context.LodGroup.gameObject.GetInstanceID()] = new KeptStart { lod = lod, elsewhere = elsewhere };
+            startByGroup[Context.LodGroup.gameObject.SessionId()] = new KeptStart { lod = lod, elsewhere = elsewhere };
         }
 
         // The start kept for the group; -1 for none, or when an Undo, a deleted or a removed level put another level of the
         // model at that number.
         int StartKept()
         {
-            if (!startByGroup.TryGetValue(Context.LodGroup.gameObject.GetInstanceID(), out var kept)) return -1;
+            if (!startByGroup.TryGetValue(Context.LodGroup.gameObject.SessionId(), out var kept)) return -1;
             var lods = Context.LodGroup.GetLODs();
             if (kept.lod < lods.Length && lods[kept.lod].renderers != null)
                 foreach (var renderer in lods[kept.lod].renderers)
-                    if (renderer && kept.elsewhere.Contains(renderer.GetInstanceID())) return -1;
+                    if (renderer && kept.elsewhere.Contains(renderer.SessionId())) return -1;
             return kept.lod;
         }
 
@@ -1027,7 +1027,7 @@ namespace SashaRX.MeshLab
             {
                 MadeRun run = null;
                 foreach (var renderer in lods[li].renderers ?? Array.Empty<Renderer>())
-                    if (renderer && made.Contains(renderer.gameObject) && runOf.TryGetValue(renderer.gameObject.GetInstanceID(), out run)) break;
+                    if (renderer && made.Contains(renderer.gameObject) && runOf.TryGetValue(renderer.gameObject.SessionId(), out run)) break;
                 if (run == null) continue;
                 if (lastRun != null && run != lastRun) break;
                 lastRun = run;
@@ -1044,7 +1044,7 @@ namespace SashaRX.MeshLab
             foreach (var lod in Context.LodGroup.GetLODs())
                 foreach (var renderer in lod.renderers ?? Array.Empty<Renderer>())
                 {
-                    if (!renderer || !runOf.ContainsKey(renderer.gameObject.GetInstanceID()) || !held.Add(renderer.gameObject)) continue;
+                    if (!renderer || !runOf.ContainsKey(renderer.gameObject.SessionId()) || !held.Add(renderer.gameObject)) continue;
                     var filter = renderer.GetComponent<MeshFilter>();
                     var mesh = filter ? filter.sharedMesh : null;
                     if (!mesh || EditorUtility.IsPersistent(mesh)) continue;
@@ -1059,7 +1059,7 @@ namespace SashaRX.MeshLab
         void NoteMade(LodPipelineOps.Result result)
         {
             foreach (var go in result.generatedObjects)
-                if (go) runOf[go.GetInstanceID()] = running;
+                if (go) runOf[go.SessionId()] = running;
         }
 
         // The settings of the levels a run from there makes, as the tab shows them: the limits as shares of the level the run

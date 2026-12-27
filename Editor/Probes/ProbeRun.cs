@@ -1751,7 +1751,7 @@ namespace SashaRX.MeshLab
                 // Grouped within the object the rules file it under (ProbeSceneRules.ObjectOf, the scene's root with no object
                 // containers named): a wall piece and a prop beside it under another container are never one model.
                 parts.Add((rules.ObjectOf(transform), renderer.bounds, renderer.name, none));
-                ids.Add(renderer.GetInstanceID());
+                ids.Add(renderer.SessionId());
                 points.Add(lit);
             }
             // Unity lights each renderer from the probes around its own bounds' middle (or its anchor, or its proxy volume's

@@ -357,7 +357,7 @@ namespace SashaRX.MeshLab
         {
             var selected = Selection.activeGameObject;
             if (selected == null || EditorUtility.IsPersistent(selected) || !selected.scene.IsValid()) selected = ctx?.ShownRoot;
-            int seen = selected != null ? selected.GetInstanceID() : 0;
+            int seen = selected != null ? selected.SessionId() : 0;
             // A part clicked inside a model stands for the model: its collision is made and saved whole.
             if (seen != loneSeen && selected != null && PivotMove.InstanceOf(selected, out _, out _, out _) is Transform model
                 && model.GetComponentInParent<LODGroup>() == null && model.GetComponentInChildren<LODGroup>(true) == null) selected = model.gameObject;

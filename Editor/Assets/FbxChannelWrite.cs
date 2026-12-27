@@ -1479,7 +1479,7 @@ namespace SashaRX.MeshLab
                 if (!working.isReadable)
                 {
                     // A mesh that cannot be read is told apart by its object: a new one is a new edit.
-                    hash.Append(working.GetInstanceID());
+                    hash.Append(working.SessionId());
                     // One the sidecar replays onto is read too: a new UV2 beside the FBX comes in the same object.
                     if (replayed == null || entry.fbxMesh == null || !replayed.Contains(entry.fbxMesh.name)) continue;
                 }

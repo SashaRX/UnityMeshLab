@@ -558,7 +558,7 @@ namespace SashaRX.MeshLab
                 long bits = 0;
                 for (int i = 0; i < lods.Length; i++)
                     if (lods[i].renderers != null && Array.IndexOf(lods[i].renderers, renderer) >= 0) bits |= 1L << i;
-                if (bits != 0) levels.Add(group.GetInstanceID() + ":" + bits);
+                if (bits != 0) levels.Add(group.SessionId() + ":" + bits);
             }
             return string.Join(",", levels);
         }

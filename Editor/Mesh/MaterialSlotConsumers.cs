@@ -659,7 +659,7 @@ namespace SashaRX.MeshLab
         // An imported material is another object after the import: its asset names it.
         static string Key(Material material)
             => material == null ? "" : AssetDatabase.TryGetGUIDAndLocalFileIdentifier(material, out string guid, out long id) ? guid + ":" + id
-                : "#" + material.GetInstanceID();
+                : "#" + material.SessionId();
 
         // Per submesh, the middle of each triangle's bounds (the same for both halves of a quad that lies along the axes,
         // which are of one submesh); null when the mesh gives no data, and its materials alone then tell.

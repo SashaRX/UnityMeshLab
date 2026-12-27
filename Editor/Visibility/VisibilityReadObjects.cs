@@ -66,24 +66,24 @@ namespace SashaRX.MeshLab
         {
             if (!go.activeInHierarchy) return;
             var found = Look(go);
-            on[go.GetInstanceID()] = found;
+            on[go.SessionId()] = found;
             if (found.parts == 0) return;
             // Up to an object noted already: what is over that one was noted with it.
             for (var t = go.transform; t != null; t = t.parent)
             {
-                int id = t.gameObject.GetInstanceID();
+                int id = t.gameObject.SessionId();
                 if (!held.Add(id)) break;
                 if (doors.Of(t) != null) inDoor.Add(id);
             }
         }
 
-        internal bool WasOn(GameObject go) => on.ContainsKey(go.GetInstanceID());
+        internal bool WasOn(GameObject go) => on.ContainsKey(go.SessionId());
 
         /// <summary>Whether a run read something on the object of the id or under it.</summary>
         internal bool Held(int id) => held.Contains(id);
 
         /// <summary>Whether the object holds the same components that a run reads as it did then; one that was off held none.</summary>
-        internal bool SameParts(GameObject go) => (on.TryGetValue(go.GetInstanceID(), out var was) ? was.parts : 0) == Look(go).parts;
+        internal bool SameParts(GameObject go) => (on.TryGetValue(go.SessionId(), out var was) ? was.parts : 0) == Look(go).parts;
 
         /// <summary>
         /// Whether an object with something on it or under it became (part of) an open door, or stopped being one, in words
@@ -92,7 +92,7 @@ namespace SashaRX.MeshLab
         internal string Door(GameObject go)
         {
             bool door = new VisibilityDoors(settings).Of(go.transform) != null;
-            if (door == inDoor.Contains(go.GetInstanceID()) || !VisibilitySceneChanges.HasGeometry(go, false)) return null;
+            if (door == inDoor.Contains(go.SessionId()) || !VisibilitySceneChanges.HasGeometry(go, false)) return null;
             return door ? "counts as an open door now" : "no longer counts as an open door";
         }
 
@@ -102,7 +102,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal string Own(GameObject go)
         {
-            if (!on.TryGetValue(go.GetInstanceID(), out var was)) return null;
+            if (!on.TryGetValue(go.SessionId(), out var was)) return null;
             var now = Look(go);
             if (now.parts == 0) return null;
             // What stops the player may not stop them on another layer; a mesh is judged alike on every layer the settings take.
@@ -122,7 +122,7 @@ namespace SashaRX.MeshLab
                 if (!walked && !(component is Renderer || component is MeshFilter || component is LODGroup)) continue;
                 found.walked |= walked;
                 // How many, over the sum of their ids: another order is the same.
-                found.parts += (1L << 40) + component.GetInstanceID();
+                found.parts += (1L << 40) + component.SessionId();
             }
             own.Clear();
             return found;

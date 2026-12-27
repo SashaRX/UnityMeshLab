@@ -31,7 +31,7 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal LodMeshSource Source(Mesh mesh, int[] materialOf = null)
         {
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             string stamp = Stamp(mesh);
             if (materialOf != null) stamp += "/" + string.Join(",", materialOf);
             if (sources.TryGetValue(id, out var kept) && kept.stamp == stamp) return kept.source;

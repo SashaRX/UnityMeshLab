@@ -61,7 +61,7 @@ namespace SashaRX.MeshLab
         /// <summary>Drops the sprites of every source whose instance ID is in <paramref name="sources"/>.</summary>
         internal void Remove(HashSet<int> sources)
         {
-            var stale = entries.Keys.Where(key => !ReferenceEquals(key, null) && sources.Contains(key.GetInstanceID())).ToArray();
+            var stale = entries.Keys.Where(key => !ReferenceEquals(key, null) && sources.Contains(key.SessionId())).ToArray();
             foreach (var key in stale) { entries[key].Dispose(); entries.Remove(key); }
         }
         internal void Prune()

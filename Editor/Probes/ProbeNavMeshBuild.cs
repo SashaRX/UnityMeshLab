@@ -111,7 +111,7 @@ namespace SashaRX.MeshLab
         static string KeyOf(Scene scene, IReadOnlyList<Scene> also, Bounds region, NavMeshBuildSettings settings)
         {
             var key = new System.Text.StringBuilder();
-            key.Append(scene.path).Append('#').Append(scene.handle);
+            key.Append(scene.path).Append('#').Append(scene.SessionId());
             if (also != null)
                 foreach (var other in also)
                     if (other != scene) key.Append('+').Append(other.path);
@@ -227,7 +227,7 @@ namespace SashaRX.MeshLab
                     {
                         colliders.Add(source);
                         if (collider is MeshCollider meshCollider && meshCollider.sharedMesh != null)
-                            SourceMeshes.Add(meshCollider.sharedMesh.GetInstanceID());
+                            SourceMeshes.Add(meshCollider.sharedMesh.SessionId());
                     }
                     if (due != null && due()) yield return 0f;
                 }

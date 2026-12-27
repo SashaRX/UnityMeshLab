@@ -899,7 +899,7 @@ namespace SashaRX.MeshLab
         {
             // A mesh with its own colours shows them as they are: no clone to copy them into.
             if (mode == Shading.VertexColors && mesh.HasVertexAttribute(VertexAttribute.Color)) return mesh;
-            long key = ((long)mesh.GetInstanceID() << 8) | (byte)mode;
+            long key = ((long)mesh.SessionId() << 8) | (byte)mode;
             if (encodedCache.TryGetValue(key, out var cached) && cached) {
                 // A mesh rebuilt under the same instance (a compaction, a re-import) changes
                 // its vertex count; the clone made from the old vertices is stale.
@@ -1137,7 +1137,7 @@ namespace SashaRX.MeshLab
             if (!mesh) return;
             lineRibbons.Remove(mesh);
             pointSprites.Remove(mesh);
-            long id = (long)mesh.GetInstanceID() << 8;
+            long id = (long)mesh.SessionId() << 8;
             for (int mode = 0; mode < ShadingNames.Length; ++mode) {
                 long key = id | (byte)mode;
                 CancelEncoding(key);
@@ -1152,7 +1152,7 @@ namespace SashaRX.MeshLab
         void InvalidateMeshes(IReadOnlyCollection<Mesh> meshes)
         {
             var gone = new HashSet<int>();
-            foreach (var mesh in meshes) if (!ReferenceEquals(mesh, null)) gone.Add(mesh.GetInstanceID());
+            foreach (var mesh in meshes) if (!ReferenceEquals(mesh, null)) gone.Add(mesh.SessionId());
             lineRibbons.Remove(gone);
             pointSprites.Remove(gone);
             var encoded = new List<long>();

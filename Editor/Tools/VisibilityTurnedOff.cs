@@ -144,7 +144,7 @@ namespace SashaRX.MeshLab
         // What is on in the scene as saved leaves its record (also under a new path, Save As: another file).
         void OnSceneSaved(Scene scene)
         {
-            bool known = turnedOffScenePaths.TryGetValue(scene.handle, out string was) && was == scene.path;
+            bool known = turnedOffScenePaths.TryGetValue(scene.SessionId(), out string was) && was == scene.path;
             if (!known && !string.IsNullOrEmpty(was)) CarryRecord(was, scene.path);
             // The rows are of the records as they are: read now when a scene opened, closed or moved since, else only what was
             // not there is looked for, so that nothing leaves the record as gone that is back.
@@ -231,7 +231,7 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var open = SceneManager.GetSceneAt(i);
-                turnedOffScenePaths[open.handle] = open.path;
+                turnedOffScenePaths[open.SessionId()] = open.path;
             }
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {

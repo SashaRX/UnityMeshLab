@@ -77,7 +77,7 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
-                if (scene.isLoaded) handles.Add(scene.handle);
+                if (scene.isLoaded) handles.Add(scene.SessionId());
             }
             handles.Sort();
             return string.Join(",", handles);

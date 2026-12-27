@@ -117,7 +117,7 @@ namespace SashaRX.MeshLab
             if (InTree(selectedItem)) picked.Add(selectedItem);
             else PickRow(draft.Items.FirstOrDefault(i => i.source == edited && InTree(i.id))?.id ?? 0);
             PivotDraftStore.Keep(target.fbxPath, PivotDraftStore.Signature(target.nodes.Select(n => (n.name, n.parent))),
-                target.instance != null ? target.instance.gameObject.GetInstanceID() : 0, draft, history);
+                target.instance != null ? target.instance.gameObject.SessionId() : 0, draft, history);
         }
 
         bool InTree(int id) => id == 0 || (id > 0 && id < draft.Items.Count && draft.Items[id].parent >= 0);
@@ -170,7 +170,7 @@ namespace SashaRX.MeshLab
 
         void SelectKept(PivotDraftStore.Kept kept)
         {
-            var at = EditorUtility.InstanceIDToObject(kept.instance) as GameObject;
+            var at = SessionIds.ToObject(kept.instance) as GameObject;
             ShowPart(Part.Tree);
             if (at != null)
             {

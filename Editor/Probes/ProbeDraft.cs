@@ -674,7 +674,7 @@ namespace SashaRX.MeshLab
             if (HasIdInScene(writeTarget))
                 targetId = GlobalObjectId.GetGlobalObjectIdSlow(writeTarget).ToString();
             else
-                SessionState.SetInt(NewTargetKey(scenePath), writeTarget.GetInstanceID());
+                SessionState.SetInt(NewTargetKey(scenePath), writeTarget.SessionId());
         }
 
         // The group a draft's file names without an ID, in this editor session.
@@ -1093,7 +1093,7 @@ namespace SashaRX.MeshLab
         // is written with the ID (TakeTargetId); gone with a scene closed unsaved, it is no other group of its name.
         private static LightProbeGroup NewTarget(string scenePath)
         {
-            var made = EditorUtility.InstanceIDToObject(SessionState.GetInt(NewTargetKey(scenePath), 0)) as LightProbeGroup;
+            var made = SessionIds.ToObject(SessionState.GetInt(NewTargetKey(scenePath), 0)) as LightProbeGroup;
             return made != null && made.gameObject.scene.path == scenePath ? made : null;
         }
 

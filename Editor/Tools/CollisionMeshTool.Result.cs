@@ -49,7 +49,7 @@ namespace SashaRX.MeshLab
 
         MadeOf Now() => new MadeOf
         {
-            mode = mode, level = ctx.SourceLodIndex, group = ModelObject.GetInstanceID(), meshes = MeshesKey(), settings = SettingsKey(),
+            mode = mode, level = ctx.SourceLodIndex, group = ModelObject.SessionId(), meshes = MeshesKey(), settings = SettingsKey(),
             model = ModelKey(), name = ModelObject.name,
         };
 
@@ -60,12 +60,12 @@ namespace SashaRX.MeshLab
             if (ModelObject == null) return null;
             unchecked
             {
-                int hash = ModelObject.GetInstanceID();
+                int hash = ModelObject.SessionId();
                 if (ctx.MeshEntries != null)
                     foreach (var entry in ctx.MeshEntries)
                     {
                         var mesh = entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh;
-                        hash = hash * 31 + (mesh != null ? mesh.GetInstanceID() : 0);
+                        hash = hash * 31 + (mesh != null ? mesh.SessionId() : 0);
                         hash = hash * 31 + (entry.include ? 1 : 0) + entry.lodIndex * 2;
                     }
                 return hash.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -171,7 +171,7 @@ namespace SashaRX.MeshLab
         {
             string words = null;
             if (unsaved && resultOf != null)
-                words = ModelObject == null || ModelObject.GetInstanceID() != resultOf.group
+                words = ModelObject == null || ModelObject.SessionId() != resultOf.group
                     ? $"The collision meshes made for '{resultOf.name}' were dropped: another model is shown. Select '{resultOf.name}' and press Generate to make them again."
                     : "The result was dropped: the model's meshes are not the ones it was made of any more. Press Generate to make it again.";
             DestroyGeneratedMeshes();
@@ -301,7 +301,7 @@ namespace SashaRX.MeshLab
         // The save put the collision under the model: that is the result's own doing, not a change that makes it old.
         void StandsAsSaved()
         {
-            if (resultOf == null || ModelObject == null || resultOf.group != ModelObject.GetInstanceID()) return;
+            if (resultOf == null || ModelObject == null || resultOf.group != ModelObject.SessionId()) return;
             partRowsStale = existingStale = true;
             previewHierarchy++;
             resultOf.meshes = MeshesKey();

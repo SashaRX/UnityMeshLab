@@ -190,7 +190,7 @@ namespace SashaRX.MeshLab
                     for (int i = 0; i < mats.Length && i < mesh.subMeshCount; i++)
                     {
                         if (mats[i] == null) continue;
-                        int matId = mats[i].GetInstanceID();
+                        int matId = mats[i].SessionId();
                         var part = (matId, mesh.GetTopology(i));
                         if (seen.TryGetValue(part, out int firstSlot))
                         {

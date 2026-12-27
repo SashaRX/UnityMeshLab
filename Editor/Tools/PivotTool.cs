@@ -329,8 +329,8 @@ namespace SashaRX.MeshLab
         internal static long ReadSignature(Transform instance, GameObject model, string fbxPath)
         {
             var h = new SignatureHash();
-            h.Add(instance.GetInstanceID());
-            h.Add(model.GetInstanceID());
+            h.Add(instance.SessionId());
+            h.Add(model.SessionId());
             h.Add(StringComparer.Ordinal.GetHashCode(fbxPath ?? ""));
             h.Add(FileTicks(fbxPath));
             // The import settings live in the .meta: a new scale factor or compression reimports other points.
@@ -362,8 +362,8 @@ namespace SashaRX.MeshLab
             // away), its mesh and the mesh's revision, its materials.
             public void AddNode(Transform t, bool placement)
             {
-                Add(t.GetInstanceID());
-                Add(t.parent != null ? t.parent.GetInstanceID() : 0);
+                Add(t.SessionId());
+                Add(t.parent != null ? t.parent.SessionId() : 0);
                 Add(StringComparer.Ordinal.GetHashCode(t.name));
                 if (placement)
                 {
@@ -375,14 +375,14 @@ namespace SashaRX.MeshLab
                 AddMesh(t.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null);
                 AddMesh(t.TryGetComponent<SkinnedMeshRenderer>(out var skinned) ? skinned.sharedMesh : null);
                 if (!t.TryGetComponent<Renderer>(out var renderer)) return;
-                foreach (var material in renderer.sharedMaterials) Add(material != null ? material.GetInstanceID() : 0);
+                foreach (var material in renderer.sharedMaterials) Add(material != null ? material.SessionId() : 0);
             }
 
             // A mesh and its revision (dirty count, vertex count, bounds: all cheap to read), so a second edit of a dirty mesh or one
             // the Mesh API made without marking it counts too.
             void AddMesh(Mesh mesh)
             {
-                Add(mesh != null ? mesh.GetInstanceID() : 0);
+                Add(mesh != null ? mesh.SessionId() : 0);
                 Add(mesh != null ? PivotMove.Stamp(mesh) : 0);
             }
         }
