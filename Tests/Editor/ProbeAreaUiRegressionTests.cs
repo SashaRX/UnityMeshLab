@@ -54,8 +54,7 @@ namespace SashaRX.MeshLab.Tests
                 string areaFile = ProbeDraft.PathFor(ProbeAreaSet.Folder, firstPath);
                 string draftFile = ProbeDraft.PathFor(ProbeDraft.Folder, firstPath);
                 if (File.Exists(areaFile)) File.Delete(areaFile);
-                string pending = ProbeAreaSet.PendingPath(ProbeAreaSet.LocalFolder, firstPath);
-                if (File.Exists(pending)) File.Delete(pending);
+                ProbeAreasLostTests.DeleteLocalFiles(firstPath);
                 if (File.Exists(draftFile)) File.Delete(draftFile);
             }
             if (sceneFolder != null) AssetDatabase.DeleteAsset(sceneFolder);
@@ -298,6 +297,96 @@ namespace SashaRX.MeshLab.Tests
             tool.ReadVolumeProblem();
             Assert.IsNull(VolumeProblem(), "Without a Volume that is on there is nothing to read");
             Assert.AreEqual("Something else", tool.StatusText);
+        }
+
+        // The areas' file goes while the tab is open (changes discarded in version control): the tab says so in every step and
+        // puts them back in one Undo step.
+        [Test]
+        public void AreasThatLeftTheProjectAreOfferedAndPutBack()
+        {
+            LoseTheStreet();
+            Assert.IsEmpty(tool.Areas().areas);
+            Assert.That(tool.StatusText, Does.Contain("gone from the project's files"));
+            Assert.AreEqual(UiState.Warning, StateOfAreas());
+            Assert.AreEqual("1 area to restore", tool.StepState(LightProbesTool.Step.Areas));
+            Assert.AreEqual(LightProbesNext.Kind.Areas, Next());
+
+            Undo.IncrementCurrentGroup();
+            tool.RestoreAreas();
+            Undo.IncrementCurrentGroup();
+            tool.ReadLostAreas();
+            Assert.AreEqual("Street", tool.Areas().areas.Single().name);
+            Assert.AreEqual(UiState.Ok, StateOfAreas());
+            Assert.AreEqual(LightProbesNext.Kind.Calculate, Next());
+            Assert.AreEqual("Street", ProbeAreaSet.Load(firstPath).areas.Single().name, "In the project's file again");
+
+            Undo.PerformUndo();
+            tool.TakeUndo();
+            tool.ReadLostAreas();
+            Assert.IsEmpty(tool.Areas().areas, "One step takes them out");
+            Assert.AreEqual(UiState.Warning, StateOfAreas(), "and has them offered again");
+            Assert.That(tool.StatusText, Does.Contain("Step 1 offers them back"));
+            Assert.AreEqual("Street", ProbeAreaSet.Load(firstPath).LostNow().Single().name);
+            Undo.PerformRedo();
+            tool.TakeUndo();
+            tool.ReadLostAreas();
+            Assert.AreEqual("Street", tool.Areas().areas.Single().name);
+            Assert.AreEqual(UiState.Ok, StateOfAreas());
+            Assert.IsNull(ProbeAreaSet.Load(firstPath).Lost);
+        }
+
+        [Test]
+        public void AreasLeftOutAreNotOfferedAgain()
+        {
+            LoseTheStreet();
+            tool.LeaveLostAreas();
+            tool.ReadLostAreas();
+            Assert.AreEqual(UiState.Skipped, StateOfAreas());
+            Assert.AreEqual(LightProbesNext.Kind.Calculate, Next());
+            Assert.IsNull(ProbeAreaSet.Load(firstPath).Lost);
+        }
+
+        [Test]
+        public void TheWordsOfALossStayWithItsScene()
+        {
+            LoseTheStreet();
+            Assert.That(tool.StatusText, Does.Contain("gone from the project's files"));
+            NewScene();
+            tool.ReadLostAreas();
+            Assert.That(tool.StatusText ?? "", Does.Not.Contain("gone from the project's files"));
+            Assert.AreEqual(UiState.Skipped, StateOfAreas());
+        }
+
+        // The scene opened with another file in the project than this computer knew: said by the first read too.
+        [Test]
+        public void AreasReplacedWhileTheTabWasClosedAreSaid()
+        {
+            tool.Areas().areas.Add(new ProbeArea { name = "Street", kind = ProbeAreaKind.Street });
+            tool.Areas().Save();
+            File.WriteAllText(ProbeDraft.PathFor(ProbeAreaSet.Folder, firstPath), JsonUtility.ToJson(new ProbeAreaSet { scenePath = firstPath }, true));
+            NewScene();
+            tool.ReadLostAreas();
+            SceneManager.SetActiveScene(SceneManager.GetSceneByPath(firstPath));
+            tool.ReadLostAreas();
+            Assert.IsEmpty(tool.Areas().areas);
+            Assert.That(tool.StatusText, Does.Contain("Those known here before are kept"));
+        }
+
+        UiState? StateOfAreas() => tool.StateOf(LightProbesTool.Step.Areas, false);
+
+        LightProbesNext.Kind Next()
+        {
+            ProbeStructureIntegrationFixture.Invoke(tool, "ReadNext");
+            return ProbeStructureIntegrationFixture.Get<LightProbesNext.Kind>(tool, "next");
+        }
+
+        void LoseTheStreet()
+        {
+            tool.Areas().areas.Add(new ProbeArea { name = "Street", kind = ProbeAreaKind.Street });
+            tool.Areas().Save();
+            File.Delete(ProbeDraft.PathFor(ProbeAreaSet.Folder, firstPath));
+            ProbeStructureIntegrationFixture.Invoke(tool, "TakeAreasFromDisk");
+            tool.ReadLostAreas();
         }
 
         string VolumeProblem() => ProbeStructureIntegrationFixture.Get<string>(tool, "volumeProblem");

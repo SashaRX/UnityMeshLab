@@ -19,7 +19,7 @@ namespace SashaRX.MeshLab
     {
         // Calculate: the rooms, then the open space around them. The values are saved: OpenSpace, a step of its own once, is shown
         // as Calculate.
-        enum Step { Areas, Calculate, Draft, Bake, Groups, OpenSpace }
+        internal enum Step { Areas, Calculate, Draft, Bake, Groups, OpenSpace }
 
         static readonly string[] KindNames = { "Street", "Rooms", "Exclude", "Volume" };
         static readonly string[] KindHelp =
@@ -77,6 +77,12 @@ namespace SashaRX.MeshLab
                 areaRows = null;
                 missingObjects = null;
                 (volumeProblem, volumeProblemOf) = (null, null);
+                (lostAreas, lostWords) = (null, null);
+                if (areas.ReplacedKept)
+                    SetStatus(AreasReplaced, false);
+                // Said of the areas shown until now.
+                else if (status == AreasGone || status == AreasBack || status == AreasReplaced)
+                    SetStatus(resultLine, false);
             }
             // Made before any edit: the first step undoes to the areas as they are now.
             if (areasUndo == null && IsActive)
@@ -102,7 +108,7 @@ namespace SashaRX.MeshLab
             Areas();
             ForgetZones();
             SceneView.RepaintAll();
-            SetStatus("The areas of this scene were changed in the project's files and are read again.", false);
+            SetStatus(areas.LossFound ? AreasGone : areas.ReplacedKept ? AreasReplaced : AreasReadAgain, false);
         }
 
         // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
@@ -131,9 +137,14 @@ namespace SashaRX.MeshLab
         // An Undo or a Redo of an edit of the areas: they are saved and read again as after the edit itself.
         void UndoAreas()
         {
-            if (areas == null || areasUndo == null || areasScene != SceneManager.GetActiveScene() || !areasUndo.Restore(areas))
+            if (areas == null || areasUndo == null || areasScene != SceneManager.GetActiveScene())
+                return;
+            bool taken = areas.LostIsTaken;
+            if (!areasUndo.Restore(areas))
                 return;
             areasUndone = true;
+            if (taken != areas.LostIsTaken)
+                SetStatus(taken ? AreasGone : AreasBack, false);
             ChooseArea(ChosenArea(areas));
             missingObjects = null;
             SaveAreas();
@@ -462,6 +473,68 @@ namespace SashaRX.MeshLab
             SceneView.RepaintAll();
         }
 
+        // ── Areas the project lost ──
+
+        // What this computer still has of them and the scene does not (ProbeAreaSet.LostNow), and the words of it. Read once a
+        // frame on Layout; null: nothing to offer.
+        List<ProbeArea> lostAreas;
+        string lostWords;
+        const string AreasReadAgain = "The areas of this scene were changed in the project's files and are read again.";
+        const string AreasReplaced = AreasReadAgain + " Those known here before are kept in Library/MeshLab/ProbeAreas.";
+        const string AreasGone = "The areas of this scene are gone from the project's files. Step 1 offers them back.";
+        const string AreasBack = "The lost areas are back in the project. Commit the file in " + ProbeAreaSet.ProjectFolder + ", so that version control keeps them.";
+
+        internal void ReadLostAreas()
+        {
+            var set = Areas();
+            var lost = set.LostNow();
+            (lostAreas, lostWords) = lost.Count > 0 ? (lost, LostWords(lost.Select(area => area.name).ToList(), set.Lost.KeptAt.ToLocalTime())) : (null, null);
+        }
+
+        internal static string LostWords(IReadOnlyCollection<string> names, DateTime kept) =>
+            $"Areas of this scene are gone from the project: their file in {ProbeAreaSet.ProjectFolder} was deleted or damaged, its changes were discarded in version "
+            + $"control, or this branch does not have it. This computer still has {MeshValidation.Plural(names.Count, "area", "areas")} as of "
+            + $"{kept.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}: {string.Join(", ", names.Take(MissingShown))}"
+            + (names.Count > MissingShown ? $" and {names.Count - MissingShown} more." : ".");
+
+        void DrawLostAreas()
+        {
+            if (lostAreas == null)
+                return;
+            UiStatus.Message(UiState.Warning, lostWords);
+            using (new EditorGUILayout.HorizontalScope())
+            {
+                if (UiActions.Button("Restore Areas", "Puts them back into the list and into the project's file; the areas drawn since stay. Undo (Ctrl+Z) takes them "
+                        + "out again.", UiRole.Apply))
+                    Later(RestoreAreas);
+                if (UiActions.Button("Don't Restore", "Goes on without them and does not offer them again. The copy stays on this computer, in "
+                        + "Library/MeshLab/ProbeAreas."))
+                    Later(LeaveLostAreas);
+            }
+        }
+
+        internal void RestoreAreas()
+        {
+            var set = Areas();
+            // Another scene since the click, or the areas came back by themselves.
+            if (set.LostNow().Count == 0)
+                return;
+            int had = set.areas.Count;
+            set.TakeLost();
+            ChooseArea(Mathf.Clamp(had, 0, set.areas.Count - 1));
+            missingObjects = null;
+            // Said before the save: one that fails has its own words.
+            SetStatus(AreasBack, false);
+            AreasChanged("Restore the lost areas");
+        }
+
+        internal void LeaveLostAreas()
+        {
+            Areas().LeaveLost();
+            SetStatus("Goes on without the lost areas.", false);
+            RequestRepaint?.Invoke();
+        }
+
         // ── Areas ──
 
         const string HierarchyRoomsFold = "LightProbes.HierarchyRooms", GeometryRoomsFold = "LightProbes.GeometryRooms";
@@ -481,6 +554,7 @@ namespace SashaRX.MeshLab
             if (string.IsNullOrEmpty(set.scenePath))
                 UiStatus.Line(UiState.Warning, "This scene was never saved, so its areas are only in memory. Save the scene to keep them.",
                     "Until the scene is saved they go when another scene is opened, the window closes, Play starts or scripts compile.");
+            DrawLostAreas();
             UiSection.Draw("New area", DrawNewArea, "An area of the objects selected in the Hierarchy; none selected: an empty area");
             if (set.areas.Count > 0)
                 DrawAreasOf(set);

@@ -27,6 +27,7 @@ namespace SashaRX.MeshLab
             {
                 ReadPipelineOnFocus();
                 TakeAreasFromDisk();
+                ReadLostAreas();
                 ReadVolumeProblem();
                 ReadHeader();
                 ReadNext();

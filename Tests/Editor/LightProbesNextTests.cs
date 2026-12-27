@@ -19,6 +19,7 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void AVolumeWithoutBoundsComesBeforeTheCalculationOnly()
         {
+            Assert.AreEqual(LightProbesNext.Kind.Areas, Of(new LightProbesNext.Facts { areasLost = true, volumeEmpty = true }), "areas the project lost come before all");
             var facts = new LightProbesNext.Facts { volumeEmpty = true };
             Assert.AreEqual(LightProbesNext.Kind.Volume, Of(facts));
             Assert.That(LightProbesNext.Words(LightProbesNext.Kind.Volume, facts), Does.Contain("Add Box").And.Contain("step 1"));
