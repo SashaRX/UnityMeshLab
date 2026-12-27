@@ -111,6 +111,7 @@ The mark **UV quality** over the canvas rates the layout you look at, LOD0 too, 
 With two meshes or more a list stands at the right of the canvas. As it comes, all meshes share one layout: right for a model that is one object.
 
 - To see one mesh, click its name. Click again for all of them.
+- To make the UVs of one mesh alone, click its name and press **Make Selected Only** under the main button. The other meshes keep the UVs they have. Meshes you select in the **Hierarchy** work too, when none is picked in the list. While all share one layout, the mesh is packed over the whole square and can lie over the others there: right for a try, or when only this mesh needs new UVs and gets a lightmap of its own.
 - To give each mesh a layout over the whole square, tick **Atlas per mesh** and make the UVs again. It takes a lightmap for each mesh, and one mesh can be made again without the others. Good for a building of large pieces.
 - To leave a mesh as it is, take its tick off: it keeps the UVs it has. Do this with **Atlas per mesh** on. In a shared layout the ticked meshes would be packed over the one left out.
 
@@ -125,7 +126,7 @@ If LOD0 was laid out for lightmaps by hand in the 3D program, the tab can give t
 
 ## Change a setting afterwards
 
-Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings.
+Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings. After **Make Selected Only** or ↻ it speaks of the mesh just made: the others keep what the settings before gave them.
 
 A run begins by dropping the new UVs of the meshes it works on. Cancel it, and they are gone too if you had not saved them. The line then says "Cancelled: nothing new was made. The new UV2 made before, not saved, is gone too." Save first if the result before was good.
 
@@ -179,6 +180,7 @@ The next import of the model takes the tried UVs away. They are only on your com
 | **Its own** | Default. Unity bakes every LOD into a place of its own. The safe choice. |
 | **LOD0's** | Only LOD0 is baked, the others show its lightmap. Saves lightmap memory. Needs Bakery or a script that gives LOD0's lightmap to the others: Unity alone does not. |
 | **Make Lightmap UVs** | Makes the layout from LOD0 and lays it on the other LODs, with the settings of Fine-tuning. A number after it, as in "(2 / 5)", says how many meshes are ticked in the list. You can go on using Unity meanwhile. |
+| **Make Selected Only** | For a model of two meshes or more: makes the UVs of one mesh with its LODs, the others keep theirs. It takes the mesh you clicked in the list at the right, or the ones selected in the Hierarchy; its name stands on the button. Copies of the mesh take its UVs too. Off until a mesh is selected. While all share one layout, a mesh made alone can lie over the others: the line under the button says so. |
 | **Save UV2 into FBX** | Writes the UVs into the model's FBX, of every mesh that has new ones, ticked or not. Asks first. It is the same save as **Overwrite FBX**, so it also writes what other tabs changed on this model. |
 | **Save UV2 (Sidecar)** | Stands here instead when Sidecar UV2 Mode is on in Project Settings. Keeps the UVs in a file beside the FBX and puts them on the model at each import. Takes every mesh that has new ones, ticked or not. The FBX is not changed. |
 | **Fine-tuning** | Fold with the five steps of the run and their settings, closed at first. The next two tables are about it. |
@@ -277,7 +279,7 @@ The list at the right of the canvas, for a model of two meshes or more. Up and D
 | **Show its LODs** | The arrow before a mesh. It opens the levels of the mesh, each with a tick of its own. |
 | **Work on this mesh** | The tick before a mesh. With it a run works on this mesh and its LODs. Without it the mesh keeps the UVs it has. A dash means that only some of its LODs are ticked: a click ticks them all. |
 | **Work on this LOD** | The tick before one level of a mesh. Without it this level keeps the UVs it has. |
-| **↻** | Makes this mesh again. While all share one layout, it asks: a mesh packed alone would lie over the others. |
+| **↻** | Makes this mesh again. While all share one layout, it offers to make the whole model instead: a mesh packed alone would lie over the others. To do that all the same, press **Make Selected Only**. |
 
 A click on a name shows that mesh alone.
 
