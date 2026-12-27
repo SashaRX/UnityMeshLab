@@ -531,6 +531,28 @@ namespace SashaRX.MeshLab.Tests
             StringAssert.Contains("not saved", (string)applied["next"]);
         }
 
+        // All else, including the number, still matches. Only the session differs or predates the marker.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AScenePreviewRequiresThisEditorSession(bool legacy)
+        {
+            var crate = Crate("SM_CommandCrate");
+            var preview = Asked("prepare.preview", "{\"models\": [\"scene:SM_CommandCrate\"], " + OnlyColliders + "}");
+            Assert.AreEqual("done", preview["state"], Said(preview));
+            string path = CommandRuns.FileOf((string)preview["run"]);
+            var record = JsonText.ParseObject(File.ReadAllText(path));
+            var kept = (Dictionary<string, object>)record["kept"];
+            Assert.IsTrue(Guid.TryParseExact((string)kept["scene_session"], "N", out _));
+            if (legacy) kept.Remove("scene_session");
+            else kept["scene_session"] = Guid.Empty.ToString("N");
+            File.WriteAllText(path, JsonText.Write(record));
+
+            var result = Asked("prepare.apply", "{\"preview\": \"" + preview["run"] + "\"}");
+            Assert.AreEqual("refused", result["state"], Said(result));
+            StringAssert.Contains("editor session", (string)result["error"]);
+            Assert.AreEqual(0, crate.GetComponentsInChildren<Collider>(true).Length);
+        }
+
         [Test]
         public void AnObjectChangedSinceItsPreviewIsNotPrepared()
         {

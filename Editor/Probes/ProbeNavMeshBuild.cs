@@ -96,6 +96,9 @@ namespace SashaRX.MeshLab
         }
 
 #if MESHLAB_AI_MODULE
+        // A detached successful build still owns its data. A test must distinguish it from a leak.
+        internal static bool Keeps(NavMeshData data) => kept.Exists(entry => entry.data == data);
+
         static void SceneClosed(Scene closed)
         {
             for (int i = kept.Count - 1; i >= 0; i--)

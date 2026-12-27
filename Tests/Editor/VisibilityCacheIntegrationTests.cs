@@ -195,18 +195,30 @@ namespace SashaRX.MeshLab.Tests
             for (int i = 0; i < count; i++) yield return null;
         }
 
+        // Editor updates in batch mode can take microseconds. Workers and file IO need elapsed time.
+        static IEnumerator Until(Func<bool> ready, string operation)
+        {
+            double until = EditorApplication.timeSinceStartup + 30;
+            while (!ready())
+            {
+                if (EditorApplication.timeSinceStartup >= until) Assert.Fail("Timed out waiting for " + operation);
+                yield return null;
+            }
+        }
+
         // The preview advanced from the editor update until it shows a walking and its places for the settings.
-        IEnumerator Show(VisibilityPlacePreview shown, VisibilitySettings settings, Action<bool> readFromScenes = null, int frames = 6000)
+        IEnumerator Show(VisibilityPlacePreview shown, VisibilitySettings settings, Action<bool> readFromScenes = null)
         {
             bool read = false;
-            for (int i = 0; i < frames; i++)
+            double until = EditorApplication.timeSinceStartup + 30;
+            while (EditorApplication.timeSinceStartup < until)
             {
                 shown.Step(settings);
                 read |= shown.Reading;
                 if (!shown.Busy && shown.Shows(settings)) break;
                 yield return null;
             }
-            Assert.IsTrue(shown.Shows(settings), "The places are shown: " + shown.Error);
+            Assert.IsTrue(!shown.Busy && shown.Shows(settings), "The places are shown: " + shown.Error);
             readFromScenes?.Invoke(read);
         }
 
@@ -295,8 +307,7 @@ namespace SashaRX.MeshLab.Tests
                 stateType.GetField("settings").SetValue(state, settings);
                 stateType.GetField("showEyes").SetValue(state, true);
                 var tabPreview = (VisibilityPlacePreview)typeof(VisibilityTool).GetField("preview", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(tab);
-                for (int i = 0; i < 6000 && !(tabPreview.Shows(settings) && !tabPreview.Busy); i++) yield return null;
-                Assert.IsTrue(tabPreview.Shows(settings), "The tab reads the places: " + tabPreview.Error);
+                yield return Until(() => tabPreview.Shows(settings) && !tabPreview.Busy, "the tab to show places");
                 var walking = tabPreview.Walking;
                 int drops = VisibilityWalkingCache.Drops;
 
@@ -465,11 +476,11 @@ namespace SashaRX.MeshLab.Tests
                 string.Join(", ", kept.regions.Select(r => r.scene)));
 
             string file = VisibilityWalkingCache.FileOf(VisibilityWalkingCache.ScenesStamp(), Key(settings));
-            for (int i = 0; i < 600 && !System.IO.File.Exists(file); i++) yield return null;
+            yield return Until(() => System.IO.File.Exists(file), "the walking file");
             Assert.IsTrue(System.IO.File.Exists(file), "The walking is written for the scene under its new path.");
             var load = VisibilityWalkingCache.Load(Key(settings));
             Assert.IsNotNull(load);
-            for (int i = 0; i < 600 && !load.IsCompleted; i++) yield return null;
+            yield return Until(() => load.IsCompleted, "the walking file to load");
             Assert.IsNotNull(load.Result, "Read back from its file.");
             Assert.IsTrue(load.Result.fromDisk);
             Assert.AreEqual(hash, Hash(load.Result), "The same walking from the file.");
@@ -478,7 +489,7 @@ namespace SashaRX.MeshLab.Tests
             Undo.RecordObject(wall.transform, "Move the wall");
             wall.transform.position += Vector3.forward;
             yield return Frames(3);
-            for (int i = 0; i < 600 && System.IO.File.Exists(file); i++) yield return null;
+            yield return Until(() => !System.IO.File.Exists(file), "removal of the walking file");
             Assert.IsFalse(System.IO.File.Exists(file), "The file of the scene as saved goes with an unsaved change.");
         }
 
@@ -490,7 +501,7 @@ namespace SashaRX.MeshLab.Tests
             preview = new VisibilityPlacePreview();
             yield return Show(preview, settings);
             string file = VisibilityWalkingCache.FileOf(VisibilityWalkingCache.ScenesStamp(), Key(settings));
-            for (int i = 0; i < 600 && !System.IO.File.Exists(file); i++) yield return null;
+            yield return Until(() => System.IO.File.Exists(file), "the walking file");
             Assert.IsTrue(System.IO.File.Exists(file), "Kept on disk for the saved scene.");
             SessionState.SetString("MeshLab.VisibilityCacheIntegration.Hash", Hash(preview.Walking));
             SessionState.SetString("MeshLab.VisibilityCacheIntegration.Wall", wall.name);
@@ -507,13 +518,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(VisibilityWalkingCache.Find(Key(again)), "Memory does not outlive the reload.");
             var shown = new VisibilityPlacePreview();
             bool read = false;
-            for (int i = 0; i < 6000 && !(shown.Shows(again) && !shown.Busy); i++)
-            {
-                shown.Step(again);
-                read |= shown.Reading;
-                yield return null;
-            }
-            Assert.IsTrue(shown.Shows(again), shown.Error);
+            yield return Show(shown, again, fromScene => read = fromScene);
             Assert.IsFalse(read, "Taken from its file, not read from the scene.");
             Assert.IsTrue(shown.Walking.fromDisk);
             Assert.AreEqual(SessionState.GetString("MeshLab.VisibilityCacheIntegration.Hash", ""), Hash(shown.Walking));

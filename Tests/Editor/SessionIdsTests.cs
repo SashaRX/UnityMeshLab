@@ -182,15 +182,30 @@ namespace SashaRX.MeshLab.Tests
             finally { Forget(); }
         }
 
-        // The record of a preview is a file: its numbers must not name an object of the next session, which nobody was shown.
+        // An empty new table cannot resolve numbers from a previous table.
         [Test]
         public void ANumberOfAnEarlierSessionIsNobodys()
         {
             Forget();
             int earlier = new SessionIds.Table(Key).Number(1);
-            var now = new SessionIds.Table(Key);
-            now.Number(2);
-            Assert.AreEqual(0ul, now.Id(earlier));
+            Assert.AreEqual(0ul, new SessionIds.Table(Key).Id(earlier));
+        }
+
+        // Force the overlap instead of relying on two random starts being different.
+        [Test]
+        public void TheSameNumberCanNameAnotherObjectInAnotherSession()
+        {
+            Forget();
+            try
+            {
+                int earlier = new SessionIds.Table(Key).Number(1);
+                SessionState.SetInt(Key + ".First", earlier);
+                var now = new SessionIds.Table(Key);
+                Assert.AreEqual(0ul, now.Id(earlier));
+                Assert.AreEqual(earlier, now.Number(2));
+                Assert.AreEqual(2ul, now.Id(earlier));
+            }
+            finally { Forget(); }
         }
 
         static void Forget()

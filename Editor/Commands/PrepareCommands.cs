@@ -218,11 +218,24 @@ namespace SashaRX.MeshLab
 
         static bool Plans(PrepareResult result, string step) => result.Steps.Any(s => s.Step.Name == step && s.Changes);
 
+        // A scene number can be reused after restarting the editor. Reloads keep this key.
+        static string SceneSession()
+        {
+            const string key = "SashaRX.UnityMeshLab.Prepare.SceneSession";
+            string session = SessionState.GetString(key, "");
+            if (session.Length != 0) return session;
+            session = Guid.NewGuid().ToString("N");
+            SessionState.SetString(key, session);
+            return session;
+        }
+
         // What Apply holds the project against: the targets with what their run hangs on and what was said of them, the files as
         // they are, and the models it will leave out.
         static void Remember(CommandRun run, Outcome outcome, Dictionary<PrepareTarget, (string files, string recipe)> stamps, IEnumerable<string> files)
         {
             run.Kept["mesh_lab"] = EditorCommands.Version;
+            if (outcome.results.Any(r => r.Changes && !r.BlocksApply && r.Target.SceneObject != null))
+                run.Kept["scene_session"] = SceneSession();
             run.Kept[PrepareAnswers.Files] = files.ToDictionary(f => f, f => (object)StampOf(f));
             run.Kept["targets"] = outcome.results.Where(r => r.Changes && !r.BlocksApply).Select(r => (object)new Dictionary<string, object>
             {
@@ -306,10 +319,13 @@ namespace SashaRX.MeshLab
             if (agreed.Count == 0) throw new CommandRefusedException($"The preview {previewed} has nothing to do: no model would change, or errors stop those that would.");
             var names = run.Arguments.SomeTexts(PrepareAnswers.Models, "all of the preview's");
             var asked = CommandArguments.Take(CommandCatalogue.Find(PreviewId), (Dictionary<string, object>)record["arguments"], new List<string>());
+            var chosen = Chosen(agreed, names);
+            if (chosen.Any(a => a.id != 0) && (!kept.TryGetValue("scene_session", out object session) || session as string != SceneSession()))
+                throw new CommandRefusedException("This scene preview belongs to another or unknown editor session. Preview again.");
             Carry(run, new Consent
             {
                 preview = previewed,
-                agreed = Chosen(agreed, names),
+                agreed = chosen,
                 files = files,
                 leftOut = names.Count == 0 ? (List<object>)kept[LeftOut] : new List<object>(),
                 unmatched = names.Count == 0 && kept.TryGetValue(NoRecipe, out object unmatched) ? unmatched : null,

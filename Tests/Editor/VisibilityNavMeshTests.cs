@@ -184,7 +184,16 @@ namespace SashaRX.MeshLab.Tests
             return places;
         }
 
-        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(data => data.SessionId()).OrderBy(id => id).ToArray();
+        // Compare ownership outside the pool. Never subtract a count: a leak and a missing bake can cancel out.
+        internal static int[] DataIds()
+        {
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive, "A build still owns data.");
+            Assert.LessOrEqual(ProbeNavMeshBuild.Kept, 8);
+            return Resources.FindObjectsOfTypeAll<NavMeshData>().Where(data => !ProbeNavMeshBuild.Keeps(data))
+                .Select(data => data.SessionId()).OrderBy(id => id).ToArray();
+        }
+
+        static int[] AllDataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(data => data.SessionId()).OrderBy(id => id).ToArray();
 
         static (Vector3, Vector3, Vector3, int) TriangleKey(Vector3 a, Vector3 b, Vector3 c, int area)
         {
@@ -405,6 +414,7 @@ namespace SashaRX.MeshLab.Tests
         {
             ProbeNavMeshBuild.ForgetKept();
             var scene = AddScene("KeptFloor");
+            var before = AllDataIds();
             Floor(scene, Origin);
             var region = new Bounds(Origin, new Vector3(16f, 20f, 16f));
             Physics.SyncTransforms();
@@ -418,7 +428,10 @@ namespace SashaRX.MeshLab.Tests
                 second.Select(t => TriangleKey(t.a, t.b, t.c, t.source)).ToArray());
             Assert.AreEqual(1, ProbeNavMeshBuild.Kept, "The kept data is taken and kept again, not added to.");
             Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
-            ProbeNavMeshBuild.ForgetKept();
+            Assert.AreEqual(before.Length + 1, AllDataIds().Length);
+            Assert.IsTrue(EditorSceneManager.CloseScene(scene, true));
+            Assert.AreEqual(0, ProbeNavMeshBuild.Kept);
+            CollectionAssert.AreEqual(before, AllDataIds(), "Closing the scene releases the retained data.");
         }
 
         [Test]

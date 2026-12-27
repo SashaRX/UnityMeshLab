@@ -132,7 +132,8 @@ namespace SashaRX.MeshLab.Tests
 
                 workflow.GetFillModes().Single(mode => mode.name == "Validation").drawCallback(canvas, 0, 0, 32, mesh, entry);
                 Assert.AreEqual(drawn, canvas.DrawBufferRevision, "the check is not in yet: nothing was painted");
-                for (int frame = 0; frame < 600 && repaints == 0; frame++) yield return null;
+                double until = UnityEditor.EditorApplication.timeSinceStartup + 15;
+                while (repaints == 0 && UnityEditor.EditorApplication.timeSinceStartup < until) yield return null;
 
                 Assert.AreEqual(1, repaints);
                 Assert.AreNotEqual(drawn, canvas.DrawBufferRevision, "the 3D layer keeps the picture without the fill");

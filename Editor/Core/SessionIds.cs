@@ -3,7 +3,7 @@
 // scene handle. Unity 6.4 names an object by a 64-bit EntityId and a scene by a SceneHandle, and later versions refuse
 // every call that takes or gives an int: there an object or a scene gets the next free number when it is first asked for.
 // The numbers last as long as Unity's own: over a reload of the scripts (SessionState), until the editor is closed. Each
-// session counts from a random one, so a number an earlier session left in a file (the record of a preview) is nobody's.
+// session counts from a random one. Ranges can overlap, so saved scene previews also check the editor session.
 
 using UnityEditor;
 using UnityEngine;

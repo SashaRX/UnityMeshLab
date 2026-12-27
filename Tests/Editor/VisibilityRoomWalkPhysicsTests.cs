@@ -156,7 +156,7 @@ namespace SashaRX.MeshLab.Tests
         static ProbeNavMeshCapture.Agent Agent(float height = 1f) =>
             ProbeNavMeshCapture.AgentFor(new ProbeOutdoorSettings { PoseHeight = height });
 
-        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(d => d.SessionId()).OrderBy(id => id).ToArray();
+        static int[] DataIds() => VisibilityNavMeshTests.DataIds();
 
         static List<(Vector3, Vector3, Vector3, int)> WorldTriangles()
         {
@@ -173,8 +173,8 @@ namespace SashaRX.MeshLab.Tests
 
         void AssertNavigationUnchanged(int[] ids, List<(Vector3, Vector3, Vector3, int)> triangles)
         {
-            CollectionAssert.AreEqual(ids, DataIds(), "Every temporary NavMeshData must be destroyed, including rejected room builds.");
             CollectionAssert.AreEquivalent(triangles, WorldTriangles(), "Registered world triangles and areas must remain unchanged.");
+            CollectionAssert.AreEqual(ids, DataIds(), "Every temporary NavMeshData must be destroyed, including rejected room builds.");
             foreach (var bake in bakes)
             {
                 Assert.IsTrue(bake.instance.valid, "The authored bake must stay registered.");
