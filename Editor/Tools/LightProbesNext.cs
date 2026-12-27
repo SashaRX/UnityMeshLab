@@ -1,6 +1,6 @@
 // LightProbesNext.cs — what to do next in the Light Probes tab, as one line under the header: the tab's work goes Areas,
 // Calculate, the result into the Draft, the draft written to a group, a bake in Unity, the bake checked and the draft refined
-// from it; a Volume area with no bounds is put right first. LightProbesNext decides the line from a few facts (pure, tested); the tab reads the facts and draws it.
+// from it; areas the project lost are answered for, and a Volume area with no bounds put right, first. LightProbesNext decides the line from a few facts (pure, tested); the tab reads the facts and draws it.
 
 using System.Collections.Generic;
 using UnityEditor;
@@ -12,12 +12,14 @@ namespace SashaRX.MeshLab
     // The next thing to do, from what the tab holds now.
     internal static class LightProbesNext
     {
-        internal enum Kind { None, Volume, Calculate, Take, Write, Bake, Check, Refine }
+        internal enum Kind { None, Areas, Volume, Calculate, Take, Write, Bake, Check, Refine }
 
         internal struct Facts
         {
             // A calculation is going on.
             public bool running;
+            // The project lost areas of this scene that this computer still has (ProbeAreaSet.Lost), and the user did not answer.
+            public bool areasLost;
             // The enabled Volume area has no bounds: no calculation starts.
             public bool volumeEmpty;
             // A result stands, of the scene as it was before a change, and whether the draft can take it and took it.
@@ -44,7 +46,11 @@ namespace SashaRX.MeshLab
             if (facts.draftProbes == 0 && facts.hasResult && !facts.stale)
                 return Kind.None;
             if (facts.draftProbes == 0)
+            {
+                if (facts.areasLost)
+                    return Kind.Areas;
                 return facts.volumeEmpty ? Kind.Volume : Kind.Calculate;
+            }
             if (facts.unwritten)
                 return Kind.Write;
             if (facts.probeVolumes)
@@ -60,6 +66,8 @@ namespace SashaRX.MeshLab
         {
             switch (kind)
             {
+                case Kind.Areas:
+                    return "Next: Restore Areas in step 1, or Don't Restore. This scene's areas are gone from the project, and Calculate would go without them.";
                 case Kind.Volume:
                     return "Next: Add Box to the Volume area in step 1, or untick the area. Until then Calculate does not start: the Volume has no bounds.";
                 case Kind.Calculate:
@@ -199,6 +207,7 @@ namespace SashaRX.MeshLab
             var facts = new LightProbesNext.Facts
             {
                 running = Calculating,
+                areasLost = lostAreas != null,
                 volumeEmpty = volumeProblem != null,
                 hasResult = result != null,
                 stale = result != null && sceneChanged,
@@ -235,6 +244,7 @@ namespace SashaRX.MeshLab
         {
             switch (kind)
             {
+                case LightProbesNext.Kind.Areas:
                 case LightProbesNext.Kind.Volume: return Step.Areas;
                 case LightProbesNext.Kind.Calculate: return Step.Calculate;
                 case LightProbesNext.Kind.Take:
