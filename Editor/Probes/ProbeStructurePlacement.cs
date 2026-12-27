@@ -1504,7 +1504,7 @@ namespace SashaRX.MeshLab
             var was = Leaks(before, objects);
             float threshold = new ProbeLayoutSettings().LeakThreshold;
             var score = new Dictionary<ProbeCandidate, Harm>();
-            var now = new Dictionary<ProbeReceiver, (bool inside, float leak)>(PlaceComparer.Instance);
+            var now = new Dictionary<ProbeReceiver, (bool inside, float leak)>(ProbeReceiver.SamePlace.Instance);
             int i = 0;
             foreach (var (receiver, inside, leak, _) in after.Problems)
             {
@@ -1557,22 +1557,14 @@ namespace SashaRX.MeshLab
         // A measure's player places that are problems, by position: inside the probes or not, the light from behind a wall.
         private static Dictionary<ProbeReceiver, (bool inside, float leak)> Leaks(ProbeQualityReport quality, bool objects)
         {
-            var leaks = new Dictionary<ProbeReceiver, (bool inside, float leak)>(PlaceComparer.Instance);
+            var leaks = new Dictionary<ProbeReceiver, (bool inside, float leak)>(ProbeReceiver.SamePlace.Instance);
             foreach (var problem in quality.Problems.Where(problem => objects || !problem.receiver.IsObject))
                 leaks[problem.receiver] = (problem.inside, problem.leak);
             return leaks;
         }
 
         // The light from behind a wall of a receiver that is no problem of a measure.
-        private static float Slight(ProbeQualityReport quality, ProbeReceiver receiver) => quality.Slight.TryGetValue(receiver.position, out float leak) ? leak : 0f;
-
-        // Player places compared by position alone: the two measures build their own receivers.
-        private sealed class PlaceComparer : IEqualityComparer<ProbeReceiver>
-        {
-            public static readonly PlaceComparer Instance = new PlaceComparer();
-            public bool Equals(ProbeReceiver a, ProbeReceiver b) => ExactVector3Comparer.Instance.Equals(a.position, b.position);
-            public int GetHashCode(ProbeReceiver receiver) => ExactVector3Comparer.Instance.GetHashCode(receiver.position);
-        }
+        private static float Slight(ProbeQualityReport quality, ProbeReceiver receiver) => quality.Slight.TryGetValue(receiver, out float leak) ? leak : 0f;
 
         // A place that got worse, against the referee's probes its blend reads through a wall, those put for another place:
         // each by its weight there, at most the growth.

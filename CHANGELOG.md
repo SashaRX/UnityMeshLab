@@ -349,7 +349,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: a collider of another object of the same prefab was named as the model's.
 - Visibility: opening another scene beside the level and closing it again left the result out of date for good.
 - Light Probes: less light from behind walls in rooms by a street. Many places each lit a little through a wall by one and the same probe now get one probe among them; before, each was looked at alone and left as it was.
-- Light Probes: objects no longer take their light from behind a wall where a probe can stand beside them. A column of a facade, a radiator or a window that took more than a quarter of its light through a wall gets a probe on its own side of it, kept only if it does more good than harm. A probe put to mend light is also held to every place it lights a little, not only to those it lights a lot.
+- Light Probes: objects take less of their light from behind a wall. A column of a facade, a radiator or a window that took more than a quarter of its light through a wall gets a probe on its own side of it, kept only if it does more good than harm. A probe put to mend light is also held to every place it lights a little, not only to those it lights a lot.
 - Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.
 - xatlas-unity, a library of the editor, was copied into players' builds.
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.

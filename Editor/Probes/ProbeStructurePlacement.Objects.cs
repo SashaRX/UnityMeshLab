@@ -46,12 +46,13 @@ namespace SashaRX.MeshLab
             return put.Count;
         }
 
-        // The nearest free spot round an object's point, at its height, that the point sees past its own surfaces; of those as
-        // far off the one furthest from any surface.
+        // The nearest free spot round an object's point, at its height, that the point sees past its own surfaces, none out of the
+        // calculation's volume for an object in it; of those as far off the one furthest from any surface.
         private static bool AirBeside(ProbeReceiver receiver, ProbeAirField air, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
             ProbeOutdoorSettings settings, out Vector3 spot)
         {
             spot = receiver.position;
+            bool within = !air.Surface.InExcluded(receiver.position);
             foreach (float reach in ObjectReach)
             {
                 float widest = -1f;
@@ -59,7 +60,7 @@ namespace SashaRX.MeshLab
                 {
                     float angle = i * 2f * Mathf.PI / ObjectDirections;
                     var at = receiver.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * reach;
-                    if (air.Surface.InExcludedArea(at) || ProbeQuality.Wall(geometry, barrier, receiver.position, at, receiver.own, out _)
+                    if ((within ? air.Surface.InExcluded(at) : air.Surface.InExcludedArea(at)) || ProbeQuality.Wall(geometry, barrier, receiver.position, at, receiver.own, out _)
                         || !geometry.IsFree(at, settings.MinClearance))
                         continue;
                     float clearance = geometry.Nearest(at, 2f, out var surface) ? surface.distance : 2f;

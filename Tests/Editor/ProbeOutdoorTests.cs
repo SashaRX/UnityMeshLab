@@ -1494,6 +1494,50 @@ namespace SashaRX.MeshLab.Tests
                 default, candidates, true), "the object's light got better with it");
         }
 
+        // An object at the edge of the calculation's volume: its probe stays inside, though the air outside is as free.
+        [Test]
+        public void AnObjectsProbeStaysInTheCalculationsVolume()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out int ground);
+            scene.Box(new Vector3(19f, 0f, 20.5f), new Vector3(19.6f, 4f, 21f), ground);
+            var geometry = scene.Build();
+            var volume = new List<ProbeTurnedBox> { new ProbeBox(new Vector3(5f, -1f, 5f), new Vector3(20f, 10f, 35f)) };
+            var surface = ProbeOutdoorSurface.Build(geometry, Region, null, null, settings, CancellationToken.None, null, volume);
+            var air = ProbeAirField.Build(surface, null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(19.9f, 2f, 20f), name = "Lamp" }, true, .9f, 3));
+            var candidates = new List<ProbeCandidate>();
+
+            Assert.AreEqual(1, ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, candidates));
+            Assert.LessOrEqual(candidates[0].position.x, 20f);
+        }
+
+        // Two objects that take their light at one point, and a player's place there: each is held against itself in the two
+        // measures, so the probe that helped one of them stays whatever the others' light is.
+        [Test]
+        public void ReceiversOfOnePointAreHeldEachAgainstItself()
+        {
+            var point = new Vector3(0f, 1.4f, 0f);
+            ProbeReceiver Of(string name) => new ProbeReceiver { position = point, name = name };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((Of("Lamp"), true, .6f, 3));
+            before.Problems.Add((Of("Crate"), true, .2f, 3));
+            before.Slight[Of(null)] = .09f;
+            before.Slight[Of("Box")] = .01f;
+            var after = new ProbeQualityReport();
+            after.Problems.Add((Of("Lamp"), true, .28f, 3));
+            after.Problems.Add((Of("Crate"), true, .15f, 3));
+            after.Problems.Add((Of(null), true, .15f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(.3f, 1.4f, 0f), found = new Vector3(5f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[2].receiver] = new List<(Vector3, float)> { (probe.position, .15f) };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, .5f)), null, null,
+                default, new[] { probe }, true);
+
+            Assert.AreEqual(0, takenBack, "the lamp .6 to .28; the player's place only .09 to .15");
+        }
+
         // A shore: the water's surface, one-sided, over the low probe of a place that stands over it. The probe goes up over the
         // water, still under the place; a later round leaves the places inside alone and puts no probe where one stands.
         [Test]
@@ -1624,7 +1668,7 @@ namespace SashaRX.MeshLab.Tests
             ProbeReceiver Room(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = "Area_4_5" };
             var before = new ProbeQualityReport();
             before.Problems.Add((Room(2f), true, .4f, 3));
-            before.Slight[Room(0f).position] = threshold * .9f;
+            before.Slight[Room(0f)] = threshold * .9f;
             var after = new ProbeQualityReport();
             after.Problems.Add((Room(0f), true, threshold * 1.5f, 3));
             after.Problems.Add((Room(2f), true, .4f, 3));
@@ -1646,7 +1690,7 @@ namespace SashaRX.MeshLab.Tests
             var before = new ProbeQualityReport();
             before.Problems.Add((At(0f), true, .79f, 3));
             var after = new ProbeQualityReport();
-            after.Slight[At(0f).position] = .07f;
+            after.Slight[At(0f)] = .07f;
             var probe = new ProbeCandidate { position = new Vector3(0f, 1.4f, .3f), found = new Vector3(0f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
             for (int i = 1; i <= 10; i++)
             {
