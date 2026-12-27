@@ -126,7 +126,7 @@ If LOD0 was laid out for lightmaps by hand in the 3D program, the tab can give t
 
 ## Change a setting afterwards
 
-Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings.
+Change it and press **Make Lightmap UVs** again: each run starts from the model's file, not from the last result. The line under the button says "The settings changed since" as long as the result is older than the settings. After **Make Selected Only** or ↻ it speaks of the mesh just made: the others keep what the settings before gave them.
 
 A run begins by dropping the new UVs of the meshes it works on. Cancel it, and they are gone too if you had not saved them. The line then says "Cancelled: nothing new was made. The new UV2 made before, not saved, is gone too." Save first if the result before was good.
 

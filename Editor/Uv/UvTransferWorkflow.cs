@@ -433,6 +433,8 @@ namespace SashaRX.MeshLab
             canvas.OnDoubleClickShell = FocusSceneViewOnSpot;
             canvas.PreviewReady -= PickAwaitedSceneSpot;
             canvas.PreviewReady += PickAwaitedSceneSpot;
+            ForgetSelectedObjects();
+            SelectionChanges(ForgetSelectedObjects, true);
             importChangesRead = false;
             UpdateSelectedSidecar();
             ReadSettings();
@@ -450,6 +452,7 @@ namespace SashaRX.MeshLab
             fillData.Stop();
             sceneSpotAwaited = null;
             if (canvas != null) canvas.PreviewReady -= PickAwaitedSceneSpot;
+            SelectionChanges(ForgetSelectedObjects, false);
         }
 
         internal void InvalidateTransferSource(Mesh mesh)

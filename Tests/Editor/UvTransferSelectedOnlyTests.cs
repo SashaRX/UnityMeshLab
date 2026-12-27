@@ -144,6 +144,8 @@ namespace SashaRX.MeshLab.Tests
             Model(false, false, "Door", "Wall");
             CollectionAssert.IsEmpty(Selected());
             Selection.objects = new Object[] { Entry("Wall", 1).renderer.gameObject };
+            // What the tab does when Unity tells of the selection, a moment later than here.
+            Call("ForgetSelectedObjects");
             CollectionAssert.AreEqual(new[] { "Wall" }, Selected());
             ctx.IsolatedMeshGroupKey = "Door";
             CollectionAssert.AreEqual(new[] { "Door" }, Selected());
@@ -159,6 +161,21 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(Blocked());
             Entry("Door", 0).include = false;
             StringAssert.StartsWith("LOD0 of Door is not ticked", Blocked());
+        }
+
+        [Test]
+        public void WithRepackOffTheSelectedMeshNeedsALayoutOfItsOwnAndNoOther()
+        {
+            Model(false, false, "Door", "Wall");
+            typeof(UvTransferWorkflow).GetField("stageRunRepack", Private).SetValue(workflow, false);
+            var door = Entry("Door", 0);
+            var file = door.Baseline ? door.Baseline : door.originalMesh;
+            file.uv2 = file.uv;
+            string Blocked() => (string)Call("SelectedOnlyBlockedBy", Selected());
+            ctx.IsolatedMeshGroupKey = "Door";
+            Assert.IsNull(Blocked(), "Wall, which has none, is not in the run");
+            ctx.IsolatedMeshGroupKey = "Wall";
+            StringAssert.Contains("LOD0 of Wall has no lightmap UV of its own", Blocked());
         }
 
         [UnityTest]
@@ -211,6 +228,54 @@ namespace SashaRX.MeshLab.Tests
             wall.transferredMesh = null;
             Assert.AreEqual(UiState.Warning, Stage(5).State);
             StringAssert.Contains("Wall_LOD1", ResultWords());
+        }
+
+        [UnityTest]
+        public IEnumerator AMeshMadeInPartIsStillNamedAfterARunOverAnother()
+        {
+            Model(false, false, "Door", "Wall");
+            yield return Await((Task)Call("ExecRunPipelineAsync"));
+            var door = Entry("Door", 1);
+            Assert.IsTrue(door.transferredMesh);
+            Object.DestroyImmediate(door.transferredMesh);
+            door.transferredMesh = null;
+
+            ctx.IsolatedMeshGroupKey = "Wall";
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+
+            Assert.AreEqual(UiState.Warning, Stage(5).State);
+            StringAssert.Contains("Door_LOD1", ResultWords(), "its LOD0 is new and would be saved without it");
+        }
+
+        [UnityTest]
+        public IEnumerator ALodOfTheAtlasBeforeStaysOutOfDateAfterARunOverAnotherMesh()
+        {
+            Model(false, false, "Door", "Wall");
+            yield return Await((Task)Call("ExecRunPipelineAsync"));
+            ctx.IsolatedMeshGroupKey = "Wall";
+            ctx.AtlasResolution = 256;
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+            Assert.AreEqual(UiState.Ok, Stage(5).State, "Door keeps the whole result of the settings before");
+
+            System.Func<Task> repack = () => (Task)Call("ExecRepackOnlyAsync");
+            yield return Await((Task)Call("RunStageRecorded", 4, repack));
+            Assert.AreEqual(UiState.Stale, Stage(5).State);
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+            Assert.AreEqual(UiState.Stale, Stage(5).State, "LOD0 of Door lies in the new atlas, its LOD1 in the one before");
+        }
+
+        [UnityTest]
+        public IEnumerator AMeshWithoutOtherLodsIsMadeWhole()
+        {
+            Model(false, false, "Handle", "Wall");
+            Entry("Handle", 1).include = false;
+            yield return Await((Task)Call("ExecRunPipelineAsync"));
+            ctx.IsolatedMeshGroupKey = "Handle";
+            yield return Await((Task)Call("ExecRunSelectedAsync", Selected()));
+
+            Assert.IsTrue(Entry("Handle", 0).repackedMesh);
+            Assert.IsTrue(Entry("Wall", 1).transferredMesh);
+            StringAssert.StartsWith("New UV2 made for 2 LODs.", ResultWords(), "no Transfer was needed, so none is missing");
         }
 
         static UiLandmark? Button(string label)

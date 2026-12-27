@@ -205,13 +205,13 @@ namespace SashaRX.MeshLab
         // Why Make Selected Only cannot run over keys, the meshes selected now, or null.
         string SelectedOnlyBlockedBy(List<string> keys) =>
             RunBlockedBy ?? (keys.Count == 0 ? "No mesh is selected. Click a mesh's name in the list at the right, or select it in the Hierarchy." : null)
-            ?? NoSourceTicked(keys) ?? NothingToMake;
+            ?? NoSourceTicked(keys) ?? NothingToMake(keys);
 
         // Why Make Lightmap UVs cannot run over the meshes ticked now, tickedOnly (null: every mesh), or null.
         string RunPipelineBlockedBy(List<string> tickedOnly) =>
             RunBlockedBy ?? (tickedOnly != null && tickedOnly.Count == 0
                 ? "No mesh is ticked in the list at the right. Tick the meshes to work on, or All." : null)
-            ?? NoSourceTicked(tickedOnly) ?? NothingToMake;
+            ?? NoSourceTicked(tickedOnly) ?? NothingToMake(null);
 
         static string Names(List<string> keys) => string.Join(", ", keys.Take(5)) + (keys.Count > 5 ? ", …" : "");
 
@@ -224,24 +224,22 @@ namespace SashaRX.MeshLab
                 + TicksPlace(TicksInMeshList) + ".";
         }
 
-        // Why the stages switched on would leave no lightmap UV; null when they make one.
-        string NothingToMake
+        // Why the stages switched on would leave no lightmap UV in a run over keys (null: every ticked mesh); null when they make one.
+        string NothingToMake(List<string> keys)
         {
-            get
+            if (stageRunRepack) return null;
+            string off = StageTitles[4] + " is switched off in Fine-tuning";
+            if (WithoutLodGroup) return off + ": without other LODs there is nothing else to make.";
+            if (!stageRunTransfer) return off + ", and " + TransferToLods + " too: the run would make nothing.";
+            // The run starts from the imported mesh: its own UV2 is what Transfer would give to the LODs.
+            bool ownUv2 = ctx.ForLod(ctx.SourceLodIndex).Where(e => keys == null || keys.Contains(PartKey(e))).All(e =>
             {
-                if (stageRunRepack) return null;
-                string off = StageTitles[4] + " is switched off in Fine-tuning";
-                if (WithoutLodGroup) return off + ": without other LODs there is nothing else to make.";
-                if (!stageRunTransfer) return off + ", and " + TransferToLods + " too: the run would make nothing.";
-                // The run starts from the imported mesh: its own UV2 is what Transfer would give to the LODs.
-                bool ownUv2 = ctx.ForLod(ctx.SourceLodIndex).All(e =>
-                {
-                    var mesh = e.Baseline ? e.Baseline : e.originalMesh;
-                    return mesh && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0)
-                        && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1);
-                });
-                return ownUv2 ? null : off + ", and LOD" + ctx.SourceLodIndex + " has no lightmap UV of its own to give to the other LODs.";
-            }
+                var mesh = e.Baseline ? e.Baseline : e.originalMesh;
+                return mesh && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord0)
+                    && mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.TexCoord1);
+            });
+            return ownUv2 ? null : off + ", and LOD" + ctx.SourceLodIndex + (keys == null ? "" : " of " + Names(keys))
+                + " has no lightmap UV of its own to give to the other LODs.";
         }
 
         string RunBlockedBy => Busy ?? (HasModel ? null : NoModel);

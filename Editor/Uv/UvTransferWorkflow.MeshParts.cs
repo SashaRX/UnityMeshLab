@@ -30,9 +30,26 @@ namespace SashaRX.MeshLab
 
         // The meshes the last run over a part of the model left alone although they are ticked (Make Selected Only, ↻); null
         // after a run over every ticked mesh. What the tab says of the result asks nothing of them: they were not to be made.
+        // After the run only the meshes with nothing new on any LOD stay in it: one made in part misses the rest.
         HashSet<MeshEntry> leftAside;
 
         bool LeftWithoutUv2(MeshEntry e) => leftAside != null && leftAside.Contains(e) && !HasNewUv2(e);
+
+        // After a run over scope, the ticks put back: what the meshes left alone hold is judged as before the run.
+        void JudgeLeftAside(HashSet<MeshEntry> scope)
+        {
+            static string Key(MeshEntry e) => PartKey(e) ?? string.Empty;
+            var made = new HashSet<string>(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)).Select(Key));
+            leftAside?.RemoveWhere(e => made.Contains(Key(e)));
+
+            // A LOD left alone whose LOD0 was packed again after it (Repack Only): its UV2 is of the atlas before, and the run's
+            // settings, taken for the whole model, would pass it as up to date.
+            var packed = ctx.MeshEntries.Where(e => e != null && e.lodIndex == ctx.SourceLodIndex && e.repackedMesh != null)
+                .GroupBy(Key).ToDictionary(g => g.Key, g => g.Max(e => e.uv2Run));
+            if (stageOutcome[5] != StageStatus.Failed && ctx.MeshEntries.Any(e => e != null && e.include && !scope.Contains(e)
+                    && e.lodIndex != ctx.SourceLodIndex && HasNewUv2(e) && packed.TryGetValue(Key(e), out int run) && run > e.uv2Run))
+                ForgetTransferOutcome();
+        }
 
         bool InPipelineScope(MeshEntry e) => pipelineScope == null || pipelineScope.Contains(e);
 
@@ -194,7 +211,7 @@ namespace SashaRX.MeshLab
                 EditorGUILayout.Space(UiTheme.RowGap);
 
                 bool windowFocused = EditorWindow.focusedWindow is UvToolHub;
-                string run = RunBlockedBy, nothing = run == null ? NothingToMake : null;
+                string run = RunBlockedBy, nothing = run == null ? NothingToMake(null) : null;
                 // Only the rows in view are drawn: a building has hundreds of meshes.
                 UiList.Rows(ref meshPartsScroll, ref meshPartsViewHeight, panelRows, row =>
                 {
@@ -437,8 +454,20 @@ namespace SashaRX.MeshLab
             string listed = ctx.IsolatedMeshGroupKey;
             var keys = string.IsNullOrEmpty(listed) ? null : SelectedMeshKeys(ShownEntries, e => PartKey(e) == listed);
             if (keys != null && keys.Count > 0) return keys;
-            var objects = new HashSet<GameObject>(Selection.gameObjects);
-            return SelectedMeshKeys(ShownEntries, e => objects.Contains(e.renderer.gameObject));
+            selectedObjects ??= new HashSet<GameObject>(Selection.gameObjects);
+            return SelectedMeshKeys(ShownEntries, e => selectedObjects.Contains(e.renderer.gameObject));
+        }
+
+        // The objects selected in the Hierarchy, read once per selection, never per pass of the window; null until it is asked for.
+        HashSet<GameObject> selectedObjects;
+
+        void ForgetSelectedObjects() => selectedObjects = null;
+
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(System.Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
         }
 
         /// <summary>Make Selected Only: the pipeline over the meshes <paramref name="keys"/>, the others keeping the UV2 they have.</summary>
@@ -527,6 +556,7 @@ namespace SashaRX.MeshLab
                 // The run's flags spoke of these meshes only.
                 ctx.HasRepack = ctx.MeshEntries.Any(e => e.repackedMesh != null);
                 ctx.HasTransfer = ctx.MeshEntries.Any(e => e.transferredMesh != null);
+                JudgeLeftAside(scope);
                 ctx.ClearAllCaches();
                 RequestRepaint?.Invoke();
             }

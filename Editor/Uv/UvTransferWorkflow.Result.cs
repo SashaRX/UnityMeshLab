@@ -240,7 +240,8 @@ namespace SashaRX.MeshLab
             if (!string.IsNullOrEmpty(reverseSummary)) return (UiState.Ok, "New UV2 made by Reverse UV for " + made + look, numbers);
             var (targets, missing) = TransferCounts();
             var transfer = Stage(5);
-            if (!WithoutLodGroup && targets > 0 && transfer.State != UiState.Ok && transfer.State != UiState.Stale)
+            // With no LOD missing a Transfer that was skipped is none that failed: a run over a mesh without other LODs skips it.
+            if (!WithoutLodGroup && missing > 0 && transfer.State != UiState.Ok && transfer.State != UiState.Stale)
                 return missing == targets
                     ? (UiState.Warning, $"LOD{ctx.SourceLodIndex} has its new UV2, the other LODs do not: run Transfer to LODs.",
                         "The button stands on the page Check & Save and in Fine-tuning.")
