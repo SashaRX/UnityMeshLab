@@ -1455,7 +1455,7 @@ namespace SashaRX.MeshLab
             }
             // The renderers with materials of their own follow a mesh whose submeshes the written channels change (a seam
             // through a quad cuts it: a triangle its material had not). A collision mesh is drawn by none.
-            using var slots = isVariantExport || collisionData != null ? null : MaterialSlotConsumers.Capture(sourceFbxPath, list);
+            using var slots = isVariantExport || collisionData != null ? null : MaterialSlotConsumers.Capture(sourceFbxPath, list, null, ctx?.MeshEntries);
             if (slots != null && slots.keepsQuads) Drain(slots.FaceSteps());
             bool exported;
             // The file is written though the save did not finish (an import setting could not be set):
@@ -2361,7 +2361,9 @@ namespace SashaRX.MeshLab
                     // Files skipped, failed or not reached keep their results: the whole-context cleanup of a fully
                     // successful rebuild (generated LODs cleared, the view switched) runs only when every file was written.
                     bool everyFile = okCount == chosen.Count && chosen.Count == fbxGroups.Count;
-                    if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile);
+                    try { if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile); }
+                    // An error on the way may have left one that nothing follows any more.
+                    finally { foreach (var slots in rebuilds.SlotsByFbx.Values) slots.Release(); }
                     UvtLog.Info($"[FBX Export] FBX document save: {SavedWords(okCount, upToDate, fbxGroups.Count)} in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
                 }, scope, (i, done, batch) => SaveFile(i, done, sliced: true, batch), FollowWrittenFilesSteps);
         }
@@ -2515,7 +2517,7 @@ namespace SashaRX.MeshLab
                 plan.refusals.AddRange(consumers.Refusals);
             }
             FbxSavePhases.Mark("users of the model");
-            using var slots = isVariant ? null : MaterialSlotConsumers.Capture(sourceFbxPath, kv.Value.Select(p => p.entry), plan);
+            using var slots = isVariant ? null : MaterialSlotConsumers.Capture(sourceFbxPath, kv.Value.Select(p => p.entry), plan, ctx.MeshEntries);
             if (slots != null && slots.keepsQuads)
             {
                 using (var read = slots.FaceSteps())

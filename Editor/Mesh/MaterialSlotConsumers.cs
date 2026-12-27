@@ -210,8 +210,8 @@ namespace SashaRX.MeshLab
         readonly List<Known> meshes = new List<Known>();
         // Renderers that show a working copy with other submeshes than the file's mesh, their materials made for those.
         readonly Dictionary<Renderer, (Known mesh, Mesh copy, Layout layout)> shown = new Dictionary<Renderer, (Known, Mesh, Layout)>();
-        // Renderers whose mesh the save puts into the file (a generated level): their materials are for it already, also
-        // where it takes the place of a mesh the file had under that name.
+        // Renderers whose mesh is none of the file's (a generated level, written by the save or left out of it): their
+        // materials are for that mesh, also where the file has one of its name.
         readonly HashSet<Renderer> added = new HashSet<Renderer>();
         readonly List<Changed> changes = new List<Changed>();
         IReadOnlyDictionary<string, string> renames;
@@ -232,12 +232,25 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// The submeshes of the meshes in <paramref name="fbxPath"/> before a save of <paramref name="saved"/> writes it.
-        /// <paramref name="plan"/> tells the materials the save gives the file's slots, and the names it gives its meshes.
+        /// <paramref name="plan"/> tells the materials the save gives the file's slots, and the names it gives its meshes;
+        /// <paramref name="model"/> what the save leaves out of the model it works on, whose relink reaches all of it.
         /// </summary>
-        internal static MaterialSlotConsumers Capture(string fbxPath, IEnumerable<MeshEntry> saved, FbxStructurePlan plan = null)
+        internal static MaterialSlotConsumers Capture(string fbxPath, IEnumerable<MeshEntry> saved, FbxStructurePlan plan = null, IEnumerable<MeshEntry> model = null)
         {
             var consumers = new MaterialSlotConsumers(fbxPath) { renames = plan?.nodeRenames?.MeshNames };
-            var known = new Dictionary<Mesh, Known>();
+            consumers.CaptureFile(plan);
+            // What the objects show instead of the file's meshes; null for a mesh the file has not (a generated level).
+            var copies = new Dictionary<Mesh, Known>();
+            foreach (var entry in saved) consumers.CaptureEntry(entry, copies, leftOut: false);
+            foreach (var entry in model ?? Array.Empty<MeshEntry>()) consumers.CaptureEntry(entry, copies, leftOut: true);
+            // A duplicated object shares a scene edit or a level, and is given the file's mesh with it.
+            foreach (var (copy, filters) in LodGroupUtility.FiltersShowing(copies.Keys)) consumers.CaptureDuplicates(copy, copies[copy], filters);
+            following.Add(consumers);
+            return consumers;
+        }
+
+        void CaptureFile(FbxStructurePlan plan)
+        {
             foreach (var (mesh, renderer, nodes) in ShownMeshes(fbxPath))
             {
                 var materials = FileMaterials(fbxPath, renderer);
@@ -245,25 +258,35 @@ namespace SashaRX.MeshLab
                 // node (renamed, a hand-made prefab's) is the mesh's only one, as the write has it.
                 var edit = plan?.materials.Find(e => e.meshName == mesh.name && (nodes == 1 || e.nodeName == renderer.name));
                 for (int s = 0; edit != null && s < Math.Min(materials.Length, edit.materials.Length); s++) materials[s] = edit.materials[s];
-                consumers.meshes.Add(known[mesh] = new Known { mesh = mesh, name = mesh.name, id = IdOf(mesh), layout = LayoutOf(mesh, materials) });
+                meshes.Add(new Known { mesh = mesh, name = mesh.name, id = IdOf(mesh), layout = LayoutOf(mesh, materials) });
             }
-            var copies = new Dictionary<Mesh, Known>();
-            foreach (var entry in saved)
+        }
+
+        void CaptureEntry(MeshEntry entry, Dictionary<Mesh, Known> copies, bool leftOut)
+        {
+            if (entry?.renderer == null) return;
+            var copy = FbxStructureWrite.RendererMesh(entry.renderer);
+            var file = entry.fbxMesh == null ? null : meshes.Find(known => known.mesh == entry.fbxMesh);
+            if (file == null)
             {
-                if (entry?.renderer == null) continue;
-                if (entry.fbxMesh == null || !known.TryGetValue(entry.fbxMesh, out var file)) { consumers.added.Add(entry.renderer); continue; }
-                var copy = FbxStructureWrite.RendererMesh(entry.renderer);
-                // A copy with as many submeshes as the file's mesh has them in the file's order.
-                if (copy == null || copy == entry.fbxMesh || copy.subMeshCount == file.layout.Count) continue;
-                consumers.CaptureCopy(entry.renderer, copy, file);
-                copies[copy] = file;
+                added.Add(entry.renderer);
+                if (copy != null && !EditorUtility.IsPersistent(copy)) copies[copy] = null;
+                return;
             }
-            // A duplicated object shares a scene edit, and is given the file's mesh with it.
-            foreach (var (copy, filters) in LodGroupUtility.FiltersShowing(copies.Keys))
-                foreach (var filter in filters)
-                    if (filter.TryGetComponent<Renderer>(out var other) && !consumers.shown.ContainsKey(other)) consumers.CaptureCopy(other, copy, copies[copy]);
-            following.Add(consumers);
-            return consumers;
+            // A copy with as many submeshes as the file's mesh has them in the file's order.
+            if (leftOut || copy == null || copy == entry.fbxMesh || copy.subMeshCount == file.layout.Count) return;
+            CaptureCopy(entry.renderer, copy, file);
+            copies[copy] = file;
+        }
+
+        void CaptureDuplicates(Mesh copy, Known file, IEnumerable<MeshFilter> filters)
+        {
+            foreach (var filter in filters)
+            {
+                if (!filter.TryGetComponent<Renderer>(out var other)) continue;
+                if (file == null) added.Add(other);
+                else if (!shown.ContainsKey(other)) CaptureCopy(other, copy, file);
+            }
         }
 
         void CaptureCopy(Renderer renderer, Mesh copy, Known file)
@@ -276,12 +299,14 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Whether a save under way gives <paramref name="renderer"/> its materials for the <paramref name="mesh"/> of
-        /// <paramref name="fbxPath"/> it is shown now: its relink then leaves them as they are. Not for a mesh the save adds
-        /// to the file (a generated level), nor without Keep Quads.
+        /// <paramref name="fbxPath"/> it is shown now: its relink then leaves them as they are. Only what
+        /// <see cref="FitScenes"/> comes to: not an object that showed a generated level, nor one of a prefab open in Prefab
+        /// Mode or a preview scene, nor any without Keep Quads.
         /// </summary>
         internal static bool Follows(string fbxPath, Renderer renderer, Mesh mesh)
             => following.Exists(save => string.Equals(save.fbxPath, fbxPath, StringComparison.OrdinalIgnoreCase)
-                && !save.added.Contains(renderer) && save.meshes.Exists(known => save.NameNow(known) == mesh.name)) && KeepsQuads(fbxPath);
+                && !save.added.Contains(renderer) && (save.shown.ContainsKey(renderer) || !EditorSceneManager.IsPreviewScene(renderer.gameObject.scene))
+                && save.meshes.Exists(known => save.NameNow(known) == mesh.name)) && KeepsQuads(fbxPath);
 
         /// <summary>The save goes on past the call that captured: it follows until <see cref="Release"/>.</summary>
         internal void Keep() => kept = true;
@@ -448,8 +473,13 @@ namespace SashaRX.MeshLab
             try
             {
                 var asset = AssetDatabase.LoadAssetAtPath<GameObject>(prefab);
-                return asset != null && Users(asset, changed).Any()
-                    && CollisionConsumers.WithContents(prefab, contents => Users(contents, changed).ToList().Count(u => Fit(u.renderer, u.own, u.inherited, undo: false)) > 0);
+                if (asset == null || !Users(asset, changed).Any()) return false;
+                if (CollisionConsumers.EditedInPrefabMode(prefab))
+                {
+                    UvtLog.Warn($"[FBX Export] '{prefab}' is open in Prefab Mode with changes that are not saved, and is left as it is: the written FBX has other submeshes, check its material slots.");
+                    return false;
+                }
+                return CollisionConsumers.WithContents(prefab, contents => FitUsers(contents, changed));
             }
             // The FBX is written: a prefab that cannot be opened is said, and the save goes on.
             catch (Exception ex)
@@ -457,6 +487,13 @@ namespace SashaRX.MeshLab
                 UvtLog.Warn($"[FBX Export] '{prefab}': its materials could not follow the submeshes of the written FBX ({ex.Message}); check its material slots.");
                 return false;
             }
+        }
+
+        static bool FitUsers(GameObject contents, Dictionary<Mesh, Changed> changed)
+        {
+            bool any = false;
+            foreach (var (renderer, own, inherited) in Users(contents, changed)) any |= Fit(renderer, own, inherited, undo: false);
+            return any;
         }
 
         static bool Fit(Renderer renderer, Changed own, Changed inherited, bool undo)

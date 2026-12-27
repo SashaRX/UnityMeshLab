@@ -7,7 +7,9 @@ using System.IO;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Change = SashaRX.MeshLab.MaterialSlotConsumers.Change;
 using Layout = SashaRX.MeshLab.MaterialSlotConsumers.Layout;
 
@@ -190,9 +192,10 @@ namespace SashaRX.MeshLab.Tests
         static void SaveWithTheFirstQuadCut(string path, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null)
             => Save(path, new[] { 0, 1, 2, 0, 2, 3, 1, 4, 5, 2, 4, 6, 5 }, new[] { 3, 3, 4, 3 }, new[] { 0, 0, 0, 1 }, saved, released);
 
-        static void Save(string path, int[] corners, int[] sizes, int[] materials, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null)
+        static void Save(string path, int[] corners, int[] sizes, int[] materials, IEnumerable<MeshEntry> saved = null, Action<Mesh> released = null,
+            IEnumerable<MeshEntry> leftOut = null)
         {
-            using var slots = MaterialSlotConsumers.Capture(path, saved ?? Array.Empty<MeshEntry>());
+            using var slots = MaterialSlotConsumers.Capture(path, saved ?? Array.Empty<MeshEntry>(), null, leftOut);
             if (slots.keepsQuads) Run(slots.FaceSteps());
             MeshSplitFbxTests.WriteModel(Path.GetFullPath(path), corners, sizes, materials);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport | ImportAssetOptions.ForceUpdate);
@@ -532,6 +535,53 @@ namespace SashaRX.MeshLab.Tests
             Crate(loose).sharedMaterials = Enumerable.Range(0, 2).Select(s => materials.First(m => m.name == (copy.GetTopology(s) == Q ? "Wood" : "Metal"))).ToArray();
             FbxExport.ShowImported(entry.meshFilter, Imported(path), path);
             CollectionAssert.AreEquivalent(expected, Drawn(loose), "after a relink alone");
+        }
+
+        [Test]
+        public void AnObjectOfAGeneratedLevelTakesTheModelsMaterialsWithTheFilesMesh()
+        {
+            // A level the save leaves out (its mesh is not ticked). The file has a mesh of its name, and no submesh of it
+            // changes: the relink is all that comes to the object.
+            string path = Model();
+            var generated = Instance(path, true);
+            var materials = Crate(generated).sharedMaterials.ToDictionary(m => m.name);
+            var level = Cut(Imported(path));
+            var filter = Crate(generated).GetComponent<MeshFilter>();
+            filter.sharedMesh = level;
+            Crate(generated).sharedMaterials = new[] { materials["Wood"], materials["Wood"], materials["Metal"] };
+            var duplicate = UnityEngine.Object.Instantiate(generated);
+            created.Add(duplicate);
+            var entry = new MeshEntry { renderer = Crate(generated), meshFilter = filter, fbxMesh = level, originalMesh = level };
+
+            Save(path, new[] { 0, 1, 2, 3, 1, 4, 5, 2, 4, 6, 5 }, new[] { 4, 4, 3 }, new[] { 0, 0, 1 }, leftOut: new[] { entry }, released: written =>
+            {
+                FbxExport.ShowImported(filter, written, path);
+                FbxExport.ShowImported(Crate(duplicate).GetComponent<MeshFilter>(), written, path);
+            });
+
+            foreach (var root in new[] { generated, duplicate })
+                CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Metal") }, Drawn(root), root.name);
+        }
+
+        [Test]
+        public void AnObjectInNoLoadedSceneTakesTheModelsMaterialsWithTheMesh()
+        {
+            // As in Prefab Mode: the pass over the scenes does not come to it.
+            string path = Model();
+            var staged = Instance(path, true);
+            var scene = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                SceneManager.MoveGameObjectToScene(staged, scene);
+                var copy = UnityEngine.Object.Instantiate(Imported(path));
+                created.Add(copy);
+                var entry = Shows(staged, copy, path);
+
+                SaveWithTheFirstQuadCut(path, new[] { entry }, written => FbxExport.ShowImported(entry.meshFilter, written, path));
+
+                CollectionAssert.AreEquivalent(new[] { (Q, "Wood"), (T, "Wood"), (T, "Metal") }, Drawn(staged));
+            }
+            finally { EditorSceneManager.ClosePreviewScene(scene); }
         }
 
         [Test]
