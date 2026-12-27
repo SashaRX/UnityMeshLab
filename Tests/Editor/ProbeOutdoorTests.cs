@@ -1494,6 +1494,24 @@ namespace SashaRX.MeshLab.Tests
                 default, candidates, true), "the object's light got better with it");
         }
 
+        // A probe stands at the nearest air already and did not help: the object's own goes to the next free spot.
+        [Test]
+        public void AnObjectsProbePassesOverASpotThatIsTaken()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var geometry = scene.Build();
+            var air = ProbeAirField.Build(Build(scene, settings: settings), null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(20f, 2f, 20f), name = "Lamp" }, true, .9f, 3));
+            var free = new List<ProbeCandidate>();
+            Assert.AreEqual(1, ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, free));
+            var candidates = new List<ProbeCandidate> { new ProbeCandidate { position = free[0].position, status = ProbeCandidateStatus.Accepted } };
+
+            Assert.AreEqual(1, ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, candidates));
+            Assert.Greater((candidates[1].position - candidates[0].position).magnitude, .1f);
+        }
+
         // An object at the edge of the calculation's volume: its probe stays inside, though the air outside is as free.
         [Test]
         public void AnObjectsProbeStaysInTheCalculationsVolume()
@@ -1536,6 +1554,28 @@ namespace SashaRX.MeshLab.Tests
                 default, new[] { probe }, true);
 
             Assert.AreEqual(0, takenBack, "the lamp .6 to .28; the player's place only .09 to .15");
+        }
+
+        // Two objects of one name at one point, on the two sides of a thin wall: the probe put for one lights the other through
+        // the wall, more than it helped, and is taken back; neither its point nor its name makes it the other's own.
+        [Test]
+        public void AnObjectsProbeAnswersForAnotherObjectAtItsPoint()
+        {
+            var point = new Vector3(0f, 1.4f, 0f);
+            ProbeReceiver Of(string key) => new ProbeReceiver { position = point, name = "Crate", key = key };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((Of("a"), true, .9f, 3));
+            before.Problems.Add((Of("b"), true, .2f, 3));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((Of("a"), true, .4f, 3));
+            after.Problems.Add((Of("b"), true, .8f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(.3f, 1.4f, 0f), found = point, status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[1].receiver] = new List<(Vector3, float)> { (probe.position, .8f) };
+
+            int takenBack = ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, .5f)), null, null,
+                default, new[] { probe }, true);
+
+            Assert.AreEqual(1, takenBack, ".5 for it, .6 against it");
         }
 
         // A shore: the water's surface, one-sided, over the low probe of a place that stands over it. The probe goes up over the

@@ -1412,7 +1412,7 @@ namespace SashaRX.MeshLab
             var position = new Vector3(place.x, at.y, place.z);
             if (!FreeTowards(geometry, settings, ref position, place.y)
                 || (room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position))
-                || candidates.Exists(other => other.status == ProbeCandidateStatus.Accepted && (other.position - position).sqrMagnitude < RefereeSame * RefereeSame))
+                || Taken(candidates, position))
                 return false;
             candidates.Add(new ProbeCandidate
             {
@@ -1425,6 +1425,10 @@ namespace SashaRX.MeshLab
 
         // Two referee's probes closer than this are one: a later round finds the place its probe could not help.
         private const float RefereeSame = .1f;
+
+        // Whether an accepted probe stands at the spot already.
+        private static bool Taken(List<ProbeCandidate> candidates, Vector3 spot) =>
+            candidates.Exists(other => other.status == ProbeCandidateStatus.Accepted && (other.position - spot).sqrMagnitude < RefereeSame * RefereeSame);
 
         // The first free height from the spot's own towards the place's: a low probe under the water of a shore, whose surface
         // faces up, stands over it, still under the player's middle (refused, the place kept its high probe alone and stayed
@@ -1573,7 +1577,7 @@ namespace SashaRX.MeshLab
         {
             foreach (var (position, weight) in behind)
             {
-                if (!at.TryGetValue(position, out var probe) || (probe.found - receiver.position).sqrMagnitude < 1e-6f)
+                if (!at.TryGetValue(position, out var probe) || PutFor(probe, receiver))
                     continue;
                 score.TryGetValue(probe, out var harm);
                 harm.against += Mathf.Min(weight, to - from);
@@ -1583,6 +1587,11 @@ namespace SashaRX.MeshLab
                 score[probe] = harm;
             }
         }
+
+        // Whether the probe was put for this player's place: at the place itself, so no wall is asked for between them. An
+        // object's probe stands beside it, and two objects can share the point it was put for: those go by what they see.
+        private static bool PutFor(ProbeCandidate probe, ProbeReceiver receiver) =>
+            !receiver.IsObject && (probe.found - receiver.position).sqrMagnitude < 1e-6f;
 
         // A place that got better, for the referee's probes its blend reads and it sees in the open, or that were put for it:
         // each by its weight there, at most the gain.
@@ -1594,8 +1603,7 @@ namespace SashaRX.MeshLab
             {
                 if (!at.TryGetValue(position, out var probe))
                     continue;
-                bool own = (probe.found - place).sqrMagnitude < 1e-6f;
-                if (!own && geometry != null && ProbeQuality.Wall(geometry, barrier, place, position, receiver.own, out _))
+                if (!PutFor(probe, receiver) && geometry != null && ProbeQuality.Wall(geometry, barrier, place, position, receiver.own, out _))
                     continue;
                 score.TryGetValue(probe, out var harm);
                 harm.forIt += Mathf.Min(weight, gain);

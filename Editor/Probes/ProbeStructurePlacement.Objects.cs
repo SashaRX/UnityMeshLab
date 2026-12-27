@@ -33,8 +33,7 @@ namespace SashaRX.MeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 if (put.Exists(probe => (probe - receiver.position).sqrMagnitude <= near && !ProbeQuality.Wall(geometry, barrier, receiver.position, probe, receiver.own, out _))
-                    || !AirBeside(receiver, air, geometry, barrier, settings, out var spot)
-                    || candidates.Exists(other => other.status == ProbeCandidateStatus.Accepted && (other.position - spot).sqrMagnitude < RefereeSame * RefereeSame))
+                    || !AirBeside(receiver, air, geometry, barrier, settings, candidates, out var spot))
                     continue;
                 put.Add(spot);
                 candidates.Add(new ProbeCandidate
@@ -47,9 +46,9 @@ namespace SashaRX.MeshLab
         }
 
         // The nearest free spot round an object's point, at its height, that the point sees past its own surfaces, none out of the
-        // calculation's volume for an object in it; of those as far off the one furthest from any surface.
+        // calculation's volume for an object in it and none where a probe stands (it did not help, the next free spot may); of those as far off the one furthest from any surface.
         private static bool AirBeside(ProbeReceiver receiver, ProbeAirField air, ProbeGeometryIndex geometry, ProbeSourceFilter barrier,
-            ProbeOutdoorSettings settings, out Vector3 spot)
+            ProbeOutdoorSettings settings, List<ProbeCandidate> candidates, out Vector3 spot)
         {
             spot = receiver.position;
             bool within = !air.Surface.InExcluded(receiver.position);
@@ -61,7 +60,7 @@ namespace SashaRX.MeshLab
                     float angle = i * 2f * Mathf.PI / ObjectDirections;
                     var at = receiver.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * reach;
                     if ((within ? air.Surface.InExcluded(at) : air.Surface.InExcludedArea(at)) || ProbeQuality.Wall(geometry, barrier, receiver.position, at, receiver.own, out _)
-                        || !geometry.IsFree(at, settings.MinClearance))
+                        || !geometry.IsFree(at, settings.MinClearance) || Taken(candidates, at))
                         continue;
                     float clearance = geometry.Nearest(at, 2f, out var surface) ? surface.distance : 2f;
                     if (clearance > widest + 1e-4f)

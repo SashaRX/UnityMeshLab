@@ -17,6 +17,8 @@ namespace SashaRX.MeshLab
         public string zone;
         // The object whose point this is (null: the player's capsule).
         public string name;
+        // Which object it is, where names repeat: its group of the geometry, else its LODGroup, else its name (ObjectReceivers).
+        public string key;
         // The geometry sources of the object's own renderers: passed through by the check from behind a wall.
         public HashSet<int> own;
         // Their renderers (ProbeGeometrySource.rendererId): the same geometry in another snapshot of the scene.
@@ -29,7 +31,7 @@ namespace SashaRX.MeshLab
         public sealed class SamePlace : IEqualityComparer<ProbeReceiver>
         {
             public static readonly SamePlace Instance = new SamePlace();
-            public bool Equals(ProbeReceiver a, ProbeReceiver b) => ExactVector3Comparer.Instance.Equals(a.position, b.position) && a.name == b.name;
+            public bool Equals(ProbeReceiver a, ProbeReceiver b) => ExactVector3Comparer.Instance.Equals(a.position, b.position) && a.name == b.name && a.key == b.key;
             public int GetHashCode(ProbeReceiver receiver) => ExactVector3Comparer.Instance.GetHashCode(receiver.position);
         }
     }
@@ -177,7 +179,7 @@ namespace SashaRX.MeshLab
                 else
                 {
                     objectPoints.near.Add(point);
-                    receiver = new ProbeReceiver { position = point, name = name, own = new HashSet<int>() };
+                    receiver = new ProbeReceiver { position = point, name = name, key = key, own = new HashSet<int>() };
                     receivers.Add(receiver);
                     objectPoints.mine.Add(receiver);
                 }
