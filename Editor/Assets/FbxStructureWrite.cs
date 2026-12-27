@@ -419,6 +419,7 @@ namespace SashaRX.MeshLab
                 else model = counterparts[0].sharedMaterials;
             }
             materials = WithoutStrayPreviews(materials, model, entry.renderer.name);
+            if (mergeKept == null) materials = MaterialSlotConsumers.OnFile(RendererMesh(entry.renderer), materials, entry.fbxMesh, model);
             // Merged quads and triangles of one material are two submeshes here and one slot of the kept node.
             if (mergeKept != null)
                 while (materials.Length > model.Length && Array.IndexOf(materials, materials[materials.Length - 1]) < materials.Length - 1)
@@ -474,10 +475,11 @@ namespace SashaRX.MeshLab
                 || plan.splits.Any(split => split.parts.Any(ForeignPart));
         }
 
-        static bool ImportsMaterials(string fbxPath)
+        internal static bool ImportsMaterials(string fbxPath)
             => AssetImporter.GetAtPath(fbxPath) is ModelImporter importer && importer.materialImportMode != ModelImporterMaterialImportMode.None;
 
-        static Mesh RendererMesh(Renderer renderer)
+        /// <summary>The mesh a renderer shows: a skinned one's own, else its MeshFilter's; null without one.</summary>
+        internal static Mesh RendererMesh(Renderer renderer)
             => renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh
              : renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
 

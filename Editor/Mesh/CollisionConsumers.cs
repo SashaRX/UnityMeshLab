@@ -46,7 +46,7 @@ namespace SashaRX.MeshLab
         static DateTime Stamp(string prefab) => File.GetLastWriteTimeUtc(prefab);
 
         // Open in Prefab Mode with changes that are not saved yet: its file written now would go under them.
-        static bool EditedInPrefabMode(string prefab)
+        internal static bool EditedInPrefabMode(string prefab)
         {
             var stage = PrefabStageUtility.GetCurrentPrefabStage();
             return stage != null && stage.scene.isDirty && string.Equals(stage.assetPath, prefab, StringComparison.OrdinalIgnoreCase);

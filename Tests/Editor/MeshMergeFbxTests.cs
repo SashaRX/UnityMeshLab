@@ -35,7 +35,7 @@ namespace SashaRX.MeshLab.Tests
 
         // Three quad nodes: Crate at the origin, Bolt beside it, Other further away. With
         // instanced, Other shows Crate's mesh; with boltShares, Bolt does.
-        static void WriteModel(string path, bool instanced, bool boltShares, bool uv0 = false, bool otherSharesBolt = false, bool materials = false, bool colors = false)
+        static void WriteModel(string path, bool instanced, bool boltShares, bool uv0 = false, bool otherSharesBolt = false, bool materials = false, bool colors = false, bool triangleBolt = false)
         {
             using var manager = FbxManager.Create();
             var io = FbxIOSettings.Create(manager, Globals.IOSROOT);
@@ -43,7 +43,11 @@ namespace SashaRX.MeshLab.Tests
             var scene = FbxScene.Create(manager, "Merge");
             FbxMesh Quad(string name, double size)
             {
-                var data = new FbxMeshData
+                var data = triangleBolt && name == "Bolt" ? new FbxMeshData
+                {
+                    controlPoints = new double[] { 0, 0, 0, size, 0, 0, size, size, 0 },
+                    polygonSizes = new[] { 3 }, polygonVertices = new[] { 0, 1, 2 },
+                } : new FbxMeshData
                 {
                     controlPoints = new double[] { 0, 0, 0, size, 0, 0, size, size, 0, 0, size, 0 },
                     polygonSizes = new[] { 4 }, polygonVertices = new[] { 0, 1, 2, 3 },
@@ -78,14 +82,15 @@ namespace SashaRX.MeshLab.Tests
         // The model imported readable, placed in the scene as a prefab instance with a LODGroup,
         // Crate and Bolt sharing a material, Other another.
         (string path, UvToolContext ctx, GameObject instance) Scene(bool instanced, bool boltShares = false, bool unpack = false, bool lightmapUvs = false,
-            bool otherSharesBolt = false, bool importMaterials = false, bool uv0 = false, bool colors = false)
+            bool otherSharesBolt = false, bool importMaterials = false, bool uv0 = false, bool colors = false, bool quadsAndTriangles = false)
         {
             string path = folder + "/model.fbx";
-            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs || uv0, otherSharesBolt: otherSharesBolt, materials: importMaterials, colors: colors);
+            WriteModel(Path.GetFullPath(path), instanced, boltShares, uv0: lightmapUvs || uv0, otherSharesBolt: otherSharesBolt, materials: importMaterials, colors: colors, triangleBolt: quadsAndTriangles);
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
             var importer = (ModelImporter)AssetImporter.GetAtPath(path);
             importer.isReadable = true;
             importer.generateSecondaryUV = lightmapUvs;
+            importer.keepQuads = quadsAndTriangles;
             importer.materialImportMode = importMaterials ? ModelImporterMaterialImportMode.ImportViaMaterialDescription : ModelImporterMaterialImportMode.None;
             importer.SaveAndReimport();
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
@@ -245,6 +250,36 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreSame(other.GetComponent<MeshFilter>().sharedMesh, other.GetComponent<MeshCollider>().sharedMesh);
             }
             finally { PrefabUtility.UnloadPrefabContents(root); }
+        }
+
+        [Test]
+        public void AQuadNodeThatTakesATriangleInIsDrawnWholeByAnUnpackedCopy()
+        {
+            // Under Keep Quads the kept node's one submesh becomes two, both of its one material.
+            var (path, ctx, instance) = Scene(false, importMaterials: true, quadsAndTriangles: true);
+            var go = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(path));
+            PrefabUtility.UnpackPrefabInstance(go, PrefabUnpackMode.Completely, InteractionMode.AutomatedAction);
+            string copy = folder + "/Copy.prefab";
+            PrefabUtility.SaveAsPrefabAsset(go, copy);
+            UnityEngine.Object.DestroyImmediate(go);
+            var report = MeshSplitMerge.Scan(ctx);
+            KeepCrateFirst(report);
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"));
+
+            ctx.Assets.ExportFbxPublic(true);
+
+            void DrawnWhole(GameObject root, string what)
+            {
+                var crate = root.GetComponentsInChildren<MeshRenderer>(true).Single(r => r.name.StartsWith("Crate", StringComparison.Ordinal));
+                var mesh = crate.GetComponent<MeshFilter>().sharedMesh;
+                CollectionAssert.AreEquivalent(new[] { MeshTopology.Quads, MeshTopology.Triangles }, Enumerable.Range(0, mesh.subMeshCount).Select(mesh.GetTopology), what);
+                CollectionAssert.AreEqual(new[] { "Shared", "Shared" }, crate.sharedMaterials.Select(m => m != null ? m.name : "none"), what + ": a material for each submesh, and none over");
+            }
+            DrawnWhole(AssetDatabase.LoadAssetAtPath<GameObject>(path), "the model");
+            DrawnWhole(instance, "the merged object");
+            var contents = PrefabUtility.LoadPrefabContents(copy);
+            try { DrawnWhole(contents, "the unpacked copy"); }
+            finally { PrefabUtility.UnloadPrefabContents(contents); }
         }
 
         [Test]

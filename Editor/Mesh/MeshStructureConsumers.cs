@@ -125,7 +125,7 @@ namespace SashaRX.MeshLab
             public readonly List<string> refusals = new List<string>();
         }
 
-        const string UndoLabel = "Keep Objects Bound To The Saved FBX";
+        internal const string UndoLabel = "Keep Objects Bound To The Saved FBX";
 
         readonly string fbxPath;
         readonly List<Split> splits;
@@ -457,7 +457,7 @@ namespace SashaRX.MeshLab
             return overridden;
         }
 
-        static bool TryMaterialSlot(string propertyPath, out int slot)
+        internal static bool TryMaterialSlot(string propertyPath, out int slot)
         {
             const string prefix = "m_Materials.Array.data[";
             slot = -1;

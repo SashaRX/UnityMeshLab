@@ -888,6 +888,7 @@ namespace SashaRX.MeshLab
             // After a failure past the replacement an import may have recreated the file's
             // meshes: the renderers noted take them, and keep theirs otherwise.
             bindings?.Relink(file.source);
+            if (!sourceSavesOpen) FitMaterialSlots();
             return ok;
         }
 #endif
@@ -1452,6 +1453,10 @@ namespace SashaRX.MeshLab
                     saved.collisionAtRoot?.RemoveAll(path => gone.Exists(left => path == left || path.StartsWith(left + "/", StringComparison.Ordinal)));
                 SidecarStore.Save(saved);
             }
+            // The renderers with materials of their own follow a mesh whose submeshes the written channels change (a seam
+            // through a quad cuts it: a triangle its material had not). A collision mesh is drawn by none.
+            using var slots = isVariantExport || collisionData != null ? null : MaterialSlotConsumers.Capture(sourceFbxPath, list, null, ctx?.MeshEntries);
+            if (slots != null && slots.keepsQuads) Drain(slots.FaceSteps());
             bool exported;
             // The file is written though the save did not finish (an import setting could not be set):
             // its sidecar follows it, the scene keeps its working copies for the save that completes.
@@ -1499,9 +1504,12 @@ namespace SashaRX.MeshLab
                 RelinkStandalone(new ImportedMeshes());
                 if (!isVariantExport && refreshContext && ctx?.LodGroup != null)
                     FbxExport.RelinkSceneMeshReferences(sourceFbxPath, null, ctx.LodGroup);
+                if (slots != null) Drain(MaterialSlotSteps(slots));
                 LastToolSave.unfinished.Add(collisionTarget);
                 exported = false;
             }
+            // Also where the file has it all: a save of several files may release the copies of this one at its end.
+            if (slots != null && (exported || channelsWrittenOnly || channelsAlreadyThere)) Drain(MaterialSlotSteps(slots));
             if (!exported)
             {
                 // The sidecar holds what the file holds: a file written without an import setting has the collision.
@@ -1533,6 +1541,7 @@ namespace SashaRX.MeshLab
                 }
                 // A save of several files keeps them for its end: the files after this one may still be written.
                 if (!sourceSavesOpen) notedImports.Clear();
+                if (refreshContext && !sourceSavesOpen) FitMaterialSlots();
                 return channelsAlreadyThere || collisionAlreadyThere ? FbxWriteOutcome.Unchanged : FbxWriteOutcome.NotWritten;
             }
             ApplySidecarSync(sidecar);
@@ -1585,6 +1594,39 @@ namespace SashaRX.MeshLab
         // Who refers to those part objects, read in the steps of the save's job for the step they end in; null: asked there.
         SceneReferrers splitReferrers;
 
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+        // The written files whose meshes may have other submeshes now. The scenes' objects take their materials over once
+        // the save has released the working copies it wrote (FitMaterialSlots): only then do they show what they keep.
+        readonly List<MaterialSlotConsumers> slotsPending = new List<MaterialSlotConsumers>();
+
+        // After a file's write and import: the prefab assets now, the scenes' objects at the end of the save.
+        IEnumerator<float> MaterialSlotSteps(MaterialSlotConsumers slots)
+        {
+            slots.Keep();
+            slotsPending.Add(slots);
+            return slots.PrefabSteps();
+        }
+
+        static void Drain(IEnumerator<float> steps)
+        {
+            using (steps) while (steps.MoveNext()) { /* one call: each step right after the last */ }
+        }
+
+#endif
+        // Once every file of the save is written and the working copies it wrote are gone.
+        void FitMaterialSlots()
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            var pending = slotsPending.ToList();
+            slotsPending.Clear();
+            foreach (var slots in pending)
+            {
+                slots.Release();
+                slots.FitScenes();
+            }
+#endif
+        }
+
         // The scene edits (MeshEntry.sceneEditMesh) whose geometry a save writes into the file, with
         // the file, local id and name that find the written mesh after the import. They are marked
         // before a whole-mesh write, or after confirming a Weld against the fresh import using
@@ -1604,6 +1646,10 @@ namespace SashaRX.MeshLab
             splitAdoptionsPending.Clear();
             savedSceneEdits.Clear();
             notedImports.Clear();
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            foreach (var slots in slotsPending) slots.Release();
+            slotsPending.Clear();
+#endif
         }
 
         /// <summary>Records, before the write, that a save writes the scene edits of the <paramref name="entries"/> that <paramref name="written"/> accepts into <paramref name="fbxPath"/>.</summary>
@@ -1633,7 +1679,7 @@ namespace SashaRX.MeshLab
         internal void EndSourceSaves()
         {
             sourceSavesOpen = false;
-            if (!sceneReloadPending) return;
+            if (!sceneReloadPending) { FitMaterialSlots(); return; }
             sceneReloadPending = false;
             // The relink of a batch runs here, after the files' own timed lines: it gets a line of its own.
             var clock = sinceFollowed ?? System.Diagnostics.Stopwatch.StartNew();
@@ -1680,6 +1726,7 @@ namespace SashaRX.MeshLab
                 ReleaseSavedSceneEdits(meshes);
                 ShowBaselines();
                 RelinkStandalone(meshes);
+                FitMaterialSlots();
                 notedImports.Clear();
                 AfterWrite?.Invoke();
                 return;
@@ -1708,6 +1755,7 @@ namespace SashaRX.MeshLab
                 RelinkStandalone(meshes);
                 ctx.RefreshStandalone();
             }
+            FitMaterialSlots();
             notedImports.Clear();
             AfterWrite?.Invoke();
         }
@@ -1725,7 +1773,12 @@ namespace SashaRX.MeshLab
         // the files, then LOD0's name.
         IEnumerator<float> FollowSteps(bool sliced)
         {
-            if (ctx?.LodGroup != null) ReleaseWorkingMeshes(new ImportedMeshes());
+            if (ctx?.LodGroup != null)
+            {
+                ReleaseWorkingMeshes(new ImportedMeshes());
+                // Before the levels just written take over the materials of the generated ones: those are for the new meshes.
+                FitMaterialSlots();
+            }
             if (lodAdoptionPending) LodGroupUtility.AdoptImportedLods(ctx);
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (lodAdoptionPending) lod0RenameGroup = ctx?.LodGroup;
@@ -2309,7 +2362,9 @@ namespace SashaRX.MeshLab
                     // Files skipped, failed or not reached keep their results: the whole-context cleanup of a fully
                     // successful rebuild (generated LODs cleared, the view switched) runs only when every file was written.
                     bool everyFile = okCount == chosen.Count && chosen.Count == fbxGroups.Count;
-                    if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile);
+                    try { if (rebuilds.Groups > 0) FinishHierarchyExports(rebuilds, overwriteSource, rebuilds.AllSucceeded && everyFile); }
+                    // An error on the way may have left one that nothing follows any more.
+                    finally { foreach (var slots in rebuilds.SlotsByFbx.Values) slots.Release(); }
                     UvtLog.Info($"[FBX Export] FBX document save: {SavedWords(okCount, upToDate, fbxGroups.Count)} in {clock.Elapsed.TotalSeconds:F1} s (the Overwrite dialog's wait not counted; a rebuild's dialogs are).");
                 }, scope, (i, done, batch) => SaveFile(i, done, sliced: true, batch), FollowWrittenFilesSteps);
         }
@@ -2463,6 +2518,15 @@ namespace SashaRX.MeshLab
                 plan.refusals.AddRange(consumers.Refusals);
             }
             FbxSavePhases.Mark("users of the model");
+            using var slots = isVariant ? null : MaterialSlotConsumers.Capture(sourceFbxPath, kv.Value.Select(p => p.entry), plan, ctx.MeshEntries);
+            if (slots != null && slots.keepsQuads)
+            {
+                using (var read = slots.FaceSteps())
+                    while (read.MoveNext())
+                        if (sliced) yield return 0.02f;
+                FbxSavePhases.Mark("material slots");
+                if (InputsGone(sourceFbxPath, kv.Value)) yield break;
+            }
             var entries = SavedCopies(kv.Value);
             RestoreAllPreviews();
             // The source's persistent sidecar, or a variant's written into the project that
@@ -2581,7 +2645,7 @@ namespace SashaRX.MeshLab
                 UnmarkSceneEditsSaved(sourceFbxPath);
                 bool rebuilt = false;
                 using (var steps = ExportAfterRefusalSteps(sourceFbxPath, kv.Value, entries, outputFbxPath, overwriteSource, refusalMessage, rebuilds,
-                    r => rebuilt = r, sliced))
+                    slots, r => rebuilt = r, sliced))
                     while (steps.MoveNext()) yield return steps.Current;
                 written = rebuilt;
                 if (!written) MarkUnsaved(kv.Value);
@@ -2627,6 +2691,16 @@ namespace SashaRX.MeshLab
                 }
             }
             if (pastWrite.Held) yield return .94f;
+            // The objects with materials of their own follow the submeshes the file has now: after what is bound by the ones
+            // they had (consumers), before the relink of the model.
+            IEnumerator<float> OthersMaterials()
+            {
+                if (slots == null || !run.written && !retriedImport && !upToDate) yield break;
+                using (var steps = MaterialSlotSteps(slots))
+                    while (steps.MoveNext())
+                        if (pastWrite.Held) yield return .985f;
+                FbxSavePhases.Mark("material slots");
+            }
             // Written without an import setting it needs: the edits stay unsaved, but the file
             // holds them, and its sidecar follows the file as after a failure past the
             // replacement. Outside the write's try: a sidecar that cannot be saved is its own error.
@@ -2642,6 +2716,9 @@ namespace SashaRX.MeshLab
             }
             if (!written && !upToDate && !retriedImport)
             {
+                // An import setting could not be written, the file was: the next save finds its submeshes as they are now,
+                // and would leave the objects a slot short.
+                using (var steps = OthersMaterials()) while (steps.MoveNext()) yield return steps.Current;
                 UnmarkSceneEditsSaved(sourceFbxPath);
                 MarkUnsaved(kv.Value);
                 done(FbxWriteOutcome.NotWritten);
@@ -2665,6 +2742,7 @@ namespace SashaRX.MeshLab
             if (retriedImport)
             {
                 if (kv.Value.Any(p => !welds.ContainsKey(p.entry) && HoldsWorkingCopy(p.entry))) workLeftUnsaved = true;
+                using (var steps = OthersMaterials()) while (steps.MoveNext()) yield return steps.Current;
                 AfterSourceSave();
                 done(end);
                 yield break;
@@ -2687,6 +2765,7 @@ namespace SashaRX.MeshLab
                 using (var binding = consumers.Applying())
                     while (binding.MoveNext())
                         if (pastWrite.Held) yield return .98f;
+            using (var steps = OthersMaterials()) while (steps.MoveNext()) yield return steps.Current;
             if (plan.splits.Count > 0 || plan.merges.Count > 0) boundsPending = true;
             AfterSourceSave(plan.lods.Count > 0, plan.splits.Count > 0 ? sourceFbxPath : null);
             FbxSavePhases.Mark("relink");
@@ -2783,7 +2862,7 @@ namespace SashaRX.MeshLab
         // user pick the rebuild, the channels alone, or nothing.
         // A rebuild goes into rebuilds; the caller finishes them after its last file.
         IEnumerator<float> ExportAfterRefusalSteps(string sourceFbxPath, List<(MeshEntry entry, Mesh resultMesh)> group, List<MeshEntry> entries,
-            string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds, Action<bool> done, bool sliced)
+            string outputFbxPath, bool overwriteSource, string reason, HierarchyExportBatch rebuilds, MaterialSlotConsumers slots, Action<bool> done, bool sliced)
         {
             UvtLog.Warn($"[FBX Export] '{sourceFbxPath}': {reason}.");
             if (asksNothing)
@@ -2803,6 +2882,15 @@ namespace SashaRX.MeshLab
             // step that read the file's tags and waited for the dialog.
             if (sliced) yield return 0f;
             if (choice == 2) { done(ExportFbxIsolatedCore(sourceFbxPath, entries, FbxChannelWrite.ChannelsOnly, outputFbxPath) != FbxWriteOutcome.NotWritten); yield break; }
+            // The rebuild turns Keep Quads on, which takes the quads and the triangles of a material apart.
+            if (slots != null)
+            {
+                using (var read = slots.FaceSteps())
+                    while (read.MoveNext())
+                        if (sliced) yield return 0f;
+                slots.Keep();
+                rebuilds.SlotsByFbx[sourceFbxPath] = slots;
+            }
             // A save-as rebuild writes to the path chosen before the save began, never asks for another one.
             bool ok = false;
             using (var steps = ExportHierarchyGroupSteps(sourceFbxPath, group, overwriteSource, rebuilds, outputFbxPath, r => ok = r, sliced))
@@ -2847,6 +2935,7 @@ namespace SashaRX.MeshLab
                 foreach (string fbxPath in imported)
                 {
                     batch.MeshRenamesByFbx.TryGetValue(fbxPath, out var renameMap);
+                    if (batch.SlotsByFbx.TryGetValue(fbxPath, out var slots)) slots.RenamedBy(renameMap);
                     if (batch.BindingsByFbx.TryGetValue(fbxPath, out var bindings)) bindings.Relink(fbxPath, renameMap);
                     if (ctx?.LodGroup == null) continue;
                     FbxExport.RelinkSceneMeshReferences(fbxPath, renameMap, ctx.LodGroup);
@@ -2856,6 +2945,9 @@ namespace SashaRX.MeshLab
             // A rebuild writes every mesh from the scene: the scene edits of the files it
             // overwrote are in them, and their renderers take the written meshes.
             ReleaseSavedSceneEdits(new ImportedMeshes());
+            foreach (var (fbxPath, slots) in batch.SlotsByFbx)
+                if (imported.Contains(fbxPath)) Drain(MaterialSlotSteps(slots)); else slots.Release();
+            FitMaterialSlots();
 
             if (allGroupsSucceeded)
                 SwitchToPostApplyView();
@@ -2918,6 +3010,8 @@ namespace SashaRX.MeshLab
             public readonly Dictionary<string, FbxExport.SceneMeshBindings> BindingsByFbx = new Dictionary<string, FbxExport.SceneMeshBindings>(StringComparer.OrdinalIgnoreCase);
             public readonly Dictionary<string, List<MeshUv2Entry>> TransientReplayEntriesByPath = new Dictionary<string, List<MeshUv2Entry>>();
             public readonly Dictionary<string, Dictionary<string, string>> MeshRenamesByFbx = new Dictionary<string, Dictionary<string, string>>();
+            /// <summary>The submeshes the meshes of each file of a document save had, for the objects with materials of their own.</summary>
+            public readonly Dictionary<string, MaterialSlotConsumers> SlotsByFbx = new Dictionary<string, MaterialSlotConsumers>(StringComparer.OrdinalIgnoreCase);
             public readonly bool PersistentSidecarMode = PostprocessorDefineManager.IsEnabled();
             /// <summary>Groups exported into this batch, and whether all of them succeeded.</summary>
             public int Groups;

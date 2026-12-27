@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 
@@ -79,6 +80,7 @@ namespace SashaRX.MeshLab
                             !SceneEditRegistry.TryGetImported(filter, edit, out var source) ||
                             !IsFbx(AssetDatabase.GetAssetPath(source))) continue;
                         AddSwap(filter, () => filter != null ? filter.sharedMesh : null, m => filter.sharedMesh = m, source, edit);
+                        SwapMaterials(filter, source, edit);
                     }
 
                     foreach (var collider in root.GetComponentsInChildren<MeshCollider>(true))
@@ -115,6 +117,31 @@ namespace SashaRX.MeshLab
             {
                 if (source != null && edit != null && get() == source) set(edit);
             });
+        }
+
+        // With Keep Quads a save of channels alone can have cut a quad of the file since the edit was made: the file's mesh
+        // then has a submesh more than the edit, and is saved with the edit's materials on the faces they are for.
+        static void SwapMaterials(MeshFilter filter, Mesh source, Mesh edit)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            if (edit.subMeshCount == source.subMeshCount || !filter.TryGetComponent<Renderer>(out var renderer)) return;
+            var own = renderer.sharedMaterials;
+            // A renderer without a slot draws nothing, and is saved so.
+            if (own.Length == 0) return;
+            var onFile = MaterialSlotConsumers.OnFile(edit, own, source);
+            if (onFile.SequenceEqual(own)) return;
+            Give(onFile);
+            Pending.Add(() =>
+            {
+                if (filter != null && filter.sharedMesh == edit && renderer != null && renderer.sharedMaterials.SequenceEqual(onFile)) Give(own);
+            });
+
+            void Give(Material[] materials)
+            {
+                renderer.sharedMaterials = materials;
+                if (PrefabUtility.IsPartOfPrefabInstance(renderer)) PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
+            }
+#endif
         }
 
         internal static void Resume()
