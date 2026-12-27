@@ -462,11 +462,14 @@ namespace SashaRX.MeshLab
                         ctx.XatlasBilinear, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
                         ctx.XatlasTexelsPerUnit.ToString(c));
                 case 5:
-                    return string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex, TargetMeshesKey(),
-                        TransferBoundaryToleranceTexels.ToString(c), StageSettings(4));
+                    return string.Join("|", TransferSettings(), TargetMeshesKey(), StageSettings(4));
             }
             return null;
         }
+
+        // The Transfer's own settings, without the meshes it takes and the settings of their atlas (MeshEntry.transferSettings).
+        string TransferSettings() => string.Join("|", ctx.LodsShareLod0Lightmap, ctx.SourceLodIndex,
+            TransferBoundaryToleranceTexels.ToString(CultureInfo.InvariantCulture));
 
         // The source LOD's meshes in the pack: a mesh included after the Repack has no atlas yet.
         string SourceMeshesKey() => IncludedMeshesKey(e => e.lodIndex == ctx.SourceLodIndex);
@@ -474,9 +477,11 @@ namespace SashaRX.MeshLab
         // The target LODs' meshes: one included after the Transfer has no UV2 from it yet.
         string TargetMeshesKey() => IncludedMeshesKey(e => e.lodIndex != ctx.SourceLodIndex);
 
-        // The meshes the user included, a copy of one FBX mesh that a full run sets aside counted as included.
+        // The meshes the user included: a copy of one FBX mesh that a full run sets aside and a ticked mesh that a run over
+        // another one leaves alone are switched off for the run only, and counted as included.
         string IncludedMeshesKey(Func<MeshEntry, bool> where) => string.Join(",", ctx.MeshEntries
-            .Where(e => (e.include || setAsideCopies != null && setAsideCopies.Contains(e)) && where(e))
+            .Where(e => (e.include || setAsideCopies != null && setAsideCopies.Contains(e)
+                || pipelineScope != null && leftAside != null && leftAside.Contains(e)) && where(e))
             .Select(e => e.renderer ? e.renderer.GetInstanceID() : 0));
 
         HashSet<MeshEntry> setAsideCopies;
@@ -485,6 +490,7 @@ namespace SashaRX.MeshLab
         {
             if (_pipelineInFlight) return;
             ForgetRunProblems();
+            leftAside = null;
             soloStage = n;
             FireAndForget(() => RunStageRecorded(n, run), label);
             if (!_pipelineInFlight) soloStage = 0;

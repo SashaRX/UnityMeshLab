@@ -104,6 +104,8 @@ namespace SashaRX.MeshLab
         {
             string full = AssetFilePath.Physical(assetPath);
             string scratch = Path.Combine(Path.GetTempPath(), "meshlab-units-" + Guid.NewGuid().ToString("N"));
+            // Both trials stay live across yields and a nested save must not sweep either one.
+            using var holdTrials = FbxTempFolder.Hold();
             string was = null, now = null;
             string converted = Path.Combine(scratch, "converted.fbx");
             byte[] expected = graph.contentHash;

@@ -42,6 +42,7 @@ using (new AssetDatabase.AssetEditingScope())
 ```
 
 - Imports wait until the scope ends and then run together, in Unity's import workers when Parallel Import is on.
+- For models use `ModelImportPass.Run`: the scope, named as Unity's own call in a job's log, with a lone model imported in the editor itself. A deletion or a new folder belongs in the same pass, since each such call outside one is a refresh of its own.
 - Inside the scope `LoadAssetAtPath` gives the state from before it. Read first, load the results after it.
 - The scope opens and closes in one step of a job. Left open over a `yield`, it stops every import of the editor meanwhile.
 - One failed import must not end the pass: catch it per file, report it, go on (`ModelReimport` shows how).

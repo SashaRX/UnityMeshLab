@@ -9,6 +9,9 @@
 // leave the other meshes alone. Without Atlas per mesh the ticked ones share an atlas of their own.
 // ↻ redoes one mesh the same way. That needs Atlas per mesh: in one shared atlas a mesh packed alone would
 // lie over the others, so there it asks whether to make the whole model again instead.
+// Make Selected Only (UvTransferWorkflow.Panel.cs, under the main button) runs over the mesh picked in the list, or
+// the ones selected in the Hierarchy, whatever else is ticked and with Atlas per mesh on or off: the user's choice,
+// said beside it. ↻ is no replacement for it, and neither are the ticks: they have to be taken off and put back.
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -24,6 +27,35 @@ namespace SashaRX.MeshLab
         Vector2 meshPartsScroll;
         // Measured when the list is drawn; until then a height that fills most windows.
         float meshPartsViewHeight = 300f;
+
+        // The meshes the last run over a part of the model left alone although they are ticked (Make Selected Only, ↻); null
+        // after a run over every ticked mesh. What the tab says of the result asks nothing of them: they were not to be made.
+        // After the run only the meshes with nothing new on any LOD stay in it: one made in part misses the rest.
+        HashSet<MeshEntry> leftAside;
+
+        bool LeftWithoutUv2(MeshEntry e) => leftAside != null && leftAside.Contains(e) && !HasNewUv2(e);
+
+        // After a run over scope, the ticks put back: what the meshes left alone hold is judged as before the run.
+        void JudgeLeftAside(HashSet<MeshEntry> scope)
+        {
+            static string Key(MeshEntry e) => PartKey(e) ?? string.Empty;
+            var made = new HashSet<string>(ctx.MeshEntries.Where(e => e != null && HasNewUv2(e)).Select(Key));
+            leftAside?.RemoveWhere(e => made.Contains(Key(e)));
+
+            if (stageOutcome[5] == StageStatus.Failed) return;
+            var left = ctx.MeshEntries.Where(e => e != null && e.include && !scope.Contains(e) && e.lodIndex != ctx.SourceLodIndex && HasNewUv2(e)).ToList();
+            // The run's meshes have no other LODs, so it skipped the Transfer the others still hold: that one is judged by the
+            // settings it was made with, not as skipped, nor by the run's, which made none.
+            bool onlyLeft = stageOutcome[5] == StageStatus.Skipped && stageRunTransfer && left.Any(e => e.transferredMesh != null);
+            if (onlyLeft) stageOutcome[5] = StageStatus.Idle;
+            string settings = TransferSettings();
+            // A LOD left alone whose source lost the atlas it was made from to a later run (this one, or Repack Only): the run's
+            // settings, taken for the whole model, would pass it as up to date. The ticked sources first, as Transfer takes them.
+            var sources = ctx.MeshEntries.Where(e => e != null && e.lodIndex == ctx.SourceLodIndex).OrderByDescending(e => e.include).ToList();
+            if (left.Any(e => onlyLeft && e.transferSettings != null && e.transferSettings != settings
+                    || sources.Count > 0 && SourceFor(e, sources).uv2Run > e.uv2Run))
+                ForgetTransferOutcome();
+        }
 
         bool InPipelineScope(MeshEntry e) => pipelineScope == null || pipelineScope.Contains(e);
 
@@ -185,7 +217,7 @@ namespace SashaRX.MeshLab
                 EditorGUILayout.Space(UiTheme.RowGap);
 
                 bool windowFocused = EditorWindow.focusedWindow is UvToolHub;
-                string run = RunBlockedBy, nothing = run == null ? NothingToMake : null;
+                string run = RunBlockedBy, nothing = run == null ? NothingToMake(null) : null;
                 // Only the rows in view are drawn: a building has hundreds of meshes.
                 UiList.Rows(ref meshPartsScroll, ref meshPartsViewHeight, panelRows, row =>
                 {
@@ -337,7 +369,8 @@ namespace SashaRX.MeshLab
             bool all = TickedOnly == null;
             if (UiDialogs.Ask(RedoWords(key), "'" + key + "' shares one layout with the model's other meshes: packed again alone, it would lie over them.\n\n"
                     + "Make the lightmap UVs of " + (all ? "the whole model" : "every ticked mesh") + " again?\n\n"
-                    + "To redo one mesh alone, turn on Atlas per mesh above the list and make the lightmap UVs once.",
+                    + "To redo one mesh alone, turn on Atlas per mesh above the list and make the lightmap UVs once. "
+                    + "To make it alone in the shared layout all the same, click its name and press " + MakeSelectedOnly + ".",
                     all ? "Redo the Whole Model" : "Redo the Ticked Meshes", CancelButton))
                 FireAndForget(ExecRunPipelineAsync, "Make Lightmap UVs");
             GUIUtility.ExitGUI();
@@ -404,6 +437,52 @@ namespace SashaRX.MeshLab
 
         IEnumerable<MeshEntry> ShownEntries => ctx.MeshEntries.Where(e => e != null && e.renderer != null && e.originalMesh != null);
 
+        internal const string MakeSelectedOnly = "Make Selected Only";
+
+        /// <summary>
+        /// The meshes Make Selected Only takes: those with an entry that <paramref name="selected"/> names, on any LOD. Of
+        /// several, the ones without a tick stay out; with none ticked all are named, for the button to say what to tick.
+        /// Empty when nothing is selected; null for a model of one mesh, which has no others to leave alone.
+        /// </summary>
+        internal static List<string> SelectedMeshKeys(IEnumerable<MeshEntry> entries, System.Func<MeshEntry, bool> selected)
+        {
+            var parts = MeshParts(entries);
+            if (parts.Count <= 1) return null;
+            var picked = parts.Where(p => p.entries.Any(selected)).ToList();
+            var ticked = picked.Where(p => p.entries.Any(e => e.include)).ToList();
+            return (ticked.Count > 0 ? ticked : picked).Select(p => p.key).ToList();
+        }
+
+        // The mesh picked in the Meshes list (its name clicked, shown alone), else the model's meshes selected in the Hierarchy.
+        List<string> SelectedMeshes()
+        {
+            if (ctx?.MeshEntries == null) return null;
+            string listed = ctx.IsolatedMeshGroupKey;
+            var keys = string.IsNullOrEmpty(listed) ? null : SelectedMeshKeys(ShownEntries, e => PartKey(e) == listed);
+            if (keys != null && keys.Count > 0) return keys;
+            selectedObjects ??= new HashSet<GameObject>(Selection.gameObjects);
+            return SelectedMeshKeys(ShownEntries, e => selectedObjects.Contains(e.renderer.gameObject));
+        }
+
+        // The objects selected in the Hierarchy, read once per selection, never per pass of the window; null until it is asked for.
+        HashSet<GameObject> selectedObjects;
+
+        void ForgetSelectedObjects() => selectedObjects = null;
+
+        // Selection.selectionChanged is a static delegate field, not an event: set from a static method.
+        static void SelectionChanges(System.Action handler, bool on)
+        {
+            Selection.selectionChanged -= handler;
+            if (on) Selection.selectionChanged += handler;
+        }
+
+        /// <summary>Make Selected Only: the pipeline over the meshes <paramref name="keys"/>, the others keeping the UV2 they have.</summary>
+        Task ExecRunSelectedAsync(List<string> keys)
+        {
+            ForgetRunProblems();
+            return ExecMeshPartsAsync(keys, keys.Count == 1 ? "'" + keys[0] + "' alone" : keys.Count + " selected meshes");
+        }
+
         // Why the last run over some meshes did not start, shown under the run button until the next run.
         string partialRunRefused;
 
@@ -469,7 +548,8 @@ namespace SashaRX.MeshLab
             }
             var included = ctx.MeshEntries.Where(e => e != null).ToDictionary(e => e, e => e.include);
             UvtLog.Info($"[Pipeline] {what}: {scope.Count} mesh{(scope.Count == 1 ? "" : "es")} run, the other meshes keep their results.");
-            foreach (var e in included.Keys) e.include = e.include && scope.Contains(e);
+            leftAside = new HashSet<MeshEntry>(included.Keys.Where(e => e.include && !scope.Contains(e)));
+            foreach (var e in leftAside) e.include = false;
             pipelineScope = scope;
             bool completed = false;
             // The full pipeline's own path: an armed capture and the benchmark session record this run,
@@ -482,6 +562,7 @@ namespace SashaRX.MeshLab
                 // The run's flags spoke of these meshes only.
                 ctx.HasRepack = ctx.MeshEntries.Any(e => e.repackedMesh != null);
                 ctx.HasTransfer = ctx.MeshEntries.Any(e => e.transferredMesh != null);
+                JudgeLeftAside(scope);
                 ctx.ClearAllCaches();
                 RequestRepaint?.Invoke();
             }

@@ -125,7 +125,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Remove Saved UV2 over the canvas and in UV2 Transfer is one action with one question: it names every tab's unsaved work that goes with it, puts back the import settings turned off for the UV2, and no longer turns Read/Write off.
 - UV2 Transfer: Setup shows the model, how fine its lightmap UVs are, whose lightmap the LODs use and one button, Make Lightmap UVs (was Run Full Pipeline); the five stages and their settings stand under Fine-tuning, Reverse UV and the other trials under Experimental.
 - UV2 Transfer: Apply UV2 to FBX, which never wrote the FBX, is now Try UV2 on the Model where no sidecar keeps it: for one import, to bake a test.
-- UV2 Transfer: the ticks of a model of several meshes stand in the Meshes list alone, a row opening to its LODs; ↻ redoes one mesh (was Run Selected Only) and offers the whole model where the meshes share one layout.
+- UV2 Transfer: the ticks of a model of several meshes stand in the Meshes list alone, a row opening to its LODs; ↻ redoes one mesh, and offers the whole model where the meshes share one layout. Run Selected Only is **Make Selected Only**.
 - UV2 Transfer: settings, bars and legends in plain words (Collapsed, Outside the square, Overlapping, Island spacing…), each with a tooltip on what it does.
 - UV2 Transfer: says before the first run that the model will be reimported with Mesh Compression, Optimize Mesh and Weld Vertices off.
 - UV2 Transfer: its buttons wait, with the reason, while another job of Mesh Lab runs, not only its own pipeline.
@@ -245,6 +245,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes: a result says what was found with its number, and leaves out what was not; with no rooms listed, the result has the whole pane. A remark about a room shows where the room is and says what to do.
 - Visibility: a missing AI module is said with where to turn it on.
 - FBX save: matching, seams, welds, smoothing, new levels and collision, and the writing of the file no longer hold the editor for seconds on a large model, and Cancel works until the new file is put in place.
+- FBX save: Unity imports one temporary copy of the model instead of two when lightmap UVs are saved, and a save no longer has Unity look through the project once more for each copy it deletes. In a large project each of these held the editor for half a second to two seconds.
+- FBX save and Prepare UV input: a single model is imported by the editor itself, also with Parallel Import on; it was handed to an import worker and waited for.
 - FBX save: the corners of each mesh are matched once instead of twice, meshes that are not loaded and need new lightmap UVs are split in one pass over the file, and files with many maps, many collision parts or meshes split into many materials are saved quicker.
 - Cleanup writes a fixed FBX in the background, so Cancel works meanwhile, and checks an FBX in less time and memory.
 - A model with a saved Projection UV2 is selected, undone and edited without a pause of 0.1 to 0.2 s for each 100,000 triangles; only the first read after a change checks its record.
@@ -299,6 +301,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - RepackOptions.blockSize, RepackOptions.perturbStrength and RepackResult.overlapGroupCount have no effect and go with them.
 
 ### Fixed
+- UV2 Transfer: the selected mesh can be processed alone again. **Make Selected Only** stands under Make Lightmap UVs for a model of several meshes and takes the mesh picked in the Meshes list, or the ones selected in the Hierarchy, with their LODs; the others keep the UV2 they have. It works with Atlas per mesh on and off, and says that in one shared layout a mesh made alone can lie over the others. The button (Run Selected Only) had gone with the new Setup page, and ↻ makes one mesh alone only with Atlas per mesh on.
+- UV2 Transfer: after a run over one mesh (↻ too) the line under the buttons no longer says that the settings changed, or that the meshes left alone have no new UV2, and Check & Save shows the result. A mesh with only some of its LODs made is still named.
 - When the model import step stays for collision, switching Sidecar UV2 Mode now offers to refresh the FBX files with saved UVs. A rejected preview at startup no longer leaves a model with only some of its lightmap UVs restored.
 - Try UV2 on the Model and Prepare now check that each requested mesh received its UV2. A failed preview restores the previous one. A script reload during startup resumes the remaining models. Reading an FBX for input keeps its pending UV2 even when a sidecar places collision at the root.
 - **Installing Mesh Lab no longer makes Unity import every model of the project again.** Mesh Lab was a step of every model's import, also with Sidecar UV2 Mode off, where it had nothing to do. Now it is one only while the mode is on, by the scripting define `MESHLAB_SIDECAR_IMPORT` in the Player Settings. Turning the mode on or off in Project Settings asks first and says that Unity then imports the models again, once. **On this update Unity goes through the models once more**, in every project that had Mesh Lab. In a project with the mode on, or whose sidecars keep collision at the model's origin, Mesh Lab adds the define by itself as the editor starts and says so in the Console: commit ProjectSettings. To save that project a second pass, add the define to the Player Settings before the update. With the mode off, Try UV2 on the Model and Prepare's UV2 step put the UV2 on the model right after its import, and again after a restart of Unity.
@@ -708,6 +712,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Project Settings: a script reload no longer leaves a copy of the settings object in memory.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
+- Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.
 
 ### Added
 - Light Probes, the report of an open space: the time by phase names the measurement of the whole set, made once per round, merge, clean-up pass and support tried: Unity's tetrahedra, the tetrahedra filed by cells and the places measured, each with the number of times it ran.

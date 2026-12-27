@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -263,6 +264,9 @@ namespace SashaRX.MeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
+        // The measurement is a worker's, waited for by the clock: a busy machine runs through any number of empty frames before it.
+        static double Deadline() => EditorApplication.timeSinceStartup + 30;
+
         [UnityTest]
         public IEnumerator ViewerRecomputesAfterInPlaceUvChangeAndReleasesItsTexture()
         {
@@ -279,16 +283,16 @@ namespace SashaRX.MeshLab.Tests
                 items.Add(new MeshViewport3D.Item(mesh, Matrix4x4.identity)); entries.Add(entry);
                 hub.DiagnosticContext.MeshEntries.Add(entry);
                 Tick();
-                for (int i = 0; i < 200 && Field("uvQualityReport") == null; ++i) { yield return null; Tick(); }
-                Assert.NotNull(Field("uvQualityReport"));
+                for (double end = Deadline(); Field("uvQualityReport") == null && EditorApplication.timeSinceStartup < end; Tick()) yield return null;
+                Assert.NotNull(Field("uvQualityReport"), (string)Field("uvQualityError"));
                 Assert.AreEqual(100, ((LightmapUvQuality.Report)Field("uvQualityReport")).score);
                 texture = (Texture2D)Field("uvQualityMap"); Assert.IsTrue(texture);
                 var originalReport = Field("uvQualityReport");
                 mesh.uv2 = data.uv.Select(v => new Vector2(v.x * 8, v.y)).ToArray();
                 hub.DiagnosticContext.ClearAllCaches(); Tick();
                 Assert.AreNotSame(originalReport, Field("uvQualityReport"), "A stale green badge must disappear as soon as data changes.");
-                for (int i = 0; i < 200 && Field("uvQualityReport") == null; ++i) { yield return null; Tick(); }
-                var changed = (LightmapUvQuality.Report)Field("uvQualityReport"); Assert.NotNull(changed);
+                for (double end = Deadline(); Field("uvQualityReport") == null && EditorApplication.timeSinceStartup < end; Tick()) yield return null;
+                var changed = (LightmapUvQuality.Report)Field("uvQualityReport"); Assert.NotNull(changed, (string)Field("uvQualityError"));
                 Assert.AreEqual(8, changed.worstStretch, 1e-6); Assert.IsFalse(texture, "Replaced occupancy textures are released.");
                 texture = (Texture2D)Field("uvQualityMap");
                 hub.DiagnosticContext.PreviewLod = 1; Tick();
@@ -319,9 +323,9 @@ namespace SashaRX.MeshLab.Tests
                 hub.DiagnosticContext.MeshEntries.Add(entry);
                 hub.DiagnosticContext.PreviewLod = 1;
                 Tick();
-                for (int i = 0; i < 200 && Field("uvQualityReport") == null; ++i) { yield return null; Tick(); }
+                for (double end = Deadline(); Field("uvQualityReport") == null && EditorApplication.timeSinceStartup < end; Tick()) yield return null;
                 var report = (LightmapUvQuality.Report)Field("uvQualityReport");
-                Assert.NotNull(report);
+                Assert.NotNull(report, (string)Field("uvQualityError"));
                 Assert.AreEqual(100, report.score);
                 Assert.AreEqual(100, report.lodScore, "Keep Quads LOD0 must contribute a measurable donor surface.");
                 Assert.AreEqual(1, report.lodCoverage, 1e-6);

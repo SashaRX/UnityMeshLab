@@ -256,7 +256,7 @@ namespace SashaRX.MeshLab
             int targets = 0, missing = 0;
             foreach (var e in ctx.MeshEntries)
             {
-                if (e == null || !e.include || e.lodIndex == ctx.SourceLodIndex || e.originalMesh == null) continue;
+                if (e == null || !e.include || e.lodIndex == ctx.SourceLodIndex || e.originalMesh == null || LeftWithoutUv2(e)) continue;
                 targets++;
                 if (!HasNewUv2(e)) missing++;
             }
@@ -271,7 +271,7 @@ namespace SashaRX.MeshLab
                 var (targets, missing) = TransferCounts();
                 if (ctx.HasTransfer && missing > 0)
                     return missing + " of " + targets + " meshes " + (missing == 1 ? "has" : "have") + " no new UV2: " + ProblemNames(ctx.MeshEntries.Where(e => e != null && e.include
-                        && e.lodIndex != ctx.SourceLodIndex && e.originalMesh != null && !HasNewUv2(e)));
+                        && e.lodIndex != ctx.SourceLodIndex && e.originalMesh != null && !HasNewUv2(e) && !LeftWithoutUv2(e)));
             }
             if (stageProblems[n] != null) return stageProblems[n];
             if (n != 4 && n != 5) return null;
