@@ -43,6 +43,8 @@ namespace SashaRX.MeshLab.Tests
 
         static string[] LostNames(ProbeAreaSet set) => set.LostNow().Select(area => area.name).ToArray();
 
+        string[] Replaced() => Directory.GetFiles(Local, "*" + ProbeAreaSet.ReplacedEnding + ".*");
+
         // The project's file as another program leaves it.
         void WriteOutside(ProbeAreaSet set) => File.WriteAllText(ProjectFile, JsonUtility.ToJson(set, true));
 
@@ -93,7 +95,7 @@ namespace SashaRX.MeshLab.Tests
             Directory.CreateDirectory(Local);
             File.WriteAllText(LocalFile(".moved"), JsonUtility.ToJson(With("Street")));
             CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
-            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()), "From the offer's own file by now");
         }
 
         [Test]
@@ -237,6 +239,23 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Street", "Market", "Yard" }, LostNames(Load()));
         }
 
+        // The answer was written, and the offer's file could not be deleted with it (another program held it).
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnAnswerStandsWhereTheOffersFileStayed(bool withAreasSince)
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            var set = Load();
+            string offer = File.ReadAllText(LocalFile(ProbeAreaSet.LostEnding));
+            set.LeaveLost(Local);
+            if (withAreasSince)
+                With("Market").Save(Project, Local);
+            File.WriteAllText(LocalFile(ProbeAreaSet.LostEnding), offer);
+            Assert.IsNull(Load().Lost);
+            Assert.IsFalse(File.Exists(LocalFile(ProbeAreaSet.LostEnding)));
+        }
+
         // The file came back by itself: put back, the branch with it checked out, or pulled as a teammate changed it.
         [TestCase(false)]
         [TestCase(true)]
@@ -298,10 +317,45 @@ namespace SashaRX.MeshLab.Tests
             var set = Load();
             Assert.IsNull(set.Lost);
             Assert.IsTrue(set.ReplacedKept);
-            StringAssert.Contains("Market", File.ReadAllText(Directory.GetFiles(Local, "*" + ProbeAreaSet.ReplacedEnding + ".*").Single()));
+            StringAssert.Contains("Market", File.ReadAllText(Replaced().Single()));
 
             WriteOutside(With("Street", "Theirs", "More"));
             Assert.IsFalse(Load().ReplacedKept, "Nothing went");
+        }
+
+        // The copy held by another program at that very moment: the next save puts it aside before it writes over it.
+        [Test]
+        public void ACopyHeldWhileAnotherFileCameIsPutAsideByTheNextSave()
+        {
+            With("Street", "Market").Save(Project, Local);
+            WriteOutside(With("Street", "Theirs"));
+            ProbeAreaSet set;
+            using (new FileStream(LocalFile(ProbeAreaSet.CopyEnding), FileMode.Open, FileAccess.Read, FileShare.None))
+                set = Load();
+            CollectionAssert.AreEqual(new[] { "Street", "Theirs" }, Names(set));
+            Assert.IsEmpty(Replaced());
+
+            set.areas.Add(new ProbeArea { name = "Yard" });
+            set.Save(Project, Local);
+            StringAssert.Contains("Market", File.ReadAllText(Replaced().Single()));
+            StringAssert.Contains("Yard", File.ReadAllText(LocalFile(ProbeAreaSet.CopyEnding)));
+            set.areas.RemoveAt(0);
+            set.Save(Project, Local);
+            Assert.AreEqual(1, Replaced().Length, "Once");
+        }
+
+        // An edit made since is no reason to put anything aside: the copy is held against the areas as they were read.
+        [Test]
+        public void ACopyHeldThatLacksNothingIsNotPutAside()
+        {
+            With("Street").Save(Project, Local);
+            WriteOutside(With("Street", "Theirs"));
+            ProbeAreaSet set;
+            using (new FileStream(LocalFile(ProbeAreaSet.CopyEnding), FileMode.Open, FileAccess.Read, FileShare.None))
+                set = Load();
+            set.areas.RemoveAt(0);
+            set.Save(Project, Local);
+            Assert.IsEmpty(Replaced());
         }
 
         // An older version left a file with no areas under Library/: it takes no one's place.
@@ -382,7 +436,7 @@ namespace SashaRX.MeshLab.Tests
             var set = Load();
             Directory.CreateDirectory(ProjectFile);
             set.TakeLost();
-            Assert.That(() => set.Save(Project, Local), Throws.InstanceOf<Exception>());
+            Assert.That(() => set.Save(Project, Local), Throws.InstanceOf<IOException>().Or.InstanceOf<UnauthorizedAccessException>());
             Assert.IsTrue(File.Exists(LocalFile(ProbeAreaSet.LostEnding)));
 
             Directory.Delete(ProjectFile);

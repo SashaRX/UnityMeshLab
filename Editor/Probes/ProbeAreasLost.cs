@@ -57,6 +57,10 @@ namespace SashaRX.MeshLab
         // A copy held by another program is tried again a few times, for about 0.15 s in all.
         private const int CopyAsked = 6;
 
+        // The set as it was read while the copy could not be compared with it (PutAsideReplaced): the copy is written over only
+        // after that.
+        [NonSerialized] private ProbeAreaSet _uncompared;
+
         // What taking the lost areas back would bring. Empty when that is only the area a calculation adds by itself.
         public List<ProbeArea> LostNow()
         {
@@ -146,6 +150,8 @@ namespace SashaRX.MeshLab
             Try(() =>
             {
                 string own = ProbeDraft.PathFor(localFolder, scenePath);
+                _uncompared?.PutAsideReplaced(localFolder);
+                _uncompared = null;
                 int asked = 0;
                 if (text != null && TextAt(own + CopyEnding) != text)
                     ProbeJsonFile.Write(own + CopyEnding, text, overwrite: true, giveUp: () => ++asked > CopyAsked);
@@ -159,19 +165,31 @@ namespace SashaRX.MeshLab
             }, "this computer's copy of the areas could not be kept");
         }
 
-        // The project's file as just read is not the one this computer knew: changed outside its window. What only the known one
-        // held is put aside before the copy follows: changes discarded and a file pulled in one go leave no moment with none.
+        // The project's file as just read is not the one this computer knew: changed outside its window.
         private bool ReplacesCopy(string localFolder)
         {
-            bool another = false;
+            bool compared = false, another = false;
             Try(() =>
             {
-                string copy = ProbeDraft.PathFor(localFolder, scenePath) + CopyEnding, text = TextAt(copy);
-                if (text != null && text != _onDisk && Kept(copy) is ProbeAreaSet known && known.areas.Any(area => !area.IsAsCalculationAdds && !Has(area)))
-                    KeepReplaced(localFolder, text);
-                another = text != _onDisk;
+                another = PutAsideReplaced(localFolder);
+                compared = true;
             }, "this computer's copy of the areas could not be read");
+            if (!compared)
+            {
+                _uncompared = JsonUtility.FromJson<ProbeAreaSet>(JsonUtility.ToJson(this));
+                _uncompared._onDisk = _onDisk;
+            }
             return another;
+        }
+
+        // What only the file this computer knew held is put aside before the copy follows the project's: changes discarded and a
+        // file pulled in one go leave no moment with none. True: the project's file is another one.
+        private bool PutAsideReplaced(string localFolder)
+        {
+            string copy = ProbeDraft.PathFor(localFolder, scenePath) + CopyEnding, text = TextAt(copy);
+            if (text != null && text != _onDisk && Kept(copy) is ProbeAreaSet known && known.areas.Any(area => !area.IsAsCalculationAdds && !Has(area)))
+                KeepReplaced(localFolder, text);
+            return text != _onDisk;
         }
 
         private void KeepReplaced(string localFolder, string text)
@@ -193,9 +211,15 @@ namespace SashaRX.MeshLab
                 if (gone)
                     OfferCopy(own);
                 Lost = Kept(own + LostEnding);
+                _lossUnread = false;
                 if (!gone && Lost != null)
                     DropReturned(localFolder, own, fromOutside);
-                _lossUnread = false;
+                // Answered, and the offer's file could not be deleted then.
+                if (Lost != null && IsAnswered(Lost, own))
+                {
+                    Lost = null;
+                    File.Delete(own + LostEnding);
+                }
             }, "this computer's copy of the areas could not be read");
         }
 
@@ -208,8 +232,7 @@ namespace SashaRX.MeshLab
             var gone = Kept(copy);
             if (gone == null)
                 return;
-            var answered = Kept(own + AnsweredEnding);
-            if (gone.areas.All(area => area.IsAsCalculationAdds || answered != null && answered.Has(area)))
+            if (IsAnswered(gone, own))
                 return;
             // Lost twice with no answer between: they join those offered already.
             var lost = Kept(own + LostEnding) ?? new ProbeAreaSet { scenePath = scenePath };
@@ -220,6 +243,13 @@ namespace SashaRX.MeshLab
             LossFound = true;
             UvtLog.Warn($"Light probes: {gone.areas.Count} area(s) of {scenePath} are no longer in {ProjectFolder}. This computer still has them: "
                 + "the Light Probes tab offers them back.");
+        }
+
+        // The user left every one of these areas before. One new among them, and the file they were lost with is offered whole.
+        private bool IsAnswered(ProbeAreaSet gone, string own)
+        {
+            var answered = Kept(own + AnsweredEnding);
+            return gone.areas.All(area => area.IsAsCalculationAdds || answered != null && answered.Has(area));
         }
 
         private void WriteLost(string own)
