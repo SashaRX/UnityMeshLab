@@ -1751,13 +1751,19 @@ namespace SashaRX.MeshLab
         /// before (Keep Quads puts the quads and the triangles of one material into two), its renderer the model's
         /// materials for them, when they are the ones it shows already: a slot too few leaves faces undrawn, one in
         /// another order draws them in the wrong material. A renderer with materials of its own keeps them; one
-        /// material on all of it stays on all of it.
+        /// material on all of it stays on all of it. While a save follows the materials itself
+        /// (<see cref="MaterialSlotConsumers"/>), they are left to it.
         /// </summary>
         internal static void ShowImported(MeshFilter filter, Mesh fresh, string fbxPath)
         {
             var before = filter.sharedMesh;
             filter.sharedMesh = fresh;
-            if (!filter.TryGetComponent<MeshRenderer>(out var renderer) || SameSlots(before, fresh, renderer)) return;
+            if (!filter.TryGetComponent<MeshRenderer>(out var renderer)) return;
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            // Asked whatever the slots: the save learns here of the objects it is to leave alone.
+            if (MaterialSlotConsumers.Follows(fbxPath, renderer, before, fresh)) return;
+#endif
+            if (SameSlots(before, fresh, renderer)) return;
             var own = renderer.sharedMaterials;
             // Under a preview the renderer shows no materials of its own.
             if (own.Length == 0 || !own.SequenceEqual(PreviewMaterials.Original(renderer))) return;
@@ -1789,7 +1795,7 @@ namespace SashaRX.MeshLab
 
         // Whether a mesh is of a model file that is not the one at fbxPath. One of no model file (a working copy, a
         // generated .asset) is not: its name alone tells what it stands for.
-        static bool OfAnotherModel(Mesh mesh, string fbxPath)
+        internal static bool OfAnotherModel(Mesh mesh, string fbxPath)
         {
             string file = AssetDatabase.GetAssetPath(mesh);
             return SidecarStore.IsFbxPath(file) && !string.Equals(file, fbxPath, StringComparison.OrdinalIgnoreCase);
