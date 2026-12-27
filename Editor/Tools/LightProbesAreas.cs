@@ -103,8 +103,8 @@ namespace SashaRX.MeshLab
             Areas();
             ForgetZones();
             SceneView.RepaintAll();
-            SetStatus(areas.LostNow().Count > 0 ? "The areas of this scene are gone from the project's files. Step 1 offers them back."
-                : "The areas of this scene were changed in the project's files and are read again.", false);
+            SetStatus(areas.LossFound ? AreasGone : "The areas of this scene were changed in the project's files and are read again."
+                + (areas.ReplacedKept ? " Those known here before are kept in Library/MeshLab/ProbeAreas." : ""), false);
         }
 
         // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
@@ -133,9 +133,14 @@ namespace SashaRX.MeshLab
         // An Undo or a Redo of an edit of the areas: they are saved and read again as after the edit itself.
         void UndoAreas()
         {
-            if (areas == null || areasUndo == null || areasScene != SceneManager.GetActiveScene() || !areasUndo.Restore(areas))
+            if (areas == null || areasUndo == null || areasScene != SceneManager.GetActiveScene())
+                return;
+            bool taken = areas.LostIsTaken;
+            if (!areasUndo.Restore(areas))
                 return;
             areasUndone = true;
+            if (taken != areas.LostIsTaken)
+                SetStatus(taken ? AreasGone : AreasBack, false);
             ChooseArea(ChosenArea(areas));
             missingObjects = null;
             SaveAreas();
@@ -452,23 +457,16 @@ namespace SashaRX.MeshLab
             SaveAreas();
         }
 
-        // False: not saved, which the header says.
-        bool SaveAreas()
+        void SaveAreas()
         {
-            bool saved = false;
             // A file version control keeps read-only until it is checked out, say: the edit stands in the window, unsaved.
-            try
-            {
-                areas.Save();
-                saved = true;
-            }
+            try { areas.Save(); }
             catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
             {
                 SetStatus($"The areas were not saved: {error.Message} The next change of the areas tries again.", true);
             }
             ForgetZones();
             SceneView.RepaintAll();
-            return saved;
         }
 
         // ── Areas the project lost ──
@@ -477,6 +475,8 @@ namespace SashaRX.MeshLab
         // frame on Layout; null: nothing to offer.
         List<ProbeArea> lostAreas;
         string lostWords;
+        const string AreasGone = "The areas of this scene are gone from the project's files. Step 1 offers them back.";
+        const string AreasBack = "The lost areas are back in the project. Commit the file in " + ProbeAreaSet.ProjectFolder + ", so that version control keeps them.";
 
         internal void ReadLostAreas()
         {
@@ -510,26 +510,22 @@ namespace SashaRX.MeshLab
         internal void RestoreAreas()
         {
             var set = Areas();
-            int count = set.LostNow().Count;
-            if (count == 0)
+            // Another scene since the click, or the areas came back by themselves.
+            if (set.LostNow().Count == 0)
                 return;
             int had = set.areas.Count;
             set.TakeLost();
             ChooseArea(Mathf.Clamp(had, 0, set.areas.Count - 1));
             missingObjects = null;
-            if (areasUndo != null)
-                areasUndo.Record(set, "Restore the lost areas");
-            // Not saved: they are offered again when the scene is opened next.
-            if (!SaveAreas())
-                return;
-            set.LostTaken();
-            SetStatus($"{MeshValidation.Plural(count, "area is", "areas are")} back in the project. Commit the file in {ProbeAreaSet.ProjectFolder}, so that version control "
-                + "keeps them.", false);
+            // Said before the save: one that fails has its own words.
+            SetStatus(AreasBack, false);
+            AreasChanged("Restore the lost areas");
         }
 
         internal void LeaveLostAreas()
         {
             Areas().LeaveLost();
+            SetStatus("Goes on without the lost areas.", false);
             RequestRepaint?.Invoke();
         }
 

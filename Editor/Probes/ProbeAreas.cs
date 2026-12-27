@@ -187,16 +187,21 @@ namespace SashaRX.MeshLab
             bool fromOld = (read == ProbeJsonRead.Missing || read == ProbeJsonRead.Damaged)
                 && set.ReadAreas(old, json => set.structureTickPending |= JsonUtility.FromJson<OldFlags>(json).structureTickPending) == ProbeJsonRead.Read;
             set.Complete(scenePath);
-            bool fromOutside = false;
+            // An old file that holds nothing took no one's place.
+            bool gone = read != ProbeJsonRead.Read && (!fromOld || set.Empty);
+            bool fromOutside = !gone && set.ReplacesCopy(localFolder);
             if (fromOld)
                 set.MoveIntoProject(folder, localFolder, old);
             else if (read == ProbeJsonRead.Read)
             {
                 KeepOldBeside(old, path);
-                fromOutside = set.KeepCopy(localFolder, set._onDisk);
+                set.KeepOwn(localFolder, set._onDisk);
             }
-            if (read != ProbeJsonRead.Unreadable)
-                set.FindLost(localFolder, gone: read != ProbeJsonRead.Read && !fromOld, fromOutside);
+            // There, and not to be read now: whether its areas are lost shows when a save puts it aside.
+            if (read == ProbeJsonRead.Unreadable)
+                set._lossUnread = true;
+            else
+                set.FindLost(localFolder, gone, fromOutside);
             return set;
         }
 
@@ -310,7 +315,6 @@ namespace SashaRX.MeshLab
             scenePath = path;
             version++;
             Write(Folder, LocalFolder);
-            LostFollow(LocalFolder);
         }
 
         // The project's file only when it changes: a calculation leaves nothing to commit where the areas are as they were.
@@ -329,20 +333,19 @@ namespace SashaRX.MeshLab
             if (there == null ? Empty && !evenEmpty : there == text)
             {
                 Know(path, there);
-                if (there != null)
-                    KeepCopy(localFolder, there);
+                KeepOwn(localFolder, there);
                 return;
             }
             // Changed since it was read here (an update from version control, another editor): kept before it is written over.
             if (there != null && there != _onDisk)
             {
-                string kept = Path.Combine(localFolder, Path.GetFileName(path) + ".replaced." + Guid.NewGuid().ToString("N"));
+                string kept = Path.Combine(localFolder, Path.GetFileName(path) + ReplacedEnding + "." + Guid.NewGuid().ToString("N"));
                 ProbeJsonFile.Write(kept, there);
                 UvtLog.Warn($"Light probes: {path} was changed outside this window and is written over by an edit made here. What it held is kept in {kept}.");
             }
             ProbeJsonFile.Write(path, text);
             Know(path, text);
-            KeepCopy(localFolder, text);
+            KeepOwn(localFolder, text);
         }
 
         private void Know(string path, string text) => (_onDisk, _writtenAt) = (text, File.GetLastWriteTimeUtc(path));

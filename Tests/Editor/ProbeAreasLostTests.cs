@@ -65,7 +65,7 @@ namespace SashaRX.MeshLab.Tests
             set.TakeLost();
             Assert.IsEmpty(set.LostNow());
             set.Save(Project, Local);
-            set.LostTaken(Local);
+            Assert.IsFalse(File.Exists(LocalFile(ProbeAreaSet.LostEnding)));
             var read = Load();
             CollectionAssert.AreEqual(new[] { "Street", "Market" }, Names(read));
             Assert.AreEqual("Street_", read.areas[0].namePrefix);
@@ -162,6 +162,30 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, Load().LostNow().Count, "Changed by the user, it is theirs");
         }
 
+        // The rooms of the hierarchy switched off, or their area deleted, after the loss: what the user did last stands.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheAreaOfACalculationDoesNotComeBackOverTheUsersChoice(bool deleted)
+        {
+            var before = With("Street");
+            before.TakeStructureByDefault();
+            before.Save(Project, Local);
+            File.Delete(ProjectFile);
+
+            var set = Load();
+            set.TakeStructureByDefault();
+            if (deleted)
+                set.areas.Clear();
+            else
+                set.areas[0].enabled = false;
+            set.Save(Project, Local);
+            set = Load();
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(set));
+            set.TakeLost();
+            Assert.IsFalse(set.areas.Any(area => area.structure && area.enabled));
+            Assert.AreEqual(deleted ? 1 : 2, set.areas.Count);
+        }
+
         [Test]
         public void AreasTheUserDeletedAreNotOffered()
         {
@@ -190,9 +214,27 @@ namespace SashaRX.MeshLab.Tests
             File.Delete(ProjectFile);
             Assert.IsNull(Load().Lost);
 
-            With("Street", "Market").Save(Project, Local);
+            // Nor with the area a calculation added to them since.
+            var calculated = With("Street");
+            calculated.TakeStructureByDefault();
+            WriteOutside(calculated);
+            Load();
             File.Delete(ProjectFile);
-            CollectionAssert.AreEqual(new[] { "Street", "Market" }, LostNames(Load()));
+            Assert.IsNull(Load().Lost);
+
+            With("Market").Save(Project, Local);
+            File.Delete(ProjectFile);
+            set = Load();
+            CollectionAssert.AreEqual(new[] { "Market" }, LostNames(set));
+            set.LeaveLost(Local);
+            WriteOutside(With("Street"));
+            Load();
+            File.Delete(ProjectFile);
+            Assert.IsNull(Load().Lost, "The second answer does not take the first one's place");
+
+            With("Street", "Market", "Yard").Save(Project, Local);
+            File.Delete(ProjectFile);
+            CollectionAssert.AreEqual(new[] { "Street", "Market", "Yard" }, LostNames(Load()));
         }
 
         // The file came back by itself: put back, the branch with it checked out, or pulled as a teammate changed it.
@@ -205,11 +247,116 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2, Load().LostNow().Count);
             var back = With("Street", "Market", "New");
             if (changed)
-                back.areas[1].namePrefix = "SM_Market_";
+                back.areas[1].enabled = false;
             WriteOutside(back);
-            Assert.IsNull(Load().Lost);
+            var set = Load();
+            Assert.IsNull(set.Lost);
+            Assert.AreEqual(changed, set.ReplacedKept, "The state it was lost in is kept aside");
             Assert.IsFalse(File.Exists(LocalFile(ProbeAreaSet.LostEnding)));
             Assert.AreEqual(3, Load().areas.Count);
+        }
+
+        // The first street anyone draws is "Street 1".
+        [Test]
+        public void ATeammatesAreaOfTheSameNameIsNoReturnOfMine()
+        {
+            var mine = With("Street 1");
+            mine.areas[0].namePrefix = "SM_Road";
+            mine.Save(Project, Local);
+            File.Delete(ProjectFile);
+            Load();
+            WriteOutside(With("Street 1"));
+            Assert.AreEqual("SM_Road", Load().LostNow().Single().namePrefix);
+        }
+
+        [Test]
+        public void AnAreaThatCameBackIsNotOfferedAgainOnceItIsEditedOrDeleted()
+        {
+            With("Street", "Market").Save(Project, Local);
+            File.Delete(ProjectFile);
+            Load();
+            WriteOutside(With("Street"));
+            var set = Load();
+            CollectionAssert.AreEqual(new[] { "Market" }, LostNames(set));
+            set.areas[0].namePrefix = "SM_Road";
+            set.Save(Project, Local);
+            CollectionAssert.AreEqual(new[] { "Market" }, LostNames(set));
+            set.areas.Clear();
+            set.Save(Project, Local);
+            CollectionAssert.AreEqual(new[] { "Market" }, LostNames(set));
+            CollectionAssert.AreEqual(new[] { "Market" }, LostNames(Load()));
+        }
+
+        // Changes discarded and a teammate's file pulled before the window looked: no moment without a file, so no offer. What
+        // was here is not written over all the same.
+        [Test]
+        public void AnotherFileInThePlaceOfMineLeavesMineAside()
+        {
+            With("Street", "Market").Save(Project, Local);
+            Assert.IsFalse(Load().ReplacedKept);
+            WriteOutside(With("Street", "Theirs"));
+            var set = Load();
+            Assert.IsNull(set.Lost);
+            Assert.IsTrue(set.ReplacedKept);
+            StringAssert.Contains("Market", File.ReadAllText(Directory.GetFiles(Local, "*" + ProbeAreaSet.ReplacedEnding + ".*").Single()));
+
+            WriteOutside(With("Street", "Theirs", "More"));
+            Assert.IsFalse(Load().ReplacedKept, "Nothing went");
+        }
+
+        // An older version left a file with no areas under Library/: it takes no one's place.
+        [Test]
+        public void AnEmptyOldFileDoesNotHideALoss()
+        {
+            Directory.CreateDirectory(Local);
+            File.WriteAllText(LocalFile(""), JsonUtility.ToJson(With()));
+            var set = Load();
+            set.areas.Add(new ProbeArea { name = "Street" });
+            set.Save(Project, Local);
+            File.Delete(ProjectFile);
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
+        }
+
+        // An Undo of the restore: offered again, on disk too, and a Redo ends the offer.
+        [Test]
+        public void ARestoreTakenBackIsOfferedAgain()
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            var set = Load();
+            set.TakeLost();
+            set.areas[0].enabled = false;
+            set.Save(Project, Local);
+
+            set.areas.Clear();
+            set.LostIsTaken = false;
+            set.Save(Project, Local);
+            Assert.IsTrue(set.LostNow().Single().enabled, "As it was lost, not as it was edited after");
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
+
+            set.TakeLost();
+            set.Save(Project, Local);
+            Assert.IsNull(Load().Lost);
+        }
+
+        // Restored while the project's file could not be written: the next save that goes through ends the offer.
+        [Test]
+        public void ARestoreSavedLaterEndsTheOfferToo()
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            var set = Load();
+            Directory.CreateDirectory(ProjectFile);
+            set.TakeLost();
+            Assert.That(() => set.Save(Project, Local), Throws.InstanceOf<Exception>());
+            Assert.IsTrue(File.Exists(LocalFile(ProbeAreaSet.LostEnding)));
+
+            Directory.Delete(ProjectFile);
+            set.Save(Project, Local);
+            set.areas.Clear();
+            Assert.IsEmpty(set.LostNow());
+            set.Save(Project, Local);
+            Assert.IsNull(Load().Lost, "Deleted by the user after the restore");
         }
 
         [Test]
@@ -260,6 +407,41 @@ namespace SashaRX.MeshLab.Tests
             }
             Assert.IsFalse(File.Exists(LocalFile(ProbeAreaSet.LostEnding)));
             CollectionAssert.AreEqual(new[] { "Street" }, Names(Load()));
+        }
+
+        // The copy held by another program as the scene is opened: a save of the scene without the areas does not take its place.
+        [Test]
+        public void ACopyHeldWhileItWasAskedForIsOfferedByTheNextSave()
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            ProbeAreaSet set;
+            using (new FileStream(LocalFile(ProbeAreaSet.CopyEnding), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                LogAssert.Expect(LogType.Error, new Regex("could not read"));
+                set = Load();
+                Assert.IsNull(set.Lost);
+            }
+            set.TakeStructureByDefault();
+            set.Save(Project, Local);
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(set));
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
+        }
+
+        // The project's file held as the scene is opened, then put aside by a save: its areas are offered from the copy.
+        [Test]
+        public void AFilePutAsideUnreadIsALoss()
+        {
+            With("Street").Save(Project, Local);
+            ProbeAreaSet set;
+            using (new FileStream(ProjectFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                LogAssert.Expect(LogType.Error, new Regex("could not read"));
+                set = Load();
+            }
+            set.TakeStructureByDefault();
+            set.Save(Project, Local);
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(set));
         }
 
         // The copy is a second chance: a file in its way does not keep the areas from being saved or read.

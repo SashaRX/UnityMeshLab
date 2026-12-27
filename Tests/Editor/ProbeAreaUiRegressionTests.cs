@@ -322,9 +322,15 @@ namespace SashaRX.MeshLab.Tests
             tool.TakeUndo();
             tool.ReadLostAreas();
             Assert.IsEmpty(tool.Areas().areas, "One step takes them out");
+            Assert.AreEqual(UiState.Warning, StateOfAreas(), "and has them offered again");
+            Assert.That(tool.StatusText, Does.Contain("Step 1 offers them back"));
+            Assert.AreEqual("Street", ProbeAreaSet.Load(firstPath).LostNow().Single().name);
             Undo.PerformRedo();
             tool.TakeUndo();
+            tool.ReadLostAreas();
             Assert.AreEqual("Street", tool.Areas().areas.Single().name);
+            Assert.AreEqual(UiState.Ok, StateOfAreas());
+            Assert.IsNull(ProbeAreaSet.Load(firstPath).Lost);
         }
 
         [Test]
