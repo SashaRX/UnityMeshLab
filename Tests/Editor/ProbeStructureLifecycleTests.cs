@@ -28,7 +28,7 @@ namespace SashaRX.MeshLab.Tests
             // Persisted keys from an earlier session are essential: otherwise TickNew would hide a missing default tick.
             fixture.Seen.Add(room.name);
             byte[] sceneBefore = File.ReadAllBytes(fixture.Scene.path);
-            var renderersBefore = room.GetComponentsInChildren<MeshRenderer>().Select(renderer => renderer.GetInstanceID()).ToArray();
+            var renderersBefore = room.GetComponentsInChildren<MeshRenderer>().Select(renderer => renderer.SessionId()).ToArray();
 
             var result = fixture.StartAndFinish();
 
@@ -39,7 +39,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, fixture.Tool.Areas().areas.Count(area => area.kind == ProbeAreaKind.Rooms && area.structure));
             Assert.IsFalse(ProbeAreaSet.Load(fixture.Scene.path).structureTickPending, "The completed start is persisted for this scene.");
             CollectionAssert.AreEqual(sceneBefore, File.ReadAllBytes(fixture.Scene.path), "Calculate never saves the generated test scene.");
-            CollectionAssert.AreEquivalent(renderersBefore, room.GetComponentsInChildren<MeshRenderer>().Select(renderer => renderer.GetInstanceID()));
+            CollectionAssert.AreEquivalent(renderersBefore, room.GetComponentsInChildren<MeshRenderer>().Select(renderer => renderer.SessionId()));
             Assert.IsEmpty(fixture.Scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true)),
                 "Calculate produces a result; only the separate Write action creates scene probe groups.");
         }

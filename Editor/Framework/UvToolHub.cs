@@ -402,7 +402,7 @@ namespace SashaRX.MeshLab
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = ctx.LodGroup ? CountValidRenderers(ctx.LodGroup) : ctx.MeshEntries.Count;
             cachedLodRendererKey = LodRendererKey(ctx.LodGroup);
-            if (ctx.LodGroup) shownGroupRoot = ctx.LodGroup.gameObject.GetInstanceID();
+            if (ctx.LodGroup) shownGroupRoot = ctx.LodGroup.gameObject.SessionId();
             reapplyPreview = true;
         }
 
@@ -415,7 +415,7 @@ namespace SashaRX.MeshLab
                 foreach (var lod in lods) {
                     key = key * 31 + 1;
                     if (lod.renderers == null) continue;
-                    foreach (var renderer in lod.renderers) key = key * 31 + (renderer ? renderer.GetInstanceID() : 0);
+                    foreach (var renderer in lod.renderers) key = key * 31 + (renderer ? renderer.SessionId() : 0);
                 }
             }
             return key;
@@ -476,7 +476,7 @@ namespace SashaRX.MeshLab
         LODGroup GroupPutBack()
         {
             if (ctx.StandaloneMesh || ctx.MeshEntries.Count == 0) return null;
-            var root = EditorUtility.InstanceIDToObject(shownGroupRoot) as GameObject;
+            var root = SessionIds.ToObject(shownGroupRoot) as GameObject;
             return root ? root.GetComponent<LODGroup>() : null;
         }
 
@@ -1477,7 +1477,7 @@ namespace SashaRX.MeshLab
                 key = (key * 31 + ctx.SourceLodIndex) * 31 + ctx.PreviewUvChannel;
                 foreach (var entry in viewportEntries) {
                     var mesh = canvas.DisplayMesh(ctx, entry);
-                    key = (key * 31 + (mesh ? mesh.GetInstanceID() : 0)) * 31 + (entry?.GetHashCode() ?? 0);
+                    key = (key * 31 + (mesh ? mesh.SessionId() : 0)) * 31 + (entry?.GetHashCode() ?? 0);
                     if (lightmaps != null && entry?.renderer != null) key = AddLightmapContentKey(key, entry.renderer, lightmaps);
                 }
             }
@@ -1490,7 +1490,7 @@ namespace SashaRX.MeshLab
                 int index = renderer.lightmapIndex;
                 key = (key * 31 + index) * 31 + renderer.lightmapScaleOffset.GetHashCode();
                 var texture = index >= 0 && index < lightmaps.Length ? lightmaps[index]?.lightmapColor : null;
-                key = key * 31 + (texture ? texture.GetInstanceID() : 0);
+                key = key * 31 + (texture ? texture.SessionId() : 0);
                 if (texture) key = key * 31 + (int)texture.updateCount;
                 return key;
             }
@@ -1529,7 +1529,7 @@ namespace SashaRX.MeshLab
 
         MeshEntry PrepareInspectionEntry(MeshViewport3D.Item item, MeshEntry entry, HashSet<(int, int)> active, out Mesh readable)
         {
-            var key = (item.mesh.GetInstanceID(), entry?.GetHashCode() ?? 0);
+            var key = (item.mesh.SessionId(), entry?.GetHashCode() ?? 0);
             using (UiHoldMeter.Part("readable mesh copies")) readable = inspection.Readable(item.mesh);
             if (entry != null) {
                 canvas.DisplayMeshes[entry] = readable;

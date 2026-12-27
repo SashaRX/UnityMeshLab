@@ -97,10 +97,10 @@ namespace SashaRX.MeshLab
                 return Clear;
             }
             int alpha = Mathf.Clamp(Mathf.RoundToInt(colourAlpha * 255f), 0, 255);
-            if (!images.TryGetValue((texture.GetInstanceID(), alpha), out var image))
+            if (!images.TryGetValue((texture.SessionId(), alpha), out var image))
             {
                 image = ReadImage(texture, alpha);
-                images[(texture.GetInstanceID(), alpha)] = image;
+                images[(texture.SessionId(), alpha)] = image;
             }
             if (image.width == 0)
             {

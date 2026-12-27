@@ -146,7 +146,7 @@ namespace SashaRX.MeshLab
             }
             return fixture.GetComponentsInChildren<MeshRenderer>(false)
                 .Where(renderer => renderer.enabled && !rules.IsIgnored(renderer.transform) && !rules.IsArchitecture(renderer.transform))
-                .Select(renderer => renderer.GetInstanceID()).ToArray();
+                .Select(renderer => renderer.SessionId()).ToArray();
         }
 
         // An object by the rules larger than this on some axis is a group of objects, not one: a level's doors, counters and
@@ -352,7 +352,7 @@ namespace SashaRX.MeshLab
                 sources[submesh] = new ProbeGeometrySource
                 {
                     path = path,
-                    rendererId = renderer.GetInstanceID(),
+                    rendererId = renderer.SessionId(),
                     kind = Kind(transparent, architecture),
                     area = area,
                     group = group,

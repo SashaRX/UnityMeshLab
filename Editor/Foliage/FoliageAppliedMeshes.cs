@@ -43,7 +43,7 @@ namespace SashaRX.MeshLab
             }
             var made = new Link { applied = applied, source = source, content = Content(applied) };
             kept.links.Add(made);
-            kept.ByCopy()[applied.GetInstanceID()] = made;
+            kept.ByCopy()[applied.SessionId()] = made;
         }
 
         /// <summary>
@@ -54,7 +54,7 @@ namespace SashaRX.MeshLab
         {
             var kept = instance;
             if (kept.links.Count == 0 || !shown || EditorUtility.IsPersistent(shown)) return shown;
-            if (!kept.ByCopy().TryGetValue(shown.GetInstanceID(), out var link) || !link.source) return shown;
+            if (!kept.ByCopy().TryGetValue(shown.SessionId(), out var link) || !link.source) return shown;
             return link.content == Content(shown) ? link.source : shown;
         }
 
@@ -65,7 +65,7 @@ namespace SashaRX.MeshLab
             if (byCopy != null) return byCopy;
             byCopy = new Dictionary<int, Link>();
             foreach (var link in links)
-                if (!ReferenceEquals(link.applied, null)) byCopy[link.applied.GetInstanceID()] = link;
+                if (!ReferenceEquals(link.applied, null)) byCopy[link.applied.SessionId()] = link;
             return byCopy;
         }
     }

@@ -253,7 +253,7 @@ namespace SashaRX.MeshLab.Tests
             var mesh = new Mesh { vertices = Positions, uv = Uv, triangles = Triangles };
             var ctx = new UvToolContext { PreviewUvChannel = 0 }; var canvas = new UvCanvasView();
             var data = UvTopology.BuildShellData(Uv, Triangles); data.positions = Positions;
-            ctx.PreviewShellDataCache[(long)mesh.GetInstanceID() << 8] = data;
+            ctx.PreviewShellDataCache[(long)mesh.SessionId() << 8] = data;
             using var layer = new UvLayer3D();
             try {
                 Mesh first = null; double deadline = EditorApplication.timeSinceStartup + 10;
@@ -282,7 +282,7 @@ namespace SashaRX.MeshLab.Tests
             var entry = new MeshEntry { originalMesh = mesh };
             var canvas = new UvCanvasView { EntriesOverride = new List<MeshEntry> { entry } }; var ctx = new UvToolContext { PreviewUvChannel = 0 };
             try {
-                ctx.PreviewShellDataCache[(long)mesh.GetInstanceID() << 8] = UvTopology.BuildShellData(uv, triangles);
+                ctx.PreviewShellDataCache[(long)mesh.SessionId() << 8] = UvTopology.BuildShellData(uv, triangles);
                 ShellUvHit hit = default;
                 Assert.IsTrue(canvas.TryPickUvHit(ctx, new Vector2(.82f, .02f), ref hit)); Assert.AreEqual(7000, hit.faceIndex);
                 Assert.IsFalse(canvas.TryPickUvHit(ctx, new Vector2(.89f, .09f), ref hit), "empty space inside a shell's box is not a face");
@@ -436,7 +436,7 @@ namespace SashaRX.MeshLab.Tests
             var pixels = new Texture2D(32, 32, TextureFormat.RGBA32, false, true);
             var previous = RenderTexture.active;
             try {
-                ctx.PreviewShellDataCache[(long)mesh.GetInstanceID() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
+                ctx.PreviewShellDataCache[(long)mesh.SessionId() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
                 canvas.SetFillModes(new List<UvCanvasView.FillModeEntry> { new UvCanvasView.FillModeEntry {
                     name = "Shells", drawCallback = (c,x,y,s,m,e) => c.GlFillSh(ctx,x,y,s,m,1,3,e,-1,-1) } });
                 if (!ownedAntialiasedTarget) { layer = new RenderTexture(32,32,0,RenderTextureFormat.ARGB32,RenderTextureReadWrite.Linear); layer.Create(); }
@@ -512,7 +512,7 @@ namespace SashaRX.MeshLab.Tests
                 uv = new[] { Vector2.zero, Vector2.right, Vector2.up }, triangles = new[] { 0, 1, 2 } };
             var ctx = new UvToolContext { PreviewUvChannel = 0 }; var canvas = new UvCanvasView(); canvas.Init();
             var entry = new MeshEntry { originalMesh = mesh };
-            ctx.PreviewShellDataCache[(long)mesh.GetInstanceID() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
+            ctx.PreviewShellDataCache[(long)mesh.SessionId() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
             var target = new RenderTexture(32, 32, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Linear);
             var pixels = new Texture2D(32, 32, TextureFormat.RGBA32, false, true);
             var legacy = new Material(Shader.Find("Hidden/Internal-Colored"));
@@ -552,7 +552,7 @@ namespace SashaRX.MeshLab.Tests
             int[] BatchIds()
             {
                 var ids = new List<int>();
-                foreach (var item in Resources.FindObjectsOfTypeAll<Mesh>()) if (item.name == "MeshLab UV batch") ids.Add(item.GetInstanceID());
+                foreach (var item in Resources.FindObjectsOfTypeAll<Mesh>()) if (item.name == "MeshLab UV batch") ids.Add(item.SessionId());
                 return ids.ToArray();
             }
         }

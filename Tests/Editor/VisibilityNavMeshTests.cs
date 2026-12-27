@@ -184,7 +184,7 @@ namespace SashaRX.MeshLab.Tests
             return places;
         }
 
-        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(data => data.GetInstanceID()).OrderBy(id => id).ToArray();
+        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(data => data.SessionId()).OrderBy(id => id).ToArray();
 
         static (Vector3, Vector3, Vector3, int) TriangleKey(Vector3 a, Vector3 b, Vector3 c, int area)
         {

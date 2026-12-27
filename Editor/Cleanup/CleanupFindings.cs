@@ -61,7 +61,7 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>An object's part of a <see cref="ICleanupFinding.Key"/>; one deleted since has none.</summary>
-        internal static string KeyOf(UnityEngine.Object o) => o != null ? o.GetInstanceID().ToString() : "";
+        internal static string KeyOf(UnityEngine.Object o) => o != null ? o.SessionId().ToString() : "";
 
         /// <summary>How many of the findings a fix took the check after it found again.</summary>
         internal static int Stayed<T>(List<T> taken, List<T> after) where T : ICleanupFinding

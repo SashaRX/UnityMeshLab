@@ -230,7 +230,7 @@ namespace SashaRX.MeshLab.Tests
             var entry = new MeshEntry { originalMesh = mesh, include = true };
             var canvas = new UvCanvasView { SpotMode = true, EntriesOverride = new List<MeshEntry> { entry } };
             try {
-                ctx.PreviewShellDataCache[(long)mesh.GetInstanceID() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
+                ctx.PreviewShellDataCache[(long)mesh.SessionId() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
                 canvas.SetSelectionLock(true);
                 Assert.IsFalse(canvas.SpotSelectionLocked, "Lock cannot freeze an empty hit");
                 canvas.UpdateUvSpot(ctx, new Vector2(.1f, .1f), true);
@@ -260,7 +260,7 @@ namespace SashaRX.MeshLab.Tests
             var entry = new MeshEntry { originalMesh = mesh, include = true };
             var canvas = new UvCanvasView { SpotMode = true, EntriesOverride = new List<MeshEntry> { entry } };
             try {
-                ctx.PreviewShellDataCache[(long)mesh.GetInstanceID() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
+                ctx.PreviewShellDataCache[(long)mesh.SessionId() << 8] = UvTopology.BuildShellData(mesh.uv, mesh.triangles);
                 canvas.UpdateUvSpot(ctx, new Vector2(.1f, .1f));
                 canvas.SetSelectionLock(true);
                 Assert.IsTrue(canvas.HasSelectedShell);
@@ -305,7 +305,7 @@ namespace SashaRX.MeshLab.Tests
             using var viewport = new MeshViewport3D { ViewProjection = MeshViewport3D.Projection.XY };
             using var layer = new UvLayer3D();
             try {
-                long sourceKey = (long)source.GetInstanceID() << 8, proxyKey = (long)proxy.GetInstanceID() << 8;
+                long sourceKey = (long)source.SessionId() << 8, proxyKey = (long)proxy.SessionId() << 8;
                 canvas.GetPreviewShellCache(ctx, source, 0);
                 yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(sourceKey));
                 viewport.Frame(new Bounds(new Vector3(.5f, .5f, 0), new Vector3(1, 1, .1f)));
@@ -397,13 +397,13 @@ namespace SashaRX.MeshLab.Tests
                 triangles = new[] { 0, 1, 2, 3, 4, 5 } };
             var ctx = new UvToolContext { PreviewUvChannel = 1 }; var canvas = new UvCanvasView();
             try {
-                long key = ((long)mesh.GetInstanceID() << 8) | 1;
+                long key = ((long)mesh.SessionId() << 8) | 1;
                 canvas.GetPreviewShellCache(ctx, mesh, 1);
                 yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(key));
                 var entry = new MeshEntry { originalMesh = mesh }; var shell = ctx.PreviewShellDataCache[key].shells[0];
                 int before = canvas.GetShellColorKey(ctx, shell, entry);
                 canvas.GetUv0ShellMap(ctx, mesh);
-                yield return Drain(canvas, () => ctx.Uv0ShellMapCache.ContainsKey(mesh.GetInstanceID()));
+                yield return Drain(canvas, () => ctx.Uv0ShellMapCache.ContainsKey(mesh.SessionId()));
                 int after = canvas.GetShellColorKey(ctx, shell, entry);
                 Assert.AreEqual(before, after, "UV0 completion must preserve the displayed UV1 shell color");
             }
@@ -415,12 +415,12 @@ namespace SashaRX.MeshLab.Tests
             var mesh = AuditTriangle(); mesh.uv2 = mesh.uv; mesh.uv = null;
             var ctx = new UvToolContext { PreviewUvChannel = 1 }; var canvas = new UvCanvasView();
             try {
-                long key = ((long)mesh.GetInstanceID() << 8) | 1;
+                long key = ((long)mesh.SessionId() << 8) | 1;
                 canvas.GetPreviewShellCache(ctx, mesh, 1);
                 yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(key));
                 Assert.IsNotNull(canvas.GetPreviewBvh(ctx, mesh, 1));
                 canvas.GetUv0ShellMap(ctx, mesh);
-                yield return Drain(canvas, () => ctx.Uv0ShellMapCache.ContainsKey(mesh.GetInstanceID()));
+                yield return Drain(canvas, () => ctx.Uv0ShellMapCache.ContainsKey(mesh.SessionId()));
                 Assert.IsNotNull(canvas.GetPreviewBvh(ctx, mesh, 1), "UV0 without shells must not destroy the usable geometry BVH");
                 Assert.IsNotNull(canvas.GetPreviewShellCache(ctx, mesh, 1));
             }
@@ -433,7 +433,7 @@ namespace SashaRX.MeshLab.Tests
             using (var viewport = new MeshViewport3D { ViewProjection = MeshViewport3D.Projection.XY })
             using (var layer = new UvLayer3D())
             try {
-                long key = (long)good.GetInstanceID() << 8;
+                long key = (long)good.SessionId() << 8;
                 canvas.GetPreviewShellCache(ctx, good, 0);
                 yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(key));
                 viewport.Frame(new Bounds(new Vector3(.5f, .5f, 0), new Vector3(1, 1, .1f)));
@@ -441,7 +441,7 @@ namespace SashaRX.MeshLab.Tests
                 var entries = new[] { new MeshEntry { originalMesh = good }, new MeshEntry { originalMesh = bad } };
                 var items = new[] { new MeshViewport3D.Item(good, Matrix4x4.identity), new MeshViewport3D.Item(bad, Matrix4x4.Translate(Vector3.right * 100)) };
                 Assert.IsTrue(layer.Pick(viewport, canvas, ctx, new Vector2(45, 55), new[] { items[0] }, new[] { entries[0] }, out _, out _, out _));
-                ctx.PreviewShellDataCache[(long)bad.GetInstanceID() << 8] = null; ctx.PreviewBvhCache[bad.GetInstanceID()] = null;
+                ctx.PreviewShellDataCache[(long)bad.SessionId() << 8] = null; ctx.PreviewBvhCache[bad.SessionId()] = null;
                 Assert.IsTrue(layer.Pick(viewport, canvas, ctx, new Vector2(45, 55), items, entries, out _, out _, out _), "Completed unusable data must not block picking on a ready mesh");
             }
             finally { canvas.Cleanup(); UnityEngine.Object.DestroyImmediate(good); UnityEngine.Object.DestroyImmediate(bad); }

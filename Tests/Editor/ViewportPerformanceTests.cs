@@ -102,7 +102,7 @@ namespace SashaRX.MeshLab.Tests
             var ctx = new UvToolContext { PreviewUvChannel = 0 };
             var entry = new MeshEntry { originalMesh = mesh };
             var shell = new UvShell { shellId = 0, faceIndices = new List<int> { 0 } };
-            ctx.PreviewShellDataCache[(long)mesh.GetInstanceID() << 8] = new PreviewShellData {
+            ctx.PreviewShellDataCache[(long)mesh.SessionId() << 8] = new PreviewShellData {
                 shells = new List<UvShell> { shell }, uvs = uv, triangles = triangles,
                 colorKeys = new Dictionary<int, int> { [0] = 0 }
             };
@@ -139,7 +139,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.Greater(Render(() => canvas.GlFillValidationOverlay(0, 0, 32, uv, triangles, 1, 3, mirrored)).r, .05f,
                     "ticked, a mirrored face is painted");
                 canvas.ValidationFilterMask = TransferValidator.TriIssue.None;
-                ctx.UvBoundaryEdgeCache[(long)mesh.GetInstanceID() << 8] = UvTopology.UvBoundaryEdgePairs(mesh, 0);
+                ctx.UvBoundaryEdgeCache[(long)mesh.SessionId() << 8] = UvTopology.UvBoundaryEdgePairs(mesh, 0);
                 Render(() => canvas.GlUvBoundary(ctx, 0, 0, 32, mesh, uv, triangles, 3));
                 int boundaryPixels = 0;
                 foreach (var pixel in pixels.GetPixels()) if (pixel.r > .1f) ++boundaryPixels;

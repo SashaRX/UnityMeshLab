@@ -452,7 +452,7 @@ namespace SashaRX.MeshLab.Tests
                     using var property = serialized.GetIterator();
                     while (property.Next(true))
                         if (property.propertyType == SerializedPropertyType.ObjectReference && property.objectReferenceValue == null)
-                            Assert.AreEqual(0, property.objectReferenceInstanceIDValue, label + ": MissingReference at " + t.name + "." + property.propertyPath);
+                            Assert.AreEqual(0, property.ReferenceId(), label + ": MissingReference at " + t.name + "." + property.propertyPath);
                 }
             }
         }

@@ -334,7 +334,7 @@ namespace SashaRX.MeshLab
         void DrawEditableName(GameObject go, string suffix, int indent)
         {
             if (go == null) return;
-            int id = go.GetInstanceID();
+            int id = go.SessionId();
 
             // Get current editing value or actual name
             if (!pendingNames.TryGetValue(id, out string editName))
@@ -374,7 +374,7 @@ namespace SashaRX.MeshLab
         {
             var names = new List<KeyValuePair<GameObject, string>>();
             foreach (var kvp in pendingNames)
-                if (EditorUtility.InstanceIDToObject(kvp.Key) is GameObject go && go.transform.IsChildOf(root) && go.name != kvp.Value)
+                if (SessionIds.ToObject(kvp.Key) is GameObject go && go.transform.IsChildOf(root) && go.name != kvp.Value)
                     names.Add(new KeyValuePair<GameObject, string>(go, kvp.Value));
             if (names.Count == 0) return;
 
@@ -384,14 +384,14 @@ namespace SashaRX.MeshLab
             bool toSave = true;
             bool saved = WriteStructure("LOD Setup: Rename", names.Select(n => (Object)n.Key), (_, map) => toSave = RenameMapped(names, map, written));
             if (toSave && !saved) return;
-            foreach (var go in written) pendingNames.Remove(go.GetInstanceID());
+            foreach (var go in written) pendingNames.Remove(go.SessionId());
         }
 
         // The typed names of this model, and of objects that are gone, dropped.
         void DiscardPendingNames(Transform root)
         {
             foreach (int id in pendingNames.Keys.ToList())
-                if (!(EditorUtility.InstanceIDToObject(id) is GameObject go) || go.transform.IsChildOf(root))
+                if (!(SessionIds.ToObject(id) is GameObject go) || go.transform.IsChildOf(root))
                     pendingNames.Remove(id);
         }
 

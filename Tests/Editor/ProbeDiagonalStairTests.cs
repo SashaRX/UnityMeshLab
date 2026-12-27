@@ -23,7 +23,7 @@ namespace SashaRX.MeshLab.Tests
             var scenes = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).ToArray();
             var dirty = scenes.Select(scene => scene.isDirty).ToArray();
             // A scene left unloaded in the hierarchy has no roots to read (GetRootGameObjects throws for it).
-            int[] Roots(Scene scene) => scene.isLoaded ? scene.GetRootGameObjects().Select(root => root.GetInstanceID()).ToArray() : new int[0];
+            int[] Roots(Scene scene) => scene.isLoaded ? scene.GetRootGameObjects().Select(root => root.SessionId()).ToArray() : new int[0];
             var roots = scenes.Select(Roots).ToArray();
             string folder = null;
             // The very exception thrown inside the fixture's scope: a failure of the fixture's own setup or cleanup is no pass.

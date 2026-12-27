@@ -334,10 +334,10 @@ namespace SashaRX.MeshLab.Tests
             foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>())
             {
                 var active = typeof(UvToolHub).GetProperty("ActiveTool", Private)?.GetValue(hub) as IUvTool;
-                parts.Add($"hub {hub.GetInstanceID()}{(hub == tested ? " (tested)" : "")} shows {active?.ToolId ?? "nothing"}");
+                parts.Add($"hub {hub.SessionId()}{(hub == tested ? " (tested)" : "")} shows {active?.ToolId ?? "nothing"}");
             }
             foreach (var panel in Resources.FindObjectsOfTypeAll<TextureChannelPackerPanel>())
-                parts.Add($"panel {panel.GetInstanceID()} named {Get<string>(panel, "textureName")}");
+                parts.Add($"panel {panel.SessionId()} named {Get<string>(panel, "textureName")}");
             parts.Add($"{Resources.FindObjectsOfTypeAll<TextureChannelPackerWindow>().Length} legacy window(s)");
             string stored = EditorPrefs.GetString(MeshLabWindowPreferences.Key("TexturePacker"), "");
             int at = stored.IndexOf("\"textureName\"", StringComparison.Ordinal);

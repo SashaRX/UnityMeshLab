@@ -135,8 +135,8 @@ namespace SashaRX.MeshLab.Tests
             var other = Child("Other probes", typeof(LightProbeGroup));
             ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
             var scene = written.scene;
-            int[] gone = { written.GetInstanceID(), written.GetComponent<LightProbeGroup>().GetInstanceID() };
-            int unknown = other.GetInstanceID();
+            int[] gone = { written.SessionId(), written.GetComponent<LightProbeGroup>().SessionId() };
+            int unknown = other.SessionId();
             Object.DestroyImmediate(written);
             Object.DestroyImmediate(other);
             foreach (int id in gone)
@@ -153,7 +153,7 @@ namespace SashaRX.MeshLab.Tests
             ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
             var wall = Child("Wall", typeof(BoxCollider));
             var scene = written.scene;
-            int holder = written.GetInstanceID(), group = written.GetComponent<LightProbeGroup>().GetInstanceID();
+            int holder = written.SessionId(), group = written.GetComponent<LightProbeGroup>().SessionId();
 
             Assert.IsTrue(Counts(scene, (ref ObjectChangeEventStream.Builder batch) => Mark(ref batch, scene)), "Marked with nothing told of what changed");
             Assert.IsFalse(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
@@ -172,7 +172,7 @@ namespace SashaRX.MeshLab.Tests
             {
                 Mark(ref batch, scene);
                 Properties(ref batch, group, scene);
-                Properties(ref batch, wall.transform.GetInstanceID(), scene);
+                Properties(ref batch, wall.transform.SessionId(), scene);
             }), "A wall moved in the same batch");
         }
 
@@ -182,7 +182,7 @@ namespace SashaRX.MeshLab.Tests
         {
             var other = Child("Other probes", typeof(LightProbeGroup));
             var scene = other.scene;
-            int holder = other.GetInstanceID(), group = other.GetComponent<LightProbeGroup>().GetInstanceID();
+            int holder = other.SessionId(), group = other.GetComponent<LightProbeGroup>().SessionId();
             Assert.IsTrue(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
             {
                 Create(ref batch, holder, scene);
@@ -198,7 +198,7 @@ namespace SashaRX.MeshLab.Tests
             var room = Child("Room", typeof(LightProbeGroup), typeof(BoxCollider));
             ProbeSceneChanges.Remember(room.GetComponent<LightProbeGroup>());
             var scene = room.scene;
-            int group = room.GetComponent<LightProbeGroup>().GetInstanceID(), wall = room.GetComponent<BoxCollider>().GetInstanceID();
+            int group = room.GetComponent<LightProbeGroup>().SessionId(), wall = room.GetComponent<BoxCollider>().SessionId();
             Assert.IsFalse(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
             {
                 Mark(ref batch, scene);
@@ -219,7 +219,7 @@ namespace SashaRX.MeshLab.Tests
             var written = Child("Written probes", typeof(LightProbeGroup));
             ProbeSceneChanges.Remember(written.GetComponent<LightProbeGroup>());
             var scene = written.scene;
-            int holder = written.GetInstanceID();
+            int holder = written.SessionId();
             Object.DestroyImmediate(written);
             Assert.IsFalse(Counts(scene, (ref ObjectChangeEventStream.Builder batch) =>
             {
@@ -233,7 +233,7 @@ namespace SashaRX.MeshLab.Tests
 
         // Whether the deletion of the object, as the editor tells of it, makes a result out of date.
         static bool DeletionCounts(GameObject deleted) =>
-            Counts(deleted.scene, (ref ObjectChangeEventStream.Builder batch) => Destroy(ref batch, deleted.GetInstanceID(), deleted.scene));
+            Counts(deleted.scene, (ref ObjectChangeEventStream.Builder batch) => Destroy(ref batch, deleted.SessionId(), deleted.scene));
 
         delegate void Fill(ref ObjectChangeEventStream.Builder batch);
 
@@ -259,25 +259,25 @@ namespace SashaRX.MeshLab.Tests
 
         static void Create(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
         {
-            var args = new CreateGameObjectHierarchyEventArgs(id, scene);
+            var args = new CreateGameObjectHierarchyEventArgs(SessionIds.UnityId(id), scene);
             batch.PushCreateGameObjectHierarchyEvent(ref args);
         }
 
         static void Structure(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
         {
-            var args = new ChangeGameObjectStructureEventArgs(id, scene);
+            var args = new ChangeGameObjectStructureEventArgs(SessionIds.UnityId(id), scene);
             batch.PushChangeGameObjectStructureEvent(ref args);
         }
 
         static void Properties(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
         {
-            var args = new ChangeGameObjectOrComponentPropertiesEventArgs(id, scene);
+            var args = new ChangeGameObjectOrComponentPropertiesEventArgs(SessionIds.UnityId(id), scene);
             batch.PushChangeGameObjectOrComponentPropertiesEvent(ref args);
         }
 
         static void Destroy(ref ObjectChangeEventStream.Builder batch, int id, Scene scene)
         {
-            var args = new DestroyGameObjectHierarchyEventArgs(id, scene);
+            var args = new DestroyGameObjectHierarchyEventArgs(SessionIds.UnityId(id), scene);
             batch.PushDestroyGameObjectHierarchyEvent(ref args);
         }
 

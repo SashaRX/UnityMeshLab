@@ -462,7 +462,7 @@ namespace SashaRX.MeshLab
         static void ObjectsChanged(ref ObjectChangeEventStream stream) => objectChanges++;
 #endif
 
-        static string UnsavedSet() => string.Join(",", UnsavedScenes().Select(s => s.handle));
+        static string UnsavedSet() => string.Join(",", UnsavedScenes().Select(s => s.SessionId()));
 
         static string NameOf(Scene scene) => string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name;
 

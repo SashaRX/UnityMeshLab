@@ -248,7 +248,7 @@ namespace SashaRX.MeshLab
 
         // An asset object's id inside its file.
         static string Identity(UnityEngine.Object inAsset) =>
-            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(inAsset, out string _, out long id) ? id.ToString() : inAsset.GetInstanceID().ToString();
+            AssetDatabase.TryGetGUIDAndLocalFileIdentifier(inAsset, out string _, out long id) ? id.ToString() : inAsset.SessionId().ToString();
 
         // One item's variant, found or saved, with how many of its renderers it keeps turned off.
         static GameObject Make(Item item, Report report, out int turnedOff)

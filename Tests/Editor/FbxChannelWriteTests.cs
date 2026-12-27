@@ -705,7 +705,7 @@ namespace SashaRX.MeshLab.Tests
                 CheckBlocked();
                 Undo.PerformUndo();
                 Assert.IsTrue(edits["Writable"]);
-                Assert.AreEqual(edits["Writable"].GetInstanceID(), filters["Writable"].sharedMesh.GetInstanceID());
+                Assert.AreEqual(edits["Writable"].SessionId(), filters["Writable"].sharedMesh.SessionId());
                 CheckBlocked();
                 Undo.PerformRedo();
                 Assert.IsFalse(edits["Writable"]);
@@ -1437,7 +1437,7 @@ namespace SashaRX.MeshLab.Tests
         }
 
         static int[] HiddenMeshes(string name) => Resources.FindObjectsOfTypeAll<Mesh>()
-            .Where(m => m.name == name && m.hideFlags == HideFlags.HideAndDontSave).Select(m => m.GetInstanceID()).ToArray();
+            .Where(m => m.name == name && m.hideFlags == HideFlags.HideAndDontSave).Select(m => m.SessionId()).ToArray();
 
         static FbxExportIntent AoIntent(AOTargetChannel channel)
             => channel == AOTargetChannel.UV2_X ? FbxExportIntent.UV2 : FbxExportIntent.VertexColors;
@@ -1568,7 +1568,7 @@ namespace SashaRX.MeshLab.Tests
 
             internal void AssertCaptured(MeshEntry entry, FbxExportIntent intent)
             {
-                var meshes = Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()).ToArray();
+                var meshes = Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.SessionId()).ToArray();
                 var metaTime = File.GetLastWriteTimeUtc(Path + ".meta");
                 string previousPath = MeshAccessImportWatch.Path;
                 int previousCount = MeshAccessImportWatch.Count;
@@ -1580,7 +1580,7 @@ namespace SashaRX.MeshLab.Tests
                     Assert.AreEqual(0, MeshAccessImportWatch.Count, "Reading the donor must not temporarily reimport the source with Read/Write on.");
                 }
                 finally { MeshAccessImportWatch.Path = previousPath; MeshAccessImportWatch.Count = previousCount; }
-                CollectionAssert.AreEquivalent(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()).ToArray(),
+                CollectionAssert.AreEquivalent(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.SessionId()).ToArray(),
                     "CaptureDonor must release its temporary MeshAccess.Readable copy.");
                 Assert.AreEqual(metaTime, File.GetLastWriteTimeUtc(Path + ".meta"), "Capturing a donor must not rewrite its importer.");
                 AssertImporterUnchanged();

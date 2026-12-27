@@ -129,7 +129,7 @@ namespace SashaRX.MeshLab
             foreach (var mesh in meshes)
             {
                 if (mesh == null) continue;
-                int id = mesh.GetInstanceID();
+                int id = mesh.SessionId();
                 var stamp = Stamp(mesh);
                 if (!kept.TryGetValue(id, out var known) || !known.stamp.Equals(stamp))
                 {
@@ -144,7 +144,7 @@ namespace SashaRX.MeshLab
 
         internal void Drop(Mesh mesh)
         {
-            if (mesh != null) kept.Remove(mesh.GetInstanceID());
+            if (mesh != null) kept.Remove(mesh.SessionId());
         }
 
         internal void Clear() => kept.Clear();

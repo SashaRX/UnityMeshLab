@@ -162,7 +162,7 @@ namespace SashaRX.MeshLab
                     bool geometryFill = canvas.GeometryShellFill;
                     if (geometryFill)
                     {
-                        var id = (item.mesh.GetInstanceID(), entry);
+                        var id = (item.mesh.SessionId(), entry);
                         if (layers.TryGetValue(id, out var previous)) {
                             if (previous.texture) { previous.texture.Release(); Object.DestroyImmediate(previous.texture); }
                             layers.Remove(id);
@@ -174,7 +174,7 @@ namespace SashaRX.MeshLab
                     else DrawTextureLayer(view, canvas, ctx, item, entry, size);
                 }
                 if (borders) {
-                    long boundaryKey = ((long)item.mesh.GetInstanceID() << 8) ^ (uint)ctx.PreviewUvChannel;
+                    long boundaryKey = ((long)item.mesh.SessionId() << 8) ^ (uint)ctx.PreviewUvChannel;
                     if (!boundaryMeshes.TryGetValue(boundaryKey, out var boundary)) {
                         var pairs = canvas.GetPreviewBoundary(ctx, item.mesh, ctx.PreviewUvChannel);
                         if (pairs != null) boundaryMeshes[boundaryKey] = boundary = BuildBoundaryMesh(item.mesh, pairs);
@@ -194,7 +194,7 @@ namespace SashaRX.MeshLab
 
         void DrawTextureLayer(MeshViewport3D view, UvCanvasView canvas, UvToolContext ctx, MeshViewport3D.Item item, MeshEntry entry, int size)
         {
-            var id = (item.mesh.GetInstanceID(), entry);
+            var id = (item.mesh.SessionId(), entry);
             var key = new LayerState(canvas, ctx, item.mesh, entry, size);
             if (!layers.TryGetValue(id, out var layer)) layers[id] = layer = new Layer();
             if (!layer.key.Equals(key) || layer.texture == null)
@@ -218,7 +218,7 @@ namespace SashaRX.MeshLab
             int selected = !solid && canvas.HasSelectedShell && canvas.SelectedShell.meshEntry == entry ? canvas.SelectedShell.shellId : -1;
             var issues = solid ? null : entry.validationReport?.perTriangle;
             var key = (data, (object)colors, ctx.PreviewUvChannel, selected, solid, (object)issues, (int)canvas.ValidationFilterMask);
-            var id = (source.GetInstanceID(), entry);
+            var id = (source.SessionId(), entry);
             if (fills.TryGetValue(id, out var cached) && cached.key.Equals(key)) return cached.mesh;
             cached?.Dispose(); cached = new FillPreview {key = key}; fills[id] = cached;
             var result = cached;
@@ -321,7 +321,7 @@ namespace SashaRX.MeshLab
         // The faces of one shell as a mesh of their own (positions only), cached.
         internal Mesh ShellMesh(UvCanvasView canvas, UvToolContext ctx, Mesh source, int shellId, bool selected, Action repaint)
         {
-            var key = (source.GetInstanceID(), ctx.PreviewUvChannel, selected);
+            var key = (source.SessionId(), ctx.PreviewUvChannel, selected);
             var cache = canvas.GetPreviewShellCache(ctx, source, ctx.PreviewUvChannel);
             if (cache == null || !cache.shellById.TryGetValue(shellId, out var shell)) return null;
             if (shellMeshes.TryGetValue(key, out var cached) && cached.data == cache && cached.shell == shellId) return cached.mesh;
@@ -372,7 +372,7 @@ namespace SashaRX.MeshLab
                 localDir /= scale;
                 var bvh = canvas.GetPreviewBvh(ctx, item.mesh, ctx.PreviewUvChannel);
                 if (bvh == null || canvas.GetPreviewShellCache(ctx, item.mesh, ctx.PreviewUvChannel) == null) {
-                    long previewKey = ((long)item.mesh.GetInstanceID() << 8) ^ (uint)ctx.PreviewUvChannel;
+                    long previewKey = ((long)item.mesh.SessionId() << 8) ^ (uint)ctx.PreviewUvChannel;
                     // A cached null is a completed, unusable result, not a pending worker.
                     if (!ctx.PreviewShellDataCache.ContainsKey(previewKey)) pending = true;
                     continue;

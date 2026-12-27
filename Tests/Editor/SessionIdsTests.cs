@@ -1,0 +1,141 @@
+using System.Collections.Generic;
+using NUnit.Framework;
+using Unity.Collections;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace SashaRX.MeshLab.Tests
+{
+    public class SessionIdsTests
+    {
+        readonly List<Object> made = new List<Object>();
+
+        GameObject Make(string name)
+        {
+            var go = new GameObject(name);
+            made.Add(go);
+            return go;
+        }
+
+        [TearDown]
+        public void DestroyMade()
+        {
+            foreach (var one in made) if (one != null) Object.DestroyImmediate(one);
+            made.Clear();
+        }
+
+        [Test]
+        public void ANumberIsOneObjects()
+        {
+            GameObject a = Make("a"), b = Make("b");
+            Assert.AreNotEqual(0, a.SessionId());
+            Assert.AreEqual(a.SessionId(), a.SessionId());
+            Assert.AreNotEqual(a.SessionId(), b.SessionId());
+            Assert.AreNotEqual(a.SessionId(), a.transform.SessionId(), "a component is an object of its own");
+            Assert.AreSame(a, SessionIds.ToObject(a.SessionId()));
+            Assert.AreSame(b.transform, SessionIds.ToObject(b.transform.SessionId()));
+        }
+
+        // Work that ran on knows an object by its number after the object was deleted, and finds nothing under it.
+        [Test]
+        public void ADestroyedObjectKeepsItsNumber()
+        {
+            var gone = Make("gone");
+            int number = gone.SessionId();
+            Object.DestroyImmediate(gone);
+            Assert.AreEqual(number, gone.SessionId());
+            Assert.IsTrue(SessionIds.ToObject(number) == null);
+            Assert.AreNotEqual(number, Make("after it").SessionId());
+        }
+
+        [Test]
+        public void ZeroIsNoObject()
+        {
+            Assert.IsTrue(SessionIds.ToObject(0) == null);
+            var collider = Make("no mesh").AddComponent<MeshCollider>();
+            using (var of = new SerializedObject(collider)) Assert.AreEqual(0, of.FindProperty("m_Mesh").ReferenceId());
+        }
+
+        [Test]
+        public void AReferenceHasTheNumberOfItsObject()
+        {
+            var mesh = new Mesh();
+            made.Add(mesh);
+            var collider = Make("mesh").AddComponent<MeshCollider>();
+            collider.sharedMesh = mesh;
+            using (var of = new SerializedObject(collider)) Assert.AreEqual(mesh.SessionId(), of.FindProperty("m_Mesh").ReferenceId());
+        }
+
+        [Test]
+        public void EachSceneHasItsNumber()
+        {
+            Scene one = EditorSceneManager.NewPreviewScene(), two = EditorSceneManager.NewPreviewScene();
+            try
+            {
+                Assert.AreNotEqual(0, one.SessionId());
+                Assert.AreEqual(one.SessionId(), one.SessionId());
+                Assert.AreNotEqual(one.SessionId(), two.SessionId());
+                Assert.AreEqual(0, default(Scene).SessionId());
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(one);
+                EditorSceneManager.ClosePreviewScene(two);
+            }
+        }
+
+        [Test]
+        public void AChangeNamesObjectsByTheSameNumbers()
+        {
+            GameObject moved = Make("moved"), before = Make("before"), after = Make("after");
+            int Id(Object of) => of.SessionId();
+            var builder = new ObjectChangeEventStream.Builder(Allocator.Temp);
+            try
+            {
+                var parent = new ChangeGameObjectParentEventArgs(SessionIds.UnityId(Id(moved)), moved.scene, SessionIds.UnityId(Id(before)), moved.scene, SessionIds.UnityId(Id(after)));
+                builder.PushChangeGameObjectParentEvent(ref parent);
+                var stream = builder.ToStream(Allocator.Temp);
+                try
+                {
+                    stream.GetChangeGameObjectParentEvent(0, out var read);
+                    Assert.AreEqual(Id(moved), read.SessionId());
+                    Assert.AreEqual(Id(before), read.PreviousParentId());
+                }
+                finally { stream.Dispose(); }
+            }
+            finally { builder.Dispose(); }
+        }
+
+#if UNITY_6000_4_OR_NEWER
+        const string Key = "SashaRX.UnityMeshLab.SessionIdsTests";
+
+        // A pivot draft and the group of a probe draft are found again by number after the scripts reload.
+        [Test]
+        public void NumbersOutliveAReload()
+        {
+            try
+            {
+                var table = new SessionIds.Table(Key);
+                ulong[] ids = { ulong.MaxValue, 1, 0x1_0000_0001 };
+                for (int i = 0; i < ids.Length; i++) Assert.AreEqual(i + 1, table.Number(ids[i]));
+                table.Keep();
+
+                var reloaded = new SessionIds.Table(Key);
+                for (int i = ids.Length - 1; i >= 0; i--)
+                {
+                    Assert.AreEqual(ids[i], reloaded.Id(i + 1));
+                    Assert.AreEqual(i + 1, reloaded.Number(ids[i]));
+                }
+                Assert.AreEqual(4, reloaded.Number(2), "a new object gets a number nobody has");
+                Assert.AreEqual(0, reloaded.Number(0));
+                Assert.AreEqual(0ul, reloaded.Id(0));
+                Assert.AreEqual(0ul, reloaded.Id(5));
+                Assert.AreEqual(0ul, reloaded.Id(-1));
+            }
+            finally { SessionState.EraseString(Key); }
+        }
+#endif
+    }
+}

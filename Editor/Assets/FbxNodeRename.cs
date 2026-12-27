@@ -833,7 +833,7 @@ namespace SashaRX.MeshLab
                     if (stream.GetEventType(i) == ObjectChangeKind.ChangeGameObjectOrComponentProperties)
                     {
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                        Touched(properties.scene, properties.instanceId);
+                        Touched(properties.scene, properties.SessionId());
                         continue;
                     }
                     var scene = SceneOf(ref stream, i, out var other);
@@ -854,7 +854,7 @@ namespace SashaRX.MeshLab
             void Touched(Scene scene, int instanceId)
             {
                 if (!scene.IsValid()) { Invalidate(); return; }
-                if (!touched.TryGetValue(scene.handle, out var ids)) touched[scene.handle] = ids = new HashSet<int>();
+                if (!touched.TryGetValue(scene.SessionId(), out var ids)) touched[scene.SessionId()] = ids = new HashSet<int>();
                 ids.Add(instanceId);
                 checking?.PropertyChanged(instanceId);
             }
@@ -878,7 +878,7 @@ namespace SashaRX.MeshLab
                 // ChangeAssetObjectProperties even when that frame's ObjectChangeEvents has not been delivered yet.
                 if (obj != null && EditorUtility.IsPersistent(obj)) { Invalidate(); return; }
                 var go = obj is Component component ? component.gameObject : obj as GameObject;
-                if (go != null && go.scene.IsValid()) Touched(go.scene, obj.GetInstanceID());
+                if (go != null && go.scene.IsValid()) Touched(go.scene, obj.SessionId());
             }
 
             void Invalidate()
@@ -893,8 +893,8 @@ namespace SashaRX.MeshLab
             /// <summary>A fresh answer from a completed walk and its property edits; null if it needs a first walk.</summary>
             internal bool? Answer(Scene scene)
             {
-                if (!scenes.TryGetValue(scene.handle, out bool held)) return null;
-                if (!held && !touched.ContainsKey(scene.handle)) return false;
+                if (!scenes.TryGetValue(scene.SessionId(), out bool held)) return null;
+                if (!held && !touched.ContainsKey(scene.SessionId())) return false;
                 return ReadNow(scene);
             }
 
@@ -908,7 +908,7 @@ namespace SashaRX.MeshLab
                 {
                     // Unsliced: each step reads on until the changed objects are read; only the end result is wanted here.
                 }
-                return !scenes.TryGetValue(scene.handle, out bool held) || held;
+                return !scenes.TryGetValue(scene.SessionId(), out bool held) || held;
             }
 
             static Transform TransformOf(UnityEngine.Object obj)
@@ -920,24 +920,24 @@ namespace SashaRX.MeshLab
             List<Transform> ChangedObjects(Scene scene, bool held)
             {
                 var objects = new List<Transform>();
-                if (touched.TryGetValue(scene.handle, out var ids))
+                if (touched.TryGetValue(scene.SessionId(), out var ids))
                 {
                     // Edits during this read go to a new set, to be checked before the answer is used.
-                    touched.Remove(scene.handle);
+                    touched.Remove(scene.SessionId());
                     foreach (int id in ids)
                     {
-                        var t = TransformOf(EditorUtility.InstanceIDToObject(id));
+                        var t = TransformOf(SessionIds.ToObject(id));
                         if (t != null && t.gameObject.scene.handle == scene.handle) objects.Add(t);
                     }
                 }
-                if (held && witnesses.TryGetValue(scene.handle, out var witness) && witness != null
+                if (held && witnesses.TryGetValue(scene.SessionId(), out var witness) && witness != null
                     && witness.gameObject.scene.handle == scene.handle) objects.Add(witness);
                 return objects;
             }
 
             void Touch(Scene scene)
             {
-                int handle = scene.handle;
+                int handle = scene.SessionId();
                 scenes.Remove(handle);
                 witnesses.Remove(handle);
                 touched.Remove(handle);
@@ -973,7 +973,7 @@ namespace SashaRX.MeshLab
             }
 
             // The changes seen in the scene: every change of all scenes and those of this one.
-            int ChangesIn(Scene scene) => changes + (changedIn.TryGetValue(scene.handle, out int count) ? count : 0);
+            int ChangesIn(Scene scene) => changes + (changedIn.TryGetValue(scene.SessionId(), out int count) ? count : 0);
 
             // Include pending property edits, so Reading drains them in slices instead of in the plan's one step.
             internal bool ScenesUnanswered()
@@ -984,7 +984,7 @@ namespace SashaRX.MeshLab
                 {
                     var scene = SceneManager.GetSceneAt(i);
                     if (scene.isLoaded && (scene.isDirty || string.IsNullOrEmpty(scene.path))
-                        && (!scenes.ContainsKey(scene.handle) || touched.ContainsKey(scene.handle))) return true;
+                        && (!scenes.ContainsKey(scene.SessionId()) || touched.ContainsKey(scene.SessionId()))) return true;
                 }
                 return false;
             }
@@ -1057,7 +1057,7 @@ namespace SashaRX.MeshLab
                 {
                     var scene = SceneManager.GetSceneAt(i);
                     if (!scene.isLoaded || !(scene.isDirty || string.IsNullOrEmpty(scene.path))) continue;
-                    if (scenes.TryGetValue(scene.handle, out bool held) && !held && !touched.ContainsKey(scene.handle)) continue;
+                    if (scenes.TryGetValue(scene.SessionId(), out bool held) && !held && !touched.ContainsKey(scene.SessionId())) continue;
                     using var check = CheckScene(scene);
                     while (check.MoveNext()) yield return (i + check.Current) / count;
                 }
@@ -1069,7 +1069,7 @@ namespace SashaRX.MeshLab
             IEnumerator<float> CheckScene(Scene scene, bool sliced = true, bool walkWhole = true)
             {
                 int before = ChangesIn(scene);
-                if (scenes.TryGetValue(scene.handle, out bool held))
+                if (scenes.TryGetValue(scene.SessionId(), out bool held))
                 {
                     using var changed = new SceneWalk(ChangedObjects(scene, held).Distinct(), modelPath);
                     using (var read = Read(scene, changed, before, sliced))
@@ -1082,15 +1082,15 @@ namespace SashaRX.MeshLab
                     }
                     // An edit can retire the witness's serialized iterator mid-slice. That is an unfinished recheck,
                     // not proof that its reference was removed: retry the queued objects before considering a full walk.
-                    if (sliced && touched.ContainsKey(scene.handle)) yield break;
+                    if (sliced && touched.ContainsKey(scene.SessionId())) yield break;
                     // The witness is gone: what is left needs a whole walk, which is never made in one call.
                     if (!walkWhole) yield break;
-                    scenes.Remove(scene.handle);
-                    witnesses.Remove(scene.handle);
+                    scenes.Remove(scene.SessionId());
+                    witnesses.Remove(scene.SessionId());
                 }
                 // A first walk, structural change, or the loss of the only known use. No repeat walk for property noise.
                 if (!walkWhole) yield break;
-                touched.Remove(scene.handle);
+                touched.Remove(scene.SessionId());
                 SceneWalks++;
                 using var walk = new SceneWalk(scene, modelPath);
                 using (var read = Read(scene, walk, before, sliced))
@@ -1103,9 +1103,9 @@ namespace SashaRX.MeshLab
 
             void Remember(Scene scene, SceneWalk walk)
             {
-                scenes[scene.handle] = walk.holds;
-                if (walk.holds) witnesses[scene.handle] = walk.witness;
-                else witnesses.Remove(scene.handle);
+                scenes[scene.SessionId()] = walk.holds;
+                if (walk.holds) witnesses[scene.SessionId()] = walk.witness;
+                else witnesses.Remove(scene.SessionId());
             }
 
             IEnumerator<float> Read(Scene scene, SceneWalk walk, int before, bool sliced)
@@ -1214,7 +1214,7 @@ namespace SashaRX.MeshLab
             // has queued its object for a fresh read. Other objects' property changes do not restart this component.
             internal void PropertyChanged(int instanceId)
             {
-                if (reading != null && (reading.GetInstanceID() == instanceId || reading.gameObject.GetInstanceID() == instanceId))
+                if (reading != null && (reading.SessionId() == instanceId || reading.gameObject.SessionId() == instanceId))
                     changedWhileRead.Add(instanceId);
             }
 
@@ -1711,7 +1711,7 @@ namespace SashaRX.MeshLab
                     bool untitled = string.IsNullOrEmpty(scene.path);
                     if (!Holds(scene, modelPath) && (untitled || !Uses(scene.path, modelPath, known))) continue;
                     // Changed at each look above: counted as holding the model, and the result says that it was not read.
-                    bool unread = current != null && !current.scenes.ContainsKey(scene.handle);
+                    bool unread = current != null && !current.scenes.ContainsKey(scene.SessionId());
                     // An untitled scene has no file the rebind rewrites or reloads: nothing of it is lost, its objects keep what
                     // the import gives them, and the result says so.
                     if (untitled)

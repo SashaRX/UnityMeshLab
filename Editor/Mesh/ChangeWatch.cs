@@ -112,7 +112,8 @@ namespace SashaRX.MeshLab
         {
             stream.GetUpdatePrefabInstancesEvent(i, out var e);
             if (!e.scene.IsValid() || EditorSceneManager.IsPreviewScene(e.scene)) return;
-            for (int at = 0; at < e.instanceIds.Length; at++) NoteRoots(e.scene, e.instanceIds[at]);
+            var updated = e.UpdatedIds();
+            for (int at = 0; at < updated.Length; at++) NoteRoots(e.scene, updated[at]);
         }
 
         static bool IsAssetChange(ObjectChangeKind kind)
@@ -151,11 +152,11 @@ namespace SashaRX.MeshLab
             switch (stream.GetEventType(i))
             {
                 case ObjectChangeKind.ChangeScene: { stream.GetChangeSceneEvent(i, out var e); scene = e.scene; break; }
-                case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
-                case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
-                case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
-                case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); (scene, of) = (e.newScene, e.instanceId); break; }
-                case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); (scene, of) = (e.scene, e.instanceId); break; }
+                case ObjectChangeKind.CreateGameObjectHierarchy: { stream.GetCreateGameObjectHierarchyEvent(i, out var e); (scene, of) = (e.scene, e.SessionId()); break; }
+                case ObjectChangeKind.ChangeGameObjectStructureHierarchy: { stream.GetChangeGameObjectStructureHierarchyEvent(i, out var e); (scene, of) = (e.scene, e.SessionId()); break; }
+                case ObjectChangeKind.ChangeGameObjectStructure: { stream.GetChangeGameObjectStructureEvent(i, out var e); (scene, of) = (e.scene, e.SessionId()); break; }
+                case ObjectChangeKind.ChangeGameObjectParent: { stream.GetChangeGameObjectParentEvent(i, out var e); (scene, of) = (e.newScene, e.SessionId()); break; }
+                case ObjectChangeKind.ChangeGameObjectOrComponentProperties: { stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var e); (scene, of) = (e.scene, e.SessionId()); break; }
                 case ObjectChangeKind.DestroyGameObjectHierarchy: { stream.GetDestroyGameObjectHierarchyEvent(i, out var e); scene = e.scene; break; }
                 default: return false;
             }
@@ -166,7 +167,7 @@ namespace SashaRX.MeshLab
 
         void NoteRoots(Scene scene, int of)
         {
-            var changed = of != 0 ? EditorUtility.InstanceIDToObject(of) : null;
+            var changed = of != 0 ? SessionIds.ToObject(of) : null;
             var transform = changed is GameObject gameObject ? gameObject.transform : (changed as Component)?.transform;
             if (transform != null) changedRoots.Add(transform.root.gameObject);
             else if (of == 0 && scene.isLoaded) changedRoots.UnionWith(scene.GetRootGameObjects());

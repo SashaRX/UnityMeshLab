@@ -410,9 +410,9 @@ namespace SashaRX.MeshLab.Tests
                 var lamps = ProbeSceneCapture.Lamps(root.scene, new Bounds(root.transform.position, Vector3.one * 10f), new ProbeSceneRules());
                 Assert.AreEqual(5, lamps.Count);
                 int[] FixtureOf(GameObject holder) => lamps.Single(lamp => lamp.Name == ProbeSceneCapture.PathOf(holder.transform)).FixtureRendererIds;
-                CollectionAssert.AreEquivalent(new[] { fixture.GetComponentInChildren<MeshRenderer>().GetInstanceID() }, FixtureOf(nested));
-                CollectionAssert.AreEquivalent(new[] { model.GetComponentInChildren<MeshRenderer>().GetInstanceID() }, FixtureOf(modelLight));
-                CollectionAssert.AreEquivalent(new[] { direct.GetComponent<MeshRenderer>().GetInstanceID() }, FixtureOf(direct));
+                CollectionAssert.AreEquivalent(new[] { fixture.GetComponentInChildren<MeshRenderer>().SessionId() }, FixtureOf(nested));
+                CollectionAssert.AreEquivalent(new[] { model.GetComponentInChildren<MeshRenderer>().SessionId() }, FixtureOf(modelLight));
+                CollectionAssert.AreEquivalent(new[] { direct.GetComponent<MeshRenderer>().SessionId() }, FixtureOf(direct));
                 Assert.IsEmpty(FixtureOf(bare), "The shared StaticProps folder also contains another lamp's shade.");
                 Assert.IsEmpty(FixtureOf(emptyLight), "An object boundary without a mesh establishes no fixture.");
             }
@@ -449,8 +449,8 @@ namespace SashaRX.MeshLab.Tests
                 light.type = LightType.Point;
                 light.lightmapBakeType = LightmapBakeType.Baked;
                 light.range = 6f;
-                int shadeId = shade.GetComponent<MeshRenderer>().GetInstanceID();
-                int bulbId = bulb.GetComponent<MeshRenderer>().GetInstanceID();
+                int shadeId = shade.GetComponent<MeshRenderer>().SessionId();
+                int bulbId = bulb.GetComponent<MeshRenderer>().SessionId();
                 var lamps = ProbeSceneCapture.Lamps(root.scene, new Bounds(origin + Middle, Vector3.one * 10f), new ProbeSceneRules());
                 Assert.AreEqual(1, lamps.Count);
                 CollectionAssert.AreEquivalent(new[] { shadeId, bulbId }, lamps[0].FixtureRendererIds,

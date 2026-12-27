@@ -1022,7 +1022,7 @@ namespace SashaRX.MeshLab.Tests
             Undo.CollapseUndoOperations(saveGroup);
             Assert.IsTrue(EditorUtility.IsPersistent(kept.sharedMesh));
             Undo.PerformUndo();
-            Assert.AreEqual(merged.GetInstanceID(), kept.sharedMesh.GetInstanceID(), "the Undo of the save brings the merge back as a scene edit");
+            Assert.AreEqual(merged.SessionId(), kept.sharedMesh.SessionId(), "the Undo of the save brings the merge back as a scene edit");
             ctx.Refresh(ctx.LodGroup);
             var group = ctx.MeshEntries.Select(e => (e, ctx.Assets.GetResultMesh(e))).Where(p => p.Item2 != null).ToList();
             using var plan = FbxStructureWrite.Plan(path, group, 0);

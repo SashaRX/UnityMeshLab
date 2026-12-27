@@ -1202,8 +1202,8 @@ namespace SashaRX.MeshLab.Tests
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
             var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
             var propUser = users.Single(user => user.what == prop.name);
-            CollectionAssert.DoesNotContain(propUser.own, wall.GetComponent<Renderer>().GetInstanceID());
-            CollectionAssert.DoesNotContain(users.Single(user => user.what == wall.name).own, prop.GetComponent<Renderer>().GetInstanceID());
+            CollectionAssert.DoesNotContain(propUser.own, wall.GetComponent<Renderer>().SessionId());
+            CollectionAssert.DoesNotContain(users.Single(user => user.what == wall.name).own, prop.GetComponent<Renderer>().SessionId());
         }
 
         [Test]
@@ -1250,8 +1250,8 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
             // Its own geometry is no wall for its volume's points, nor for an anchored renderer's anchor.
             var users = ProbeRun.ProbeUsers(scene, box, rules);
-            Assert.IsTrue(users.Where(user => user.what == "the proxy volume of " + proxy.name).All(user => user.own != null && user.own.Contains(proxy.GetInstanceID())));
-            Assert.IsTrue(users.Where(user => user.what == blend.name).All(user => user.own != null && user.own.Contains(blend.GetInstanceID())));
+            Assert.IsTrue(users.Where(user => user.what == "the proxy volume of " + proxy.name).All(user => user.own != null && user.own.Contains(proxy.SessionId())));
+            Assert.IsTrue(users.Where(user => user.what == blend.name).All(user => user.own != null && user.own.Contains(blend.SessionId())));
         }
 
         // Automatic Local: the box of the renderer and of every renderer under it set to Use Proxy Volume, turned with the

@@ -145,7 +145,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(sceneWas.bounds, scene.bounds);
         }
 
-        static HashSet<int> LoadedMeshes() => new HashSet<int>(Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.GetInstanceID()));
+        static HashSet<int> LoadedMeshes() => new HashSet<int>(Resources.FindObjectsOfTypeAll<Mesh>().Select(m => m.SessionId()));
 
         static void RunToEnd(IEnumerator steps)
         {

@@ -23,8 +23,8 @@ namespace SashaRX.MeshLab
         {
             if (written == null)
                 return;
-            OwnWrites.Add(written.GetInstanceID());
-            OwnWrites.Add(written.gameObject.GetInstanceID());
+            OwnWrites.Add(written.SessionId());
+            OwnWrites.Add(written.gameObject.SessionId());
             if (Matters(written.gameObject))
                 return;
             if (WrittenGroups.Count == 0)
@@ -32,7 +32,7 @@ namespace SashaRX.MeshLab
                 ObjectChangeEvents.changesPublished -= OnChanges;
                 ObjectChangeEvents.changesPublished += OnChanges;
             }
-            WrittenGroups[written.gameObject.GetInstanceID()] = written.GetInstanceID();
+            WrittenGroups[written.gameObject.SessionId()] = written.SessionId();
         }
 
         static bool WasWrittenGroup(int id) => WrittenGroups.ContainsKey(id) || WrittenGroups.ContainsValue(id);
@@ -41,7 +41,7 @@ namespace SashaRX.MeshLab
         // may tell of the group taken off its object, or changed, beside the object's deletion.
         static bool Counts(int id)
         {
-            var changed = EditorUtility.InstanceIDToObject(id);
+            var changed = SessionIds.ToObject(id);
             return changed != null ? Matters(changed) : !WasWrittenGroup(id);
         }
 
@@ -53,7 +53,7 @@ namespace SashaRX.MeshLab
         {
             foreach (int id in new List<int>(WrittenGroups.Keys))
             {
-                var group = EditorUtility.InstanceIDToObject(id) as GameObject;
+                var group = SessionIds.ToObject(id) as GameObject;
                 if (group != null && Matters(group))
                     WrittenGroups.Remove(id);
             }
@@ -71,19 +71,19 @@ namespace SashaRX.MeshLab
                 {
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                        if (properties.scene == scene && OwnWrites.Contains(properties.instanceId)) return true;
+                        if (properties.scene == scene && OwnWrites.Contains(properties.SessionId())) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectStructure:
                         stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                        if (structure.scene == scene && OwnWrites.Contains(structure.instanceId)) return true;
+                        if (structure.scene == scene && OwnWrites.Contains(structure.SessionId())) return true;
                         break;
                     case ObjectChangeKind.CreateGameObjectHierarchy:
                         stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                        if (created.scene == scene && OwnWrites.Contains(created.instanceId)) return true;
+                        if (created.scene == scene && OwnWrites.Contains(created.SessionId())) return true;
                         break;
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
                         stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
-                        if (destroyed.scene == scene && OwnWrites.Contains(destroyed.instanceId)) return true;
+                        if (destroyed.scene == scene && OwnWrites.Contains(destroyed.SessionId())) return true;
                         break;
                 }
             }
@@ -103,28 +103,28 @@ namespace SashaRX.MeshLab
                         break;
                     case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                         stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                        if (properties.scene == scene && Counts(properties.instanceId)) return true;
+                        if (properties.scene == scene && Counts(properties.SessionId())) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectStructure:
                         stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                        if (structure.scene == scene && Counts(structure.instanceId)) return true;
+                        if (structure.scene == scene && Counts(structure.SessionId())) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                         stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                        if (hierarchy.scene == scene && Counts(hierarchy.instanceId)) return true;
+                        if (hierarchy.scene == scene && Counts(hierarchy.SessionId())) return true;
                         break;
                     case ObjectChangeKind.CreateGameObjectHierarchy:
                         stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                        if (created.scene == scene && Counts(created.instanceId)) return true;
+                        if (created.scene == scene && Counts(created.SessionId())) return true;
                         break;
                     case ObjectChangeKind.ChangeGameObjectParent:
                         stream.GetChangeGameObjectParentEvent(i, out var parent);
-                        if ((parent.previousScene == scene || parent.newScene == scene) && Counts(parent.instanceId)) return true;
+                        if ((parent.previousScene == scene || parent.newScene == scene) && Counts(parent.SessionId())) return true;
                         break;
                     // What was destroyed or replaced cannot be asked what it was; a group the tab wrote is known.
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
                         stream.GetDestroyGameObjectHierarchyEvent(i, out var destroyed);
-                        if (destroyed.scene == scene && !WasWrittenGroup(destroyed.instanceId)) return true;
+                        if (destroyed.scene == scene && !WasWrittenGroup(destroyed.SessionId())) return true;
                         break;
                     case ObjectChangeKind.UpdatePrefabInstances:
                         stream.GetUpdatePrefabInstancesEvent(i, out var prefabs);

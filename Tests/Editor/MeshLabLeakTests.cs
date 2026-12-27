@@ -132,7 +132,7 @@ namespace SashaRX.MeshLab.Tests
                 {
                     // Assets on disk come and go with the editor's own loading: only objects made in memory count.
                     if (!item || EditorUtility.IsPersistent(item)) continue;
-                    all[item.GetInstanceID()] = $"{typeof(T).Name} '{item.name}' ({item.hideFlags})";
+                    all[item.SessionId()] = $"{typeof(T).Name} '{item.name}' ({item.hideFlags})";
                 }
             }
             Add<Mesh>();

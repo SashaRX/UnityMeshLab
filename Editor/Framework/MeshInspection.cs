@@ -54,7 +54,7 @@ namespace SashaRX.MeshLab
             long vertices = 0;
             foreach (var mesh in meshes)
             {
-                if (!mesh || mesh.isReadable || kept.Contains(mesh.GetInstanceID())) continue;
+                if (!mesh || mesh.isReadable || kept.Contains(mesh.SessionId())) continue;
                 // A level's thousands of meshes are not copied ahead: past the limits only the LOD shown has copies.
                 vertices += mesh.vertexCount;
                 if (keptMeshes.Count >= KeptMeshesMost || vertices > KeptVerticesMost)
@@ -63,7 +63,7 @@ namespace SashaRX.MeshLab
                     CopyKeptAhead();
                     return false;
                 }
-                kept.Add(mesh.GetInstanceID()); keptMeshes.Add(mesh);
+                kept.Add(mesh.SessionId()); keptMeshes.Add(mesh);
             }
             CopyKeptAhead();
             return true;
@@ -78,7 +78,7 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>Whether a mesh's readable copy is made (or none is needed): tests, and a draw that would rather wait.</summary>
-        internal bool HasReadable(Mesh mesh) => !mesh || mesh.isReadable || copies.TryGetValue(mesh.GetInstanceID(), out var copy) && copy;
+        internal bool HasReadable(Mesh mesh) => !mesh || mesh.isReadable || copies.TryGetValue(mesh.SessionId(), out var copy) && copy;
 
         // One copy a step: a copy is one Unity call that cannot be split, a mesh of the model at most.
         UiPreviewScheduler.Result CopyAhead(long until)
@@ -86,7 +86,7 @@ namespace SashaRX.MeshLab
             while (ahead.Count > 0)
             {
                 var mesh = ahead.Dequeue();
-                if (!mesh || !kept.Contains(mesh.GetInstanceID()) || HasReadable(mesh)) continue;
+                if (!mesh || !kept.Contains(mesh.SessionId()) || HasReadable(mesh)) continue;
                 try { Readable(mesh); }
                 catch (Exception error) { UvtLog.Warn($"[MeshLab] No readable copy of '{mesh.name}' ahead: {error.Message}"); }
                 return ahead.Count > 0 ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Done;
@@ -97,7 +97,7 @@ namespace SashaRX.MeshLab
         public Mesh Readable(Mesh mesh)
         {
             if (!mesh || mesh.isReadable) return mesh;
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             if (!copies.TryGetValue(id, out var copy) || !copy) copies[id] = copy = MeshAccess.ReadableCopy(mesh);
             copy.name = mesh.name; copy.hideFlags = HideFlags.HideAndDontSave;
             return copy;
@@ -134,7 +134,7 @@ namespace SashaRX.MeshLab
         internal int ModeMask(Mesh mesh)
         {
             if (!mesh) return 0;
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             if (!supportedModes.TryGetValue(id, out int mask)) {
                 for (int i = 0; i < MeshViewport3D.ShadingNames.Length; ++i)
                     if (Supports(mesh, (MeshViewport3D.Shading)i)) mask |= 1 << i;
@@ -150,7 +150,7 @@ namespace SashaRX.MeshLab
         // so a plain static mesh never shows skinning or blend-shape noise.
         public string Report(Mesh mesh)
         {
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             if (reports.TryGetValue(id, out var report)) return report;
             var text = new StringBuilder();
             text.AppendLine($"{UiNumber.Count(mesh.vertexCount)} vertices · {UiNumber.Count(TriangleCount(mesh))} triangles · {mesh.subMeshCount} submesh{(mesh.subMeshCount == 1 ? "" : "es")} · {mesh.indexFormat}");
@@ -235,7 +235,7 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < items.Count; ++i) {
                 var mesh = items[i].mesh;
                 if (!mesh || items[i].WireOnly || !SubmeshTopology.OnlyFaces(mesh)) continue;
-                int id = mesh.GetInstanceID();
+                int id = mesh.SessionId();
                 ReadPickGeometry(mesh);
                 if (!bvhs.TryGetValue(id, out var data) || !SameValues(data.vertices, pickPositions) || !SameValues(data.triangles, pickTriangles))
                     bvhs[id] = data = BuildPickData();
@@ -286,11 +286,11 @@ namespace SashaRX.MeshLab
         void Invalidate(Mesh mesh)
         {
             if (!mesh) { Clear(); return; }
-            int id = mesh.GetInstanceID();
+            int id = mesh.SessionId();
             ForgetReads(id);
             if (copies.TryGetValue(id, out var copy))
             {
-                if (copy) { ForgetReads(copy.GetInstanceID()); Object.DestroyImmediate(copy); }
+                if (copy) { ForgetReads(copy.SessionId()); Object.DestroyImmediate(copy); }
                 copies.Remove(id);
             }
             if (kept.Contains(id)) CopyKeptAhead();
@@ -308,7 +308,7 @@ namespace SashaRX.MeshLab
         public void Prune(IReadOnlyList<MeshViewport3D.Item> items)
         {
             var active = new HashSet<int>();
-            foreach (var item in items) if (item.mesh) active.Add(item.mesh.GetInstanceID());
+            foreach (var item in items) if (item.mesh) active.Add(item.mesh.SessionId());
             var dropped = new List<int>();
             PruneCopies(active, dropped);
             PruneCache(reports, active, dropped);
@@ -320,9 +320,9 @@ namespace SashaRX.MeshLab
         {
             // A kept mesh's copy stays, and its cached reads with it.
             foreach (var pair in copies)
-                if (pair.Value && kept.Contains(pair.Key)) { active.Add(pair.Key); active.Add(pair.Value.GetInstanceID()); }
+                if (pair.Value && kept.Contains(pair.Key)) { active.Add(pair.Key); active.Add(pair.Value.SessionId()); }
             foreach (var pair in copies)
-                if (!pair.Value || !active.Contains(pair.Value.GetInstanceID())) dropped.Add(pair.Key);
+                if (!pair.Value || !active.Contains(pair.Value.SessionId())) dropped.Add(pair.Key);
             foreach (int id in dropped)
             {
                 if (copies[id]) Object.DestroyImmediate(copies[id]);

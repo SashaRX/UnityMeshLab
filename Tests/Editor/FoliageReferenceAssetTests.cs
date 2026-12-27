@@ -43,13 +43,13 @@ namespace SashaRX.MeshLab.Tests
                 var model = AssetDatabase.LoadAssetAtPath<GameObject>(modelPath);
                 Assert.IsTrue(model, "Import the reference package with Unity's -importPackage argument before running this opt-in test.");
                 var source = model.GetComponent<MeshFilter>().sharedMesh;
-                int sourceId = source.GetInstanceID();
+                int sourceId = source.SessionId();
                 Assert.AreEqual(2, source.subMeshCount); Assert.IsFalse(source.isReadable);
                 root = (GameObject)PrefabUtility.InstantiatePrefab(model); Undo.RegisterCreatedObjectUndo(root, "Pine foliage reference");
                 var renderer = root.GetComponent<MeshRenderer>(); Assert.IsTrue(renderer);
                 Undo.RecordObject(renderer, "Reference material slots"); renderer.sharedMaterials = new[] {wood, leaves};
                 PrefabUtility.RecordPrefabInstancePropertyModifications(renderer);
-                Assert.AreEqual(sourceId, root.GetComponent<MeshFilter>().sharedMesh.GetInstanceID());
+                Assert.AreEqual(sourceId, root.GetComponent<MeshFilter>().sharedMesh.SessionId());
                 byte[] sourceBytes = File.ReadAllBytes(modelPath); byte[] sourceMeta = File.ReadAllBytes(modelPath + ".meta");
                 var transforms = root.GetComponentsInChildren<Transform>();
                 var positions = Array.ConvertAll(transforms, t => t.localPosition); var rotations = Array.ConvertAll(transforms, t => t.localRotation);
@@ -96,7 +96,7 @@ namespace SashaRX.MeshLab.Tests
                 var tangentsBefore = target.original.tangents; var tangentsAfter = result.tangents;
                 if (tangentsBefore.Length > 0) for (int i = 0; i < target.localPositions.Length; i++) if (target.excludedVertices[i]) Assert.AreEqual(tangentsBefore[i], tangentsAfter[i]);
                 CollectionAssert.AreEqual(new[] {wood, leaves}, renderer.sharedMaterials);
-                Assert.AreEqual(sourceId, root.GetComponent<MeshFilter>().sharedMesh.GetInstanceID());
+                Assert.AreEqual(sourceId, root.GetComponent<MeshFilter>().sharedMesh.SessionId());
                 Assert.AreEqual(source, root.GetComponent<MeshFilter>().sharedMesh);
                 CollectionAssert.AreEqual(sourceBytes, File.ReadAllBytes(modelPath));
                 CollectionAssert.AreEqual(sourceMeta, File.ReadAllBytes(modelPath + ".meta"));

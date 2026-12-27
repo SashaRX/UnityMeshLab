@@ -156,7 +156,7 @@ namespace SashaRX.MeshLab.Tests
         static ProbeNavMeshCapture.Agent Agent(float height = 1f) =>
             ProbeNavMeshCapture.AgentFor(new ProbeOutdoorSettings { PoseHeight = height });
 
-        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(d => d.GetInstanceID()).OrderBy(id => id).ToArray();
+        static int[] DataIds() => Resources.FindObjectsOfTypeAll<NavMeshData>().Select(d => d.SessionId()).OrderBy(id => id).ToArray();
 
         static List<(Vector3, Vector3, Vector3, int)> WorldTriangles()
         {

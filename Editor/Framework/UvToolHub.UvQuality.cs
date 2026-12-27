@@ -49,7 +49,7 @@ namespace SashaRX.MeshLab
                 key = key * 397 + (toolOwnsUvContent ? 1 : 0);
                 for (int i = 0; i < viewportItems.Count; ++i) {
                     var item = viewportItems[i]; var entry = viewportEntries[i];
-                    key = key * 397 + (item.mesh ? item.mesh.GetInstanceID() : 0);
+                    key = key * 397 + (item.mesh ? item.mesh.SessionId() : 0);
                     key = key * 397 + item.matrix.GetHashCode();
                     // The ancestry string is replaced whole, never edited: its identity is its
                     // version, where hashing its content every frame would cost O(faces).
@@ -57,7 +57,7 @@ namespace SashaRX.MeshLab
                 }
                 foreach (var entry in ctx.MeshEntries.Where(e => e.include && e.lodIndex == 0)) {
                     var mesh = ctx.DMesh(entry);
-                    key = key * 397 + (mesh ? mesh.GetInstanceID() : 0);
+                    key = key * 397 + (mesh ? mesh.SessionId() : 0);
                     key = key * 397 + ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null).GetHashCode();
                 }
                 return key;

@@ -70,12 +70,12 @@ namespace SashaRX.MeshLab.Tests
             try
             {
                 var typed = Typed(tool);
-                typed[lod1.GetInstanceID()] = "Crate_LOD2";
-                typed[added.GetInstanceID()] = "Lid_LOD1";
+                typed[lod1.SessionId()] = "Crate_LOD2";
+                typed[added.SessionId()] = "Lid_LOD1";
                 ApplyNames(tool);
 
                 Assert.IsNotNull(Saved().transform.Find("Crate_LOD2"));
-                CollectionAssert.AreEqual(new[] { added.GetInstanceID() }, typed.Keys, "The prefab does not hold the lid: its name was not written.");
+                CollectionAssert.AreEqual(new[] { added.SessionId() }, typed.Keys, "The prefab does not hold the lid: its name was not written.");
             }
             finally { tool.OnDeactivate(); }
         }
@@ -101,7 +101,7 @@ namespace SashaRX.MeshLab.Tests
             tool.OnActivate(ctx, null);
             try
             {
-                Typed(tool)[lod1.GetInstanceID()] = "Crate_LOD1";
+                Typed(tool)[lod1.SessionId()] = "Crate_LOD1";
                 LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("'Far' has the name Crate_LOD1 in the prefab already"));
                 ApplyNames(tool);
                 Assert.IsEmpty(Typed(tool), "There is nothing to write: it would say \"not applied yet\" for good.");

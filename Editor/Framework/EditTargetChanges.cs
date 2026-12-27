@@ -36,20 +36,20 @@ namespace SashaRX.MeshLab
             {
                 case ObjectChangeKind.ChangeGameObjectOrComponentProperties:
                     stream.GetChangeGameObjectOrComponentPropertiesEvent(i, out var properties);
-                    return OfProperties(EditorUtility.InstanceIDToObject(properties.instanceId), root);
+                    return OfProperties(SessionIds.ToObject(properties.SessionId()), root);
                 case ObjectChangeKind.ChangeGameObjectStructure:
                     stream.GetChangeGameObjectStructureEvent(i, out var structure);
-                    return Inside(structure.instanceId, root) ? Effect.Chain : Effect.None;
+                    return Inside(structure.SessionId(), root) ? Effect.Chain : Effect.None;
                 case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                     stream.GetChangeGameObjectStructureHierarchyEvent(i, out var hierarchy);
-                    return Inside(hierarchy.instanceId, root) ? Effect.Chain : Effect.None;
+                    return Inside(hierarchy.SessionId(), root) ? Effect.Chain : Effect.None;
                 case ObjectChangeKind.CreateGameObjectHierarchy:
                     stream.GetCreateGameObjectHierarchyEvent(i, out var created);
-                    return Inside(created.instanceId, root) ? Effect.Chain : Effect.None;
+                    return Inside(created.SessionId(), root) ? Effect.Chain : Effect.None;
                 case ObjectChangeKind.ChangeGameObjectParent:
                     stream.GetChangeGameObjectParentEvent(i, out var parent);
                     // Moved in (it is inside now) or moved out (its old parent is).
-                    return Inside(parent.instanceId, root) || Inside(parent.previousParentInstanceId, root) ? Effect.Chain : Effect.None;
+                    return Inside(parent.SessionId(), root) || Inside(parent.PreviousParentId(), root) ? Effect.Chain : Effect.None;
                 default:
                     // An object destroyed (no longer there to ask where it was), a scene, an asset, a prefab update, an order.
                     return Effect.Chain;
@@ -67,7 +67,7 @@ namespace SashaRX.MeshLab
 
         static bool Inside(int instanceId, Transform root)
         {
-            var gameObject = GameObjectOf(EditorUtility.InstanceIDToObject(instanceId));
+            var gameObject = GameObjectOf(SessionIds.ToObject(instanceId));
             return gameObject != null && gameObject.transform.IsChildOf(root);
         }
 
