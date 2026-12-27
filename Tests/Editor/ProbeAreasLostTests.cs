@@ -45,6 +45,9 @@ namespace SashaRX.MeshLab.Tests
 
         string[] Replaced() => Directory.GetFiles(Local, "*" + ProbeAreaSet.ReplacedEnding + ".*");
 
+        // A file as another program holds it.
+        static FileStream Held(string path) => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+
         // The project's file as another program leaves it.
         void WriteOutside(ProbeAreaSet set) => File.WriteAllText(ProjectFile, JsonUtility.ToJson(set, true));
 
@@ -330,10 +333,11 @@ namespace SashaRX.MeshLab.Tests
             With("Street", "Market").Save(Project, Local);
             WriteOutside(With("Street", "Theirs"));
             ProbeAreaSet set;
-            using (new FileStream(LocalFile(ProbeAreaSet.CopyEnding), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (Held(LocalFile(ProbeAreaSet.CopyEnding)))
                 set = Load();
             CollectionAssert.AreEqual(new[] { "Street", "Theirs" }, Names(set));
             Assert.IsEmpty(Replaced());
+            Assert.IsFalse(set.ReplacedKept);
 
             set.areas.Add(new ProbeArea { name = "Yard" });
             set.Save(Project, Local);
@@ -351,7 +355,7 @@ namespace SashaRX.MeshLab.Tests
             With("Street").Save(Project, Local);
             WriteOutside(With("Street", "Theirs"));
             ProbeAreaSet set;
-            using (new FileStream(LocalFile(ProbeAreaSet.CopyEnding), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (Held(LocalFile(ProbeAreaSet.CopyEnding)))
                 set = Load();
             set.areas.RemoveAt(0);
             set.Save(Project, Local);
@@ -427,6 +431,69 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
         }
 
+        // Undone while another program held the copy the restore had just written: the offer is on disk all the same.
+        [Test]
+        public void ARestoreTakenBackWhileTheCopyIsHeldIsOfferedAgain()
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            var set = Load();
+            set.TakeLost();
+            set.Save(Project, Local);
+            set.areas.Clear();
+            set.LostIsTaken = false;
+            using (Held(LocalFile(ProbeAreaSet.CopyEnding)))
+                set.Save(Project, Local);
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
+        }
+
+        // Put back, undone, left, put back by a Redo whose save met a held file, and undone again: the offer that stands is one
+        // the earlier answer says nothing of.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AnOfferAnUndoBroughtBackOutlivesTheEarlierAnswer(bool projectHeld)
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            var set = Load();
+            set.Save(Project, Local);
+            set.LeaveLost(Local);
+            set.areas.AddRange(With("Street").areas);
+            set.LostIsTaken = true;
+            using (Held(projectHeld ? ProjectFile : LocalFile(ProbeAreaSet.CopyEnding)))
+            {
+                if (projectHeld)
+                    Assert.That(() => set.Save(Project, Local), Throws.InstanceOf<IOException>().Or.InstanceOf<UnauthorizedAccessException>());
+                else
+                    set.Save(Project, Local);
+            }
+            set.areas.Clear();
+            set.LostIsTaken = false;
+            set.Save(Project, Local);
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(set));
+            CollectionAssert.AreEqual(new[] { "Street" }, LostNames(Load()));
+        }
+
+        // The restored areas are in the project and not in the copy yet: until they are, the offer's file keeps them for a
+        // second loss.
+        [Test]
+        public void AreasPutBackWhileTheCopyIsHeldAreStillHereWhenLostAgain()
+        {
+            With("Street").Save(Project, Local);
+            File.Delete(ProjectFile);
+            var set = Load();
+            set.areas.AddRange(With("Yard").areas);
+            set.Save(Project, Local);
+            using (Held(LocalFile(ProbeAreaSet.CopyEnding)))
+            {
+                set.TakeLost();
+                set.Save(Project, Local);
+                Assert.IsNull(Load().Lost, "The project has them");
+            }
+            File.Delete(ProjectFile);
+            CollectionAssert.AreEquivalent(new[] { "Street", "Yard" }, LostNames(Load()));
+        }
+
         // Restored while the project's file could not be written: the next save that goes through ends the offer.
         [Test]
         public void ARestoreSavedLaterEndsTheOfferToo()
@@ -488,7 +555,7 @@ namespace SashaRX.MeshLab.Tests
         public void AFileThatCannotBeOpenedIsNoLoss()
         {
             With("Street").Save(Project, Local);
-            using (new FileStream(ProjectFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (Held(ProjectFile))
             {
                 LogAssert.Expect(LogType.Error, new Regex("could not read"));
                 Assert.IsNull(Load().Lost);
@@ -504,7 +571,7 @@ namespace SashaRX.MeshLab.Tests
             With("Street").Save(Project, Local);
             File.Delete(ProjectFile);
             ProbeAreaSet set;
-            using (new FileStream(LocalFile(ProbeAreaSet.CopyEnding), FileMode.Open, FileAccess.Read, FileShare.None))
+            using (Held(LocalFile(ProbeAreaSet.CopyEnding)))
             {
                 LogAssert.Expect(LogType.Error, new Regex("could not read"));
                 set = Load();
@@ -522,7 +589,7 @@ namespace SashaRX.MeshLab.Tests
         {
             With("Street").Save(Project, Local);
             ProbeAreaSet set;
-            using (new FileStream(ProjectFile, FileMode.Open, FileAccess.Read, FileShare.None))
+            using (Held(ProjectFile))
             {
                 LogAssert.Expect(LogType.Error, new Regex("could not read"));
                 set = Load();

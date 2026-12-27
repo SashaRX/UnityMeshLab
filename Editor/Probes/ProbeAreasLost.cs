@@ -61,6 +61,10 @@ namespace SashaRX.MeshLab
         // after that.
         [NonSerialized] private ProbeAreaSet _uncompared;
 
+        // The copy could not follow the project's file (held by another program): the offer's file stays until it does, since the
+        // areas put back stand in no other file of this computer.
+        [NonSerialized] private bool _copyBehind;
+
         // What taking the lost areas back would bring. Empty when that is only the area a calculation adds by itself.
         public List<ProbeArea> LostNow()
         {
@@ -95,11 +99,12 @@ namespace SashaRX.MeshLab
             _left = true;
         }
 
-        // Areas the user took back after all are no longer among those left: lost once more, they are offered once more.
-        private void ForgetAnswer(string own)
+        // Areas the user took back after all, or that an Undo has offered again, are no longer among those left: lost once more,
+        // they are offered once more.
+        private void ForgetAnswer(string own, ProbeAreaSet back)
         {
             string path = own + AnsweredEnding;
-            if (!File.Exists(path) || !(Kept(path) is ProbeAreaSet answered) || answered.areas.RemoveAll(Has) == 0)
+            if (!File.Exists(path) || !(Kept(path) is ProbeAreaSet answered) || answered.areas.RemoveAll(back.Has) == 0)
                 return;
             if (answered.areas.Count > 0)
                 ProbeJsonFile.Write(path, JsonUtility.ToJson(answered, true));
@@ -147,22 +152,39 @@ namespace SashaRX.MeshLab
                 FindLost(localFolder, gone: true, fromOutside: false);
             if (_lossUnread)
                 return;
+            string own = ProbeDraft.PathFor(localFolder, scenePath);
+            _copyBehind = true;
             Try(() =>
             {
-                string own = ProbeDraft.PathFor(localFolder, scenePath);
-                _uncompared?.PutAsideReplaced(localFolder);
-                _uncompared = null;
+                if (_uncompared != null)
+                {
+                    _uncompared.PutAsideReplaced(localFolder);
+                    ReplacedKept |= _uncompared.ReplacedKept;
+                    _uncompared = null;
+                }
                 int asked = 0;
                 if (text != null && TextAt(own + CopyEnding) != text)
                     ProbeJsonFile.Write(own + CopyEnding, text, overwrite: true, giveUp: () => ++asked > CopyAsked);
-                if (LostIsTaken)
-                {
-                    ForgetAnswer(own);
-                    File.Delete(own + LostEnding);
-                }
-                else if (Lost != null && !File.Exists(own + LostEnding))
-                    Lost.WriteLost(own);
+                _copyBehind = false;
             }, "this computer's copy of the areas could not be kept");
+            // Of its own: a copy that is held keeps no offer from its file.
+            Try(() => KeepOffer(own), "the offer of the lost areas could not be kept");
+        }
+
+        private void KeepOffer(string own)
+        {
+            if (LostIsTaken)
+            {
+                ForgetAnswer(own, this);
+                if (!_copyBehind)
+                    File.Delete(own + LostEnding);
+            }
+            else if (Lost != null)
+            {
+                ForgetAnswer(own, Lost);
+                if (!File.Exists(own + LostEnding))
+                    Lost.WriteLost(own);
+            }
         }
 
         // The project's file as just read is not the one this computer knew: changed outside its window.
@@ -266,19 +288,19 @@ namespace SashaRX.MeshLab
             var returned = Lost.areas.Where(area => Has(area) || changed.Contains(area)).ToList();
             if (returned.Count == 0)
                 return;
-            if (changed.Any(area => !area.IsAsCalculationAdds))
+            if (!_copyBehind && changed.Any(area => !area.IsAsCalculationAdds))
                 KeepReplaced(localFolder, TextAt(own + LostEnding));
             Lost.areas.RemoveAll(returned.Contains);
             // With the area of the hierarchy's rooms back, the project says what becomes of them.
             if (returned.Any(area => area.structure))
                 Lost.structureByDefault = false;
-            if (Lost.areas.Any(area => !area.IsAsCalculationAdds))
-            {
+            bool none = Lost.areas.All(area => area.IsAsCalculationAdds);
+            if (!_copyBehind && none)
+                File.Delete(own + LostEnding);
+            else if (!_copyBehind)
                 Lost.WriteLost(own);
-                return;
-            }
-            File.Delete(own + LostEnding);
-            Lost = null;
+            if (none)
+                Lost = null;
         }
 
         // Two states of one area: its name and kind, and something of what it picks. The name alone is no sign: "Street 1" is
