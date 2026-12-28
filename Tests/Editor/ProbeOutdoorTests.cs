@@ -1512,6 +1512,25 @@ namespace SashaRX.MeshLab.Tests
             Assert.Greater((candidates[1].position - candidates[0].position).magnitude, .1f);
         }
 
+        // An object's probe was taken back: the next round tries half a metre or more from the first, not a step beside it.
+        [Test]
+        public void AnObjectsSecondProbeStandsAwayFromTheOneTakenBack()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var geometry = scene.Build();
+            var air = ProbeAirField.Build(Build(scene, settings: settings), null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(20f, 2f, 20f), name = "Bed" }, true, .4f, 3));
+            var candidates = new List<ProbeCandidate>();
+            int Put() => ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, candidates);
+            Assert.AreEqual(1, Put());
+            Assert.AreEqual(1, ProbeStructurePlacement.TakeBackHarm(quality, quality, candidates, Reads(), null, null, default, candidates, true));
+
+            Assert.AreEqual(1, Put());
+            Assert.GreaterOrEqual((candidates[1].position - candidates[0].position).magnitude, .499f);
+        }
+
         // An object at the edge of the calculation's volume: its probe stays inside, though the air outside is as free.
         [Test]
         public void AnObjectsProbeStaysInTheCalculationsVolume()
@@ -1770,6 +1789,43 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, takenBack);
         }
 
+        // A place brought inside the probes counts for what it gained: lit there mostly from behind a wall, it is hardly
+        // better than outside, and the place the probe lit through a wall outweighs it.
+        [TestCase(.8f, 1)]
+        [TestCase(.05f, 0)]
+        public void APlaceBroughtInsideCountsForWhatItGained(float leak, int takenBackCount)
+        {
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), false, 0f, -1));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(1f), true, .65f, 3));
+            if (leak > .1f)
+                after.Problems.Add((At(0f), true, leak, 3));
+            else
+                after.Slight[At(0f)] = leak;
+            var probe = new ProbeCandidate { position = new Vector3(0f, 1.4f, .3f), found = new Vector3(0f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, .65f) };
+
+            Assert.AreEqual(takenBackCount, ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, .9f)), null, null));
+        }
+
+        // A place brought inside the probes is better than outside, however it is lit there: no harm for the probe it reads
+        // through a wall.
+        [Test]
+        public void APlaceBroughtInsideBlamesNoProbe()
+        {
+            ProbeReceiver At() => new ProbeReceiver { position = new Vector3(0f, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(), false, 0f, -1));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(), true, .6f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(3f, 1.4f, 0f), found = new Vector3(4f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, .6f) };
+
+            Assert.AreEqual(0, ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads(), null, null));
+        }
+
         // A probe tried at a place and taken back is not put there again by a later round over the same place.
         [Test]
         public void ALaterRoundDoesNotTryAProbeThatWasTakenBack()
@@ -1782,9 +1838,15 @@ namespace SashaRX.MeshLab.Tests
             quality.Problems.Add((place, true, .4f, 3));
             var candidates = new List<ProbeCandidate>();
             Assert.AreEqual(1, ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone));
+            // Moved off a collider in between.
+            candidates[0].position += new Vector3(.4f, 0f, 0f);
             Assert.AreEqual(1, ProbeStructurePlacement.TakeBackHarm(quality, quality, candidates, Reads(), null, null, default, candidates));
 
             Assert.AreEqual(0, ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone));
+
+            // An object's at the same point says nothing of the player's place.
+            candidates[0].objectName = "Lamp";
+            Assert.AreEqual(1, ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone));
         }
 
         // A new probe turns the tetrahedra around it: a place beside it that got worse through a wall, from another probe of

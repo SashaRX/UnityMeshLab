@@ -213,7 +213,8 @@ ten places lit from nothing to 0.17 counted for no harm. A place's error is its 
 **What is left** (`ProbeRun.RefereeLeft`), up to two rounds over the set as the referee and the pairs leave it: the
 places lit heavily now (a pair can make one after the referee has looked), the groups and the objects below. A round's
 probes are measured together and each must have done some good; the second round answers what the first one's
-probes lit. A spot whose probe was taken back is not tried again.
+probes lit. A place whose
+probe was taken back gets no other, an object only one half a metre or more from it.
 
 **Groups** (`ProbeStructurePlacement.LeakGroups`): places each lit a little through a wall, too little for the referee, by
 one and the same probe. The set is measured with the referee's probes in it (one of them is often the probe that lights
@@ -237,7 +238,8 @@ Raycast is no wall. A blocked probe searches for a free place first; if none fit
 ones together. It merges a probe into another closer than 0.6 m with nothing between, and moves one out of a
 collider by half a metre at most. Probes at openings, kept ones, the sides of moving leaves and hand-placed ones are
 not touched, and two of the open ground are left to their own placement. Then the set is measured again, and what
-made a place worse is taken back.
+made a place worse is taken back: one that had no problem and has one now, and one that had, left outside the probes or
+with over 0.1 more of its light from behind a wall (a lamp went from 0.23 to 0.61 while only the former counted).
 
 **The measure** (`ProbeQuality`) is one for every way of placing and for the draft: the whole set as Unity
 tetrahedralizes it, against the rooms' places of the player, the open ground's and the objects lit by probes. It

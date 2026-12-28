@@ -14,9 +14,10 @@ namespace SashaRX.MeshLab
     //     space are left alone: its own optimizer merged them or kept both for a place that needs them;
     //   a probe that may move and stands in a collider is moved to the nearest free place.
     // The pass is held to the common measure (ProbeQuality): the set is measured before and after, and a place of the player or
-    // an object that passed before and fails after takes back the changes it leans on (those at a corner of its tetrahedron,
-    // else the nearest); after Rounds of that the rest is taken back whole. So the pass leaves no receiver worse than it found
-    // it. Pure data in and out; the measuring (Unity's tetrahedra, a worker) is the caller's, between Session's steps.
+    // an object that passed before and fails after, or that failed and is worse by more than Settings.Worse, takes back the
+    // changes it leans on (those at a corner of its tetrahedron, else the nearest); after Rounds of that the rest is taken back
+    // whole. So the pass leaves no receiver much worse than it found it. Pure data in and out; the measuring (Unity's
+    // tetrahedra, a worker) is the caller's, between Session's steps.
     internal static class ProbeFinalPass
     {
         /// <summary>Ranks of probes that may go: of a close pair the higher goes, of two equal the later.</summary>
@@ -98,6 +99,8 @@ namespace SashaRX.MeshLab
             public float[] MoveDistances = { .1f, .2f, .35f, .5f };
             /// <summary>Times the changes a failing place leans on are taken back before the rest is taken back whole.</summary>
             public int Rounds = 2;
+            /// <summary>A place that failed before is worse after when more of its light than this comes from behind a wall on top (a lamp went from .23 to .61 for a merge no place that passed leaned on).</summary>
+            public float Worse = new ProbeLayoutSettings().LeakThreshold;
         }
 
         // Up first: a probe sunk in a floor or a prop comes out over it.
@@ -350,6 +353,8 @@ namespace SashaRX.MeshLab
             private readonly List<Change> _plan;
             private readonly Settings _rules;
             private readonly HashSet<ProbeReceiver> _passed;
+            // The places that failed before the pass, inside the probes or not, with their light from behind a wall.
+            private readonly Dictionary<ProbeReceiver, (bool inside, float leak)> _failed = new Dictionary<ProbeReceiver, (bool inside, float leak)>();
             private readonly ProbeLayout.Hull _hullBefore;
             private int _round;
 
@@ -369,7 +374,9 @@ namespace SashaRX.MeshLab
                 _hullBefore = before.Hull;
                 Before = quality;
                 _passed = new HashSet<ProbeReceiver>(receivers);
-                _passed.ExceptWith(quality.Problems.Select(problem => problem.receiver));
+                foreach (var (receiver, inside, leak, _) in quality.Problems)
+                    _failed[receiver] = (inside, leak);
+                _passed.ExceptWith(_failed.Keys);
                 foreach (var change in plan)
                     change.Apply();
                 Done = plan.Count == 0;
@@ -379,12 +386,12 @@ namespace SashaRX.MeshLab
             public int Moved => _plan.Count(change => change.applied && !change.merged);
 
             /// <summary>
-            /// The set as changed, measured. With no place that passed before failing, the pass is over; else the changes those
+            /// The set as changed, measured. With no place worse than it was (Harmed), the pass is over; else the changes those
             /// places lean on are taken back (after Rounds, all that is left) and the set is measured again, unless none is left.
             /// </summary>
             public void Take(ProbeQuality.Prepared prepared, ProbeQualityReport after)
             {
-                var harmed = after.Problems.Where(problem => _passed.Contains(problem.receiver)).Select(problem => problem.receiver.position).ToList();
+                var harmed = after.Problems.Where(problem => Harmed(problem.receiver, problem.inside, problem.leak)).Select(problem => problem.receiver.position).ToList();
                 if (harmed.Count == 0)
                 {
                     Prepared = prepared;
@@ -402,6 +409,15 @@ namespace SashaRX.MeshLab
                 Done = back.Count == applied.Count;
             }
 
+            // A place with a problem after the pass: one that had none, or whose own got worse, out of the probes or lit from behind
+            // a wall by more than Worse on top. One that came inside the probes is better, however it is lit there.
+            private bool Harmed(ProbeReceiver receiver, bool inside, float leak)
+            {
+                if (_passed.Contains(receiver))
+                    return true;
+                return _failed.TryGetValue(receiver, out var was) && was.inside && (!inside || leak > was.leak + _rules.Worse);
+            }
+
             // The probes of the tetrahedron a place is in; none outside the probes.
             private static IReadOnlyList<Vector3> Corners(ProbeLayout.Hull hull, Vector3 place)
             {
@@ -415,8 +431,8 @@ namespace SashaRX.MeshLab
                 string distance = _rules.MergeDistance.ToString("0.#", CultureInfo.InvariantCulture);
                 if (After == null)
                     return $"Final pass over the whole set: {Count(TakenBack, "change")} tried (a probe closer than {distance} m to another in sight merged into "
-                        + "it, a probe in a collider moved out) and taken back: a place of the player or an object that passed before failed after them.";
-                string back = TakenBack > 0 ? $"; {Count(TakenBack, "more change")} taken back for places that passed before" : "";
+                        + "it, a probe in a collider moved out) and taken back: a place of the player or an object was worse after them.";
+                string back = TakenBack > 0 ? $"; {Count(TakenBack, "more change")} taken back for places it made worse" : "";
                 return $"Final pass over the whole set: {Count(Merged, "probe")} merged into a probe closer than {distance} m in sight, {Moved} moved out of colliders{back}. "
                     + $"Probes {Before.Probes} → {After.Probes}; pairs closer than {distance} m {Before.ClosePairs} → {After.ClosePairs}; probes in colliders "
                     + $"{Before.ProbesInColliders} → {After.ProbesInColliders}; places and objects with a problem {Before.Problematic} → {After.Problematic}.";

@@ -15,6 +15,8 @@ namespace SashaRX.MeshLab
         // How far from the object's point the air is looked for, nearest first, along this many directions.
         private static readonly float[] ObjectReach = { .3f, .5f, .75f, 1f, 1.5f, 2f };
         private const int ObjectDirections = 16;
+        // A second probe for an object stands at least this far from the one taken back: a step beside it does the same harm.
+        private const float ObjectRetry = .5f;
 
         // The objects of the measure inside the probes with more than HeavyLeak of their light from behind a wall, worst first,
         // each a probe in the nearest air its point sees past its own surfaces; none where a probe put for another object
@@ -40,6 +42,7 @@ namespace SashaRX.MeshLab
                 {
                     position = spot, found = receiver.position, status = ProbeCandidateStatus.Accepted, purpose = ProbeCandidatePurpose.OutdoorLow,
                     reason = $"{RefereePrefix}{receiver.name} {ObjectWords}", check = $"Light from behind a wall: {leak:0.##} of the object's light",
+                    objectName = receiver.name, objectKey = receiver.key,
                 });
             }
             return put.Count;
@@ -60,7 +63,8 @@ namespace SashaRX.MeshLab
                     float angle = i * 2f * Mathf.PI / ObjectDirections;
                     var at = receiver.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * reach;
                     if ((within ? air.Surface.InExcluded(at) : air.Surface.InExcludedArea(at)) || ProbeQuality.Wall(geometry, barrier, receiver.position, at, receiver.own, out _)
-                        || !geometry.IsFree(at, settings.MinClearance) || Taken(candidates, at))
+                        || !geometry.IsFree(at, settings.MinClearance) || Taken(candidates, at)
+                        || Tried(candidates, receiver, at, ObjectRetry))
                         continue;
                     float clearance = geometry.Nearest(at, 2f, out var surface) ? surface.distance : 2f;
                     if (clearance > widest + 1e-4f)
