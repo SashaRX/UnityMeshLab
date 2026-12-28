@@ -1360,6 +1360,8 @@ namespace SashaRX.MeshLab
                 var probe = new ProbeLayoutReport();
                 foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, first, candidates, fixedProbes, solid, probe, (quality, against) => measured = quality, surface))
                     yield return step;
+                // Every measure below is against one check: the places and the walls stay, only the probes change.
+                var check = WholeCheck(optimizer, objects, geometry, sources, settings);
                 // The referee on a worker over the measure: the probes it puts, joined to the set once it is over.
                 var extra = new List<ProbeCandidate>();
                 if (_air != null)
@@ -1378,11 +1380,10 @@ namespace SashaRX.MeshLab
                 var pairs = new List<ProbeCandidate>();
                 if (measured != null && (settings.Structure == null || settings.Structure.WallPairs))
                 {
-                    var pairCheck = WholeCheck(optimizer, objects, geometry, sources, settings);
                     // The referee's own stand too, though not yet in the set: one of them on the far side is the pair.
                     var standing = WholeProbes(candidates.Concat(extra).ToList(), fixedProbes);
                     var pairToken = _cancel.Token;
-                    var pairing = Task.Run(() => ProbeWallPairs.Find(standing, pairCheck.Receivers, geometry, pairCheck.Barrier,
+                    var pairing = Task.Run(() => ProbeWallPairs.Find(standing, check.Receivers, geometry, check.Barrier,
                         (spot, zone) => zone == OutdoorZone ? surface.InExcluded(spot) : surface.InExcludedArea(spot), pairToken), pairToken);
                     Track(pairing);
                     while (!pairing.IsCompleted)
@@ -1404,7 +1405,6 @@ namespace SashaRX.MeshLab
                 if (added > 0 && measured != null)
                 {
                     yield return "the referee: its probes against the places beside them";
-                    var check = WholeCheck(optimizer, objects, geometry, sources, settings);
                     ProbeQualityReport after = null;
                     ProbeQuality.Prepared set = null;
                     foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => (set, after) = (tetrahedra, quality)))
@@ -1444,46 +1444,12 @@ namespace SashaRX.MeshLab
                             yield return step;
                     }
                 }
-                // Places lit a little each through a wall by one probe, too light for the referee: one probe for a group of
-                // them, over the set as the referee left it, and only where the group's light got better with it.
-                var groups = new List<ProbeCandidate>();
+                // What the referee's probes and the pairs left, or made: rounds over the set as it now stands.
                 if (stands != null && _air != null)
-                {
-                    var (left, field, stop) = (stands, _air, _cancel.Token);
-                    var put = new List<ProbeCandidate>(candidates);
-                    int before = put.Count;
-                    var grouping = Task.Run(() => ProbeStructurePlacement.LeakGroups(left, field, geometry, settings, settings.Structure, put, OutdoorZone, stop), stop);
-                    Track(grouping);
-                    while (!grouping.IsCompleted)
-                        yield return "the referee: groups of places lit by one probe";
-                    Rethrow(grouping);
-                    groups = put.GetRange(before, grouping.Result);
-                }
-                if (groups.Count > 0)
-                {
-                    candidates.AddRange(groups);
-                    foreach (string step in optimizer.Clear(candidates))
+                    foreach (string step in RefereeLeft(optimizer, geometry, settings, candidates, fixedProbes, solid, check, stands, report))
                         yield return step;
-                    var check = WholeCheck(optimizer, objects, geometry, sources, settings);
-                    ProbeQualityReport after = null;
-                    ProbeQuality.Prepared set = null;
-                    foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, (tetrahedra, quality) => (set, after) = (tetrahedra, quality)))
-                        yield return step;
-                    var harm = Task.Run(() => ProbeStructurePlacement.TakeBackHarm(stands, after, groups, set.Reads, geometry, check.Barrier, _cancel.Token, groups), _cancel.Token);
-                    Track(harm);
-                    while (!harm.IsCompleted)
-                        yield return "the referee: its groups' probes against the places beside them";
-                    Rethrow(harm);
-                    if (harm.Result > 0)
-                        foreach (string step in optimizer.Clear(candidates))
-                            yield return step;
-                }
-                int refereeBack = extra.Except(pairs).Count(candidate => candidate.status == ProbeCandidateStatus.Rejected && candidate.check != null
-                    && candidate.check.StartsWith("Taken back", StringComparison.Ordinal));
+                int refereeBack = extra.Except(pairs).Count(ProbeStructurePlacement.IsTakenBack);
                 report.Notes.Add(ProbeStructurePlacement.RefereeNote(measured, extra.Count - pairs.Count, settings, refereeBack));
-                if (groups.Count > 0)
-                    report.Notes.Add($"The referee: {groups.Count} probes more for groups of places lit a little each through a wall by one probe, "
-                        + $"{groups.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted)} stand.");
                 if (pairs.Count > 0)
                     report.Notes.Add(ProbeWallPairs.Note(pairs));
                 foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report,
@@ -1533,6 +1499,82 @@ namespace SashaRX.MeshLab
                 report.Notes.Add(kinds);
             foreach (string step in MeasureWhole(optimizer, objects, geometry, sources, settings, candidates, fixedProbes, solid, report, whole, surface))
                 yield return step;
+        }
+
+        // The rounds over what the referee's probes and the pairs left at most.
+        private const int LeftRounds = 2;
+
+        // What still takes light through a wall in the set as the referee left it (`stands`), a round at a time: a place a probe
+        // of the round before lit heavily, or that was lit less than that when the referee looked, gets a probe; so do
+        // places lit a little each by one probe (LeakGroups) and an object with a heavy share (ObjectProbes). Each round is
+        // measured with the set, and its probes stay only where a place's or an object's light got better with them, by more
+        // than others lost. The next round sees what this one did: a probe beside a window that lights the room behind it a
+        // little is answered with one in the room.
+        private IEnumerable<string> RefereeLeft(ProbeOutdoorOptimizer optimizer, ProbeGeometryIndex geometry, ProbeOutdoorSettings settings,
+            List<ProbeCandidate> candidates, Vector3[] fixedProbes, Func<Vector3, bool> solid, ProbeQualityCheck check, ProbeQualityReport stands, ProbeLayoutReport report)
+        {
+            var (field, stop) = (_air, _cancel.Token);
+            var (places, groups, beside) = (new List<ProbeCandidate>(), new List<ProbeCandidate>(), new List<ProbeCandidate>());
+            for (int round = 0; round < LeftRounds; round++)
+            {
+                var (left, put) = (stands, new List<ProbeCandidate>(candidates));
+                int before = put.Count;
+                var looking = Task.Run(() =>
+                {
+                    int heavy = ProbeStructurePlacement.Referee(left, field, geometry, settings, settings.Structure, put, OutdoorZone, stop);
+                    int grouped = ProbeStructurePlacement.LeakGroups(left, field, geometry, settings, settings.Structure, put, OutdoorZone, stop);
+                    ProbeStructurePlacement.ObjectProbes(left, field, geometry, check.Barrier, settings, settings.Structure, put, stop);
+                    return (heavy, grouped);
+                }, stop);
+                foreach (string step in Awaited(looking, "the referee: what is still lit from behind a wall"))
+                    yield return step;
+                var added = put.GetRange(before, put.Count - before);
+                if (added.Count == 0)
+                    break;
+                var (heavyCount, groupCount) = looking.Result;
+                places.AddRange(added.Take(heavyCount));
+                groups.AddRange(added.Skip(heavyCount).Take(groupCount));
+                beside.AddRange(added.Skip(heavyCount + groupCount));
+                candidates.AddRange(added);
+                ProbeQualityReport after = null;
+                ProbeQuality.Prepared set = null;
+                foreach (string step in ClearedAndMeasured(optimizer, candidates, fixedProbes, check, solid, (tetrahedra, quality) => (set, after) = (tetrahedra, quality)))
+                    yield return step;
+                var harm = Task.Run(() => ProbeStructurePlacement.TakeBackHarm(left, after, added, set.Reads, geometry, check.Barrier, stop, added, true), stop);
+                foreach (string step in Awaited(harm, "the referee: its probes against the places beside them"))
+                    yield return step;
+                stands = after;
+                if (harm.Result > 0)
+                    foreach (string step in ClearedAndMeasured(optimizer, candidates, fixedProbes, check, solid, (tetrahedra, quality) => stands = quality))
+                        yield return step;
+            }
+            NoteLeft(report, places, "at places still lit heavily through a wall");
+            NoteLeft(report, groups, "for groups of places lit a little each through a wall by one probe");
+            NoteLeft(report, beside, "beside objects lit from behind a wall");
+        }
+
+        // The set's probes cleared from the colliders after a change, then measured.
+        private IEnumerable<string> ClearedAndMeasured(ProbeOutdoorOptimizer optimizer, List<ProbeCandidate> candidates, Vector3[] fixedProbes,
+            ProbeQualityCheck check, Func<Vector3, bool> solid, Action<ProbeQuality.Prepared, ProbeQualityReport> take)
+        {
+            foreach (string step in optimizer.Clear(candidates))
+                yield return step;
+            foreach (string step in Measured(WholeProbes(candidates, fixedProbes), check, solid, take))
+                yield return step;
+        }
+
+        private IEnumerable<string> Awaited(Task work, string words)
+        {
+            Track(work);
+            while (!work.IsCompleted)
+                yield return words;
+            Rethrow(work);
+        }
+
+        private static void NoteLeft(ProbeLayoutReport report, List<ProbeCandidate> put, string what)
+        {
+            if (put.Count > 0)
+                report.Notes.Add($"The referee: {put.Count} probes more {what}, {put.Count(candidate => candidate.status == ProbeCandidateStatus.Accepted)} stand.");
         }
 
         internal const string WholeSetStage = "the whole set by the common measure";
