@@ -1512,6 +1512,25 @@ namespace SashaRX.MeshLab.Tests
             Assert.Greater((candidates[1].position - candidates[0].position).magnitude, .1f);
         }
 
+        // An object's probe was taken back: the next round tries another side of it, not a step beside the first.
+        [Test]
+        public void AnObjectsSecondProbeStandsAwayFromTheOneTakenBack()
+        {
+            var settings = new ProbeOutdoorSettings();
+            var scene = Ground(out _);
+            var geometry = scene.Build();
+            var air = ProbeAirField.Build(Build(scene, settings: settings), null, null, settings, null, CancellationToken.None);
+            var quality = new ProbeQualityReport();
+            quality.Problems.Add((new ProbeReceiver { position = new Vector3(20f, 2f, 20f), name = "Bed" }, true, .4f, 3));
+            var candidates = new List<ProbeCandidate>();
+            int Put() => ProbeStructurePlacement.ObjectProbes(quality, air, geometry, new ProbeSourceFilter(_ => false), settings, null, candidates);
+            Assert.AreEqual(1, Put());
+            Assert.AreEqual(1, ProbeStructurePlacement.TakeBackHarm(quality, quality, candidates, Reads(), null, null, default, candidates, true));
+
+            Assert.AreEqual(1, Put());
+            Assert.GreaterOrEqual((candidates[1].position - candidates[0].position).magnitude, .499f);
+        }
+
         // An object at the edge of the calculation's volume: its probe stays inside, though the air outside is as free.
         [Test]
         public void AnObjectsProbeStaysInTheCalculationsVolume()

@@ -213,7 +213,8 @@ ten places lit from nothing to 0.17 counted for no harm. A place's error is its 
 **What is left** (`ProbeRun.RefereeLeft`), up to two rounds over the set as the referee and the pairs leave it: the
 places lit heavily now (a pair can make one after the referee has looked), the groups and the objects below. A round's
 probes are measured together and each must have done some good; the second round answers what the first one's
-probes lit. A place or an object whose probe was taken back gets no other.
+probes lit. A place whose
+probe was taken back gets no other, an object only one half a metre or more from it.
 
 **Groups** (`ProbeStructurePlacement.LeakGroups`): places each lit a little through a wall, too little for the referee, by
 one and the same probe. The set is measured with the referee's probes in it (one of them is often the probe that lights

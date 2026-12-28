@@ -1412,7 +1412,7 @@ namespace SashaRX.MeshLab
             var position = new Vector3(place.x, at.y, place.z);
             if (!FreeTowards(geometry, settings, ref position, place.y)
                 || (room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position))
-                || Taken(candidates, position) || Tried(candidates, place))
+                || Taken(candidates, position) || Tried(candidates, place, position))
                 return false;
             candidates.Add(new ProbeCandidate
             {
@@ -1436,10 +1436,11 @@ namespace SashaRX.MeshLab
         private static bool Taken(List<ProbeCandidate> candidates, Vector3 spot) =>
             candidates.Exists(other => other.status == ProbeCandidateStatus.Accepted && (other.position - spot).sqrMagnitude < RefereeSame * RefereeSame);
 
-        // Whether a probe was put for this place or object and taken back: a later round would only put it and take it back
-        // again, at the same spot or a step beside it. By what it was put for: its own spot may have moved off a collider since.
-        private static bool Tried(List<ProbeCandidate> candidates, Vector3 place) =>
-            candidates.Exists(other => IsTakenBack(other) && (other.found - place).sqrMagnitude < 1e-6f);
+        // Whether a probe was put for this place or object within `reach` of the spot and taken back: a later round would only
+        // put it and take it back again. A player's place has one spot, its own, however far off a collider its probe was
+        // moved since (no reach); an object's probe may do on another side of it what it did not here.
+        private static bool Tried(List<ProbeCandidate> candidates, Vector3 place, Vector3 spot, float reach = float.PositiveInfinity) =>
+            candidates.Exists(other => IsTakenBack(other) && (other.found - place).sqrMagnitude < 1e-6f && (other.position - spot).sqrMagnitude < reach * reach);
 
         // The first free height from the spot's own towards the place's: a low probe under the water of a shore, whose surface
         // faces up, stands over it, still under the player's middle (refused, the place kept its high probe alone and stayed
