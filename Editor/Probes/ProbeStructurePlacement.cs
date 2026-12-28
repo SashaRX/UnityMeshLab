@@ -1412,7 +1412,7 @@ namespace SashaRX.MeshLab
             var position = new Vector3(place.x, at.y, place.z);
             if (!FreeTowards(geometry, settings, ref position, place.y)
                 || (room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position))
-                || Taken(candidates, position))
+                || Taken(candidates, position) || Tried(candidates, place))
                 return false;
             candidates.Add(new ProbeCandidate
             {
@@ -1432,10 +1432,14 @@ namespace SashaRX.MeshLab
         internal static bool IsTakenBack(ProbeCandidate probe) => probe.status == ProbeCandidateStatus.Rejected && probe.check != null
             && probe.check.StartsWith(TakenBackPrefix, StringComparison.Ordinal);
 
-        // Whether an accepted probe stands at the spot already, or one was tried there and taken back: a later round would only
-        // put it and take it back again.
+        // Whether an accepted probe stands at the spot already.
         private static bool Taken(List<ProbeCandidate> candidates, Vector3 spot) =>
-            candidates.Exists(other => (other.status == ProbeCandidateStatus.Accepted || IsTakenBack(other)) && (other.position - spot).sqrMagnitude < RefereeSame * RefereeSame);
+            candidates.Exists(other => other.status == ProbeCandidateStatus.Accepted && (other.position - spot).sqrMagnitude < RefereeSame * RefereeSame);
+
+        // Whether a probe was put for this place or object and taken back: a later round would only put it and take it back
+        // again, at the same spot or a step beside it. By what it was put for: its own spot may have moved off a collider since.
+        private static bool Tried(List<ProbeCandidate> candidates, Vector3 place) =>
+            candidates.Exists(other => IsTakenBack(other) && (other.found - place).sqrMagnitude < 1e-6f);
 
         // The first free height from the spot's own towards the place's: a low probe under the water of a shore, whose surface
         // faces up, stands over it, still under the player's middle (refused, the place kept its high probe alone and stayed
@@ -1527,7 +1531,7 @@ namespace SashaRX.MeshLab
                 if (receiver.IsObject && !objects)
                     continue;
                 now[receiver] = (inside, leak);
-                float oldLeak = was.TryGetValue(receiver, out var old) ? (old.inside ? old.leak : 0f) : Slight(before, receiver);
+                float oldLeak = was.TryGetValue(receiver, out var old) ? (old.inside ? old.leak : 1f) : Slight(before, receiver);
                 if (inside && leak > oldLeak + threshold && after.Behind.TryGetValue(receiver, out var behind))
                     Blame(receiver, behind, at, score, oldLeak, leak);
             }

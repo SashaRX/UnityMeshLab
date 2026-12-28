@@ -1791,6 +1791,22 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(takenBackCount, ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, .9f)), null, null));
         }
 
+        // A place brought inside the probes is better than outside, however it is lit there: no harm for the probe it reads
+        // through a wall.
+        [Test]
+        public void APlaceBroughtInsideBlamesNoProbe()
+        {
+            ProbeReceiver At() => new ProbeReceiver { position = new Vector3(0f, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(), false, 0f, -1));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(), true, .6f, 3));
+            var probe = new ProbeCandidate { position = new Vector3(3f, 1.4f, 0f), found = new Vector3(4f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, .6f) };
+
+            Assert.AreEqual(0, ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads(), null, null));
+        }
+
         // A probe tried at a place and taken back is not put there again by a later round over the same place.
         [Test]
         public void ALaterRoundDoesNotTryAProbeThatWasTakenBack()
@@ -1803,6 +1819,8 @@ namespace SashaRX.MeshLab.Tests
             quality.Problems.Add((place, true, .4f, 3));
             var candidates = new List<ProbeCandidate>();
             Assert.AreEqual(1, ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone));
+            // Moved off a collider in between.
+            candidates[0].position += new Vector3(.4f, 0f, 0f);
             Assert.AreEqual(1, ProbeStructurePlacement.TakeBackHarm(quality, quality, candidates, Reads(), null, null, default, candidates));
 
             Assert.AreEqual(0, ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone));

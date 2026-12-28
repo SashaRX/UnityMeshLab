@@ -33,6 +33,7 @@ namespace SashaRX.MeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 if (put.Exists(probe => (probe - receiver.position).sqrMagnitude <= near && !ProbeQuality.Wall(geometry, barrier, receiver.position, probe, receiver.own, out _))
+                    || Tried(candidates, receiver.position)
                     || !AirBeside(receiver, air, geometry, barrier, settings, candidates, out var spot))
                     continue;
                 put.Add(spot);
