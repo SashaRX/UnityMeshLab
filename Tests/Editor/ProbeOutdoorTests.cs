@@ -1770,6 +1770,27 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, takenBack);
         }
 
+        // A place brought inside the probes counts for what it gained: lit there mostly from behind a wall, it is hardly
+        // better than outside, and the place the probe lit through a wall outweighs it.
+        [TestCase(.8f, 1)]
+        [TestCase(.05f, 0)]
+        public void APlaceBroughtInsideCountsForWhatItGained(float leak, int takenBackCount)
+        {
+            ProbeReceiver At(float x) => new ProbeReceiver { position = new Vector3(x, 1.4f, 0f), zone = ProbeRun.OutdoorZone };
+            var before = new ProbeQualityReport();
+            before.Problems.Add((At(0f), false, 0f, -1));
+            var after = new ProbeQualityReport();
+            after.Problems.Add((At(1f), true, .65f, 3));
+            if (leak > .1f)
+                after.Problems.Add((At(0f), true, leak, 3));
+            else
+                after.Slight[At(0f)] = leak;
+            var probe = new ProbeCandidate { position = new Vector3(0f, 1.4f, .3f), found = new Vector3(0f, 1.4f, 0f), status = ProbeCandidateStatus.Accepted };
+            after.Behind[after.Problems[0].receiver] = new List<(Vector3, float)> { (probe.position, .65f) };
+
+            Assert.AreEqual(takenBackCount, ProbeStructurePlacement.TakeBackHarm(before, after, new List<ProbeCandidate> { probe }, Reads((0f, probe, .9f)), null, null));
+        }
+
         // A probe tried at a place and taken back is not put there again by a later round over the same place.
         [Test]
         public void ALaterRoundDoesNotTryAProbeThatWasTakenBack()

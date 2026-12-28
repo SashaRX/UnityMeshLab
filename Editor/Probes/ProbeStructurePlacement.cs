@@ -1538,7 +1538,7 @@ namespace SashaRX.MeshLab
                 bool isThere = now.TryGetValue(receiver, out var current);
                 float newLeak = isThere ? current.leak : Slight(after, receiver);
                 if (!inside && (!isThere || current.inside))
-                    Credit(receiver, reads(receiver.position), at, geometry, barrier, score, 1f, 0f);
+                    Credit(receiver, reads(receiver.position), at, geometry, barrier, score, 1f, newLeak);
                 else if (inside && (!isThere || current.leak < leak - threshold))
                     Credit(receiver, reads(receiver.position), at, geometry, barrier, score, leak, newLeak);
             }
