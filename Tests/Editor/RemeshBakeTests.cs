@@ -392,6 +392,7 @@ namespace SashaRX.MeshLab.Tests
             if (!SourceAoBaker.GpuSupported) yield break;
             settings.gpuProjection = true;
             var gpu = TextureAoBakePanel.BakeMaps(source, target, settings, CancellationToken.None);
+            deadline = EditorApplication.timeSinceStartup + 10; // its own: a slow CPU bake left it none on a busy runner
             while (!gpu.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
             Assert.IsTrue(gpu.IsCompleted);
             Assert.IsFalse(gpu.IsFaulted, gpu.Exception?.ToString());
