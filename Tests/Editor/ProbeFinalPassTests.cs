@@ -323,6 +323,32 @@ namespace SashaRX.MeshLab.Tests
             StringAssert.Contains("1 more change taken back", session.Note());
         }
 
+        // A place that had a problem before the pass is held to it too: one lit much more from behind a wall, or left outside
+        // the probes, takes the merge back; one lit a little more, or brought inside, does not.
+        [TestCase(true, .23f, true, .61f, true)]
+        [TestCase(true, .23f, true, .3f, false)]
+        [TestCase(true, .23f, false, 0f, true)]
+        [TestCase(false, 0f, true, .9f, false)]
+        public void AProblemThePassMakesWorseTakesItsChangesBack(bool insideBefore, float before, bool insideAfter, float after, bool takenBack)
+        {
+            var goes = Movable(.3f, 0f, 0f);
+            var set = new List<ProbeFinalPass.Probe> { Fixed(0f, 0f, 0f), goes };
+            var lamp = new ProbeReceiver { position = new Vector3(1f, 0f, 0f), name = "Lamp" };
+            ProbeQualityReport Report(bool inside, float leak)
+            {
+                var report = new ProbeQualityReport();
+                report.Problems.Add((lamp, inside, leak, 3));
+                return report;
+            }
+            var session = new ProbeFinalPass.Session(ProbeFinalPass.Plan(set, null, null, null), new ProbeQuality.Prepared(), Report(insideBefore, before), new[] { lamp });
+
+            session.Take(new ProbeQuality.Prepared(), Report(insideAfter, after));
+
+            Assert.IsTrue(session.Done);
+            Assert.AreEqual(takenBack ? 1 : 0, session.TakenBack);
+            Assert.AreEqual(takenBack ? ProbeCandidateStatus.Accepted : ProbeCandidateStatus.Rejected, goes.candidate.status);
+        }
+
         [Test]
         public void APassWithEveryChangeTakenBackLeavesTheSetAsItWas()
         {

@@ -237,7 +237,8 @@ Raycast is no wall. A blocked probe searches for a free place first; if none fit
 ones together. It merges a probe into another closer than 0.6 m with nothing between, and moves one out of a
 collider by half a metre at most. Probes at openings, kept ones, the sides of moving leaves and hand-placed ones are
 not touched, and two of the open ground are left to their own placement. Then the set is measured again, and what
-made a place worse is taken back.
+made a place worse is taken back: one that had no problem and has one now, and one that had, left outside the probes or
+with over 0.1 more of its light from behind a wall (a lamp went from 0.23 to 0.61 while only the former counted).
 
 **The measure** (`ProbeQuality`) is one for every way of placing and for the draft: the whole set as Unity
 tetrahedralizes it, against the rooms' places of the player, the open ground's and the objects lit by probes. It

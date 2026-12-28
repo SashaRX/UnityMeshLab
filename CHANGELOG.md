@@ -353,6 +353,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes: less light from behind walls in rooms by a street. Many places each lit a little through a wall by one and the same probe now get one probe among them; before, each was looked at alone and left as it was.
 - Light Probes: objects take less of their light from behind a wall. A column of a facade, a radiator or a window that took more than a quarter of its light through a wall gets a probe on its own side of it, kept only if it does more good than harm. A probe put to mend light is also held to every place it lights a little, not only to those it lights a lot.
 - Light Probes: a probe put to mend light is weighed by what the eye sees. A place or an object lit strongly from behind a wall counts for much more than several lit faintly, so a repair of a bad place is no longer given up for faint light elsewhere, and one that spoils a place is. What the repairs themselves lit is looked at once more.
+- Light Probes: the last pass, which merges close probes, no longer makes a place or an object that already took light from behind a wall take much more of it.
 - Light Probes: an Undo of Create a Light Probe Group and Write put the result out of date.
 - xatlas-unity, a library of the editor, was copied into players' builds.
 - A long title of a closed box or fold ends at its place and no longer lies over Defaults; its tooltip has the rest.
