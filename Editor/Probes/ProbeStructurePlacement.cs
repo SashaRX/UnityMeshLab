@@ -1412,7 +1412,7 @@ namespace SashaRX.MeshLab
             var position = new Vector3(place.x, at.y, place.z);
             if (!FreeTowards(geometry, settings, ref position, place.y)
                 || (room ? air.Surface.InExcludedArea(position) : air.Surface.InExcluded(position))
-                || Taken(candidates, position) || Tried(candidates, place, position))
+                || Taken(candidates, position) || Tried(candidates, problem.receiver, position))
                 return false;
             candidates.Add(new ProbeCandidate
             {
@@ -1438,9 +1438,11 @@ namespace SashaRX.MeshLab
 
         // Whether a probe was put for this place or object within `reach` of the spot and taken back: a later round would only
         // put it and take it back again. A player's place has one spot, its own, however far off a collider its probe was
-        // moved since (no reach); an object's probe may do on another side of it what it did not here.
-        private static bool Tried(List<ProbeCandidate> candidates, Vector3 place, Vector3 spot, float reach = float.PositiveInfinity) =>
-            candidates.Exists(other => IsTakenBack(other) && (other.found - place).sqrMagnitude < 1e-6f && (other.position - spot).sqrMagnitude < reach * reach);
+        // moved since (no reach); an object's probe may do further round it what it did not here. Two of them can share a point
+        // (ProbeReceiver.SamePlace): what did not help one says nothing of the other.
+        private static bool Tried(List<ProbeCandidate> candidates, ProbeReceiver place, Vector3 spot, float reach = float.PositiveInfinity) =>
+            candidates.Exists(other => IsTakenBack(other) && other.objectName == place.name && other.objectKey == place.key
+                && (other.found - place.position).sqrMagnitude < 1e-6f && (other.position - spot).sqrMagnitude < reach * reach);
 
         // The first free height from the spot's own towards the place's: a low probe under the water of a shore, whose surface
         // faces up, stands over it, still under the player's middle (refused, the place kept its high probe alone and stayed

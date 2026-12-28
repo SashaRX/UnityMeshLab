@@ -42,6 +42,7 @@ namespace SashaRX.MeshLab
                 {
                     position = spot, found = receiver.position, status = ProbeCandidateStatus.Accepted, purpose = ProbeCandidatePurpose.OutdoorLow,
                     reason = $"{RefereePrefix}{receiver.name} {ObjectWords}", check = $"Light from behind a wall: {leak:0.##} of the object's light",
+                    objectName = receiver.name, objectKey = receiver.key,
                 });
             }
             return put.Count;
@@ -63,7 +64,7 @@ namespace SashaRX.MeshLab
                     var at = receiver.position + new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle)) * reach;
                     if ((within ? air.Surface.InExcluded(at) : air.Surface.InExcludedArea(at)) || ProbeQuality.Wall(geometry, barrier, receiver.position, at, receiver.own, out _)
                         || !geometry.IsFree(at, settings.MinClearance) || Taken(candidates, at)
-                        || Tried(candidates, receiver.position, at, ObjectRetry))
+                        || Tried(candidates, receiver, at, ObjectRetry))
                         continue;
                     float clearance = geometry.Nearest(at, 2f, out var surface) ? surface.distance : 2f;
                     if (clearance > widest + 1e-4f)

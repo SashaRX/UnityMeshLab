@@ -1512,7 +1512,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.Greater((candidates[1].position - candidates[0].position).magnitude, .1f);
         }
 
-        // An object's probe was taken back: the next round tries another side of it, not a step beside the first.
+        // An object's probe was taken back: the next round tries half a metre or more from the first, not a step beside it.
         [Test]
         public void AnObjectsSecondProbeStandsAwayFromTheOneTakenBack()
         {
@@ -1843,6 +1843,10 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, ProbeStructurePlacement.TakeBackHarm(quality, quality, candidates, Reads(), null, null, default, candidates));
 
             Assert.AreEqual(0, ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone));
+
+            // An object's at the same point says nothing of the player's place.
+            candidates[0].objectName = "Lamp";
+            Assert.AreEqual(1, ProbeStructurePlacement.Referee(quality, air, null, settings, null, candidates, ProbeRun.OutdoorZone));
         }
 
         // A new probe turns the tetrahedra around it: a place beside it that got worse through a wall, from another probe of

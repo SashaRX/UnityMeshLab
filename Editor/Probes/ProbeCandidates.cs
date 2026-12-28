@@ -74,6 +74,8 @@ namespace SashaRX.MeshLab
         public string check;
         public int portal = -1;
         public int pair = -1;
+        // The object a repair was put for (ProbeReceiver.name and key; none: a player's place), known within a run only.
+        [NonSerialized] public string objectName, objectKey;
     }
 
     // A baked point, spot or area light as the candidates see it: where it is, where it shines and how far. Read on the main
