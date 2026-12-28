@@ -205,7 +205,15 @@ the Market with the rooms' probes, 253 with the street's added). `TakeBackHarm` 
 did more harm than good to the places whose blend reads it, each counted by the probe's weight there; a pair through
 a wall (`ProbeWallPairs`) must have done some good. How far a place's light moved is read from the light it really had:
 the measure keeps the light under `LeakThreshold` too (`ProbeQualityReport.Slight`). Taken to have been at the threshold,
-ten places lit from nothing to 0.17 counted for no harm.
+ten places lit from nothing to 0.17 counted for no harm. A place's error is its share of light from behind a wall squared
+(a place outside the probes counts as 1), and harm and good are the error moved. By the plain share a broken window at
+0.79, plain to see, lost its probe for ten places at 0.17 or less, and a pair stayed that lit an entrance from 0.22 to
+0.44 for taking 0.27 off three places together.
+
+**What is left** (`ProbeRun.RefereeLeft`), up to two rounds over the set as the referee and the pairs leave it: the
+places lit heavily now (a pair can make one after the referee has looked), the groups and the objects below. A round's
+probes are measured together and each must have done some good; the second round answers what the first one's
+probes lit. A spot whose probe was taken back is not tried again.
 
 **Groups** (`ProbeStructurePlacement.LeakGroups`): places each lit a little through a wall, too little for the referee, by
 one and the same probe. The set is measured with the referee's probes in it (one of them is often the probe that lights
@@ -213,10 +221,10 @@ the group); where a group takes `GroupLeak` (1.0, a whole place's light) or more
 goes to the place that sees the most of it, and stays only if the places' light got better with it. On a real level: 14
 probes, 649 places lit from behind a wall down to 579.
 
-**Objects** (`ProbeStructurePlacement.ObjectProbes`), in the same stage and over the same measure: an object takes its
+**Objects** (`ProbeStructurePlacement.ObjectProbes`), in the same rounds and over the same measure: an object takes its
 light at one point, most often the middle of its model, where no probe can stand. One with more than `HeavyLeak` of it
 from behind a wall gets a probe in the nearest free air that point sees past its own surfaces, at its height and at most
-2 m off; none where another object's probe stands within `ObjectSpacing` (2 m) in its sight. `TakeBackHarm` holds them to
+2 m off, passing over a spot where a probe stands; none where another object's probe stands within `ObjectSpacing` (2 m) in its sight. `TakeBackHarm` holds them to
 the objects and the player's places alike. On a real level: 36 probes, 47 objects with a heavy leak down to 15, and with
 the light counted as above 574 places lit from behind a wall down to 551. Two lamps against
 a ceiling and a pouf on the floor got none, most likely for want of free air at their height (inferred, not logged).
