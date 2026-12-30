@@ -49,14 +49,23 @@ namespace SashaRX.MeshLab
         /// <summary>Called by the project's one watcher of imports, on the main thread.</summary>
         internal static void AfterImports(IEnumerable<string> present, IEnumerable<string> gone)
         {
-            if (Imported != null)
+            try
             {
-                var imported = present.ToList();
-                if (imported.Count > 0) Imported(imported);
+                if (Imported != null)
+                {
+                    var imported = present.ToList();
+                    if (imported.Count > 0) Imported(imported);
+                }
             }
-            if (PrefabsChanged == null) return;
-            List<string> stand = present.Where(IsPrefab).ToList(), left = gone.Where(IsPrefab).ToList();
-            if (stand.Count + left.Count > 0) PrefabsChanged(stand, left);
+            finally
+            {
+                // A failed preview notification must not hide prefab changes from a file write in progress.
+                if (PrefabsChanged != null)
+                {
+                    List<string> stand = present.Where(IsPrefab).ToList(), left = gone.Where(IsPrefab).ToList();
+                    if (stand.Count + left.Count > 0) PrefabsChanged(stand, left);
+                }
+            }
         }
 
         static bool IsPrefab(string path)

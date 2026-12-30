@@ -187,6 +187,26 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(watch.Changed);
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public void ChangeWatch_PrefabChangesStillReachTheWriteWhenAnImportListenerFails(bool removed)
+        {
+            using var watch = new ChangeWatch();
+            watch.Start();
+            watch.WritingFile = true;
+            var failure = new InvalidOperationException("preview import failed");
+            void Fail(List<string> paths) => throw failure;
+            ChangeWatch.Imported += Fail;
+            try
+            {
+                var present = new[] { removed ? "Assets/Crate.fbx" : "Assets/Crate.prefab" };
+                var gone = removed ? new[] { "Assets/Crate.prefab" } : Array.Empty<string>();
+                Assert.AreSame(failure, Assert.Throws<InvalidOperationException>(() => ChangeWatch.AfterImports(present, gone)));
+                Assert.IsTrue(watch.Changed, "the write must hear the prefab change even when a preview listener fails");
+            }
+            finally { ChangeWatch.Imported -= Fail; }
+        }
+
         [Test]
         public void Consumers_SetAMovedSceneObjectBackAtTheTransformItHad()
         {
