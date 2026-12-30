@@ -446,6 +446,15 @@ namespace SashaRX.MeshLab.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void LongWorkOverTheCores_LastItemCanCancel(bool inTurn)
+        {
+            using var cancel = new CancellationTokenSource();
+            Assert.Throws<OperationCanceledException>(() => CollisionShapes.EachLong(new[] { 0 }, cancel.Token,
+                _ => cancel.Cancel(), inTurn));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void LongWorkOverTheCores_CancelledByABody_EndsAsACancel(bool inTurn)
         {
             using var cancel = new CancellationTokenSource();

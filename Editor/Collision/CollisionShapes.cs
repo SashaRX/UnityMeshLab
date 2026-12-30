@@ -192,12 +192,22 @@ namespace SashaRX.MeshLab
                     cancel.ThrowIfCancellationRequested();
                     body(item);
                 }
+                cancel.ThrowIfCancellationRequested();
                 return;
             }
             var options = new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = Mathf.Max(1, Environment.ProcessorCount - 1) };
             try
             {
-                Parallel.ForEach(Partitioner.Create(items, EnumerablePartitionerOptions.NoBuffering), options, body);
+                Parallel.ForEach(Partitioner.Create(items, EnumerablePartitionerOptions.NoBuffering), options, item =>
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    body(item);
+                });
+                cancel.ThrowIfCancellationRequested();
+            }
+            catch (AggregateException) when (cancel.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancel);
             }
             catch (AggregateException failed)
             {

@@ -108,6 +108,7 @@ namespace SashaRX.MeshLab.Tests
                 var mesh = new Mesh { name = "Block" + i + "_LOD0" };
                 mesh.SetVertices(positions);
                 mesh.SetTriangles(indices, 0);
+                UnityEditor.EditorUtility.ClearDirty(mesh);
                 owned.Add(mesh);
                 var node = new GameObject("Block" + i + "_LOD0");
                 owned.Add(node);
@@ -322,6 +323,7 @@ namespace SashaRX.MeshLab.Tests
             var mesh = new Mesh { name = "Block0_LOD1" };
             mesh.SetVertices(positions);
             mesh.SetTriangles(indices, 0);
+            UnityEditor.EditorUtility.ClearDirty(mesh);
             owned.Add(mesh);
             var node = new GameObject("Block0_LOD1");
             owned.Add(node);
@@ -844,14 +846,16 @@ namespace SashaRX.MeshLab.Tests
         }
 
         // The preview's key is a number over all the meshes: whatever a mesh's stamp tells apart, the number does.
-        // A raw mesh edit can keep every fact of that key. Do not hide that case behind SetDirty in these tests.
+        // Clear the editor dirty mark around the edit to exercise the unchanged-stamp case on every Unity version.
         static void EditWithoutChangingStamp(Mesh mesh)
         {
+            UnityEditor.EditorUtility.ClearDirty(mesh);
             string stamp = LodSourceCache.Stamp(mesh);
             ulong hash = LodSourceCache.StampHash(mesh, 17);
             var bounds = mesh.bounds;
             mesh.vertices = Array.ConvertAll(mesh.vertices, point => Vector3.Scale(point, new Vector3(.5f, 1, 1)));
             mesh.bounds = bounds;
+            UnityEditor.EditorUtility.ClearDirty(mesh);
             Assert.AreEqual(stamp, LodSourceCache.Stamp(mesh), "the regression needs an edit invisible to the cheap stamp");
             Assert.AreEqual(hash, LodSourceCache.StampHash(mesh, 17));
         }
@@ -868,6 +872,7 @@ namespace SashaRX.MeshLab.Tests
             var context = Ctx;
             if (reactivate) tool.OnDeactivate();
             EditWithoutChangingStamp(context.MeshEntries[0].originalMesh);
+            if (!reactivate) Assert.IsTrue(tool.PreviewCurrent, "the edit alone is invisible to the current preview key");
             if (reactivate) tool.OnActivate(context, null);
             else tool.OnRefresh();
             Assert.IsFalse(tool.PreviewCurrent);

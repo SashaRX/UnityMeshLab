@@ -93,6 +93,17 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ProjectChangesKeepTheGeneratedMeshesUntilTheModelContextIsRefreshed()
+        {
+            Prepare(true, 2);
+            var generated = Field<List<Mesh>>(tool, "generatedMeshes").ToArray();
+            Call(tool, "OnProjectChanged");
+            CollectionAssert.AreEqual(generated, Field<List<Mesh>>(tool, "generatedMeshes"));
+            Assert.That(generated.All(mesh => mesh != null), Is.True);
+            Assert.AreEqual(1, ((IList)Field<object>(tool, "lastResults")).Count);
+        }
+
+        [Test]
         public void PreviewContainsEveryHullInItsRendererFrameAndReleasesItsCopies()
         {
             var source = Prepare(true, 2);

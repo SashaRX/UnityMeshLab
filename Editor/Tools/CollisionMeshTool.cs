@@ -141,7 +141,7 @@ namespace SashaRX.MeshLab
             partRowsStale = true;
             previewHierarchy++;
             EditorApplication.hierarchyChanged += MarkExistingStale;
-            EditorApplication.projectChanged += OnRefresh;
+            EditorApplication.projectChanged += OnProjectChanged;
             SelectionChanges(PickFromScene, true);
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
@@ -178,7 +178,7 @@ namespace SashaRX.MeshLab
         void StopWatching()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
-            EditorApplication.projectChanged -= OnRefresh;
+            EditorApplication.projectChanged -= OnProjectChanged;
             SelectionChanges(PickFromScene, false);
             Updates(EstimateStep, false);
             Updates(PreviewStep, false);
@@ -202,6 +202,16 @@ namespace SashaRX.MeshLab
         // The window read its model again: another one, or this one after an Undo, an edit in another tab or a save.
         public override void OnRefresh()
         {
+            OnProjectChanged();
+            // Behind another tab the context may still be getting read.
+            if (IsActive || resultOf == null) CheckModel();
+            else Later(CheckModel);
+        }
+
+        // An asset import invalidates snapshots, but is not a completed refresh of the window's
+        // model. In particular an unrelated asset must not discard the generated collision.
+        void OnProjectChanged()
+        {
             estimate.SetSources(null, Array.Empty<(Mesh, string, float)>());
             estimateSourceKey = null;
             // An edit in place may leave a mesh its stamp.
@@ -210,10 +220,7 @@ namespace SashaRX.MeshLab
             existingStale = true;
             partRowsStale = true;
             previewHierarchy++;
-            // Behind another tab this is called as the reading begins, before there is anything to compare: looked at
-            // once it is over, or when the tab is shown again.
-            if (IsActive || resultOf == null) CheckModel();
-            else Later(CheckModel);
+            Repaint();
         }
 
         // The estimate of One Surface follows the model and the settings while the tab shows it and nothing runs.

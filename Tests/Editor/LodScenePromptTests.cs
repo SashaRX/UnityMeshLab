@@ -1,5 +1,6 @@
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
 using System.Collections.Generic;
+using System.Reflection;
 using NUnit.Framework;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -9,26 +10,31 @@ namespace SashaRX.MeshLab.Tests
 {
     public class LodScenePromptTests
     {
-        Scene previous, scene;
-        GameObject item;
+        Scene scene;
+        bool wasDirty;
+        string path;
+        MethodInfo clearDirty;
 
         [SetUp]
         public void SetUp()
         {
             Assume.That(UiJob.BusyReason, Is.Null);
-            previous = SceneManager.GetActiveScene();
-            scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
-            item = new GameObject("Unsaved scene prompt regression");
-            SceneManager.MoveGameObjectToScene(item, scene);
+            // An untitled scene may already be open in the test runner. Adding an editor scene
+            // would itself ask to save it. Borrow its dirty flag only; never save or replace its contents.
+            clearDirty = typeof(EditorSceneManager).GetMethod("ClearSceneDirtiness", BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.IsNotNull(clearDirty, "the fixture must be able to restore the original dirty flag");
+            scene = SceneManager.GetActiveScene();
+            Assert.IsTrue(scene.IsValid() && scene.isLoaded);
+            wasDirty = scene.isDirty;
+            path = scene.path;
             Assert.IsTrue(EditorSceneManager.MarkSceneDirty(scene));
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (item != null) Object.DestroyImmediate(item);
-            if (previous.IsValid() && previous.isLoaded) SceneManager.SetActiveScene(previous);
-            if (scene.IsValid() && scene.isLoaded) EditorSceneManager.CloseScene(scene, true);
+            if (!wasDirty && scene.IsValid() && scene.isLoaded)
+                clearDirty.Invoke(null, new object[] { scene });
         }
 
         [Test]
@@ -37,7 +43,7 @@ namespace SashaRX.MeshLab.Tests
             Assume.That(Application.isBatchMode, "Run with the EditMode batch runner too");
             LodSourceRename.AskToSaveScenes();
             Assert.IsTrue(scene.isDirty);
-            Assert.IsEmpty(scene.path);
+            Assert.AreEqual(path, scene.path);
         }
 
         [Test]
@@ -56,7 +62,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(UiJobOutcome.Done, outcome);
             Assert.AreEqual(1, questions.Count);
             Assert.IsTrue(scene.isDirty);
-            Assert.IsEmpty(scene.path);
+            Assert.AreEqual(path, scene.path);
         }
     }
 }
