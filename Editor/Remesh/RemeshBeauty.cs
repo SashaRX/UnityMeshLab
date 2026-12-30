@@ -631,7 +631,7 @@ namespace SashaRX.MeshLab
             // the environment reflection: the custom cubemap in Custom mode, else the
             // reflection Unity generated from the skybox.
             Texture environment = RenderSettings.defaultReflectionMode == DefaultReflectionMode.Custom
-                ? RenderSettings.customReflection : ReflectionProbe.defaultTexture;
+                ? RenderSettings.customReflectionTexture : ReflectionProbe.defaultTexture;
             var behind = new Probe();
             if (environment)
                 foreach (bool step in LevelSteps(behind, environment, ReflectionProbe.defaultTextureHDRDecodeValues)) yield return step;

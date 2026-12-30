@@ -824,6 +824,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Remesh & Bake: Show left-out parts reads the model once instead of at every step of a slider, and an error in it stays readable instead of starting the read again without end.
 - Remesh & Bake: of two parts picked quickly after each other, the last one is shown.
 - Remesh & Bake: with Keep hierarchy, each part of a saved model gets its own material; parts that were not in alphabetical order got each other's textures.
+- Remesh & Bake, Lit look: a scene whose environment reflections are Custom with no cubemap set, or with a render texture, no longer stops the bake.
 - Remesh & Bake: a save into a folder that is gone stops with an error instead of writing the textures to the root of the drive.
 - Remesh & Bake: Cancel also ends the packing of merged UV islands, and a UV2 repack can start right after it.
 - Remesh & Bake, Close holes: the log no longer counts pairs with other pieces twice for a curved lid.

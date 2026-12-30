@@ -409,11 +409,12 @@ namespace SashaRX.MeshLab.Tests.Editor
                 Assert.AreEqual(i > 1, stepped.lightmaps[i].hasDir);
                 CollectionAssert.AreEqual(atOnce.lightmaps[i].dirPixels, stepped.lightmaps[i].dirPixels);
             }
-            // The first region, the left bottom quarter of the map with a texel around it, holds what the map holds there.
+            // The first region, the left bottom quarter of the map with a texel around it, holds what the map holds there, as linear light.
             var region = atOnce.lightmaps[0]; var there = texture.GetPixels(0, 0, region.width, region.height);
             for (int i = 0; i < there.Length; ++i) {
-                Vector4 difference = there[i] - region.pixels[i];
-                Assert.Less(difference.magnitude, .02f, "texel " + i);
+                Color light = QualitySettings.activeColorSpace == ColorSpace.Gamma ? there[i].linear : there[i];
+                Vector4 difference = light - region.pixels[i];
+                Assert.Less(difference.magnitude, .02f * Mathf.Max(1, light.maxColorComponent), $"texel {i}: {region.pixels[i]} for {light}");
             }
             // Without asynchronous readback these few regions are there before anyone can cancel.
             if (!SystemInfo.supportsAsyncGPUReadback) yield break;

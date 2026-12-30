@@ -184,10 +184,10 @@ namespace SashaRX.MeshLab.Tests
             var roof = GameObject.CreatePrimitive(PrimitiveType.Cube);
             var sun = new GameObject("sun");
             // Around the scene nothing is reflected, and where there is a card a probe reflects red.
-            var mode = RenderSettings.defaultReflectionMode; var custom = RenderSettings.customReflection;
+            var mode = RenderSettings.defaultReflectionMode; var custom = RenderSettings.customReflectionTexture;
             Cubemap red = null;
             try {
-                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom; RenderSettings.customReflection = null;
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom; RenderSettings.customReflectionTexture = null;
                 bool card = SystemInfo.graphicsDeviceType != GraphicsDeviceType.Null;
                 if (card) {
                     red = new Cubemap(8, TextureFormat.RGBAFloat, false);
@@ -217,7 +217,7 @@ namespace SashaRX.MeshLab.Tests
             finally {
                 Object.DestroyImmediate(root); Object.DestroyImmediate(roof); Object.DestroyImmediate(sun);
                 if (red) Object.DestroyImmediate(red);
-                RenderSettings.defaultReflectionMode = mode; RenderSettings.customReflection = custom;
+                RenderSettings.defaultReflectionMode = mode; RenderSettings.customReflectionTexture = custom;
             }
         }
     }
