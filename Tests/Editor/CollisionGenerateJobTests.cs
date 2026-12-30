@@ -926,8 +926,7 @@ namespace SashaRX.MeshLab.Tests
                 tool.PreviewStep();
             var pending = Field<System.Threading.Tasks.Task>("previewTask");
             Assert.IsNotNull(pending);
-            while (!pending.IsCompleted && clock.ElapsedMilliseconds < TimeoutMs) Thread.Sleep(1);
-            Assert.IsTrue(pending.IsCompleted);
+            Assert.IsTrue(SpinWait.SpinUntil(() => pending.IsCompleted, TimeoutMs));
             Assert.IsFalse(pending.IsFaulted, pending.Exception?.ToString());
             CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.Proxy;
             tool.PreviewStep();
