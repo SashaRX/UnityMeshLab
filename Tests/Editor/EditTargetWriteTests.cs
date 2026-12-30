@@ -176,7 +176,7 @@ namespace SashaRX.MeshLab.Tests
             var chain = EditTargetChain.Resolve(instance);
             var collision = instance.transform.Find("Body_COL").gameObject;
 
-            bool changed = EditTargetWrite.Run(chain.BasePrefab, instance, "Test", (root, map) =>
+            bool changed = EditTargetWrite.Run(chain.Links.Last(link => link.Level == EditLevel.Prefab), instance, "Test", (root, map) =>
             {
                 var go = map(collision);
                 if (go == null) return false;

@@ -12,6 +12,7 @@ The first half is true of the code today. The measurements at the end keep their
 | `Editor/Framework/UvCanvasView.cs` | The UV canvas: fills, wire, borders, picking, pan and zoom |
 | `Editor/Framework/UvPreviewGeometry.cs` | The canvas's GPU batches, built in UV space |
 | `Editor/Framework/ShellPreviewColors.cs` | Which colour an island gets, the same one on every LOD |
+| `Editor/Framework/PreviewCopies.cs` | The changed meshes a scene preview puts on the renderers, a few an update, all shown together |
 | `Editor/Framework/MeshViewport3D.cs` | The 3D view: camera, surface, wire, floor, axes, points |
 | `Editor/Framework/PreviewLines.cs`, `Shaders/PreviewLines.shader` | Antialiased lines of the 3D view |
 | `Editor/Framework/PreviewPoints.cs`, `Shaders/PreviewPoints.shader` | Points of a constant pixel size |
@@ -26,11 +27,18 @@ change only the matrix. A batch has a key (the UV array, its source, the kind of
 counts); a new state builds that batch again and no other. Opacity is a shader value (`_Opacity` of
 `UvPreviewFill.shader`), so dragging it builds nothing. The checker is one tile's mesh, drawn once per UDIM tile.
 
-- UV arrays over 2,048 points are prepared on a worker, smaller ones at once. A batch that is not ready asks for a
-  repaint when it is.
+- UV arrays over 2,048 points are prepared on a worker, smaller ones at once.
+- One repaint prepares for 8 ms at most (`UiPreviewScheduler.StepSeconds`), so a model of a few meshes is whole in its
+  first picture and a level's root of thousands does not hold the window: past that, meshes not read yet are left out and
+  read in the editor's updates, and batches not kept yet are built there (`UvPreviewGeometry.Turn`). `RenderUvLayer` and a
+  `Gl*` call outside the canvas's own repaint are never put off.
+- What is finished asks for a repaint at once when nothing more is coming, otherwise five times a second at most: every
+  repaint draws every mesh again. A kept mesh still costs up to three draw calls a repaint, and there is no limit on the
+  number of meshes, as there is for the 3D view's layers.
 - The canvas draws into a target of its own with 4x MSAA, or what the device supports.
 - A fill or the wire of one mesh draws at most 500,000 triangles (`UvCanvasView.MAX_TRI`).
-- The fill of a material channel is the exception: it still sends each vertex through `GL` on every repaint.
+- The fill of a material channel is a mesh too: the layout with the mesh's UV0 and vertex colours, a submesh per slot
+  (`UvPreviewGeometry.MaterialFill`). Only the material's values are set on every repaint.
 - UV arrays are snapshots. Code that edits a mesh in place must say so through `VertexChannels.Changed` /
   `ManyChanged`, or raise the context's cache version. Otherwise the canvas shows the old layout.
 - In Lightmap mode the UVs are moved by `lightmapScaleOffset` once and kept until the source or the offset changes.
@@ -38,6 +46,14 @@ counts); a new state builds that batch again and no other. Opacity is a shader v
 
 Picking asks a triangle tree of the UV layout (`uvBvh`) for the nearest face and takes it only when the point is on it.
 There is no face budget, and an empty part of an island's bounds picks nothing.
+
+Pick in the 3D view (`MeshTopologyPreview.Pick`) measures on the screen, 10 pixels from the pointer. `MeshViewport3D.Projector`
+holds the camera as plain numbers, one for each object's own space, and the places of its vertices are kept until the
+camera, the rectangle or the object changes. An object whose bounds stand away from the pointer is not asked.
+
+Spot in the 3D view (`UvLayer3D.Pick`) prepares the islands and the tree only of the meshes whose bounds the pointer's ray
+enters before the nearest hit so far. One still in preparation keeps the pick waiting only while it may hide that hit
+(`PickWaits`).
 
 ## Island colours across LODs
 
@@ -50,6 +66,11 @@ islands' owners in this order:
 
 The UV fill and the scene preview **UV islands** (`PreviewMode.Shells3D`) read the same result. It is made again when
 the context, the source LOD, the mesh, its islands or the transfer record change, never when the camera moves.
+
+The scene preview takes its colours on for all meshes together. One call prepares `ShellPreviewColors.VerticesAtOnce` vertices
+at most, enough for a small mesh with its source, so a small model is coloured by the click. Of a larger one the islands go to
+the workers, then the coloured copies are made in the editor's updates and put on with the last one. The **Lightmap** preview
+makes its copies, the lightmap's UVs of each renderer, the same way (`PreviewCopies`), and one material for each lightmap.
 
 ## 3D view: lines
 
@@ -111,6 +132,8 @@ model, its matrices, a bake or an export, and the XY, XZ and YZ views keep their
 - Look for `MeshLab.Preview.Update`, `.Snapshot`, `.Worker`, `.Apply`, `.Encoding` and `.Destroy` in the Profiler.
 - `MeshInspection.Keep` makes readable copies for the other LODs ahead of time, up to 1,024 meshes and 4,000,000
   vertices.
+- Inspect's Ctrl+click (`MeshInspection.Pick`) reads only the meshes whose box the ray enters, the nearest first. Past
+  4,096 triangles a click, a mesh's tree is a `PreviewWork`, and the click is answered when it stands.
 
 ## Who destroys what
 

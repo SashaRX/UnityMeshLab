@@ -72,13 +72,11 @@ Editor/Assets/TextureAssets.cs | import | 1 | The importer settings of a texture
 Editor/Assets/VariantExportPipeline.cs | import | 1 | A prefab variant saved once.
 Editor/Assets/HiddenMeshVariants.cs | import | 1 | A prefab variant without its never seen meshes, saved once per prefab, each a step of its own in the Visibility tab's job.
 Editor/Bench/TestSuiteAsset.cs | save-assets | 1 | Debug UI: a test suite asset saved.
-Editor/CheckerTexturePreview.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
 Editor/Core/Geometry/ComputeShaders.cs | project-scan | 2 | FindAssets by the shader's name, once, cached.
 Editor/Diagnostics/TransferDiagnosticCommands.cs | project-scan | 1 | Debug UI: the open hub windows.
 Editor/Diagnostics/VisibilityWalkingBench.cs | project-scan | 1 | Debug UI (bench): NavMesh data count.
 Editor/Diagnostics/VisibilityWalkingBench.cs | save-assets | 1 | Debug UI (bench): opens the scenes it measures.
 Editor/Framework/EditTargetWrite.cs | import | 2 | A prefab opened and saved once to take an operation's result at the prefab level.
-Editor/Framework/PreviewMaterials.cs | project-scan | 1 | FindObjectsOfTypeAll<UvToolHub>: the open hub windows.
 Editor/Framework/UvToolHub.cs | project-scan | 1 | FindAssets of the sidecars, for the count in the question of Delete All Sidecars.
 Editor/LodGroupUtility.cs | project-scan | 3 | FindObjectsOfTypeAll of mesh users to relink them after a rebuild: grows with the loaded objects.
 Editor/Mesh/CollisionConsumers.cs | import | 2 | A prefab that uses a moved collision mesh, opened and saved a prefab a step of a job.

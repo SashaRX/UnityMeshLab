@@ -124,7 +124,8 @@ namespace SashaRX.MeshLab.Tests
             (int, int) Keys(Mesh mesh, int[] triangles, MeshEntry entry)
             {
                 var data = UvTopology.BuildShellData(Uv, triangles);
-                var keys = colors.Get(ctx, mesh, data, entry, out bool ready, true);
+                int atOnce = ShellPreviewColors.VerticesAtOnce;
+                var keys = colors.Get(ctx, mesh, data, entry, out bool ready, ref atOnce);
                 Assert.IsTrue(ready);
                 // None: the mesh's own numbers are the colours.
                 int Key(int vertex)
@@ -201,11 +202,11 @@ namespace SashaRX.MeshLab.Tests
             int main = Thread.CurrentThread.ManagedThreadId, worker = main, builds = 0;
             void Build(UvPreviewGeometry.Builder batch) { worker = Thread.CurrentThread.ManagedThreadId; ++builds; foreach (var p in uv) batch.Vertex(p); }
             Mesh mesh = null; double deadline = EditorApplication.timeSinceStartup + 10;
-            Assert.IsNull(cache.Get(uv, source, "fill", 0, MeshTopology.Triangles, Build, true));
-            while (!mesh && EditorApplication.timeSinceStartup < deadline) { yield return null; mesh = cache.Get(uv, source, "fill", 0, MeshTopology.Triangles, Build, true); }
+            Assert.IsNull(cache.Get(uv, source, "fill", 0, MeshTopology.Triangles, Build, UvPreviewGeometry.Turn.Worker));
+            while (!mesh && EditorApplication.timeSinceStartup < deadline) { yield return null; mesh = cache.Get(uv, source, "fill", 0, MeshTopology.Triangles, Build, UvPreviewGeometry.Turn.Worker); }
             Assert.IsTrue(mesh); Assert.AreNotEqual(main, worker); Assert.AreEqual(1, builds);
-            Assert.Greater(cache.Revision(uv), 0);
-            cache.InvalidateUv(uv); Assert.IsFalse(mesh);
+            Assert.Greater(cache.Generation, 0);
+            cache.InvalidateUv(uv); UiDestroyLater.DestroyAll(); Assert.IsFalse(mesh);
         }
 
         [UnityTest]
@@ -245,6 +246,49 @@ namespace SashaRX.MeshLab.Tests
                 Assert.Greater(color.g - color.r, .1f, "a cached 3D layer must not retain the blank frame rendered while its fill was pending");
             }
             finally { RenderTexture.active = previous; canvas.Cleanup(); Object.DestroyImmediate(pixels); Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void AnotherTextureOfTheMaterialIsLaidUnderTheFillOnTheModel()
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null) Assert.Ignore("Requires graphics.");
+            static Texture2D Plain(Color color)
+            {
+                var texture = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                texture.SetPixels(new[] { color, color, color, color }); texture.Apply();
+                return texture;
+            }
+            var mesh = new Mesh { vertices = Positions, uv = Uv, triangles = Triangles };
+            var red = Plain(Color.red); var green = Plain(Color.green);
+            var material = new Material(Shader.Find("Unlit/Texture")) { mainTexture = red };
+            var go = new GameObject("Textured"); var renderer = go.AddComponent<MeshRenderer>(); renderer.sharedMaterial = material;
+            var canvas = new UvCanvasView { ShowWireframe = false, ShowBorder = false }; canvas.Init();
+            canvas.SetFillModes(new List<UvCanvasView.FillModeEntry> { new UvCanvasView.FillModeEntry { name = "Status" } });
+            var ctx = new UvToolContext { PreviewUvChannel = 0 };
+            var entries = new[] { new MeshEntry { originalMesh = mesh, renderer = renderer } };
+            var items = new[] { new MeshViewport3D.Item(mesh, Matrix4x4.identity) };
+            using var view = new MeshViewport3D(); using var layer = new UvLayer3D { LayerSize = 32 };
+            var pixels = new Texture2D(32, 32, TextureFormat.RGBA32, false); var previous = RenderTexture.active;
+            Color Laid()
+            {
+                layer.Draw(view, canvas, ctx, items, entries);
+                var layers = (IDictionary)typeof(UvLayer3D).GetField("layers", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(layer);
+                Assert.AreEqual(1, layers.Count);
+                foreach (var kept in layers.Values) RenderTexture.active = (RenderTexture)kept.GetType().GetField("texture").GetValue(kept);
+                pixels.ReadPixels(new Rect(0, 0, 32, 32), 0, 0); pixels.Apply();
+                return pixels.GetPixel(16, 16);
+            }
+            try {
+                var first = Laid();
+                Assert.Greater(first.r - first.g, .5f);
+                material.mainTexture = green;
+                var second = Laid();
+                Assert.Greater(second.g - second.r, .5f, "the UV canvas shows the new texture, and so does the model");
+            }
+            finally {
+                RenderTexture.active = previous; canvas.Cleanup();
+                foreach (var made in new Object[] { pixels, mesh, go, material, red, green }) Object.DestroyImmediate(made);
+            }
         }
 
         [UnityTest]
@@ -346,6 +390,10 @@ namespace SashaRX.MeshLab.Tests
             var triangles = new[] {0,1,2,3,4,5};
             var seam = ShellFillSeams.Build(triangles,p,new[] {0,1},default);
             Assert.AreEqual(1,seam.neighbors[0].y); Assert.AreEqual(0,seam.neighbors[1].z);
+            p[3] = new Vector3(-0f,0f,-0f);
+            var mirrored = ShellFillSeams.Build(triangles,p,new[] {0,1},default);
+            Assert.AreEqual(1,mirrored.neighbors[0].y,"a mirrored half meets the other one at -0"); Assert.AreEqual(0,mirrored.neighbors[1].z);
+            p[3] = Vector3.zero;
             var duplicate = ShellFillSeams.Build(new[] {0,1,2,0,1,2},p,new[] {0,1},default);
             Assert.AreEqual(new Vector3(-1,-1,-1),duplicate.neighbors[0], "coincident overlapping faces are not opposite sides of a seam");
             p[5] = Vector3.forward;

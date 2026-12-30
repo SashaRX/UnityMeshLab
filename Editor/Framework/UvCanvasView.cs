@@ -2,6 +2,7 @@
 // Handles GL rendering, zoom/pan, shell picking, fill modes.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading.Tasks;
 using Unity.Collections;
@@ -90,12 +91,18 @@ namespace SashaRX.MeshLab
             return DisplayMeshes.TryGetValue(entry, out var mesh) ? mesh : ctx.DMesh(entry);
         }
 
-        internal Vector2 DisplayUv(UvToolContext ctx, MeshEntry entry, Vector2 uv)
+        // The Lightmap preview draws an object's UV2 in the rectangle it has in its lightmap; false where the UVs are drawn as
+        // they are.
+        bool LightmapPlace(UvToolContext ctx, MeshEntry entry, out Vector4 place)
         {
-            if (CurrentPreviewMode != PreviewMode.Lightmap || ctx.PreviewUvChannel != 1 || entry?.renderer == null || entry.renderer.lightmapIndex < 0) return uv;
-            var so = entry.renderer.lightmapScaleOffset;
-            return new Vector2(uv.x * so.x + so.z, uv.y * so.y + so.w);
+            place = new Vector4(1, 1, 0, 0);
+            if (CurrentPreviewMode != PreviewMode.Lightmap || ctx.PreviewUvChannel != 1 || entry?.renderer == null || entry.renderer.lightmapIndex < 0) return false;
+            place = entry.renderer.lightmapScaleOffset;
+            return true;
         }
+
+        internal Vector2 DisplayUv(UvToolContext ctx, MeshEntry entry, Vector2 uv)
+            => LightmapPlace(ctx, entry, out var so) ? new Vector2(uv.x * so.x + so.z, uv.y * so.y + so.w) : uv;
 
         /// <summary>
         /// What an empty canvas says, flat or 3D: no model is chosen, or the model has no mesh at the level chosen.
@@ -177,8 +184,11 @@ namespace SashaRX.MeshLab
         public bool SpotMode;
         public bool LockSelection;
         public bool HoverHitValid;
+        /// <summary>The entry <see cref="UvSpot"/> was picked on, while <see cref="HoverHitValid"/>.</summary>
+        internal MeshEntry HoverHitEntry;
         public int HoveredShellId = -1;
         public Vector2 UvSpot;
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public Vector3 HoverWorldPos;
         public bool CanvasSpotValid;
         public Vector2 CanvasSpotUv;
@@ -200,7 +210,9 @@ namespace SashaRX.MeshLab
         // Materials
         public Material GlMat;
         public Material TexMat;
+        [Obsolete("Nothing in Mesh Lab uses it and it is no longer made: always null. It goes in a later version.")]
         public Material SpotMat;
+        [Obsolete("Nothing in Mesh Lab uses it and it is no longer made: always null. It goes in a later version.")]
         public Material ShellOverlayMat;
         RenderTexture canvasRT;
         readonly UvPreviewGeometry geometry = new UvPreviewGeometry();
@@ -227,9 +239,8 @@ namespace SashaRX.MeshLab
 
         internal Vector2[] DisplayUvs(UvToolContext ctx, MeshEntry entry, Vector2[] uv)
         {
-            if (CurrentPreviewMode != PreviewMode.Lightmap || ctx.PreviewUvChannel != 1 || entry?.renderer == null || entry.renderer.lightmapIndex < 0) return uv;
-            var transform = entry.renderer.lightmapScaleOffset;
-            if (displayUvs.TryGetValue(entry, out var cached) && ReferenceEquals(cached.source, uv) && cached.transform.Equals(transform)) return cached.display;
+            if (!LightmapPlace(ctx, entry, out var transform)) return uv;
+            if (DisplayUvsStand(entry, uv, transform, out var cached)) return cached.display;
             var display = new Vector2[uv.Length];
             for (int i = 0; i < uv.Length; ++i) display[i] = new Vector2(uv[i].x * transform.x + transform.z, uv[i].y * transform.y + transform.w);
             // Replacing an array must also release the batches that held the old one.
@@ -238,10 +249,13 @@ namespace SashaRX.MeshLab
             return display;
         }
 
+        bool DisplayUvsStand(MeshEntry entry, Vector2[] uv, Vector4 transform, out (Vector2[] source, Vector4 transform, Vector2[] display) kept)
+            => displayUvs.TryGetValue(entry, out kept) && ReferenceEquals(kept.source, uv) && kept.transform.Equals(transform);
+
         void DrawGeometry(object uv, object source, string kind, object state, MeshTopology topology,
             float x, float y, float size, Action<UvPreviewGeometry.Builder> build, float opacity = 1f)
         {
-            var batch = geometry.Get(uv, source, kind, state, topology, build, uv is Vector2[] data && data.Length > 2048);
+            var batch = geometry.Get(uv, source, kind, state, topology, build, TurnOf(uv is Vector2[] data ? data.Length : 0));
             if (!batch) return;
             GlMat.SetFloat(OpacityId, opacity); GlMat.SetPass(0);
             try { Graphics.DrawMeshNow(batch, UvPreviewGeometry.Matrix(x, y, size)); }
@@ -251,6 +265,94 @@ namespace SashaRX.MeshLab
         // Request repaint
         public Action RequestRepaint;
         internal Action PreviewReady;
+
+        // ── What one repaint may prepare ──
+        // The meshes of a repaint are read and their layers built within it while its time lasts, so a model of a few meshes
+        // is whole in its first picture. A level's root has thousands of them: the rest are read, and their layers built, in
+        // the editor's updates that follow, and the canvas is drawn again as they come.
+        long paintUntil;   // 0: nothing is painted, and what asks for a layer gets it at once
+        readonly Queue<(UvToolContext ctx, Mesh mesh, MeshEntry entry)> unread = new Queue<(UvToolContext, Mesh, MeshEntry)>();
+        readonly UiPreviewScheduler.Work reading;
+        bool queuesUnread;
+
+        public UvCanvasView() { reading = new UiPreviewScheduler.Work(ReadUnread); }
+
+        internal void BeginPaint(double seconds)
+        {
+            paintUntil = Stopwatch.GetTimestamp() + (long)(seconds * Stopwatch.Frequency);
+            // While the meshes an earlier repaint left are being read, this one adds none: the repaint after them does.
+            queuesUnread = !reading.IsScheduled;
+            if (queuesUnread) unread.Clear();
+        }
+
+        internal void EndPaint()
+        {
+            paintUntil = 0;
+            if (queuesUnread && unread.Count > 0) reading.Schedule();
+            queuesUnread = false;
+        }
+
+        bool PaintSpent => paintUntil != 0 && Stopwatch.GetTimestamp() >= paintUntil;
+
+        UvPreviewGeometry.Turn TurnOf(int points) => points > UvPreviewGeometry.AtOncePoints ? UvPreviewGeometry.Turn.Worker
+            : PaintSpent ? UvPreviewGeometry.Turn.Update : UvPreviewGeometry.Turn.Now;
+
+        /// <summary>Whether a mesh's arrays are there to paint it with: read already, or read by the painting itself while this
+        /// repaint has time left. A mesh that has to wait is put in the queue.</summary>
+        internal bool ReadyToPaint(UvToolContext ctx, Mesh mesh, MeshEntry entry)
+        {
+            if (!PaintSpent || IsRead(ctx, mesh, entry)) return true;
+            if (queuesUnread) unread.Enqueue((ctx, mesh, entry));
+            return false;
+        }
+
+        bool IsRead(UvToolContext ctx, Mesh mesh, MeshEntry entry)
+        {
+            if (!cachedTriangles.ContainsKey(mesh.SessionId()) || !cachedUvs.TryGetValue(ChannelKey(mesh, ctx.PreviewUvChannel), out var uv)) return false;
+            if (uv == null) return true;   // nothing is painted of a mesh without the channel
+            if (MeshViewport3D.IsMaterialMode(InspectionShading) ? !cachedUvs.ContainsKey(ChannelKey(mesh, 0))
+                : AttributeFillVisible && !inspectionColors.ContainsKey(InspectionKey(mesh))) return false;
+            return !LightmapPlace(ctx, entry, out var place) || DisplayUvsStand(entry, uv, place, out _);
+        }
+
+        UiPreviewScheduler.Result ReadUnread(long until)
+        {
+            while (unread.Count > 0 && Stopwatch.GetTimestamp() < until) {
+                var (ctx, mesh, entry) = unread.Dequeue();
+                if (!mesh) continue;
+                SyncSnapshotVersion(ctx);
+                GetTrianglesCached(mesh);
+                var uv = RdUvCached(mesh, ctx.PreviewUvChannel);
+                if (uv == null) continue;
+                DisplayUvs(ctx, entry, uv);
+                if (MeshViewport3D.IsMaterialMode(InspectionShading)) RdUvCached(mesh, 0);
+                else if (AttributeFillVisible) AttributeColors(mesh);
+            }
+            repaintOwed = true;
+            return unread.Count > 0 ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Done;
+        }
+
+        // ── What the preparation finished ──
+        // Each picture draws every mesh again, so thousands of finished parts ask for a few pictures, not for one each: at
+        // once when nothing more is coming, else a few times a second.
+        internal const double AnnounceSeconds = .2;
+        bool spotOwed, previewsOwed, repaintOwed;
+        double announcedAt;
+
+        bool Preparing => previewRequests.Count > 0 || previewTask != null || reading.IsScheduled || geometry.Building || PreviewWorkTicks.Count > 0;
+
+        void AnnounceFinished()
+        {
+            if (!spotOwed && !previewsOwed && !repaintOwed) return;
+            double now = EditorApplication.timeSinceStartup;
+            if (Preparing && now - announcedAt < AnnounceSeconds) return;
+            announcedAt = now;
+            bool spot = spotOwed, previews = previewsOwed;
+            spotOwed = previewsOwed = repaintOwed = false;
+            if (spot) RefreshUvSpot();
+            if (previews) PreviewReady?.Invoke();
+            RequestRepaint?.Invoke();
+        }
 
         // Mesh snapshots retained until explicit invalidation (never cleared by painting).
         readonly Dictionary<UvToolContext, int> snapshotVersions = new Dictionary<UvToolContext, int>();
@@ -275,8 +377,8 @@ namespace SashaRX.MeshLab
         public void Init()
         {
             disposed = false;
-            geometry.Ready = () => RequestRepaint?.Invoke();
-            shellColors.Ready = () => { PreviewReady?.Invoke(); RequestRepaint?.Invoke(); };
+            geometry.Ready = () => repaintOwed = true;
+            shellColors.Ready = () => previewsOwed = true;
             SetPreviewUpdates(PollPreviewJobs, true);
             VertexChannels.Changed += InvalidateInspection;
             VertexChannels.ManyChanged += InvalidateInspections;
@@ -292,17 +394,6 @@ namespace SashaRX.MeshLab
             if (texShader == null) texShader = Shader.Find("Unlit/Transparent");
             if (texShader != null)
                 TexMat = new Material(texShader) { hideFlags = HideFlags.HideAndDontSave };
-
-            var spotShader = Shader.Find("Hidden/UnityMeshLab/SpotProjection");
-            if (spotShader != null)
-                SpotMat = new Material(spotShader) { hideFlags = HideFlags.HideAndDontSave };
-
-            ShellOverlayMat = new Material(sh) { hideFlags = HideFlags.HideAndDontSave };
-            ShellOverlayMat.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
-            ShellOverlayMat.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
-            ShellOverlayMat.SetInt("_Cull", (int)CullMode.Back);
-            ShellOverlayMat.SetInt("_ZWrite", 0);
-            ShellOverlayMat.SetInt("_ZTest", (int)CompareFunction.LessEqual);
         }
 
         public void Cleanup()
@@ -320,11 +411,9 @@ namespace SashaRX.MeshLab
             if (canvasRT) { canvasRT.Release(); UnityEngine.Object.DestroyImmediate(canvasRT); canvasRT = null; }
             if (GlMat) UnityEngine.Object.DestroyImmediate(GlMat);
             if (TexMat) UnityEngine.Object.DestroyImmediate(TexMat);
-            if (SpotMat) UnityEngine.Object.DestroyImmediate(SpotMat);
-            if (ShellOverlayMat) UnityEngine.Object.DestroyImmediate(ShellOverlayMat);
             if (channelPreview) UnityEngine.Object.DestroyImmediate(channelPreview);
             channelPreview = null;
-            GlMat = TexMat = SpotMat = ShellOverlayMat = null;
+            GlMat = TexMat = null;
         }
 
         public void SetFillModes(List<FillModeEntry> modes)
@@ -336,10 +425,9 @@ namespace SashaRX.MeshLab
         public void ClearHoverState(bool repaint = true)
         {
             ForgetUvSpotPointer();
-            HoverHitValid = false;
+            HoverHitValid = false; HoverHitEntry = null;
             HoveredShellId = -1;
             UvSpot = Vector2.zero;
-            HoverWorldPos = Vector3.zero;
             CanvasSpotValid = false;
             HasHoveredShell = false;
             HasSelectedShell = false;
@@ -353,7 +441,7 @@ namespace SashaRX.MeshLab
         // ════════════════════════════════════════════════════════════
 
         static readonly Color CanvasGround = new Color(.08f, .08f, .08f);
-        GUIStyle emptyStyle;
+        static readonly UiStyle emptyStyle = new UiStyle(() => new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true });
 
         public void OnGUI(UvToolContext ctx, Action<UvCanvasView, float, float, float> toolOverlay)
         {
@@ -369,8 +457,7 @@ namespace SashaRX.MeshLab
             {
                 // As the 3D view says it: on the canvas's own ground, not as a message.
                 EditorGUI.DrawRect(canvasRect, CanvasGround);
-                emptyStyle ??= new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
-                GUI.Label(canvasRect, EmptyWords(ctx), emptyStyle);
+                GUI.Label(canvasRect, EmptyWords(ctx), emptyStyle.Value);
                 HoveredShellDebug = null;
                 return;
             }
@@ -403,12 +490,11 @@ namespace SashaRX.MeshLab
             {
                 EditorGUI.DrawRect(canvasRect, CanvasGround);
 
-                int rtW = Mathf.Max(1, (int)canvasRect.width);
-                int rtH = Mathf.Max(1, (int)canvasRect.height);
-                if (canvasRT == null || canvasRT.width != rtW || canvasRT.height != rtH)
+                var pixels = TargetPixels(canvasRect, EditorGUIUtility.pixelsPerPoint);
+                if (canvasRT == null || canvasRT.width != pixels.x || canvasRT.height != pixels.y)
                 {
                     if (canvasRT) { canvasRT.Release(); UnityEngine.Object.DestroyImmediate(canvasRT); }
-                    canvasRT = new RenderTexture(rtW, rtH, 0, RenderTextureFormat.ARGB32);
+                    canvasRT = new RenderTexture(pixels.x, pixels.y, 0, RenderTextureFormat.ARGB32);
                     canvasRT.antiAliasing = 4;
                     canvasRT.antiAliasing = SystemInfo.GetRenderTextureSupportedMSAASampleCount(canvasRT.descriptor);
                     canvasRT.hideFlags = HideFlags.HideAndDontSave;
@@ -423,7 +509,8 @@ namespace SashaRX.MeshLab
                 {
                     GlMat.SetPass(0);
                     GL.PushMatrix(); push = true;
-                    GL.LoadPixelMatrix(0, rtW, rtH, 0);
+                    // The drawing stays in the window's points, as the pointer and the tools' overlays are.
+                    GL.LoadPixelMatrix(0, canvasRect.width, canvasRect.height, 0);
 
                     var occupiedTiles = (CurrentPreviewMode == PreviewMode.Lightmap)
                         ? new HashSet<Vector2Int> { new Vector2Int(0, 0) }
@@ -462,39 +549,12 @@ namespace SashaRX.MeshLab
 
                     GlGrid(cx, cy, sz, occupiedTiles);
 
-                    ctx.ShellColorKeyCacheDirty = false;
-
-                    bool hasFill = !FillHidden && FillModes.Count > 0 && ActiveFillModeIndex >= 0 && ActiveFillModeIndex < FillModes.Count;
-
-                    foreach (var item in draws)
-                    {
-                        Mesh mesh = item.Item1;
-                        MeshEntry entry = item.Item2;
-                        var uvs = RdUvCached(mesh, ctx.PreviewUvChannel);
-                        var tri = GetTrianglesCached(mesh);
-                        if (uvs == null || tri == null) continue;
-
-                        uvs = DisplayUvs(ctx, entry, uvs);
-
-                        int uN = uvs.Length, fN = tri.Length / 3;
-
-                        if (MeshViewport3D.IsMaterialMode(InspectionShading))
-                            GlMaterialFill(cx, cy, sz, mesh, entry, uvs);
-                        else if (AttributeFillVisible)
-                            GlAttributeFill(cx, cy, sz, mesh, uvs, tri);
-                        else if (CurrentPreviewMode == PreviewMode.Shells3D)
-                            GlFillSh(ctx, cx, cy, sz, mesh, fN, uN, entry, -1, -1, uvs);
-                        else if (hasFill)
-                            FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
-
-                        if (ShowBorder) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
-                        if (ShowWireframe) GlWr(cx,cy,sz, uvs,tri,fN,uN);
-                    }
+                    PaintMeshes(ctx, draws, cx, cy, sz);
 
                     toolOverlay?.Invoke(this, cx, cy, sz);
                     if (SpotMode) DrawSpotOutlines(ctx, draws, cx, cy, sz);
 
-                    if (SpotMode) GlDrawUvSpot(cx, cy, sz);
+                    if (SpotMode) GlDrawUvSpot(ctx, cx, cy, sz);
                 }
                 catch (Exception ex) { UvtLog.Warn("[UV] GL: " + ex.Message); }
                 finally { if (push) GL.PopMatrix(); }
@@ -505,6 +565,45 @@ namespace SashaRX.MeshLab
 
             if (SpotMode)
                 DrawShellDebugOverlay(canvasRect);
+        }
+
+        /// <summary>The size of the canvas's target in the display's own pixels: a target of a pixel per point is stretched
+        /// on a scaled display, and every line in it goes soft.</summary>
+        internal static Vector2Int TargetPixels(Rect canvas, float pixelsPerPoint) => new Vector2Int(
+            Mathf.Max(1, Mathf.CeilToInt(canvas.width * pixelsPerPoint)), Mathf.Max(1, Mathf.CeilToInt(canvas.height * pixelsPerPoint)));
+
+        void PaintMeshes(UvToolContext ctx, List<ValueTuple<Mesh, MeshEntry, int>> draws, float cx, float cy, float sz)
+        {
+            BeginPaint(UiPreviewScheduler.StepSeconds);
+            try {
+                foreach (var item in draws)
+                    if (ReadyToPaint(ctx, item.Item1, item.Item2)) PaintMesh(ctx, item.Item1, item.Item2, cx, cy, sz);
+            }
+            finally { EndPaint(); }
+        }
+
+        void PaintMesh(UvToolContext ctx, Mesh mesh, MeshEntry entry, float cx, float cy, float sz)
+        {
+            var uvs = RdUvCached(mesh, ctx.PreviewUvChannel);
+            var tri = GetTrianglesCached(mesh);
+            if (uvs == null || tri == null) return;
+
+            uvs = DisplayUvs(ctx, entry, uvs);
+
+            int uN = uvs.Length, fN = tri.Length / 3;
+            bool hasFill = !FillHidden && ActiveFillModeIndex >= 0 && ActiveFillModeIndex < FillModes.Count;
+
+            if (MeshViewport3D.IsMaterialMode(InspectionShading))
+                GlMaterialFill(cx, cy, sz, mesh, entry, uvs);
+            else if (AttributeFillVisible)
+                GlAttributeFill(cx, cy, sz, mesh, uvs, tri);
+            else if (CurrentPreviewMode == PreviewMode.Shells3D)
+                GlFillSh(ctx, cx, cy, sz, mesh, fN, uN, entry, -1, -1, uvs);
+            else if (hasFill)
+                FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
+
+            if (ShowBorder) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
+            if (ShowWireframe) GlWr(cx,cy,sz, uvs,tri,fN,uN);
         }
 
         // ════════════════════════════════════════════════════════════
@@ -555,15 +654,22 @@ namespace SashaRX.MeshLab
             return target;
         }
 
+        /// <summary>The texture <see cref="RenderUvLayer(UvToolContext, Mesh, MeshEntry, RenderTexture, int, bool)"/> lays under
+        /// the fill of one mesh (the checker, its lightmap or its material's); null for none.</summary>
+        internal Texture LayerBackground(UvToolContext ctx, Mesh mesh, MeshEntry entry, LightmapData[] lightmaps)
+        {
+            var draws = new List<ValueTuple<Mesh, MeshEntry, int>> { new ValueTuple<Mesh, MeshEntry, int>(mesh, entry, 0) };
+            var texture = ResolveUvPreviewBackgroundTexture(ctx, draws, lightmaps);
+            // A tool entry's preview texture is the surface the 3D view already shows;
+            // laying it over the model again would only dim it.
+            return entry != null && entry.renderer == null && texture == entry.previewTexture && !CheckerEnabled ? null : texture;
+        }
+
         void DrawUvLayerBackground(UvToolContext ctx, Mesh mesh, MeshEntry entry, float sz, LightmapData[] lightmaps)
         {
             float cx = 0f, cy = 0f;
-            var draws = new List<ValueTuple<Mesh, MeshEntry, int>> { new ValueTuple<Mesh, MeshEntry, int>(mesh, entry, 0) };
             var tile = new HashSet<Vector2Int> { new Vector2Int(0, 0) };
-            Texture bgTex = ResolveUvPreviewBackgroundTexture(ctx, draws, lightmaps);
-            // A tool entry's preview texture is the surface the 3D view already shows;
-            // laying it over the model again would only dim it.
-            if (entry != null && entry.renderer == null && bgTex == entry.previewTexture && !CheckerEnabled) bgTex = null;
+            Texture bgTex = LayerBackground(ctx, mesh, entry, lightmaps);
             if (bgTex != null)
             {
                 float bgAlpha = CheckerEnabled ? 1f : 0.95f;
@@ -607,7 +713,7 @@ namespace SashaRX.MeshLab
 
         internal static bool IsSpotInput(EventType type) => type == EventType.MouseMove || type == EventType.MouseDown || type == EventType.MouseDrag;
 
-        void HandleCanvasInput(UvToolContext ctx, Rect canvasRect, float baseSz, float sz, float cx, float cy)
+        internal void HandleCanvasInput(UvToolContext ctx, Rect canvasRect, float baseSz, float sz, float cx, float cy)
         {
             var e = Event.current;
 
@@ -625,15 +731,16 @@ namespace SashaRX.MeshLab
                 e.Use(); RequestRepaint?.Invoke();
             }
 
+            // Before the pan, which uses every press of the middle button.
+            if (e.type == EventType.MouseDown && e.button == 2 && e.clickCount == 2 && canvasRect.Contains(e.mousePosition))
+            { FitToUvBounds(ctx); e.Use(); return; }
+
             bool startPan = canvasRect.Contains(e.mousePosition) &&
                 ((e.type == EventType.MouseDown && e.button == 2) ||
                  (e.type == EventType.MouseDown && e.button == 0 && e.alt));
             if (startPan) { Panning = true; e.Use(); }
             if (e.type == EventType.MouseDrag && Panning) { Pan += e.delta; e.Use(); RequestRepaint?.Invoke(); }
             if (e.rawType == EventType.MouseUp && (e.button == 2 || e.button == 0)) Panning = false;
-
-            if (e.type == EventType.MouseDown && e.button == 2 && e.clickCount == 2 && canvasRect.Contains(e.mousePosition))
-            { FitToUvBounds(ctx); e.Use(); }
 
             if (e.type == EventType.KeyDown && e.keyCode == KeyCode.F && canvasRect.Contains(e.mousePosition))
             { FitToUvBounds(ctx); e.Use(); }
@@ -698,7 +805,7 @@ namespace SashaRX.MeshLab
         internal void ClearSpotHover()
         {
             HasHoveredShell = false; HoveredShellDebug = null;
-            HoverHitValid = false; HoveredShellId = -1; CanvasSpotValid = false;
+            HoverHitValid = false; HoverHitEntry = null; HoveredShellId = -1; CanvasSpotValid = false;
         }
 
         internal void ForgetUvSpotPointer()
@@ -713,7 +820,7 @@ namespace SashaRX.MeshLab
             HoveredShell = hit; HasHoveredShell = true; HoveredShellDebug = debug;
             HoveredShellId = hit.shellId; UvSpot = hit.uvHit;
             CanvasSpotUv = hit.uvHit; CanvasSpotValid = true;
-            HoverHitValid = world.HasValue; HoverWorldPos = world ?? Vector3.zero;
+            HoverHitValid = world.HasValue; HoverHitEntry = hit.meshEntry;
         }
 
         internal bool SelectSpotHover()
@@ -752,6 +859,7 @@ namespace SashaRX.MeshLab
 
         public void FitToUvBounds(UvToolContext ctx)
         {
+            SyncSnapshotVersion(ctx);
             var ee = Entries(ctx);
             float minU=float.MaxValue, minV=float.MaxValue, maxU=float.MinValue, maxV=float.MinValue;
             bool any = false;
@@ -759,8 +867,10 @@ namespace SashaRX.MeshLab
             {
                 Mesh m = DisplayMesh(ctx, entry);
                 if (m == null) continue;
-                var uvs = RdUv(m, ctx.PreviewUvChannel);
+                // What the canvas draws: in the Lightmap preview an object's own rectangle of the lightmap.
+                var uvs = RdUvCached(m, ctx.PreviewUvChannel);
                 if (uvs == null) continue;
+                uvs = DisplayUvs(ctx, entry, uvs);
                 foreach (var u in uvs) { if (!UOk(u)) continue; minU=Mathf.Min(minU,u.x); maxU=Mathf.Max(maxU,u.x); minV=Mathf.Min(minV,u.y); maxV=Mathf.Max(maxV,u.y); any=true; }
             }
             if (!any) { Zoom=1f; Pan=Vector2.zero; RequestRepaint?.Invoke(); return; }
@@ -795,11 +905,13 @@ namespace SashaRX.MeshLab
         public static bool TOk(Vector2[] u, int n, int a, int b, int c) => a>=0&&a<n&&b>=0&&b<n&&c>=0&&c<n && UOk(u[a])&&UOk(u[b])&&UOk(u[c]);
         public static void Vx(float ox, float oy, float sz, Vector2 u) => GL.Vertex3(ox+u.x*sz, oy+(1f-u.y)*sz, 0);
 
+        static long ChannelKey(Mesh mesh, int channel) => ((long)mesh.SessionId() << 8) ^ (uint)channel;
+
         public static Vector2[] RdUv(Mesh m, int ch) => UvTopology.ReadUv(m, ch);
 
         public Vector2[] RdUvCached(Mesh m, int ch)
         {
-            long key = ((long)m.SessionId() << 8) ^ (uint)ch;
+            long key = ChannelKey(m, ch);
             if (cachedUvs.TryGetValue(key, out var uv)) return uv;
             uv = RdUv(m, ch);
             cachedUvs[key] = uv;
@@ -820,6 +932,7 @@ namespace SashaRX.MeshLab
             ++previewGeneration;
             cachedTriangles.Clear(); cachedUvs.Clear(); geometry.Dispose(); displayUvs.Clear();
             previewRequests.Clear(); queuedPreviews.Clear(); snapshotVersions.Clear();
+            reading.Cancel(); unread.Clear();
             // A running job owns only arrays. Let it finish without waiting; its
             // generation check prevents it from publishing stale data.
         }
@@ -956,13 +1069,24 @@ namespace SashaRX.MeshLab
             GL.End();
         }
 
-        public void GlDrawUvSpot(float ox, float oy, float sz)
+        /// <summary>Where on the canvas the spot's marker stands: a hit on a mesh where that mesh is drawn, which in the
+        /// Lightmap preview is its rectangle of the lightmap, and else the pointer.</summary>
+        internal bool SpotMarker(UvToolContext ctx, out Vector2 uv)
         {
-            Vector2 drawUv;
-            if (HoverHitValid) drawUv = UvSpot;
-            else if (HasHoveredShell) drawUv = HoveredShell.uvHit;
-            else if (CanvasSpotValid) drawUv = CanvasSpotUv;
-            else return;
+            Vector2 Drawn(MeshEntry entry, Vector2 hit) => ctx == null ? hit : DisplayUv(ctx, entry, hit);
+            if (HoverHitValid) uv = Drawn(HoverHitEntry, UvSpot);
+            else if (HasHoveredShell) uv = Drawn(HoveredShell.meshEntry, HoveredShell.uvHit);
+            else if (SpotSelectionLocked) uv = Drawn(SelectedShell.meshEntry, SelectedShell.uvHit);
+            else { uv = CanvasSpotUv; return CanvasSpotValid; }
+            return true;
+        }
+
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
+        public void GlDrawUvSpot(float ox, float oy, float sz) => GlDrawUvSpot(null, ox, oy, sz);
+
+        void GlDrawUvSpot(UvToolContext ctx, float ox, float oy, float sz)
+        {
+            if (!SpotMarker(ctx, out var drawUv)) return;
 
             float px = ox + drawUv.x * sz;
             float py = oy + (1f - drawUv.y) * sz;
@@ -985,7 +1109,7 @@ namespace SashaRX.MeshLab
                 int id = mesh.SessionId();
                 foreach (var ctx in previewContexts) {
                     ++ctx.PreviewCacheVersion;
-                    ctx.PreviewBvhCache.Remove(id); ctx.Uv0ShellMapCache.Remove(id); ctx.UvPreviewShellCache.Clear();
+                    ctx.PreviewBvhCache.Remove(id); ctx.UvPreviewShellCache.Clear();
                     for (int channel = 0; channel < 8; ++channel) {
                         long key = ((long)id << 8) ^ (uint)channel;
                         ctx.PreviewShellDataCache.Remove(key); ctx.UvBoundaryEdgeCache.Remove(key); ctx.OccupiedTilesPerMesh.Remove(key);
@@ -1000,7 +1124,7 @@ namespace SashaRX.MeshLab
             if (meshes.Count == 0) return;
             foreach (var ctx in previewContexts) {
                 ++ctx.PreviewCacheVersion;
-                ctx.PreviewBvhCache.Clear(); ctx.Uv0ShellMapCache.Clear(); ctx.UvPreviewShellCache.Clear();
+                ctx.PreviewBvhCache.Clear(); ctx.UvPreviewShellCache.Clear();
                 ctx.PreviewShellDataCache.Clear(); ctx.UvBoundaryEdgeCache.Clear(); ctx.OccupiedTilesPerMesh.Clear();
             }
             ClearInspectionCache(); ClearFrameCaches(); shellColors.Dispose();
@@ -1019,8 +1143,9 @@ namespace SashaRX.MeshLab
             Material[] materials = null;
             if (entry != null) DisplayMaterials.TryGetValue(entry, out materials);
             if (materials == null && entry?.renderer) materials = PreviewMaterials.Original(entry.renderer);
-            var sourceUv = RdUvCached(mesh, 0);
-            var colors = mesh.HasVertexAttribute(VertexAttribute.Color) ? mesh.colors : null;
+            var batch = geometry.GetMaterialFill(layout, mesh, RdUvCached(mesh, 0), TurnOf(layout.Length));
+            if (!batch) return;
+            var matrix = UvPreviewGeometry.Matrix(ox, oy, sz);
             int slots = MaterialChannelPreview.DrawSlotCount(mesh.subMeshCount, materials);
             for (int slot = 0; slot < slots; ++slot) {
                 int sub = Mathf.Min(slot, mesh.subMeshCount - 1);
@@ -1033,34 +1158,26 @@ namespace SashaRX.MeshLab
                 }
                 data.Apply(channelPreview);
                 if (!channelPreview.SetPass(0)) continue;
-                GL.Begin(GL.TRIANGLES);
-                void Emit(int vertex) {
-                    if (vertex < 0 || vertex >= layout.Length) return;
-                    var uv = sourceUv != null && vertex < sourceUv.Length ? sourceUv[vertex] : Vector2.zero;
-                    GL.Color(colors != null && vertex < colors.Length ? colors[vertex] : Color.white);
-                    GL.TexCoord2(uv.x, uv.y);
-                    GL.Vertex3(ox + layout[vertex].x * sz, oy + (1 - layout[vertex].y) * sz, 0);
-                }
-                var indices = mesh.GetIndices(sub);
-                if (topology == MeshTopology.Quads) {
-                    for (int q = 0; q + 3 < indices.Length; q += 4) {
-                        Emit(indices[q]); Emit(indices[q + 1]); Emit(indices[q + 2]);
-                        Emit(indices[q]); Emit(indices[q + 2]); Emit(indices[q + 3]);
-                    }
-                }
-                else foreach (int vertex in indices) Emit(vertex);
-                GL.End();
+                Graphics.DrawMeshNow(batch, matrix, sub);
             }
             GlMat.SetPass(0);
         }
 
-        void GlAttributeFill(float ox, float oy, float sz, Mesh mesh, Vector2[] uv, int[] triangles)
+        long InspectionKey(Mesh mesh) => ((long)mesh.SessionId() << 8) | (byte)InspectionShading;
+
+        Color32[] AttributeColors(Mesh mesh)
         {
-            long key = ((long)mesh.SessionId() << 8) | (byte)InspectionShading;
+            long key = InspectionKey(mesh);
             if (!inspectionColors.TryGetValue(key, out var colors)) {
                 colors = MeshViewport3D.EncodeColors(mesh, InspectionShading);
                 inspectionColors[key] = colors;
             }
+            return colors;
+        }
+
+        void GlAttributeFill(float ox, float oy, float sz, Mesh mesh, Vector2[] uv, int[] triangles)
+        {
+            var colors = AttributeColors(mesh);
             DrawGeometry(uv, mesh, "Attribute", (triangles, InspectionShading, colors), MeshTopology.Triangles, ox, oy, sz, batch =>
             {
                 foreach (int vertex in triangles) {
@@ -1072,6 +1189,8 @@ namespace SashaRX.MeshLab
             });
         }
 
+        /// <summary>The islands of a mesh, each in its colour, the selected one lit. <paramref name="hoverShellId"/> is not
+        /// used: the island under the pointer is drawn over the fill, which is kept while the pointer moves.</summary>
         public void GlFillSh(UvToolContext ctx, float ox, float oy, float sz, Mesh mesh, int fN, int uN, MeshEntry entry, int hoverShellId, int selectedShellId, Vector2[] uvOverride = null)
         {
             var cache = GetPreviewShellCache(ctx, mesh, ctx.PreviewUvChannel);
@@ -1196,7 +1315,8 @@ namespace SashaRX.MeshLab
         {
             if (cache == null || cache.shellById == null) return;
             if (!cache.shellById.TryGetValue(shellId, out var shell)) return;
-            var transform = ctx != null && CurrentPreviewMode == PreviewMode.Lightmap && ctx.PreviewUvChannel == 1 && entry?.renderer != null && entry.renderer.lightmapIndex >= 0 ? entry.renderer.lightmapScaleOffset : new Vector4(1, 1, 0, 0);
+            var transform = new Vector4(1, 1, 0, 0);
+            if (ctx != null) LightmapPlace(ctx, entry, out transform);
             DrawGeometry(uv, (object)entry ?? cache, "Outline " + color.ToString(), (cache, shellId, color, uN, transform), MeshTopology.Lines, ox, oy, sz, batch =>
             {
                 batch.SetColor(color);
@@ -1321,9 +1441,6 @@ namespace SashaRX.MeshLab
             public PreviewShellData shells;
             public int[] boundaries;
             public HashSet<Vector2Int> tiles;
-            public Dictionary<int, int> colors;
-            public int[] vertexShells;
-            public ShellDescriptor[] descriptors;
             public TriangleBvh bvh;
         }
 
@@ -1357,8 +1474,13 @@ namespace SashaRX.MeshLab
         internal void PollPreviewJobs()
         {
             if (disposed) return;
+            if (previewTask == null || previewTask.IsCompleted) { TakePreview(); StartPreview(); }
+            AnnounceFinished();
+        }
+
+        void TakePreview()
+        {
             if (previewTask != null) {
-                if (!previewTask.IsCompleted) return;
                 var task = previewTask; var request = activePreview;
                 previewTask = null; activePreview = null;
                 RemoveQueuedPreview(request);
@@ -1367,18 +1489,14 @@ namespace SashaRX.MeshLab
                     // Already completed: retrieving this result cannot wait for a worker.
                     var result = task.GetAwaiter().GetResult();
                     var ctx = request.context;
-                    ctx.PreviewShellDataCache[request.key] = result.shells;
-                    ctx.UvBoundaryEdgeCache[request.key] = result.boundaries;
-                    ctx.OccupiedTilesPerMesh[request.key] = result.tiles;
-                    int meshId = request.mesh.SessionId();
-                    ctx.PreviewBvhCache[meshId] = result.bvh;
-                    if (request.channel == 0) ctx.Uv0ShellMapCache[meshId] = (result.vertexShells, result.descriptors);
-                    foreach (var color in result.colors) ctx.ShellColorKeyCache[((long)meshId << 32) | (uint)color.Key] = color.Value;
-                    RefreshUvSpot();
-                    PreviewReady?.Invoke();
-                    RequestRepaint?.Invoke();
+                    KeepPreview(ctx, request.mesh, request.key, result);
+                    spotOwed = previewsOwed = true;
                 }
             }
+        }
+
+        void StartPreview()
+        {
             // Start at most one job per editor update and one worker per canvas.
             while (previewRequests.Count > 0) {
                 var request = previewRequests.Dequeue();
@@ -1388,12 +1506,11 @@ namespace SashaRX.MeshLab
                 try {
                     // Unity Mesh access stays on the editor thread, outside OnGUI.
                     var mesh = request.mesh;
-                    var uv = RdUv(mesh, request.channel);
-                    var triangles = mesh.triangles;
+                    // The arrays a repaint has read already, and built the wire from, are the ones prepared.
+                    SyncSnapshotVersion(request.context);
+                    var uv = RdUvCached(mesh, request.channel);
+                    var triangles = GetTrianglesCached(mesh);
                     var vertices = mesh.vertices;
-                    if (cachedUvs.TryGetValue(request.key, out var previousUv)) geometry.InvalidateUv(previousUv);
-                    cachedUvs[request.key] = uv;
-                    cachedTriangles[mesh.SessionId()] = triangles;
                     activePreview = request;
                     previewTask = Task.Run(() => PreparePreview(vertices, uv, triangles));
                 }
@@ -1405,29 +1522,25 @@ namespace SashaRX.MeshLab
             }
         }
 
+        static void KeepPreview(UvToolContext ctx, Mesh mesh, long key, PreviewResult result)
+        {
+            ctx.PreviewShellDataCache[key] = result.shells;
+            ctx.UvBoundaryEdgeCache[key] = result.boundaries;
+            ctx.OccupiedTilesPerMesh[key] = result.tiles;
+            ctx.PreviewBvhCache[mesh.SessionId()] = result.bvh;
+        }
+
         static PreviewResult PreparePreview(Vector3[] vertices, Vector2[] uv, int[] triangles)
         {
             var shells = UvTopology.BuildShellData(uv, triangles);
             var tiles = new HashSet<Vector2Int>();
             UvTopology.OccupiedTiles(uv, tiles, UOk);
-            var colors = new Dictionary<int, int>();
-            int[] vertexShells = null;
-            ShellDescriptor[] descriptors = null;
             if (shells != null) {
-                vertexShells = new int[uv.Length];
-                for (int i = 0; i < vertexShells.Length; ++i) vertexShells[i] = -1;
-                descriptors = new ShellDescriptor[shells.shells.Count];
-                for (int i = 0; i < shells.shells.Count; ++i) {
-                    var shell = shells.shells[i];
-                    colors[shell.shellId] = shell.shellId;
-                    descriptors[i] = shell.descriptor;
-                    foreach (int vertex in shell.vertexIndices) if (vertex >= 0 && vertex < vertexShells.Length) vertexShells[vertex] = i;
-                }
-            }
-            if (shells != null) {
+                var colors = new Dictionary<int, int>();
+                foreach (var shell in shells.shells) colors[shell.shellId] = shell.shellId;
                 shells.colorKeys = colors; shells.positions = vertices;
             }
-            return new PreviewResult { shells = shells, tiles = tiles, colors = colors, vertexShells = vertexShells, descriptors = descriptors,
+            return new PreviewResult { shells = shells, tiles = tiles,
                 boundaries = UvTopology.UvBoundaryEdgePairs(vertices, uv, triangles),
                 bvh = new TriangleBvh(vertices, triangles) };
         }
@@ -1468,6 +1581,7 @@ namespace SashaRX.MeshLab
             return tiles;
         }
 
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public int GetShellColorKey(UvToolContext ctx, UvShell shell, MeshEntry entry)
         {
             var mesh = entry != null ? DisplayMesh(ctx, entry) : null;
@@ -1476,22 +1590,37 @@ namespace SashaRX.MeshLab
             return keys != null && keys.TryGetValue(shell.shellId, out int key) ? key : shell.shellId;
         }
 
+        // The islands of a mesh and the palette keys they take from the source LOD; false while they are prepared, null and
+        // true for a mesh with no islands in the channel. What is missing is done within the call as long as it takes no more
+        // vertices than atOnce has left, else on workers, which PreviewReady tells of.
+        bool TryShellColors(UvToolContext ctx, Mesh mesh, MeshEntry entry, ref int atOnce, out PreviewShellData data, out Dictionary<int, int> keys)
+        {
+            keys = null;
+            long key = ChannelKey(mesh, ctx.PreviewUvChannel);
+            if (!ctx.PreviewShellDataCache.TryGetValue(key, out data)) {
+                SyncSnapshotVersion(ctx);
+                if (!ShellPreviewColors.TakeAtOnce(mesh.vertexCount, ref atOnce)) { QueuePreview(ctx, mesh, ctx.PreviewUvChannel); return false; }
+                var prepared = PreparePreview(mesh.vertices, RdUvCached(mesh, ctx.PreviewUvChannel), GetTrianglesCached(mesh));
+                KeepPreview(ctx, mesh, key, prepared);
+                data = prepared.shells;
+            }
+            if (data == null) return true;
+            keys = shellColors.Get(ctx, mesh, data, entry, out bool ready, ref atOnce);
+            return ready;
+        }
+
+        /// <summary>Whether <see cref="FaceColorKeys"/> has its answer. What it lacks is set going; <paramref name="atOnce"/>, in
+        /// vertices, is what a pass over many meshes has left to do itself.</summary>
+        internal bool ShellColorsReady(UvToolContext ctx, Mesh mesh, MeshEntry entry, ref int atOnce)
+            => TryShellColors(ctx, mesh, entry, ref atOnce, out _, out _);
+
+        /// <summary>The palette key of each face by its UV island, empty for a mesh with no islands in the channel, null while
+        /// they are prepared.</summary>
         internal int[] FaceColorKeys(UvToolContext ctx, Mesh mesh, MeshEntry entry)
         {
-            bool immediate = mesh.vertexCount <= 2048;
-            long key = ((long)mesh.SessionId() << 8) ^ (uint)ctx.PreviewUvChannel;
-            if (!ctx.PreviewShellDataCache.TryGetValue(key, out var data) && immediate) {
-                // Retain the immediate scene-preview behavior for small meshes.
-                // Dense meshes still prepare outside the paint loop on workers.
-                data = PreparePreview(mesh.vertices, RdUvCached(mesh, ctx.PreviewUvChannel), mesh.triangles).shells;
-                previewContexts.Add(ctx); ctx.PreviewShellDataCache[key] = data;
-            }
-            if (!immediate) data = GetPreviewShellCache(ctx, mesh, ctx.PreviewUvChannel);
-            if (data == null) {
-                return ctx.PreviewShellDataCache.ContainsKey(key) ? Array.Empty<int>() : null;
-            }
-            var keys = shellColors.Get(ctx, mesh, data, entry, out bool ready, immediate);
-            if (!ready) return null;
+            int atOnce = ShellPreviewColors.VerticesAtOnce;
+            if (!TryShellColors(ctx, mesh, entry, ref atOnce, out var data, out var keys)) return null;
+            if (data == null) return Array.Empty<int>();
             var result = new int[data.triangles.Length / 3];
             foreach (var shell in data.shells) {
                 int colorKey = keys != null && keys.TryGetValue(shell.shellId, out int mapped) ? mapped : shell.shellId;
@@ -1500,13 +1629,21 @@ namespace SashaRX.MeshLab
             return result;
         }
 
+        /// <summary>The UV0 island of each vertex and the islands' descriptors; (null, null) while they are prepared, and
+        /// for a mesh with no UV0.</summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public (int[] vertToShell, ShellDescriptor[] descs) GetUv0ShellMap(UvToolContext ctx, Mesh mesh)
         {
-            if (mesh == null) return (null, null);
-            int id = mesh.SessionId();
-            if (ctx.Uv0ShellMapCache.TryGetValue(id, out var cached)) return cached;
-            QueuePreview(ctx, mesh, 0);
-            return (null, null);
+            var data = GetPreviewShellCache(ctx, mesh, 0);
+            if (data == null) return (null, null);
+            var islands = new int[data.uvs.Length];
+            Array.Fill(islands, -1);
+            var descriptors = new ShellDescriptor[data.shells.Count];
+            for (int i = 0; i < data.shells.Count; ++i) {
+                descriptors[i] = data.shells[i].descriptor;
+                foreach (int vertex in data.shells[i].vertexIndices) if (vertex >= 0 && vertex < islands.Length) islands[vertex] = i;
+            }
+            return (islands, descriptors);
         }
 
         // ════════════════════════════════════════════════════════════
@@ -1522,8 +1659,7 @@ namespace SashaRX.MeshLab
                 if (data == null) continue;
                 if (data.uvBvh == null) { QueuePreview(ctx, mesh, ctx.PreviewUvChannel); continue; }
                 var point = uv;
-                if (CurrentPreviewMode == PreviewMode.Lightmap && ctx.PreviewUvChannel == 1 && entry.renderer && entry.renderer.lightmapIndex >= 0) {
-                    var transform = entry.renderer.lightmapScaleOffset;
+                if (LightmapPlace(ctx, entry, out var transform)) {
                     if (Mathf.Abs(transform.x) < 1e-8f || Mathf.Abs(transform.y) < 1e-8f) continue;
                     point = new Vector2((point.x - transform.z) / transform.x, (point.y - transform.w) / transform.y);
                 }

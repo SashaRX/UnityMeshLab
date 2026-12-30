@@ -83,10 +83,13 @@ namespace SashaRX.MeshLab
             // LOD Setup preview is per-tool instance — static guard.
             PrefabBuilderPreview.RestoreIfActive();
 
-            // Lightmap preview is per-window instance — find open Mesh Lab windows and restore.
-            var hubs = Resources.FindObjectsOfTypeAll<UvToolHub>();
-            foreach (var h in hubs)
-                h.RestoreLightmapPreviewSafe();
+            // Lightmap preview is per-window instance, and so are the island colours still being made for the model.
+            foreach (var hub in UvToolHub.OpenWindows)
+            {
+                if (!hub) continue;
+                hub.DropShellPreview();
+                hub.RestoreLightmapPreviewSafe();
+            }
         }
 
         /// <summary>Returns live renderer slots with this preview replaced by captured materials.</summary>
@@ -456,6 +459,8 @@ namespace SashaRX.MeshLab
             public Mesh previewMesh;         // restore only while this override is still assigned
         }
         static List<RendererBackup> backups = new List<RendererBackup>();
+        // Where a renderer's backup stands in the list: the 3D view asks for each shown renderer on every repaint.
+        static readonly Dictionary<Renderer, int> backupAt = new Dictionary<Renderer, int>();
         static bool isActive;
 
         public static bool IsActive => isActive;
@@ -466,12 +471,8 @@ namespace SashaRX.MeshLab
         internal static void CollectMaterialLayers(
             Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
         {
-            foreach (var backup in backups)
-                if (backup.renderer == renderer)
-                {
-                    layers.Add(new PreviewSafetyGuard.MaterialLayer(checkerMat, backup.origMaterials));
-                    return;
-                }
+            if (backupAt.TryGetValue(renderer, out int at))
+                layers.Add(new PreviewSafetyGuard.MaterialLayer(checkerMat, backups[at].origMaterials));
         }
 
         /// <summary>
@@ -500,19 +501,18 @@ namespace SashaRX.MeshLab
             if (isActive) Restore();
 
             EnsureAssets();
-            backups.Clear();
+            backups.Clear(); backupAt.Clear();
 
             checkerMat.SetFloat("_UVChannel", uvChannel);
             checkerMat.SetFloat("_ColorMode", colorMode ? 1f : 0f);
             checkerMat.SetFloat("_ShowR", showR ? 1f : 0f);
             checkerMat.SetFloat("_ShowG", showG ? 1f : 0f);
 
-            var captured = new Dictionary<Renderer, int>();
             foreach (var (r, uvMesh) in entries)
             {
                 if (r == null) continue;
 
-                bool alreadyCaptured = captured.TryGetValue(r, out int at);
+                bool alreadyCaptured = backupAt.TryGetValue(r, out int at);
                 var backup = alreadyCaptured ? backups[at] : new RendererBackup
                 {
                     renderer = r,
@@ -535,7 +535,7 @@ namespace SashaRX.MeshLab
                 // A renderer can occur in more than one entry. Keep its first
                 // authored state while the last supplied preview mesh wins.
                 if (alreadyCaptured) backups[at] = backup;
-                else { captured.Add(r, backups.Count); backups.Add(backup); }
+                else { backupAt.Add(r, backups.Count); backups.Add(backup); }
 
                 // Replace all material slots with checker
                 var mats = new Material[r.sharedMaterials.Length];
@@ -563,7 +563,7 @@ namespace SashaRX.MeshLab
                     if (b.meshFilter != null) ReleasePreviewMeshOverride(b.meshFilter, b.previewMesh);
                 }
             }
-            backups.Clear();
+            backups.Clear(); backupAt.Clear();
             isActive = false;
             SceneView.RepaintAll();
         }

@@ -254,6 +254,34 @@ namespace SashaRX.MeshLab.Tests
             StringAssert.Contains("in flight", ctx.ModelKeptBy);
         }
 
+        // A bake in Hierarchy Mode on an object without a LODGroup: the window shows no model, and the Start tab offers its
+        // meshes.
+        [Test]
+        public void TheStartTabShowsNoMeshesOverWorkInFlight()
+        {
+            var room = new GameObject("Room");
+            owned.Add(room);
+            Model("Wall").transform.SetParent(room.transform);
+            Model("Floor").transform.SetParent(room.transform);
+            Select(room);
+            Assert.IsEmpty(ctx.MeshEntries);
+            hub.SelectToolById(HubTabGroups.StartId);
+            var start = hub.FindTool<StartTool>();
+            var show = typeof(StartTool).GetMethod("ShowMeshesOf", Private);
+
+            holder.Busy = true;
+            show.Invoke(start, new object[] { room });
+            Assert.IsEmpty(ctx.MeshEntries, "reading the model again would stop it");
+            holder.Busy = false;
+            holder.Unsaved = "a bake";
+            show.Invoke(start, new object[] { room });
+            Assert.IsEmpty(ctx.MeshEntries, "and would lose what is not saved");
+            holder.Unsaved = null;
+            show.Invoke(start, new object[] { room });
+            Assert.AreEqual(2, ctx.MeshEntries.Count);
+            Assert.AreSame(room, ctx.StandaloneRoot);
+        }
+
         [Test]
         public void ATabCanNameAndDropEveryTabsWorkBeforeAnotherModelTakesItsPlace()
         {
@@ -289,6 +317,45 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(ctx.UnsavedWork(), "work on another object");
             ctx.DropUnsavedWork(barrel);
             Assert.AreEqual("a model", worker.Unsaved);
+        }
+
+        // A tab at work behind the one shown.
+        sealed class Worker : MeshLabTab
+        {
+            public override string ToolName => "Worker";
+            public override string ToolId => "worker";
+            public override int ToolOrder => 1003;
+            public int Refreshes;
+            public int EntriesAtRefresh = -1;
+            public UvToolContext Model;
+            public override void OnRefresh()
+            {
+                ++Refreshes;
+                EntriesAtRefresh = Model.MeshEntries.Count;
+            }
+        }
+
+        [Test]
+        public void ATabBehindIsToldOnceOfAnotherModel()
+        {
+            var worker = new Worker { Model = ctx };
+            ((List<IUvTool>)Field("tools")).Add(worker);
+
+            Select(barrel);
+            Assert.AreEqual(1, worker.Refreshes, "a mesh without a LODGroup");
+            Assert.AreEqual(1, worker.EntriesAtRefresh, "and while the old model is still there");
+
+            var group = crate.AddComponent<LODGroup>();
+            group.SetLODs(new[] { new LOD(.5f, new[] { crate.GetComponent<Renderer>() }) });
+            Select(crate);
+            Assert.AreEqual(2, worker.Refreshes, "a model with one");
+
+            var room = new GameObject("Room");
+            owned.Add(room);
+            Model("Wall").transform.SetParent(room.transform);
+            Select(room);
+            Assert.IsEmpty(ctx.MeshEntries);
+            Assert.AreEqual(3, worker.Refreshes, "an object that only holds meshes");
         }
 
         // A tab whose settings go back with Undo.
@@ -354,6 +421,72 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(ctx.LodGroup == null, "and it is not the model that was shown");
             Undo.PerformRedo();
             Assert.IsTrue(ctx.LodGroup != null && ctx.LodGroup == root.GetComponent<LODGroup>());
+        }
+
+        static LODGroup AddLodGroup(GameObject root)
+        {
+            Undo.IncrementCurrentGroup();
+            var group = Undo.AddComponent<LODGroup>(root);
+            group.SetLODs(new[] { new LOD(.5f, root.GetComponentsInChildren<Renderer>()) });
+            return group;
+        }
+
+        [Test]
+        public void AnUndoOfANewLodGroupShowsTheMeshesWithoutOneAgain()
+        {
+            var root = new GameObject("Set");
+            owned.Add(root);
+            crate.transform.SetParent(root.transform);
+            barrel.transform.SetParent(root.transform);
+            ctx.RefreshStandaloneHierarchy(root);
+            ctx.Refresh(AddLodGroup(root));
+            Assert.IsFalse(ctx.StandaloneMesh);
+
+            Undo.PerformUndo();
+            Assert.IsTrue(ctx.StandaloneMesh);
+            Assert.AreSame(root, ctx.StandaloneRoot);
+            Assert.AreEqual(2, ctx.MeshEntries.Count);
+
+            Undo.PerformRedo();
+            Assert.IsTrue(ctx.LodGroup != null && ctx.LodGroup == root.GetComponent<LODGroup>());
+
+            Undo.PerformUndo();
+            Select(lamp);
+            Assert.AreSame(root, ctx.StandaloneRoot, "a click on a lamp changes nothing");
+        }
+
+        [Test]
+        public void AnUndoOfALodGroupOnTheOneMeshShownShowsThatMeshAlone()
+        {
+            var part = Model("Lid");
+            part.transform.SetParent(crate.transform);
+            ctx.Refresh(AddLodGroup(crate));
+            Assert.AreEqual(2, ctx.MeshEntries.Count);
+
+            Undo.PerformUndo();
+            Assert.AreSame(crate, Shown);
+            Assert.IsNull(ctx.StandaloneRoot);
+        }
+
+        [Test]
+        public void AnUndoOfALodGroupMadeWhileNothingWasShownShowsNothing()
+        {
+            var root = new GameObject("Set");
+            owned.Add(root);
+            crate.transform.SetParent(root.transform);
+            Select(root);
+            Assert.AreEqual(0, ctx.MeshEntries.Count);
+            ctx.Refresh(AddLodGroup(root));
+
+            Undo.PerformUndo();
+            Assert.AreEqual(0, ctx.MeshEntries.Count, "no mesh is left listed that no level holds");
+            Undo.PerformRedo();
+            Assert.IsTrue(ctx.LodGroup != null && ctx.LodGroup == root.GetComponent<LODGroup>());
+
+            Undo.PerformUndo();
+            Select(barrel);
+            Undo.PerformRedo();
+            Assert.AreSame(barrel, Shown, "another model was taken meanwhile");
         }
 
         [Test]

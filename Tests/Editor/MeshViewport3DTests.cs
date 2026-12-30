@@ -316,6 +316,114 @@ namespace SashaRX.MeshLab.Tests
             finally { Object.DestroyImmediate(mesh); }
         }
 
+        // The meshes a pick has read into a tree.
+        static ICollection MeshesPicked(MeshInspection inspection) => ((IDictionary)typeof(MeshInspection)
+            .GetField("bvhs", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(inspection)).Keys;
+
+        // A square from (0, 0) to (1, 1) of more triangles than a pick reads in its call.
+        static Mesh DenseSquare()
+        {
+            const int side = 64;
+            var vertices = new List<Vector3>(); var triangles = new List<int>();
+            for (int y = 0; y <= side; ++y)
+                for (int x = 0; x <= side; ++x) {
+                    vertices.Add(new Vector3(x, y) / side);
+                    if (x == side || y == side) continue;
+                    int corner = vertices.Count - 1;
+                    triangles.AddRange(new[] { corner, corner + 1, corner + side + 1, corner + 1, corner + side + 2, corner + side + 1 });
+                }
+            var mesh = new Mesh();
+            mesh.SetVertices(vertices); mesh.SetTriangles(triangles, 0);
+            Assert.Greater(triangles.Count / 3, MeshInspection.PickTrianglesAtOnce);
+            return mesh;
+        }
+
+        [Test]
+        public void PickingReadsOnlyTheMeshesThatCanBeTheFirstOnTheRay()
+        {
+            var meshes = new[] { Quad(), Quad(), Quad() };
+            using var inspection = new MeshInspection();
+            try {
+                var items = new[] {
+                    new MeshViewport3D.Item(meshes[0], Matrix4x4.Translate(new Vector3(-1, 0, 3))),
+                    new MeshViewport3D.Item(meshes[1], Matrix4x4.Translate(Vector3.right * 50)),
+                    new MeshViewport3D.Item(meshes[2], Matrix4x4.TRS(Vector3.zero, Quaternion.Euler(0, 180, 0), new Vector3(2, 2, .5f)))
+                };
+                Assert.IsTrue(inspection.Pick(items, new Vector3(-.3f, .1f, -2), Vector3.forward, out int item));
+                Assert.AreEqual(2, item);
+                CollectionAssert.AreEquivalent(new[] { meshes[2].SessionId() }, MeshesPicked(inspection),
+                    "Neither the mesh beside the ray nor the one behind the surface met is read.");
+                Assert.IsFalse(inspection.Pick(items, new Vector3(-.3f, .1f, 2), Vector3.left, out item));
+                Assert.AreEqual(-1, item);
+            }
+            finally { foreach (var mesh in meshes) Object.DestroyImmediate(mesh); }
+        }
+
+        [UnityTest]
+        public IEnumerator ADenseMeshIsPickedWhenItsTreeIsBuilt()
+        {
+            var near = DenseSquare(); var far = Quad();
+            var inspection = new MeshInspection();
+            try {
+                var items = new[] {
+                    new MeshViewport3D.Item(far, Matrix4x4.Translate(Vector3.forward)), new MeshViewport3D.Item(near, Matrix4x4.identity)
+                };
+                Vector3 onBoth = new Vector3(.05f, .05f, -2);
+                var picked = new List<int>();
+                Assert.IsFalse(inspection.Pick(items, onBoth, Vector3.forward, out int item, picked.Add));
+                Assert.AreEqual(-1, item, "The mesh behind must not be named for the one still read.");
+                CollectionAssert.IsEmpty(MeshesPicked(inspection), "The click reads nothing itself.");
+                double deadline = EditorApplication.timeSinceStartup + 20;
+                while (picked.Count == 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
+                CollectionAssert.AreEqual(new[] { 1 }, picked);
+
+                Assert.IsTrue(inspection.Pick(items, onBoth, Vector3.forward, out item));
+                Assert.AreEqual(1, item, "Without a later answer the pick is over in the call.");
+
+                // All but its last corner behind the other mesh now: its box is still the first the ray enters.
+                int corner = near.vertexCount - 1;
+                near.vertices = near.vertices.Select((vertex, i) => i == corner ? vertex : vertex + Vector3.forward * 2).ToArray();
+                Assert.IsFalse(inspection.Pick(items, onBoth, Vector3.forward, out _, picked.Add));
+                while (picked.Count == 1 && EditorApplication.timeSinceStartup < deadline) yield return null;
+                CollectionAssert.AreEqual(new[] { 1, 0 }, picked, "A mesh edited in place is read again.");
+            }
+            finally { inspection.Dispose(); Object.DestroyImmediate(near); Object.DestroyImmediate(far); }
+        }
+
+        [UnityTest]
+        public IEnumerator APickThatWaitsIsDroppedForTheNextOneForOtherItemsAndWhenTheWindowCloses()
+        {
+            var dense = DenseSquare(); var small = Quad();
+            var inspection = new MeshInspection();
+            try {
+                var items = new List<MeshViewport3D.Item> {
+                    new MeshViewport3D.Item(dense, Matrix4x4.identity), new MeshViewport3D.Item(small, Matrix4x4.Translate(Vector3.right * 5))
+                };
+                Vector3 onDense = new Vector3(.05f, .05f, -2), onSmall = onDense + Vector3.right * 5;
+                var picked = new List<int>();
+                Assert.IsFalse(inspection.Pick(items, onDense, Vector3.forward, out _, picked.Add));
+                Assert.IsTrue(inspection.Pick(items, onSmall, Vector3.forward, out int item, picked.Add));
+                Assert.AreEqual(1, item);
+                for (int i = 0; i < 20; ++i) yield return null;
+                CollectionAssert.IsEmpty(picked, "The first click no longer answers.");
+
+                Assert.IsFalse(inspection.Pick(items, onDense, Vector3.forward, out _, picked.Add));
+                items.Reverse();
+                double deadline = EditorApplication.timeSinceStartup + 20;
+                while (MeshesPicked(inspection).Count < 2 && EditorApplication.timeSinceStartup < deadline) yield return null;
+                Assert.AreEqual(2, MeshesPicked(inspection).Count);
+                CollectionAssert.IsEmpty(picked, "The first item is another mesh by now.");
+                items.Reverse();
+
+                dense.vertices = dense.vertices.Select(vertex => vertex + Vector3.back * .5f).ToArray();
+                Assert.IsFalse(inspection.Pick(items, onDense, Vector3.forward, out _, picked.Add));
+                inspection.Dispose();
+                for (int i = 0; i < 20; ++i) yield return null;
+                CollectionAssert.IsEmpty(picked, "A closed window hears no answer.");
+            }
+            finally { inspection.Dispose(); Object.DestroyImmediate(dense); Object.DestroyImmediate(small); }
+        }
+
         [Test]
         public void InPlaceCompactionDropsTheCachedModelReport()
         {
@@ -490,7 +598,6 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(6, MeshViewport3D.EdgeIndices(mesh).Count);
                 StringAssert.Contains("LineStrip", inspection.Report(mesh));
                 Assert.IsFalse(MeshInspection.HasOnlyTriangles(mesh));
-                Assert.IsNull(UvLayer3D.BuildBoundaryMesh(mesh, 0));
                 mesh.SetIndices(new[] { 0, 1, 3, 2 }, MeshTopology.Quads, 0);
                 Assert.AreEqual(8, MeshViewport3D.EdgeIndices(mesh).Count);
             }
@@ -514,7 +621,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsNull(UvToolHub.LayoutBlockedBy(shown, true, inspection, out _), "The canvas drew the model from the front instead");
                 Assert.IsTrue(inspection.Pick(shown, new Vector3(mesh.bounds.center.x + .1f, mesh.bounds.center.y, -2), Vector3.forward, out _));
                 foreach (int channel in new[] { 0, 1 }) {
-                    boundary = UvLayer3D.BuildBoundaryMesh(mesh, channel);
+                    boundary = UvLayer3D.BuildBoundaryMesh(mesh, UvTopology.UvBoundaryEdgePairs(mesh.vertices, channel == 0 ? mesh.uv : mesh.uv2, mesh.triangles));
                     Assert.IsTrue(boundary, $"UV{channel} has its borders in the 3D view");
                     Object.DestroyImmediate(boundary);
                 }
@@ -621,13 +728,13 @@ namespace SashaRX.MeshLab.Tests
                     Vector2.right, Vector2.one, Vector2.up };
                 mesh.uv2 = new[] { Vector2.zero, Vector2.right, Vector2.up,
                     new Vector2(2, 0), new Vector2(3, 1), new Vector2(2, 1) };
-                continuous = UvLayer3D.BuildBoundaryMesh(mesh, 0);
-                seam = UvLayer3D.BuildBoundaryMesh(mesh, 1);
+                continuous = Borders(mesh.uv);
+                seam = Borders(mesh.uv2);
                 Assert.AreEqual(MeshTopology.Lines, continuous.GetTopology(0));
                 Assert.AreEqual(8, continuous.GetIndices(0).Length, "only four outside edges on continuous UV0");
                 Assert.AreEqual(12, seam.GetIndices(0).Length, "UV1 seam exposes both triangle borders");
-                Assert.IsNull(UvLayer3D.BuildBoundaryMesh(mesh, 2));
                 CollectionAssert.AreEqual(mesh.vertices, seam.vertices);
+                Mesh Borders(Vector2[] uv) => UvLayer3D.BuildBoundaryMesh(mesh, UvTopology.UvBoundaryEdgePairs(mesh.vertices, uv, mesh.triangles));
             }
             finally {
                 Object.DestroyImmediate(mesh);
@@ -742,8 +849,9 @@ namespace SashaRX.MeshLab.Tests
                     Assert.IsNotNull(shells, "Async shell preparation must complete");
                     var sceneKeys = canvas.FaceColorKeys(context, mesh, entry);   // what the hub paints on the model
                     Assert.IsNotNull(sceneKeys);
+                    var canvasKeys = canvas.ShellColorKeys(context, mesh, shells, entry, out _);   // what the canvas fills with
                     foreach (var shell in shells.shells) {
-                        int canvasKey = canvas.GetShellColorKey(context, shell, entry);
+                        int canvasKey = canvasKeys[shell.shellId];
                         foreach (int face in shell.faceIndices)
                             Assert.AreEqual(sceneKeys[face], canvasKey, "2D and 3D shell colors must agree on UV" + channel);
                     }

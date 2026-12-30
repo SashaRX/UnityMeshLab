@@ -17,22 +17,13 @@ namespace SashaRX.MeshLab
 {
     internal static class UiActions
     {
-        static GUIStyle primaryStyle;
-
-        static GUIStyle PrimaryStyle
+        static readonly UiStyle primaryStyle = new UiStyle(() => new GUIStyle(GUI.skin.button)
         {
-            get
-            {
-                if (primaryStyle == null)
-                    primaryStyle = new GUIStyle(GUI.skin.button)
-                    {
-                        fontSize = UiTheme.PrimaryFontSize,
-                        fontStyle = FontStyle.Bold,
-                        fixedHeight = UiTheme.PrimaryHeight,
-                    };
-                return primaryStyle;
-            }
-        }
+            fontSize = UiTheme.PrimaryFontSize,
+            fontStyle = FontStyle.Bold,
+            fixedHeight = UiTheme.PrimaryHeight,
+        });
+        static GUIStyle PrimaryStyle => primaryStyle.Value;
 
         /// <summary>
         /// The tab's main action. <paramref name="blockedBy"/> is what the user has to do
@@ -116,12 +107,12 @@ namespace SashaRX.MeshLab
             return true;
         }
 
-        static GUIStyle pickStyle;
-        static GUIStyle PickStyle => pickStyle ??= new GUIStyle(EditorStyles.miniButton)
+        static readonly UiStyle pickStyle = new UiStyle(() => new GUIStyle(EditorStyles.miniButton)
         {
             alignment = TextAnchor.MiddleLeft,
             clipping = TextClipping.Clip,
-        };
+        });
+        static GUIStyle PickStyle => pickStyle.Value;
 
         /// <summary>
         /// A row of a list that is picked by a click (pressed while picked), filling the width it is given and

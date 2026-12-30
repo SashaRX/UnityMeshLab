@@ -319,6 +319,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Baking, Colours: the preview follows a change of the stack much sooner on dense models: Match LODs and the blurs find their neighbours once for a model, not at every change.
 - Baking, Colours: the colours a model had before its layers are read and written in the background, so Apply, a save and selecting a painted model hold the editor for less time.
 - Texture Packer: saving a texture of the same size as its images is much faster (at 4096 the packing itself took seconds).
+- 3D canvas, Inspect: Ctrl+click on a dense model or a large level no longer holds the editor. On a dense mesh the choice follows a moment after the click.
+- The window is lighter on a level of thousands of renderers: selecting the model, letting go of it, the 3D view with a preview on, the UV quality mark and Baking's FBX Files list take less time.
+- Delete All Sidecars deletes all files in one pass.
+- For scripts: UvCanvasView.SpotMat, ShellOverlayMat, GetShellColorKey, GetUv0ShellMap, HoverWorldPos and GlDrawUvSpot(ox, oy, sz), UvToolContext.BoundaryEdgeCache, ShellColorKeyCache, Uv0ShellMapCache and ShellColorKeyCacheDirty, and PreviewShellData.shellBounds are obsolete. The two materials and shellBounds are always null now, HoverWorldPos is always zero, and the caches are no longer filled.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -773,6 +777,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Baking, Colours: a ramp whose gradient is set to Fixed gives the model bands with hard edges, as its field shows, and keeps the mode. Before, the model got a smooth blend and the field went back to Blend at the next selection. Perceptual Blend is not supported: the field goes back to Blend.
 - Baking, Colours: a new Noise fill or mask shows on a model whose vertices stand on whole metres, where it came out as one flat grey. Stacks already kept stay as they are.
 - Texture Packer: a texture saved into a folder of Assets that is a link to another place gets its import settings; a new normal map or mask there was imported with Unity's defaults.
+- The UV canvas: a double click of the middle button shows the whole layout, as in the 3D view.
+- The UV canvas: Fit and F frame an object where the Lightmap preview draws it.
+- The UV canvas: with Spot on, the marker stands on the island under the pointer in the Lightmap preview too.
+- The UV canvas is sharp on a display scaled to more than 100 % and on Retina.
+- The UV canvas: a level of thousands of meshes comes up bit by bit instead of holding the window for seconds.
+- The UV canvas no longer slows the editor down on a dense mesh while Albedo, Normal map, Gloss, Metalness or AO is chosen.
+- Scene preview UV islands and Lightmap: choosing one, or switching the LOD with it on, no longer holds the editor on a level; the meshes are prepared in the background and shown all together.
+- 3D view: with Pick on Vertex or Edge the pointer no longer sticks on a dense mesh.
+- 3D view: Holes no longer makes the window stutter on a model with thousands of open borders.
+- 3D view: Spot on a large level answers without waiting until every mesh has been read.
+- 3D view: the UV layer on the model shows another texture as soon as it is given to the material.
+- UV2 Transfer, LOD Gen and Collision: the source LOD chosen on one model was used for the next one selected. Its lightmap UV was laid out from LOD1, its collider was made from LOD1, and a model with one level could make no levels at all. Another model starts at LOD0 again.
+- The window: an Undo of Add LODGroup left it with no model while the save buttons still offered the meshes. It shows the model as it was before the LODGroup was made.
+- The window: selecting a part of the model already shown no longer stops the work of a tab behind the shown one.
+- Start: Show Its Meshes could stop work in flight or lose work that is not saved. It is off meanwhile and says why.
+- The bars over the canvas (Zoom, Fill, Exposure) moved when the canvas was dragged across them with the middle button. They take only a drag of the left button that began on them, and follow it to both ends.
+- Baking: during Overwrite FBX the preview came back on the meshes while their files were still being written, and the views kept showing the old values after the save.
+- A model mirrored on an axis could count as one piece in one tab and as two in another, with open edges along the seam, because -0 and 0 were taken as two positions. They are one everywhere now. Collision, Remesh & Bake and UV charts of such a model can come out differently.
+- The window: titles, lists, the guide and the Start tab take the right text colours when the editor's theme is switched, without a script reload.
+- The window: selecting another model tells a tab at work behind the shown one once, not twice, so Remesh & Bake and Baking no longer read a level's meshes twice, and a bake in Hierarchy Mode behind another tab goes on when a part of its root is clicked.
+- UV canvas: on a model of thousands of parts the UV quality mark no longer holds the editor while the pointer moves.
+- 3D view: on a level, Albedo, Normal, Gloss, Metalness, AO and Opacity below 100 % repaint faster, most of all with the Lightmap preview on.
+- UV canvas: the fill of a dense plane or terrain is ready sooner.
+- UV canvas, Pick and Holes: changing the model or its UVs on a level no longer holds the editor while the old previews are let go.
+- Baking: in Hierarchy Mode with thousands of meshes the FBX Files list no longer slows down every move of the pointer over the tab.
+- UV islands and Lightmap previews: saving the scene while a level's preview is still being made no longer puts preview meshes on the saved scene.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.

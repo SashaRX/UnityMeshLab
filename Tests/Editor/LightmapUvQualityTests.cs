@@ -339,6 +339,43 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // Asked ten times a second: the walk to LOD0's places is made only while a lower LOD is held against them.
+        [Test]
+        public void OnlyALowerLodIsRatedAnewWhenLod0Moves()
+        {
+            var mesh = QuadQualityMesh(false, 3);
+            var root = new GameObject("Model");
+            var branch = new GameObject("Branch");
+            var part = new GameObject("Part");
+            branch.transform.SetParent(root.transform, false);
+            part.transform.SetParent(branch.transform, false);
+            var hub = ScriptableObject.CreateInstance<UvToolHub>();
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            int Key() => (int)typeof(UvToolHub).GetMethod("UvQualityKey", flags).Invoke(hub, null);
+            try {
+                var ctx = hub.DiagnosticContext;
+                ctx.LodGroup = root.AddComponent<LODGroup>();
+                ctx.MeshEntries.Add(new MeshEntry { originalMesh = mesh, fbxMesh = mesh, lodIndex = 0, include = true,
+                    renderer = part.AddComponent<MeshRenderer>() });
+
+                ctx.PreviewLod = 0;
+                int own = Key();
+                branch.transform.localPosition += Vector3.up;
+                Assert.AreEqual(own, Key(), "LOD0 on the canvas is in the key with its own placement already");
+
+                ctx.PreviewLod = 1;
+                int held = Key();
+                Assert.AreEqual(held, Key());
+                branch.transform.localPosition += Vector3.up;
+                Assert.AreNotEqual(held, Key(), "LOD1 is held against LOD0 where it stands");
+            }
+            finally {
+                UnityEngine.Object.DestroyImmediate(hub);
+                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(mesh);
+            }
+        }
+
         [Test]
         public void FrozenForwardModelsExposeKnownDefectsWithoutChangingTheirOutputs()
         {

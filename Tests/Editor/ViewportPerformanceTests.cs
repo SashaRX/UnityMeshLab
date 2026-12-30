@@ -1,10 +1,13 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.MeshLab.Tests
@@ -32,10 +35,96 @@ namespace SashaRX.MeshLab.Tests
             }
             Assert.AreEqual(1, builds, "motion must not iterate over triangles or upload another mesh");
             var replacement = cache.Get(uv, triangles, "fill", 1, MeshTopology.Triangles, Build);
+            UiDestroyLater.DestroyAll();
             Assert.IsFalse(first, "colour/selection changes release the old batch");
             Assert.AreEqual(2, builds);
-            cache.Dispose();
+            cache.Dispose(); UiDestroyLater.DestroyAll();
             Assert.IsFalse(replacement, "topology changes and closing the canvas release GPU buffers");
+        }
+
+        [Test]
+        public void UvsOnAGridAreToldApartByTheirHashAndTheTwoZerosAreOneVertex()
+        {
+            const int side = 64;
+            var comparer = UvPreviewGeometry.VertexComparer.Instance;
+            var hashes = new HashSet<int>();
+            for (int y = 0; y < side; ++y)
+                for (int x = 0; x < side; ++x) hashes.Add(comparer.GetHashCode((new Vector2(x, y) / (side - 1), Color.red)));
+            Assert.Greater(hashes.Count, side * side * .99f);
+            var batch = new UvPreviewGeometry.Builder();
+            batch.SetColor(Color.red);
+            batch.Vertex(new Vector2(0f, 1f)); batch.Vertex(new Vector2(-0f, 1f)); batch.Vertex(new Vector2(1f, 0f));
+            batch.SetColor(Color.green); batch.Vertex(new Vector2(0f, 1f));
+            var mesh = batch.Upload(MeshTopology.Points);
+            try { Assert.AreEqual(3, mesh.vertexCount, "a UV is one vertex for each of its colours"); }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void MaterialFillLaysTheMeshOutWithItsOwnTextureCoordinatesAndColours()
+        {
+            var layout = new[] { new Vector2(0, 0), new Vector2(1, 0), new Vector2(1, .25f), new Vector2(0, .25f) };
+            var texture = new[] { Vector2.zero, new Vector2(3, 4) };
+            var colors = new[] { Color.red, Color.green, Color.blue, Color.black };
+            var fill = UvPreviewGeometry.MaterialFill.Build(layout, texture, colors, new[] {
+                (MeshTopology.Triangles, new[] { 0, 1, 2, 0, 2, 9, -1, 2, 3 }),
+                (MeshTopology.Quads, new[] { 3, 2, 1, 0 }),
+                (MeshTopology.Lines, new[] { 0, 1 }),
+            });
+            Assert.AreEqual(new Vector3(1, .75f, 0), fill.positions[2], "a batch stands with v upwards, as every layer does");
+            CollectionAssert.AreEqual(new[] { Vector2.zero, new Vector2(3, 4), Vector2.zero, Vector2.zero }, fill.uv);
+            CollectionAssert.AreEqual(colors, fill.colors);
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, fill.triangles[0], "a triangle with a corner that is no vertex is left out whole");
+            CollectionAssert.AreEqual(new[] { 3, 2, 1, 3, 1, 0 }, fill.triangles[1]);
+            Assert.IsEmpty(fill.triangles[2], "lines and points keep their slot and draw nothing");
+
+            var bare = UvPreviewGeometry.MaterialFill.Build(layout, null, null, Array.Empty<(MeshTopology, int[])>());
+            CollectionAssert.AreEqual(new Vector2[4], bare.uv);
+            Assert.That(bare.colors, Is.All.EqualTo(Color.white));
+        }
+
+        [Test]
+        public void MaterialFillIsKeptUntilTheTextureCoordinatesOrTheLayoutChange()
+        {
+            using var cache = new UvPreviewGeometry();
+            var layout = new[] { Vector2.zero, Vector2.right, Vector2.up };
+            var texture = new[] { Vector2.zero, Vector2.up, Vector2.right };
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } };
+            try {
+                var first = cache.GetMaterialFill(layout, mesh, texture, UvPreviewGeometry.Turn.Now);
+                Assert.AreSame(first, cache.GetMaterialFill(layout, mesh, texture, UvPreviewGeometry.Turn.Now));
+                Assert.AreEqual(1, first.subMeshCount);
+                var second = cache.GetMaterialFill(layout, mesh, (Vector2[])texture.Clone(), UvPreviewGeometry.Turn.Now);
+                UiDestroyLater.DestroyAll();
+                Assert.IsFalse(first, "new texture coordinates release the batch made of the old ones");
+                cache.InvalidateUv(layout); UiDestroyLater.DestroyAll();
+                Assert.IsFalse(second);
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [UnityTest]
+        public IEnumerator ALayerWaitingForItsTurnIsBuiltInTheUpdatesAndNotOnceItsUvsAreGone()
+        {
+            using var cache = new UvPreviewGeometry();
+            Vector2[] kept = { Vector2.zero, Vector2.right, Vector2.up }, dropped = { Vector2.zero, Vector2.up, Vector2.right };
+            int ready = 0, keptBuilds = 0, droppedBuilds = 0;
+            cache.Ready = () => ++ready;
+            Mesh Get(Vector2[] uv, Action onBuild) => cache.Get(uv, uv, "wire", 0, MeshTopology.Triangles, batch => {
+                onBuild();
+                foreach (var point in uv) batch.Vertex(point);
+            }, UvPreviewGeometry.Turn.Update);
+            Assert.IsNull(Get(kept, () => ++keptBuilds));
+            Assert.IsNull(Get(dropped, () => ++droppedBuilds));
+            Assert.IsTrue(cache.Building);
+            Assert.AreEqual(0, keptBuilds, "nothing is built within the call");
+            cache.InvalidateUv(dropped);
+            double deadline = EditorApplication.timeSinceStartup + 10;
+            while (cache.Building && EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(Get(kept, () => ++keptBuilds));
+            Assert.AreEqual(1, keptBuilds); Assert.AreEqual(0, droppedBuilds);
+            Assert.AreEqual(1, ready, "layers built in one turn are told of once");
+            Assert.Greater(cache.Generation, 0);
         }
 
         [Test]
@@ -139,7 +228,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.Greater(Render(() => canvas.GlFillValidationOverlay(0, 0, 32, uv, triangles, 1, 3, mirrored)).r, .05f,
                     "ticked, a mirrored face is painted");
                 canvas.ValidationFilterMask = TransferValidator.TriIssue.None;
-                ctx.UvBoundaryEdgeCache[(long)mesh.SessionId() << 8] = UvTopology.UvBoundaryEdgePairs(mesh, 0);
+                ctx.UvBoundaryEdgeCache[(long)mesh.SessionId() << 8] = UvTopology.UvBoundaryEdgePairs(mesh.vertices, mesh.uv, mesh.triangles);
                 Render(() => canvas.GlUvBoundary(ctx, 0, 0, 32, mesh, uv, triangles, 3));
                 int boundaryPixels = 0;
                 foreach (var pixel in pixels.GetPixels()) if (pixel.r > .1f) ++boundaryPixels;

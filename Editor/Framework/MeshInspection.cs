@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
@@ -15,16 +16,11 @@ namespace SashaRX.MeshLab
         readonly Dictionary<int, Mesh> copies = new Dictionary<int, Mesh>();
         readonly Dictionary<int, string> reports = new Dictionary<int, string>();
         readonly Dictionary<int, int> supportedModes = new Dictionary<int, int>();
-        sealed class PickData
-        {
-            public Vector3[] vertices;
-            public int[] triangles;
-            public TriangleBvh bvh;
-        }
         readonly Dictionary<int, PickData> bvhs = new Dictionary<int, PickData>();
-        readonly List<Vector3> pickPositions = new List<Vector3>();
-        readonly List<int> pickTriangles = new List<int>();
-        readonly List<int> pickSubmeshTriangles = new List<int>();
+        // The triangles a pick reads and builds a tree of in the call it is asked in: a few milliseconds. Past them the
+        // tree is built on a worker and the pick answered when it stands.
+        internal const int PickTrianglesAtOnce = 4096;
+        readonly PreviewWork<PickData> pickWork = new PreviewWork<PickData>("Inspect");
 
         // The model's meshes (every LOD, not only the one shown): their copies outlive a LOD switch, and the ones not
         // copied yet are copied ahead, a mesh a step in the preview budget, so a switch finds them made. By source id.
@@ -229,49 +225,163 @@ namespace SashaRX.MeshLab
             }
         }
 
-        public bool Pick(IReadOnlyList<MeshViewport3D.Item> items, Vector3 origin, Vector3 direction, out int itemIndex)
+        // A mesh as a pick read it, with the tree of its triangles.
+        sealed class PickData
         {
-            itemIndex = -1; float nearest = float.MaxValue;
+            readonly Vector3[] vertices;
+            readonly int[] triangles;
+            TriangleBvh bvh;
+
+            public PickData(Mesh mesh) { vertices = mesh.vertices; triangles = mesh.triangles; }
+
+            /// <summary>This read with its tree, or the one read before when the mesh holds the same: a mesh may be edited in
+            /// place with nothing said of it, so what it holds is compared. Safe on a worker.</summary>
+            public PickData Built(PickData known, CancellationToken token)
+            {
+                if (known != null && Same(known.vertices, vertices) && Same(known.triangles, triangles)) return known;
+                bvh = new TriangleBvh(vertices, triangles, token);
+                return this;
+            }
+
+            public TriangleBvh.RayHit Raycast(Vector3 origin, Vector3 direction) => bvh.Raycast(origin, direction, float.MaxValue);
+
+            static bool Same<T>(T[] previous, T[] current)
+            {
+                if (previous.Length != current.Length) return false;
+                var comparer = EqualityComparer<T>.Default;
+                for (int i = 0; i < previous.Length; ++i)
+                    if (!comparer.Equals(previous[i], current[i])) return false;
+                return true;
+            }
+        }
+
+        // An item whose box the ray enters, with the ray in the frame of its mesh. The direction is not normalised there, so
+        // a distance along it is the one along the ray itself.
+        readonly struct PickCrossing
+        {
+            public readonly int item;
+            public readonly Mesh mesh;
+            public readonly Vector3 origin, direction;
+            public readonly float enter;
+
+            public PickCrossing(int item, Mesh mesh, Vector3 origin, Vector3 direction, float enter)
+            {
+                this.item = item; this.mesh = mesh; this.origin = origin; this.direction = direction; this.enter = enter;
+            }
+        }
+
+        // A pick on its way through the items the ray enters, in the order it enters them.
+        sealed class PickSearch
+        {
+            readonly List<PickCrossing> crossings;
+            int next;
+            float nearest = float.MaxValue;
+
+            public PickSearch(List<PickCrossing> crossings)
+            {
+                this.crossings = crossings;
+                crossings.Sort((a, b) => {
+                    int order = a.enter.CompareTo(b.enter);
+                    return order != 0 ? order : a.item.CompareTo(b.item);
+                });
+            }
+
+            /// <summary>The item met first of those looked at, -1 while there is none, and its mesh.</summary>
+            public int Found { get; private set; } = -1;
+            public Mesh FoundMesh { get; private set; }
+
+            /// <summary>The next mesh to look at; null when no mesh left can be nearer than the one found.</summary>
+            public Mesh Next()
+            {
+                while (next < crossings.Count && !crossings[next].mesh) ++next;
+                return next < crossings.Count && crossings[next].enter < nearest ? crossings[next].mesh : null;
+            }
+
+            /// <summary>Looks at the next mesh through what was read of it.</summary>
+            public void Meet(PickData data)
+            {
+                var crossing = crossings[next++];
+                var hit = data.Raycast(crossing.origin, crossing.direction);
+                if (hit.triangleIndex < 0 || hit.t >= nearest) return;
+                nearest = hit.t; Found = crossing.item; FoundMesh = crossing.mesh;
+            }
+        }
+
+        /// <summary>
+        /// The item whose surface the ray meets first; false when there is none. Where a dense mesh stands in the ray's way
+        /// and the caller takes the answer <paramref name="later"/>, its tree is built on a worker: false then, and later is
+        /// told the item once it is found, unless the items are others by that time. Without later every answer is given in
+        /// the call. A new pick takes the place of one that waits.
+        /// </summary>
+        public bool Pick(IReadOnlyList<MeshViewport3D.Item> items, Vector3 origin, Vector3 direction, out int itemIndex, Action<int> later = null)
+        {
+            pickWork.Cancel();
+            var crossings = new List<PickCrossing>();
             for (int i = 0; i < items.Count; ++i) {
                 var mesh = items[i].mesh;
-                if (!mesh || items[i].WireOnly || !SubmeshTopology.OnlyFaces(mesh)) continue;
-                int id = mesh.SessionId();
-                ReadPickGeometry(mesh);
-                if (!bvhs.TryGetValue(id, out var data) || !SameValues(data.vertices, pickPositions) || !SameValues(data.triangles, pickTriangles))
-                    bvhs[id] = data = BuildPickData();
+                if (!mesh || items[i].WireOnly) continue;
                 var inverse = items[i].matrix.inverse;
-                var hit = data.bvh.Raycast(inverse.MultiplyPoint3x4(origin), inverse.MultiplyVector(direction), float.MaxValue);
-                // Keep the local direction unnormalised: t remains the world ray parameter.
-                if (hit.triangleIndex < 0 || hit.t >= nearest) continue;
-                nearest = hit.t; itemIndex = i;
+                Vector3 from = inverse.MultiplyPoint3x4(origin), along = inverse.MultiplyVector(direction);
+                if (Enters(mesh.bounds, from, along, out float enter) && OnlyFaces(mesh))
+                    crossings.Add(new PickCrossing(i, mesh, from, along, enter));
             }
+            var search = new PickSearch(crossings);
+            Action<PickSearch> answer = null;
+            if (later != null)
+                answer = done => {
+                    if (done.Found >= 0 && done.Found < items.Count && items[done.Found].mesh == done.FoundMesh) later(done.Found);
+                };
+            itemIndex = Finish(search, answer) ? search.Found : -1;
             return itemIndex >= 0;
         }
 
-        void ReadPickGeometry(Mesh mesh)
+        // Goes on with a pick: true when it is over, false while it waits for the tree of a dense mesh, its answer given then.
+        bool Finish(PickSearch search, Action<PickSearch> answer)
         {
-            mesh.GetVertices(pickPositions);
-            pickTriangles.Clear();
-            for (int sub = 0; sub < mesh.subMeshCount; ++sub) {
-                mesh.GetTriangles(pickSubmeshTriangles, sub);
-                pickTriangles.AddRange(pickSubmeshTriangles);
+            long left = PickTrianglesAtOnce;
+            for (var mesh = search.Next(); mesh; mesh = search.Next()) {
+                left -= TriangleCount(mesh);
+                if (left < 0 && answer != null) { ReadLater(mesh, search, answer); return false; }
+                search.Meet(Remember(mesh, new PickData(mesh).Built(KnownOf(mesh), default)));
             }
-        }
-
-        PickData BuildPickData()
-        {
-            var vertices = pickPositions.ToArray();
-            var triangles = pickTriangles.ToArray();
-            return new PickData { vertices = vertices, triangles = triangles, bvh = new TriangleBvh(vertices, triangles) };
-        }
-
-        static bool SameValues<T>(T[] previous, List<T> current)
-        {
-            if (previous.Length != current.Count) return false;
-            var comparer = EqualityComparer<T>.Default;
-            for (int i = 0; i < previous.Length; ++i)
-                if (!comparer.Equals(previous[i], current[i])) return false;
             return true;
+        }
+
+        void ReadLater(Mesh mesh, PickSearch search, Action<PickSearch> answer)
+        {
+            pickWork.Enqueue(() => {
+                if (!mesh) throw new OperationCanceledException();
+                var read = new PickData(mesh); var known = KnownOf(mesh);
+                return token => read.Built(known, token);
+            }, data => {
+                search.Meet(mesh ? Remember(mesh, data) : data);
+                if (Finish(search, answer)) answer(search);
+            });
+        }
+
+        PickData KnownOf(Mesh mesh) => bvhs.TryGetValue(mesh.SessionId(), out var data) ? data : null;
+        PickData Remember(Mesh mesh, PickData data) => bvhs[mesh.SessionId()] = data;
+
+        /// <summary>
+        /// Whether the ray enters the box, and where, in the measure of its own direction as TriangleBvh.Raycast counts it:
+        /// a direction carried into a mesh's frame and not normalised there counts as it did before. The box is taken a
+        /// little larger, so that rounding leaves out no triangle lying in one of its sides.
+        /// </summary>
+        internal static bool Enters(Bounds box, Vector3 origin, Vector3 direction, out float enter)
+        {
+            enter = 0; float leave = float.MaxValue;
+            Vector3 centre = box.center - origin, reach = box.extents;
+            float slack = 1e-5f * (box.center.magnitude + reach.magnitude);
+            for (int axis = 0; axis < 3; ++axis) {
+                float near = centre[axis] - reach[axis] - slack, far = centre[axis] + reach[axis] + slack;
+                if (Mathf.Abs(direction[axis]) < 1e-30f) {
+                    if (near > 0 || far < 0) return false;
+                    continue;
+                }
+                near /= direction[axis]; far /= direction[axis];
+                enter = Mathf.Max(enter, Mathf.Min(near, far)); leave = Mathf.Min(leave, Mathf.Max(near, far));
+            }
+            return enter <= leave;
         }
 
         internal static bool HasOnlyTriangles(Mesh mesh)
@@ -348,6 +458,7 @@ namespace SashaRX.MeshLab
         {
             VertexChannels.Changed -= Invalidate; VertexChannels.ManyChanged -= invalidateMany;
             aheadWork?.Cancel(); ahead.Clear(); kept.Clear(); keptMeshes.Clear();
+            pickWork.Dispose();
             Clear();
         }
     }

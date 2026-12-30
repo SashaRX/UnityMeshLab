@@ -1,5 +1,17 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## The weld by position takes -0 and +0 as one coordinate — 2026-12-24
+
+`MeshGeometry.WeldPositions` told -0 from +0 on a small mesh and on any mesh that held a -0, while the weld of the island
+fill in 3D, the pieces of LOD Gen, the elements of Vertex Paint and the reference charts of UV2 Transfer
+(`ExactVector3Comparer`) and the plugin's remap for large meshes took them as one. A mesh mirrored on an axis holds -0 on
+one side of its seam and +0 on the other: the shared weld left the seam open there, the others did not.
+
+Now every weld by position has the one rule. What can change is what is made from a mesh that holds both zeros at one
+place: its open edges, chart topology and merged charts (`UvTopology`, `UvChartMerge`, `UvChartRelax`), closed parts and
+their collision, and the remesh of it. A mesh without a -0 gives the same slots as before, and one with a -0 may now take
+the plugin's remap. Not measured: the furniture corpus has not been run with this change.
+
 ## Hierarchical UV2: islands the deepest LOD lacks, islands past their chart, tubes away from the origin — 2026-12-25
 
 A review of the two entries below, with the same kind of harness (stages C to E3 run outside Unity

@@ -712,6 +712,75 @@ namespace SashaRX.MeshLab.Tests
             finally { window.Close(); }
         }
 
+        // The canvas above it moves with the middle button and takes no control of the mouse: its drag passes over the bar.
+        [Test]
+        public void AToolbarsBarIsDraggedOnlyFromAPressOfTheLeftButtonOnIt()
+        {
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore("IMGUI mouse input requires a graphics device; run without -nographics.");
+            var window = ScriptableObject.CreateInstance<TexturePackingDropTestWindow>();
+            float value = 1.5f;
+            int left = 0, hot = 0;
+            Rect bar = default;
+            Vector2 heard = default;
+            window.HandleEvent = () =>
+            {
+                GUILayout.Space(40f);
+                UiToolbar.Bar(ref value, 0f, 2f, "Exposure", "Exposure", "What it does.", 100f, Color.grey);
+                var e = Event.current;
+                hot = GUIUtility.hotControl;
+                if (e.type == EventType.MouseDrag) left++;
+                if (e.type != EventType.MouseMove) return;
+                bar = GUILayoutUtility.GetLastRect();
+                heard = e.mousePosition;
+            };
+            try
+            {
+                window.wantsMouseMove = true;
+                window.ShowUtility();
+                Vector2 frame = Vector2.zero;
+                void Send(EventType type, Vector2 at, int button = 0)
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = at + frame, button = button, clickCount = type == EventType.MouseDown ? 1 : 0 });
+                    Assert.IsNull(window.Failure);
+                }
+
+                // Where the bar is, and how far the window's own frame moves a position on its way to it.
+                var sent = new Vector2(150f, 100f);
+                Send(EventType.MouseMove, sent);
+                Assert.Greater(bar.width, 0f, "the bar was drawn");
+                frame = sent - heard;
+                Vector2 quarter = new Vector2(bar.x + bar.width * .25f, bar.center.y);
+
+                Send(EventType.MouseDrag, quarter, 2);
+                Assert.AreEqual(1.5f, value, "a drag that began elsewhere");
+                Assert.AreEqual(1, left, "it is left to what it began on");
+                foreach (int button in new[] { 1, 2 })
+                {
+                    Send(EventType.MouseDown, quarter, button);
+                    Send(EventType.MouseDrag, quarter, button);
+                    Send(EventType.MouseUp, quarter, button);
+                    Assert.AreEqual(1.5f, value, "another button");
+                }
+
+                Send(EventType.MouseDown, quarter);
+                Assert.AreEqual(.5f, value, .02f, "a quarter of 2");
+                Send(EventType.MouseDrag, new Vector2(bar.xMax + 30f, bar.yMax + 40f));
+                Assert.AreEqual(2f, value, "past its right end and off its strip");
+                Send(EventType.MouseDrag, new Vector2(bar.x - 30f, bar.y - 20f));
+                Assert.AreEqual(0f, value, "past its left end");
+                Send(EventType.MouseUp, new Vector2(bar.x - 30f, bar.y - 20f));
+                Assert.AreEqual(0, hot, "let go wherever the pointer is");
+                Send(EventType.MouseDrag, quarter);
+                Assert.AreEqual(0f, value, "the drag is over");
+            }
+            finally
+            {
+                GUIUtility.hotControl = 0;
+                window.Close();
+            }
+        }
+
         [Test]
         public void WhatAListIsOrderedByIsKeptWithATabsPreferences()
         {

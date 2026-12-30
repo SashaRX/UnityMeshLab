@@ -194,6 +194,7 @@ namespace SashaRX.MeshLab
 
             drawing = true;
             usedBlocks = 0;
+            readChannels.Clear();
             lineRibbons.Repaint = RequestRepaint;
             lineRibbons.Prune();
             pointSprites.Prune();
@@ -290,7 +291,7 @@ namespace SashaRX.MeshLab
                     int sub = Mathf.Min(slot, mesh.subMeshCount - 1);
                     var source = item.materials != null && slot < item.materials.Length ? item.materials[slot] : null;
                     var block = Block();
-                    MaterialChannelPreview.Read(source, mode).Apply(block);
+                    ReadChannel(source, mode).Apply(block);
                     block.SetFloat("_Opacity", Mathf.Clamp01(SurfaceOpacity));
                     var template = SurfaceOpacity < .999f ? translucentChannels : materialChannels;
                     int layer = Mathf.Max(0, slot - mesh.subMeshCount + 1);
@@ -307,13 +308,13 @@ namespace SashaRX.MeshLab
                     var material = item.materials != null && slot < item.materials.Length ? item.materials[slot] : null;
                     // A preview's colours are drawn as they are, without light, as its material draws them.
                     var block = SurfaceBlock(shown, mode != Shading.Shaded || worn);
-                    var albedo = MaterialChannelPreview.Read(material, Shading.Albedo);
+                    var albedo = ReadChannel(material, Shading.Albedo);
                     Color tint = mode == Shading.Shaded ? albedo.tint : Color.white;
                     tint.a = Mathf.Clamp01(SurfaceOpacity) * (mode == Shading.Shaded && MaterialChannelPreview.UsesSurfaceAlpha(material) ? albedo.tint.a : 1);
                     block.SetColor(ColorId, tint);
                     bool vertexColors = mode != Shading.Shaded || worn || (material && material.HasProperty("_UseVertexColor") && material.GetFloat("_UseVertexColor") > .5f);
                     block.SetFloat(UseVertexColorId, vertexColors ? 1 : 0);
-                    Texture texture = BindSurfaceTexture(material,block);
+                    Texture texture = BindSurfaceTexture(material, block, albedo);
                     block.SetFloat("_UseTexture", mode == Shading.Shaded && texture ? 1 : 0);
                     int layer = Mathf.Max(0, slot - shown.subMeshCount + 1);
                     utility.DrawMesh(shown, item.matrix, LayerMaterial(translucentSurface, layer), sub, block);
@@ -391,9 +392,24 @@ namespace SashaRX.MeshLab
             if (usedBlocks == frameBlocks.Count) frameBlocks.Add(new MaterialPropertyBlock());
             var block = frameBlocks[usedBlocks++]; block.Clear(); return block;
         }
-        internal static Texture BindSurfaceTexture(Material material, MaterialPropertyBlock block)
+
+        // The channels of the materials drawn in this frame: thousands of items share a few materials, and one is read from
+        // its shader by name. The next frame reads them again, so an edit in the Inspector is seen.
+        readonly Dictionary<(Material material, Shading mode), MaterialChannelPreview.Data> readChannels =
+            new Dictionary<(Material, Shading), MaterialChannelPreview.Data>();
+
+        MaterialChannelPreview.Data ReadChannel(Material material, Shading mode)
         {
-            var albedo = MaterialChannelPreview.Read(material, Shading.Albedo);
+            if (!readChannels.TryGetValue((material, mode), out var data))
+                readChannels[(material, mode)] = data = MaterialChannelPreview.Read(material, mode);
+            return data;
+        }
+
+        internal static Texture BindSurfaceTexture(Material material, MaterialPropertyBlock block)
+            => BindSurfaceTexture(material, block, MaterialChannelPreview.Read(material, Shading.Albedo));
+
+        static Texture BindSurfaceTexture(Material material, MaterialPropertyBlock block, in MaterialChannelPreview.Data albedo)
+        {
             block.SetVector("_UvScaleOffset", albedo.transform);
             block.SetTexture(MainTextureProperty, albedo.texture ? albedo.texture : Texture2D.whiteTexture);
             block.SetFloat("_UseTextureAlpha", MaterialChannelPreview.UsesSurfaceAlpha(material) ? 1 : 0);
@@ -518,17 +534,81 @@ namespace SashaRX.MeshLab
             utility.DrawMesh(mesh, matrix, !XRay ? pointDots : under ? pointDotsUnder : pointDotsXRay, 0, block);
         }
 
-        internal bool TryProject(Vector3 world, out Vector2 gui, out float depth)
+        /// <summary>The camera and the rectangle of the last event as plain numbers, for asking where many points of one space
+        /// stand in the view: a point costs a few multiplications, the camera's rotation is worked out once.</summary>
+        internal readonly struct Projector
         {
-            var rotation = OrbitRotation();
-            var local = Quaternion.Inverse(rotation) * (world - (pivot - rotation * Vector3.forward * distance));
-            depth = local.z; gui = default;
-            if (depth <= 0 || currentRect.height <= 0 || currentRect.width <= 0) return false;
-            float half = Mathf.Tan(15f * Mathf.Deg2Rad) * (ViewProjection == Projection.Perspective ? depth : distance);
-            gui = new Vector2(currentRect.center.x + local.x / half * currentRect.height * .5f,
-                currentRect.center.y - local.y / half * currentRect.height * .5f);
-            return true;
+            readonly Vector3 right, up, forward, offset;   // the point's space to the camera's, row by row
+            readonly Vector2 centre;
+            readonly float scale;   // pixels of a unit, at a depth of one in perspective
+            readonly bool perspective;
+
+            internal Projector(Quaternion rotation, Vector3 origin, Rect rect, bool perspective, float distance)
+            {
+                right = rotation * Vector3.right; up = rotation * Vector3.up; forward = rotation * Vector3.forward;
+                offset = -new Vector3(Vector3.Dot(right, origin), Vector3.Dot(up, origin), Vector3.Dot(forward, origin));
+                centre = rect.center;
+                this.perspective = perspective;
+                float half = Mathf.Tan(15f * Mathf.Deg2Rad) * (perspective ? 1f : distance);
+                scale = rect.height <= 0 || rect.width <= 0 ? 0f : rect.height * .5f / half;
+            }
+
+            Projector(in Projector world, Matrix4x4 matrix)
+            {
+                this = world;
+                Vector3 x = matrix.GetColumn(0), y = matrix.GetColumn(1), z = matrix.GetColumn(2), at = matrix.GetColumn(3);
+                right = new Vector3(Vector3.Dot(world.right, x), Vector3.Dot(world.right, y), Vector3.Dot(world.right, z));
+                up = new Vector3(Vector3.Dot(world.up, x), Vector3.Dot(world.up, y), Vector3.Dot(world.up, z));
+                forward = new Vector3(Vector3.Dot(world.forward, x), Vector3.Dot(world.forward, y), Vector3.Dot(world.forward, z));
+                offset += new Vector3(Vector3.Dot(world.right, at), Vector3.Dot(world.up, at), Vector3.Dot(world.forward, at));
+            }
+
+            /// <summary>This projector, a world space one, for the points of an object placed by <paramref name="matrix"/>.</summary>
+            internal Projector Of(Matrix4x4 matrix) => new Projector(this, matrix);
+
+            internal bool TryProject(Vector3 point, out Vector2 gui, out float depth)
+            {
+                depth = Vector3.Dot(forward, point) + offset.z;
+                gui = default;
+                if (depth <= 0 || scale <= 0) return false;
+                float size = perspective ? scale / depth : scale;
+                gui = new Vector2(centre.x + (Vector3.Dot(right, point) + offset.x) * size, centre.y - (Vector3.Dot(up, point) + offset.y) * size);
+                return true;
+            }
+
+            /// <summary>False where nothing within the bounds can stand within <paramref name="reach"/> pixels of a place in the
+            /// view. Bounds that reach behind the camera have no outline to judge by and may.</summary>
+            internal bool MayReach(Bounds bounds, Vector2 place, float reach)
+            {
+                Vector2 low = Vector2.positiveInfinity, high = Vector2.negativeInfinity;
+                for (int corner = 0; corner < 8; ++corner) {
+                    var sign = new Vector3((corner & 1) == 0 ? -1 : 1, (corner & 2) == 0 ? -1 : 1, (corner & 4) == 0 ? -1 : 1);
+                    if (!TryProject(bounds.center + Vector3.Scale(bounds.extents, sign), out var at, out _)) return true;
+                    low = Vector2.Min(low, at); high = Vector2.Max(high, at);
+                }
+                return !(place.x < low.x - reach || place.x > high.x + reach || place.y < low.y - reach || place.y > high.y + reach);
+            }
+
+            /// <summary>Whether every point stands where the other projector puts it, to the last digit.</summary>
+            internal bool Same(in Projector other) => Values.Equals(other.Values);
+
+            (Vector3, Vector3, Vector3, Vector3, Vector2, float, bool) Values => (right, up, forward, offset, centre, scale, perspective);
         }
+
+        Projector projector;
+        (Vector3 pivot, Vector2 orbit, float distance, Projection projection, UpAxis up, Rect rect) projectorView;
+
+        /// <summary>The projector of world space for the camera as it stands and the last event's rectangle.</summary>
+        internal Projector WorldProjector()
+        {
+            var view = (pivot, orbit, distance, ViewProjection, Up, currentRect);
+            if (projectorView.Equals(view)) return projector;
+            var rotation = OrbitRotation();
+            projectorView = view;
+            return projector = new Projector(rotation, pivot - rotation * Vector3.forward * distance, currentRect, ViewProjection == Projection.Perspective, distance);
+        }
+
+        internal bool TryProject(Vector3 world, out Vector2 gui, out float depth) => WorldProjector().TryProject(world, out gui, out depth);
 
         /// <summary>The same for many points at once: the camera's numbers read once, for a search over all of a mesh's vertices.
         /// Of a rect that was drawn: before the first one nothing is near anything.</summary>

@@ -93,7 +93,7 @@ namespace SashaRX.MeshLab.Tests
 
             CollectionAssert.AreEqual(new[] { "Prefab instance", "Prefab" }, Kinds(chain));
             CollectionAssert.AreEqual(new[] { null, Folder + "/Barrier.prefab" }, Paths(chain));
-            Assert.AreSame(chain.BasePrefab, chain.NearestPrefab);
+            Assert.AreSame(chain.Links[1], chain.NearestPrefab);
         }
 
         [Test]
@@ -106,7 +106,6 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(new[] { "Prefab instance", "Variant", "Variant", "Prefab" }, Kinds(chain));
             CollectionAssert.AreEqual(new[] { null, Folder + "/Barrier_Red_Dirty.prefab", Folder + "/Barrier_Red.prefab", Folder + "/Barrier.prefab" }, Paths(chain));
             Assert.AreEqual(Folder + "/Barrier_Red_Dirty.prefab", chain.NearestPrefab.AssetPath, "The nearest prefab is the one the instance is made from.");
-            Assert.AreEqual(Folder + "/Barrier.prefab", chain.BasePrefab.AssetPath);
         }
 
         [Test]

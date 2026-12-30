@@ -143,9 +143,6 @@ namespace SashaRX.MeshLab
         /// <summary>The prefab closest to the selection: the variant it is an instance of, or the base prefab; null when none.</summary>
         internal EditTargetLink NearestPrefab => Links.FirstOrDefault(l => l.Level == EditLevel.Prefab);
 
-        /// <summary>The base prefab: the last prefab level, not a variant; null when the chain has only variants of a model or no prefab.</summary>
-        internal EditTargetLink BasePrefab => Links.LastOrDefault(l => l.Level == EditLevel.Prefab && !l.Variant);
-
         /// <summary>The chain by its names alone, for a line that has to fit a column: "Barrier → Barrier_Red.prefab → Barrier.fbx".</summary>
         internal string Names => string.Join(" → ", Links.Select(l => l.Name));
 

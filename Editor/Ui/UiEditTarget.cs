@@ -13,11 +13,11 @@ namespace SashaRX.MeshLab
         internal const string FoldKey = "Hub.EditTarget";
         internal const string Title = "Target";
 
-        static GUIStyle nameStyle, changedStyle;
+        static readonly UiStyle nameStyle = new UiStyle(() => new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip });
+        static GUIStyle NameStyle => nameStyle.Value;
 
-        static GUIStyle NameStyle => nameStyle ?? (nameStyle = new GUIStyle(EditorStyles.label) { clipping = TextClipping.Clip });
-
-        static GUIStyle ChangedStyle => changedStyle ?? (changedStyle = new GUIStyle(EditorStyles.boldLabel) { clipping = TextClipping.Clip });
+        static readonly UiStyle changedStyle = new UiStyle(() => new GUIStyle(EditorStyles.boldLabel) { clipping = TextClipping.Clip });
+        static GUIStyle ChangedStyle => changedStyle.Value;
 
         /// <summary>
         /// The chain under its fold. <paramref name="changed"/>, when given, is the level the tab's

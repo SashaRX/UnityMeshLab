@@ -3126,8 +3126,7 @@ namespace SashaRX.MeshLab
             canvas.HoverHitValid = TryRaycastPreview(ray, out var hit);
             if (canvas.HoverHitValid)
             {
-                canvas.HoverWorldPos = hit.worldPos;
-                canvas.UvSpot = hit.uv;
+                canvas.UvSpot = hit.uv; canvas.HoverHitEntry = hit.meshEntry;
                 canvas.HoveredShellId = hit.shellId;
                 sceneSpotCachedEntry = hit.meshEntry;
             }
@@ -3297,7 +3296,6 @@ namespace SashaRX.MeshLab
         struct SceneHit
         {
             public float distance;
-            public Vector3 worldPos;
             public Vector2 uv;
             public int shellId;
             public MeshEntry meshEntry;
@@ -3348,7 +3346,6 @@ namespace SashaRX.MeshLab
             if (i0 >= uv.Length || i1 >= uv.Length || i2 >= uv.Length) return false;
 
             bestHit.distance = hit.t;
-            bestHit.worldPos = ray.origin + ray.direction * hit.t;
             bestHit.uv = uv[i0] * hit.barycentric.x + uv[i1] * hit.barycentric.y + uv[i2] * hit.barycentric.z;
             bestHit.shellId = islands != null && islands.faceToShell.TryGetValue(hit.triangleIndex, out int shell) ? shell : -1;
             bestHit.meshEntry = entry;

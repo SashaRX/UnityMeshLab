@@ -96,7 +96,7 @@ namespace SashaRX.MeshLab
         }
 
         Mesh Batch(Vector2[] uv, FindingShape shape, string kind, object state, MeshTopology topology, int corners, Action<UvPreviewGeometry.Builder> build)
-            => corners == 0 ? null : layouts.Get(uv, shape, kind, state, topology, build, corners > UvAtOnce);
+            => corners == 0 ? null : layouts.Get(uv, shape, kind, state, topology, build, corners > UvAtOnce ? UvPreviewGeometry.Turn.Worker : UvPreviewGeometry.Turn.Now);
 
         static void AddSegments(UvPreviewGeometry.Builder build, FindingShape shape, Vector2[] uv)
         {

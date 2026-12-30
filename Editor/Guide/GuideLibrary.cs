@@ -218,13 +218,6 @@ namespace SashaRX.MeshLab
             return books[of] = task.IsFaulted ? new GuideBook(Array.Empty<GuidePage>()) : task.Result;
         }
 
-        /// <summary>Drops what was read: the next look reads the files again (they were edited while the window is open).</summary>
-        internal static void Forget()
-        {
-            books.Clear();
-            reading.Clear();
-        }
-
         /// <summary>The guide's folder on disk; null when the package was copied into the project's Assets.</summary>
         internal static string Root
         {

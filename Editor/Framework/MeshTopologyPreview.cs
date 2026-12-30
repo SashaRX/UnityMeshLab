@@ -30,24 +30,62 @@ namespace SashaRX.MeshLab
             internal Mesh boundaries, defects;
             internal Mesh vertices;
             internal bool pointsRequested;
-            internal readonly PreviewWork<PointData> pointsWork = new PreviewWork<PointData>("[3D] Vertex preview");
+            internal readonly PreviewWork<PreviewPoints.Data> pointsWork = new PreviewWork<PreviewPoints.Data>("[3D] Vertex preview");
             internal readonly PreviewWork<ViewportTopology> work = new PreviewWork<ViewportTopology>("[3D] Hole search");
             public void Dispose()
             {
                 work.Dispose();
                 pointsWork.Dispose();
-                if (boundaries) Object.DestroyImmediate(boundaries);
-                if (defects) Object.DestroyImmediate(defects);
-                if (vertices) Object.DestroyImmediate(vertices);
+                // A level holds thousands of sources: the meshes go a few a tick.
+                UiDestroyLater.Destroy(boundaries);
+                UiDestroyLater.Destroy(defects);
+                UiDestroyLater.Destroy(vertices);
             }
         }
-        sealed class PointData { internal Vector3[] positions; internal Vector2[] corners; internal int[] indices; }
         readonly Dictionary<Mesh, Cache> caches = new Dictionary<Mesh, Cache>();
+
+        // Where a shown object's vertices stand in the view, each worked out when it is first asked for: the ends of an edge
+        // are shared by its neighbours, and moves of the pointer come many to one move of the camera.
+        sealed class ScreenPlaces
+        {
+            internal readonly ViewportTopology data;
+            internal readonly MeshViewport3D.Projector projector;
+            readonly Vector2[] places;
+            readonly bool[] asked, inFront;
+
+            internal ScreenPlaces(ViewportTopology data, in MeshViewport3D.Projector projector)
+            {
+                this.data = data; this.projector = projector;
+                int count = data.positions.Length;
+                places = new Vector2[count]; asked = new bool[count]; inFront = new bool[count];
+            }
+
+            internal bool TryGet(int vertex, out Vector2 place)
+            {
+                if (!asked[vertex]) {
+                    asked[vertex] = true;
+                    inFront[vertex] = projector.TryProject(data.positions[vertex], out places[vertex], out _);
+                }
+                place = places[vertex];
+                return inFront[vertex];
+            }
+        }
+        readonly Dictionary<int, ScreenPlaces> screenPlaces = new Dictionary<int, ScreenPlaces>();   // by the item's place in the list
+
+        /// <summary>How far from the pointer an edge or a vertex is picked, in pixels.</summary>
+        internal const float PickReach = 10f;
         Hit hover, selected;
         Mesh hoverFace, selectedFace;
         string search = "";
         int selectedRim = -1;
+        // The Holes list, a label for all of the boundaries and one for each shown, with what each stands for and what the
+        // list was made of. The labels are not made again while that stands: open leaf cards are a boundary each, tens of
+        // thousands of them on one model, and the row is drawn on every event.
         readonly List<(Mesh mesh, int item, int rim)> shownRims = new List<(Mesh, int, int)>();
+        readonly List<(Mesh mesh, ViewportTopology data)> rimSources = new List<(Mesh, ViewportTopology)>();
+        string rimSearch;
+        GUIContent[] rimLabels = Array.Empty<GUIContent>();
+        int rimDefects;
         internal MeshTopologyPreview() { VertexChannels.Changed += InvalidateMesh; VertexChannels.ManyChanged += InvalidateMeshes; }
         internal bool Active => Mode != Element.Off || ShowHoles;
 
@@ -84,7 +122,7 @@ namespace SashaRX.MeshLab
             foreach (var mesh in caches.Keys.Where(m => !m || !active.Contains(m)).ToArray()) InvalidateMesh(mesh);
             if (selected.mesh && !MatchesCurrentItem(selected,items)) selected = default;
             if (hover.mesh && !MatchesCurrentItem(hover,items)) hover = default;
-            if (!Active) return;
+            if (!Active) { screenPlaces.Clear(); return; }
             foreach (var item in items) {
                 var mesh = item.mesh;
                 if (!mesh || caches.ContainsKey(mesh)) continue;
@@ -127,29 +165,49 @@ namespace SashaRX.MeshLab
         /// <summary>The hole after one of <paramref name="count"/>, round the list's end; the first one while all are shown (-1).</summary>
         internal static int HoleAfter(int hole, int count) => (hole + 1) % count;
 
+        /// <summary>The labels of the Holes list, in step with the boundaries they stand for: all of them first, then each one
+        /// the search leaves.</summary>
+        internal GUIContent[] HoleLabels(IReadOnlyList<MeshViewport3D.Item> items)
+        {
+            if (HoleLabelsStand(items)) return rimLabels;
+            rimSearch = search; rimSources.Clear(); shownRims.Clear(); rimDefects = 0;
+            var labels = new List<GUIContent> { null };
+            for (int item = 0; item < items.Count; ++item) {
+                var mesh = items[item].mesh; var data = Data(mesh);
+                rimSources.Add((mesh, data));
+                if (data == null) continue;
+                rimDefects += data.nonmanifoldEdges;
+                string meshName = mesh.name;
+                for (int rim = 0; rim < data.rims.Length; ++rim) {
+                    var loop = data.rims[rim];
+                    string name = $"{meshName} / #{rim} · {loop.edges.Length} edges · {(loop.closed ? "loop" : "open / branched")}";
+                    if (search.Length > 0 && name.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    labels.Add(new GUIContent(name)); shownRims.Add((mesh, item, rim));
+                }
+            }
+            labels[0] = new GUIContent($"All {shownRims.Count} boundaries");
+            return rimLabels = labels.ToArray();
+        }
+
+        bool HoleLabelsStand(IReadOnlyList<MeshViewport3D.Item> items)
+        {
+            if (rimSearch != search || rimSources.Count != items.Count) return false;
+            for (int item = 0; item < items.Count; ++item)
+                if (!ReferenceEquals(rimSources[item].mesh, items[item].mesh) || !ReferenceEquals(rimSources[item].data, Data(items[item].mesh))) return false;
+            return true;
+        }
+
         void HoleToolbar(IReadOnlyList<MeshViewport3D.Item> items, MeshViewport3D viewport)
         {
             EditorGUILayout.BeginHorizontal(EditorStyles.toolbar);
             string nextSearch = GUILayout.TextField(search, EditorStyles.toolbarTextField, GUILayout.Width(110));
             if (nextSearch != search) { search = nextSearch; selectedRim = -1; }
-            shownRims.Clear(); var names = new List<string>(); int defects = 0;
-            for (int item = 0; item < items.Count; ++item) {
-                var mesh = items[item].mesh;
-                if (!mesh || !caches.TryGetValue(mesh, out var cache) || cache.data == null) continue;
-                defects += cache.data.nonmanifoldEdges;
-                for (int rim = 0; rim < cache.data.rims.Length; ++rim) {
-                    var loop = cache.data.rims[rim];
-                    string name = $"{mesh.name} / #{rim} · {loop.edges.Length} edges · {(loop.closed ? "loop" : "open / branched")}";
-                    if (search.Length > 0 && name.IndexOf(search, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    names.Add(name); shownRims.Add((mesh, item, rim));
-                }
-            }
+            var labels = HoleLabels(items);
             if (selectedRim >= shownRims.Count) selectedRim = -1;
-            if (names.Count > 0) {
-                var labels = new[] { $"All {names.Count} boundaries" }.Concat(names).ToArray();
+            if (shownRims.Count > 0) {
                 selectedRim = EditorGUILayout.Popup(selectedRim + 1, labels, EditorStyles.toolbarPopup) - 1;
-                if (UiToolbar.Button("<", "Choose the hole before this one in the list.", 22f, "Previous hole")) selectedRim = HoleBefore(selectedRim, names.Count);
-                if (UiToolbar.Button(">", "Choose the next hole in the list.", 22f, "Next hole")) selectedRim = HoleAfter(selectedRim, names.Count);
+                if (UiToolbar.Button("<", "Choose the hole before this one in the list.", 22f, "Previous hole")) selectedRim = HoleBefore(selectedRim, shownRims.Count);
+                if (UiToolbar.Button(">", "Choose the next hole in the list.", 22f, "Next hole")) selectedRim = HoleAfter(selectedRim, shownRims.Count);
                 if (UiToolbar.Button("Frame hole", "Bring the chosen hole into view.", 72f,
                         blockedBy: selectedRim < 0 ? "Choose one hole first: in the list at the left, or with the arrows." : null)) {
                     var choice = shownRims[selectedRim];
@@ -166,7 +224,7 @@ namespace SashaRX.MeshLab
                 var choice = shownRims[selectedRim]; var rim = caches[choice.mesh].data.rims[choice.rim];
                 EditorGUILayout.LabelField($"Perimeter {UiNumber.Of(rim.length, "G4")} · {rim.Reason}", EditorStyles.miniLabel);
             }
-            if (defects > 0) EditorGUILayout.LabelField($"{defects} non-manifold edges (red). They are separate from hole loops.", EditorStyles.miniLabel);
+            if (rimDefects > 0) EditorGUILayout.LabelField($"{rimDefects} non-manifold edges (red). They are separate from hole loops.", EditorStyles.miniLabel);
         }
 
         internal void Input(MeshViewport3D viewport, Event e, IReadOnlyList<MeshViewport3D.Item> items)
@@ -186,7 +244,7 @@ namespace SashaRX.MeshLab
         Hit Pick(MeshViewport3D viewport, Vector2 pointer, IReadOnlyList<MeshViewport3D.Item> items)
         {
             if (!viewport.TryScreenRay(pointer, out var origin, out var direction)) return default;
-            Hit hit = default; float best = 100, nearest = float.MaxValue;
+            Hit hit = default; float best = PickReach * PickReach, nearest = float.MaxValue;
             for (int itemIndex = 0; itemIndex < items.Count; ++itemIndex) {
                 var item = items[itemIndex];
                 if (!item.mesh || !caches.TryGetValue(item.mesh, out var cache) || cache.data?.bvh == null) continue;
@@ -199,27 +257,32 @@ namespace SashaRX.MeshLab
                 }
             }
             if (Mode == Element.Polygon) return hit;
+            var view = viewport.WorldProjector();
             for (int itemIndex = 0; itemIndex < items.Count; ++itemIndex) {
                 var item = items[itemIndex];
                 if (!item.mesh || !caches.TryGetValue(item.mesh, out var cache) || cache.data == null) continue;
                 var data = cache.data;
+                var projector = view.Of(item.matrix);
+                // A pixel more than the reach, for the rounding of the outline.
+                if (!projector.MayReach(data.bounds, pointer, PickReach + 1)) continue;
+                var places = PlacesOf(itemIndex, data, projector);
                 if (Mode == Element.Vertex) {
                     foreach (int vertex in data.vertexRepresentatives) {
-                        var world = item.matrix.MultiplyPoint3x4(data.positions[vertex]);
-                        if (!viewport.TryProject(world, out var screen, out _)) continue;
+                        if (!places.TryGet(vertex, out var screen)) continue;
                         float score = (screen - pointer).sqrMagnitude;
-                        if (score < best && Visible(world)) { best = score; hit = new Hit { mesh = item.mesh, index = vertex, item = itemIndex, matrix = item.matrix }; }
+                        if (score < best && Visible(item.matrix.MultiplyPoint3x4(data.positions[vertex]))) { best = score; hit = new Hit { mesh = item.mesh, index = vertex, item = itemIndex, matrix = item.matrix }; }
                     }
                 }
                 else {
                     for (int i = 0; i < data.edges.Length; ++i) {
                         var edge = data.edges[i];
                         if (edge.diagonal || (Mode == Element.Border || Mode == Element.Off) && edge.uses != 1) continue;
-                        var a = item.matrix.MultiplyPoint3x4(data.positions[edge.a]); var b = item.matrix.MultiplyPoint3x4(data.positions[edge.b]);
-                        if (!viewport.TryProject(a, out var sa, out _) || !viewport.TryProject(b, out var sb, out _)) continue;
+                        if (!places.TryGet(edge.a, out var sa) || !places.TryGet(edge.b, out var sb)) continue;
                         var ab = sb - sa; float t = Mathf.Clamp01(Vector2.Dot(pointer - sa, ab) / Mathf.Max(ab.sqrMagnitude, 1e-12f));
                         float score = (sa + ab * t - pointer).sqrMagnitude;
-                        if (score >= best || !Visible(Vector3.Lerp(a,b,t))) continue;
+                        if (score >= best) continue;
+                        var a = item.matrix.MultiplyPoint3x4(data.positions[edge.a]); var b = item.matrix.MultiplyPoint3x4(data.positions[edge.b]);
+                        if (!Visible(Vector3.Lerp(a,b,t))) continue;
                         int index = i;
                         if (Mode == Element.Off) index = data.edgeToRim[i];
                         best = score; hit = new Hit { mesh = item.mesh, index = index, item = itemIndex, matrix = item.matrix };
@@ -228,6 +291,13 @@ namespace SashaRX.MeshLab
             }
             bool Visible(Vector3 world) => viewport.XRay || Vector3.Distance(origin, world) <= nearest + Mathf.Max(.001f, nearest * .005f);
             return hit;
+        }
+
+        ScreenPlaces PlacesOf(int item, ViewportTopology data, in MeshViewport3D.Projector projector)
+        {
+            if (!screenPlaces.TryGetValue(item, out var places) || !ReferenceEquals(places.data, data) || !places.projector.Same(projector))
+                screenPlaces[item] = places = new ScreenPlaces(data, projector);
+            return places;
         }
 
         internal void Draw(MeshViewport3D viewport, IReadOnlyList<MeshViewport3D.Item> items)
@@ -261,21 +331,11 @@ namespace SashaRX.MeshLab
             cache.pointsWork.Enqueue(() => {
                 var positions = cache.data.positions; var representatives = cache.data.vertexRepresentatives;
                 return token => {
-                    var data = new PointData { positions = new Vector3[representatives.Length * 4], corners = new Vector2[representatives.Length * 4], indices = new int[representatives.Length * 6] };
-                    var corners = new[] { new Vector2(-.5f,-.5f), new Vector2(.5f,-.5f), new Vector2(.5f,.5f), new Vector2(-.5f,.5f) };
-                    for (int i = 0; i < representatives.Length; ++i) {
-                        token.ThrowIfCancellationRequested();
-                        for (int k = 0; k < 4; ++k) { data.positions[i*4+k] = positions[representatives[i]]; data.corners[i*4+k] = corners[k]; }
-                        int v = i * 4, t = i * 6;
-                        data.indices[t] = v; data.indices[t+1] = v+1; data.indices[t+2] = v+2; data.indices[t+3] = v; data.indices[t+4] = v+2; data.indices[t+5] = v+3;
-                    }
-                    return data;
+                    var points = new Vector3[representatives.Length];
+                    for (int i = 0; i < points.Length; ++i) points[i] = positions[representatives[i]];
+                    return PreviewPoints.Build(points, token);
                 };
-            }, data => {
-                cache.vertices = new Mesh { name = "Viewport vertices", hideFlags = HideFlags.HideAndDontSave, indexFormat = IndexFormat.UInt32 };
-                cache.vertices.vertices = data.positions; cache.vertices.uv = data.corners;
-                cache.vertices.SetIndices(data.indices, MeshTopology.Triangles, 0); Repaint?.Invoke();
-            });
+            }, data => { cache.vertices = data.Upload(); Repaint?.Invoke(); });
         }
 
         static bool MatchesCurrentItem(Hit hit, IReadOnlyList<MeshViewport3D.Item> items) =>
@@ -311,7 +371,7 @@ namespace SashaRX.MeshLab
         void InvalidateMesh(Mesh mesh)
         {
             if (ReferenceEquals(mesh, null)) return;
-            if (caches.TryGetValue(mesh, out var cache)) { cache.Dispose(); caches.Remove(mesh); }
+            if (caches.TryGetValue(mesh, out var cache)) { cache.Dispose(); caches.Remove(mesh); screenPlaces.Clear(); }
             if (hover.mesh == mesh) hover = default;
             if (selected.mesh == mesh) selected = default;
             selectedRim = -1;
@@ -327,7 +387,7 @@ namespace SashaRX.MeshLab
         internal void Clear()
         {
             foreach (var mesh in caches.Keys.ToArray()) InvalidateMesh(mesh);
-            shownRims.Clear();
+            shownRims.Clear(); rimSources.Clear(); rimSearch = null;
         }
         public void Dispose()
         {

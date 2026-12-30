@@ -28,8 +28,8 @@ namespace SashaRX.MeshLab
             PreviewMeshSwaps.CollectMaterialLayers(renderer, layers);
             if (PreviewSafetyGuard.HasLightmapPreviewLayers)
             {
-                foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>())
-                    hub.CollectLightmapPreviewLayers(renderer, layers);
+                foreach (var hub in UvToolHub.OpenWindows)
+                    if (hub) hub.CollectLightmapPreviewLayers(renderer, layers);
             }
             return PreviewSafetyGuard.ResolveOriginalMaterials(renderer.sharedMaterials, layers, forAssetWrite);
         }

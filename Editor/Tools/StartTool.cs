@@ -25,10 +25,12 @@ namespace SashaRX.MeshLab
         readonly Dictionary<string, string> unavailable = new Dictionary<string, string>();
         Vector2 scroll;
 
-        static GUIStyle titleStyle, cardTitleStyle, cardTextStyle;
-        static GUIStyle TitleStyle => titleStyle ??= new GUIStyle(EditorStyles.boldLabel) { fontSize = UiTheme.GuideTitleFontSize };
-        static GUIStyle CardTitleStyle => cardTitleStyle ??= new GUIStyle(EditorStyles.boldLabel) { wordWrap = true };
-        static GUIStyle CardTextStyle => cardTextStyle ??= new GUIStyle(EditorStyles.wordWrappedMiniLabel);
+        static readonly UiStyle titleStyle = new UiStyle(() => new GUIStyle(EditorStyles.boldLabel) { fontSize = UiTheme.GuideTitleFontSize });
+        static readonly UiStyle cardTitleStyle = new UiStyle(() => new GUIStyle(EditorStyles.boldLabel) { wordWrap = true });
+        static readonly UiStyle cardTextStyle = new UiStyle(() => new GUIStyle(EditorStyles.wordWrappedMiniLabel));
+        static GUIStyle TitleStyle => titleStyle.Value;
+        static GUIStyle CardTitleStyle => cardTitleStyle.Value;
+        static GUIStyle CardTextStyle => cardTextStyle.Value;
 
         protected override void OnActivated()
         {
@@ -94,13 +96,15 @@ namespace SashaRX.MeshLab
             }
             if (!UiEmptyState.Draw(GuideWords.Of("'{0}' has no LODGroup", selected.name),
                     GuideWords.Of("Its meshes can be shown together as they are, as one level."),
-                    GuideWords.Of("Show Its Meshes ({0})", meshes))) return;
-            Later(() =>
-            {
-                if (selected == null) return;
-                Context.RefreshStandaloneHierarchy(selected);
-                Repaint();
-            });
+                    GuideWords.Of("Show Its Meshes ({0})", meshes), blockedBy: Context?.ModelKeptBy)) return;
+            Later(() => ShowMeshesOf(selected));
+        }
+
+        // Work may have begun since the press: the button is off then, and says why.
+        void ShowMeshesOf(GameObject selected)
+        {
+            if (selected != null && Context.ModelKeptBy == null) Context.RefreshStandaloneHierarchy(selected);
+            Repaint();
         }
 
         string ModelName()
