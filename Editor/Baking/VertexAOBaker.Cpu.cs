@@ -34,6 +34,10 @@ namespace SashaRX.MeshLab
             }
         }
 
+        // The turn of a vertex's directions about Y. The product wraps at 32 bits, as in VertexAORayTrace.compute: both ways
+        // give a vertex the same rays, and a bake one begins and the other ends has one pattern.
+        internal static uint JitterDegrees(int vertex) => unchecked((uint)vertex * 2654435761u) % 360u;
+
         /// <summary>
         /// A CPU bake in the three parts a job runs: <see cref="Read"/> on the main thread (the meshes into arrays, in world
         /// space), <see cref="Bake"/> and <see cref="Correct"/> on a worker (rays through one BVH of the targets and the
@@ -85,22 +89,18 @@ namespace SashaRX.MeshLab
                 if (geometry.Empty) return true;
                 Vector3[] allVerts = geometry.AllVerts;
                 int[] allTris = geometry.AllTris;
-                Bounds bounds = geometry.Bounds;
                 // The meshlab-rays plugin when it loads, else TriangleBvh. A bake run again builds a new tree and
                 // frees the one before at once.
                 bvh?.Dispose();
                 bvh = null;
                 bvh = TriangleRays.Build(allVerts, allTris);
                 directions = MeshGeometry.SphereDirections(settings.sampleCount);
-                // Face normals for backface culling
-                Vector3[] faceNormals = settings.backfaceCulling ? MeshGeometry.FaceNormals(allVerts, allTris) : null;
-
-                float extent = Mathf.Max(bounds.extents.magnitude, 0.0001f);
-                float normalOffset = 0.001f * extent;
-                float minHitDist   = 0.003f * extent; // skip self-intersection on sharp edges
-                float groundY = settings.GroundY(bounds);
+                float groundY = settings.GroundY(geometry.Bounds);
                 float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
                 bool isThickness = settings.bakeType == AOBakeType.Thickness;
+                // Ignore Back Faces: a ray meets only the triangles that face it. Thickness wants every hit on its way in.
+                using var facing = settings.backfaceCulling && !isThickness
+                    ? new TriangleRays.Facing(MeshGeometry.FaceNormals(allVerts, allTris), null) : null;
 
                 int processed = 0;
                 foreach (var target in geometry.Targets)
@@ -109,6 +109,9 @@ namespace SashaRX.MeshLab
                     var worldNorm = target.worldNorm;
                     var ao = new float[worldPos.Length];
                     raw[target] = ao;
+                    float extent = geometry.RayExtent(target, settings);
+                    float normalOffset = 0.001f * extent;
+                    float minHitDist   = 0.003f * extent; // skip self-intersection on sharp edges
                     bool cancelled = false;
 
                     // Parallel bake — BVH is read-only, each vertex is independent
@@ -123,7 +126,7 @@ namespace SashaRX.MeshLab
 
                         // Per-vertex jitter: rotate all directions by a small random angle
                         // to break banding artifacts with low sample counts
-                        float jitterAngle = (v * 2654435761u % 360) * Mathf.Deg2Rad;
+                        float jitterAngle = JitterDegrees(v) * Mathf.Deg2Rad;
                         float jCos = Mathf.Cos(jitterAngle), jSin = Mathf.Sin(jitterAngle);
 
                         bool cosW = settings.cosineWeighted;
@@ -147,25 +150,16 @@ namespace SashaRX.MeshLab
 
                             // Hits nearer than minHitDist are the faces beside the vertex (an edge, a corner): the ray
                             // goes on past them, so a sharp edge's own faces neither stop it nor hide what stands behind.
-                            // Without it the plugin and the tree could split the tie where the ray starts on a neighbour's plane.
-                            var hit = bvh.Raycast(origin, jitteredDir, maxDist, minHitDist, null);
+                            // Without it the plugin and the tree could split the tie where the ray starts on a neighbour's plane. It
+                            // goes on past an ignored back face too: what is taken for open hides nothing.
+                            var hit = bvh.Raycast(origin, jitteredDir, maxDist, minHitDist, facing);
                             if (hit.triangleIndex >= 0 && hit.t > minHitDist)
                             {
-                                // Backface culling: skip if ray hit the back side of a triangle
-                                // (skip for thickness — we want all inward hits)
-                                if (!isThickness && faceNormals != null &&
-                                    Vector3.Dot(jitteredDir, faceNormals[hit.triangleIndex]) > 0)
-                                {
-                                    // Hit backface — treat as no geometry (fall through to ground check)
-                                }
-                                else
-                                {
-                                    // Binary: any hit fully occludes (Fewes-style, harder corners).
-                                    // Falloff: closer hits occlude more (default, softer).
-                                    float falloff = binaryHit ? 1f : (1f - hit.t / maxDist);
-                                    occludedWeight += weight * falloff;
-                                    continue;
-                                }
+                                // Binary: any hit fully occludes (Fewes-style, harder corners).
+                                // Falloff: closer hits occlude more (default, softer).
+                                float falloff = binaryHit ? 1f : (1f - hit.t / maxDist);
+                                occludedWeight += weight * falloff;
+                                continue;
                             }
 
                             // Ground plane only for AO, not thickness

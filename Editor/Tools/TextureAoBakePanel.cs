@@ -40,7 +40,10 @@ namespace SashaRX.MeshLab
         sealed class Result
         {
             internal string name;
+            // The geometry and the pixels until the preview is made of them; a result kept in the list holds neither.
             internal RemeshNative.Geometry geometry;
+            internal Color32[] pixels;
+            // What the bake says about itself; its maps are dropped (TakePixels).
             internal RemeshBaker.Maps maps;
             internal byte[] tga;
             internal Mesh mesh;
@@ -387,11 +390,15 @@ namespace SashaRX.MeshLab
         {
             if (running) return;
             running = true;
+            // A script reload in the middle would drop the bake without a word, its GPU buffers never released.
+            EditorApplication.LockReloadAssemblies();
             var cts = new CancellationTokenSource(); cancellation = cts;
             // What was baked before stays until this bake has its result.
             var token = cts.Token; int version = ++generation;
             var completed = new List<Result>();
             RemeshSource readLightmaps = null;
+            // One source under every mesh of the bake: its trees are built once.
+            RemeshSourceTrees trees = null;
             try {
                 // Leave OnGUI before reading meshes/materials; all rasterization,
                 // CPU sampling/encoding runs on workers; GPU dispatch and asynchronous
@@ -412,10 +419,14 @@ namespace SashaRX.MeshLab
                 if (lighting)
                 {
                     status = (UiState.Running, "Reading the scene's lights…"); repaint?.Invoke();
+                    await Task.Yield(); token.ThrowIfCancellationRequested();
                     beauty = new RemeshBeauty(root, source.diagonal).ForSpace(root.transform.localToWorldMatrix, source.diagonal);
-                    source.ReadLightmaps();
+                    await Task.Yield(); token.ThrowIfCancellationRequested();
                     readLightmaps = source;
+                    source.ReadLightmaps();
+                    await Task.Yield(); token.ThrowIfCancellationRequested();
                 }
+                trees = new RemeshSourceTrees(source, options);
                 for (int i = 0; i < entries.Length; ++i) {
                     token.ThrowIfCancellationRequested();
                     var entry = entries[i]; var mesh = entry.originalMesh;
@@ -427,8 +438,8 @@ namespace SashaRX.MeshLab
                     await Task.Run(() => TransformTarget(geometry, toSource), token);
                     var item = new Result { name = entry.renderer.name, geometry = geometry, target = mesh, renderer = entry.renderer,
                         print = new BakedMeshPrint(mesh), uv = uv, lodIndex = entry.lodIndex };
-                    item.maps = await BakeMaps(source, geometry, options, token, beauty);
-                    var pixels = lighting ? item.maps.color : item.maps.ao;
+                    item.maps = await BakeMaps(trees, geometry, options, token, beauty);
+                    var pixels = item.pixels = TakePixels(item.maps, lighting);
                     item.tga = await Task.Run(() => TextureAssets.EncodeTgaRle(pixels, item.maps.size, item.maps.size, token), token);
                     completed.Add(item);
                 }
@@ -441,10 +452,11 @@ namespace SashaRX.MeshLab
                         indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
                     item.mesh.vertices = item.geometry.positions; item.mesh.normals = item.geometry.normals;
                     item.mesh.uv = item.geometry.uv; item.mesh.triangles = item.geometry.indices; item.mesh.RecalculateBounds();
-                    item.texture = TextureAssets.FromPixels(lighting ? item.maps.color : item.maps.ao, item.maps.size, item.maps.size, !lighting);
+                    item.texture = TextureAssets.FromPixels(item.pixels, item.maps.size, item.maps.size, !lighting);
                     var shader = Shader.Find("Unlit/Texture");
                     if (shader) item.material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave, mainTexture = item.texture };
                     item.entry = new MeshEntry { originalMesh = item.mesh, previewTexture = item.texture, lodIndex = item.lodIndex };
+                    item.geometry = null; item.pixels = null;
                 }
                 status = Outcome(completed.Count, completed.Sum(r => r.maps.misses), string.Join(", ", completed.Select(r => BackendLabel(r.maps)).Distinct()),
                     !lighting && options.gpuProjection && completed.Any(r => !r.maps.gpuAO), beauty?.occluderSummary);
@@ -456,11 +468,25 @@ namespace SashaRX.MeshLab
             catch (OperationCanceledException) { UvProgress.NoteCutShort(); if (version == generation) status = (UiState.Skipped, "Cancelled. What was there before stays."); }
             catch (Exception ex) { UvProgress.NoteCutShort(); if (version == generation) { status = (UiState.Error, ex.Message); UvtLog.Error($"[{Name}] " + ex.Message); } }
             finally {
+                EditorApplication.UnlockReloadAssemblies();
+                trees?.Dispose();
                 readLightmaps?.ReleaseLightmaps();
                 foreach (var item in completed) Destroy(item);
                 if (ReferenceEquals(cancellation, cts)) cancellation = null;
                 cts.Dispose(); running = false; repaint?.Invoke();
             }
+        }
+
+        /// <summary>
+        /// The one map a texture is made of, taken out of the baker's; the others are let go with it. Together they are
+        /// eight times its size, 128 MB at 2048, and the results of a long bake stand in memory side by side.
+        /// </summary>
+        internal static Color32[] TakePixels(RemeshBaker.Maps maps, bool lighting)
+        {
+            var pixels = lighting ? maps.color : maps.ao;
+            maps.color = maps.normal = maps.metal = maps.ao = null;
+            maps.emission = maps.vertexColors = null;
+            return pixels;
         }
 
         /// <summary>A bake that ended, in a line: how many textures, on what, and what is wrong with them.</summary>
@@ -474,16 +500,13 @@ namespace SashaRX.MeshLab
         }
 
         // beauty (Lighting only): the scene's light in the source's space, folded into the colour map.
-        internal static Task<RemeshBaker.Maps> BakeMaps(RemeshSource source, RemeshNative.Geometry geometry,
+        internal static Task<RemeshBaker.Maps> BakeMaps(RemeshSourceTrees trees, RemeshNative.Geometry geometry,
             RemeshSettings options, CancellationToken token, RemeshBeauty beauty = null)
         {
-            if (beauty != null)
-                return options.gpuProjection && GpuBvh.Supported
-                    ? RemeshBaker.BakeAsync(source, geometry, geometry.tangents, options, token, beauty, RemeshBaker.CreateGpu)
-                    : Task.Run(() => RemeshBaker.Bake(source, geometry, geometry.tangents, options, token, beauty), token);
-            return options.gpuProjection && SourceAoBaker.GpuSupported
-                ? RemeshBaker.BakeAsync(source, geometry, geometry.tangents, options, token, null, RemeshBaker.CreateGpu, gpuSourceAO: true)
-                : Task.Run(() => RemeshBaker.Bake(source, geometry, geometry.tangents, options, token), token);
+            bool aoRays = beauty == null;
+            return options.gpuProjection && (aoRays ? SourceAoBaker.GpuSupported : GpuBvh.Supported)
+                ? RemeshBaker.BakeOverAsync(trees, geometry, geometry.tangents, options, token, beauty, gpuSourceAO: aoRays)
+                : Task.Run(() => RemeshBaker.BakeOver(trees, geometry, geometry.tangents, options, token, beauty), token);
         }
 
         internal static string BackendLabel(RemeshBaker.Maps maps)
@@ -541,6 +564,8 @@ namespace SashaRX.MeshLab
                 : UiDialogs.SaveFileInProject("Save texture AO", result.name + "_AO", "tga", "Where to save the baked occlusion texture.");
             if (string.IsNullOrEmpty(path)) return;
             running = true;
+            // A script reload between the write and the import settings would leave the texture with the default ones.
+            EditorApplication.LockReloadAssemblies();
             // Cancel from the strip stops a save that has not written yet; once the write starts it ends whole
             // (WholeFile), and the import of that whole file follows.
             var cts = new CancellationTokenSource(); cancellation = cts;
@@ -556,6 +581,7 @@ namespace SashaRX.MeshLab
             catch (OperationCanceledException) { UvProgress.NoteCutShort(); status = (UiState.Skipped, "Cancelled: nothing was saved."); }
             catch (Exception ex) { UvProgress.NoteCutShort(); status = (UiState.Error, "Not saved: " + ex.Message); UvtLog.Error($"[{Name}] Save failed: " + ex.Message); }
             finally {
+                EditorApplication.UnlockReloadAssemblies();
                 if (ReferenceEquals(cancellation, cts)) cancellation = null;
                 cts.Dispose();
                 running = false; repaint?.Invoke();

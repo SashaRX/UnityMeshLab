@@ -73,17 +73,20 @@ namespace SashaRX.MeshLab
         Matrix4x4 localToWorld, worldToLocal;
         TriangleBvh bvh;                      // capture-space source BVH, bound by the bake before workers run
         RemeshSource sourceGeometry;          // its faces' renderer layers, for the lights' culling masks
-        readonly SceneShadows occluders;      // world-space scene shadow casters (other renderers, sibling nodes)
+        SceneShadows sourceShadows;           // or the source's casters over a tree of their own, in capture space
+        SceneShadows occluders;               // world-space scene shadow casters (other renderers, sibling nodes)
         float shadowEpsilon;
         /// <summary>What the scene shadow snapshot holds, for the bake status.</summary>
-        internal readonly string occluderSummary;
+        internal string occluderSummary { get; private set; } = "";
 
         /// <summary>Capture the lighting environment around root for geometry expressed in
         /// root-local space. Main thread only.</summary>
         /// <param name="reflections">Read the reflection probes (GPU readbacks), for Specular. Off: no specular.</param>
         /// <param name="rootCasts">The root's own renderers are scene shadow casters. Off for a caller that binds
         /// its own shadow geometry for them (BindShadows), as the Baking tab does per LOD.</param>
-        internal RemeshBeauty(GameObject root, float sourceDiagonal, bool reflections = true, bool rootCasts = true)
+        /// <param name="sceneCasts">Read the scene's shadow casters here. Off for a caller that reads them in steps
+        /// (SceneCasterSteps).</param>
+        internal RemeshBeauty(GameObject root, float sourceDiagonal, bool reflections = true, bool rootCasts = true, bool sceneCasts = true)
         {
             SetSpace(root.transform.localToWorldMatrix, sourceDiagonal);
 
@@ -162,17 +165,20 @@ namespace SashaRX.MeshLab
             // Outside every probe (and in each probe's blend band) the game falls back to
             // the environment reflection: the custom cubemap in Custom mode, else the
             // reflection Unity generated from the skybox.
-            Texture environment = RenderSettings.defaultReflectionMode == DefaultReflectionMode.Custom
-                ? RenderSettings.customReflection : ReflectionProbe.defaultTexture;
-            fallbackProbe = reflections && environment != null ? ReadProbe(environment, ProbeMips) : null;
+            if (reflections) {
+                Texture environment = RenderSettings.defaultReflectionMode == DefaultReflectionMode.Custom
+                    ? RenderSettings.customReflection : ReflectionProbe.defaultTexture;
+                fallbackProbe = environment != null ? ReadProbe(environment, ProbeMips) : null;
+            }
 
             // Shadow rays also test the rest of the scene: a neighbouring building, a
             // canopy, or a sibling keep-hierarchy node shadows the source in the game, and
             // the source's own BVH cannot see them.
-            // Only their capture is read here: the tree over them (up to the budget's millions of triangles) is built later
-            // by the first shadow ray, on a bake worker, in the meshlab-rays plugin where it loads.
-            var occluderGeometry = CaptureOccluders(root, rootCasts, out occluderSummary);
-            occluders = occluderGeometry != null ? new SceneShadows(occluderGeometry) : null;
+            // Only their meshes are read here: the geometry (up to the budget's millions of triangles) and the tree over it are
+            // built later by the first shadow ray, on a bake worker, in the meshlab-rays plugin where it loads.
+            if (sceneCasts)
+                using (var steps = SceneCasterSteps(root, rootCasts))
+                    while (steps.MoveNext()) { /* every step at once */ }
 
             // Specular is view-dependent; bake it for the scene view camera's vantage
             // when one is open, else a three-quarter view of the object.
@@ -189,7 +195,7 @@ namespace SashaRX.MeshLab
         internal RemeshBeauty ForSpace(Matrix4x4 spaceToWorld, float sourceDiagonal)
         {
             var copy = (RemeshBeauty)MemberwiseClone();
-            copy.bvh = null; copy.sourceGeometry = null;
+            copy.bvh = null; copy.sourceGeometry = null; copy.sourceShadows = null;
             copy.SetSpace(spaceToWorld, sourceDiagonal);
             return copy;
         }
@@ -204,6 +210,9 @@ namespace SashaRX.MeshLab
         /// <summary>The bake's source BVH (capture space) and the source it was built from
         /// (its faces' renderer layers), used for direct-light shadow rays.</summary>
         internal void BindShadows(TriangleBvh sourceBvh, RemeshSource source) { bvh = sourceBvh; sourceGeometry = source; }
+
+        /// <summary>The source's own shadow casters, in capture space, for a caller that has no BVH of its own for them to share.</summary>
+        internal void BindShadows(SceneShadows own) => sourceShadows = own;
 
         Vector3 WorldNormal(Vector3 n) => worldToLocal.transpose.MultiplyVector(n).normalized;
 
@@ -376,33 +385,38 @@ namespace SashaRX.MeshLab
 
         // ── plumbing ──
 
-        // The source's own BVH in capture space, then the scene's shadow casters in
+        // The source's own casters in capture space, then the scene's shadow casters in
         // world space (the same segment, expressed in each space). A caster on a layer
         // the light's culling mask excludes casts no shadow for that light, as in the
         // game's shadow pass, so the ray steps past such hits.
         float Shadow(Vector3 origin, Vector3 dir, float maxDist, Vector3 originWorld, Vector3 dirWorld, float maxWorld, int cullingMask)
         {
-            if (Occluded(bvh, sourceGeometry, origin, dir, maxDist, cullingMask, shadowEpsilon)) return 1f;
+            if (sourceShadows != null ? sourceShadows.Blocks(origin, dir, maxDist, cullingMask)
+                    : Occluded(bvh, sourceGeometry, origin, dir, maxDist, cullingMask, shadowEpsilon)) return 1f;
             if (occluders != null && occluders.Blocks(originWorld, dirWorld, maxWorld, cullingMask)) return 1f;
             return 0f;
         }
 
-        // The scene's shadow casters: their tree, built once by the first shadow ray, on the bake's worker that asks
+        // The scene's shadow casters, or a source's own: their tree, built once by the first shadow ray, on the bake's worker that asks
         // (TriangleRays: the plugin where it loads, else TriangleBvh; the others wait for it), shared by every copy ForSpace makes and queried from the bake's workers. A light's culling mask
         // leaves out the casters on the layers it excludes: a mask that takes every caster asks whether anything stands on
         // the segment at all, any other the closest hit among the casters it takes (one list per mask, made once). The
         // casters a mask leaves out are passed through, not stepped past one hit at a time.
         internal sealed class SceneShadows
         {
-            readonly RemeshSource geometry;
+            readonly Lazy<RemeshSource> geometry;
             readonly Lazy<TriangleRays> rays;
             readonly ConcurrentDictionary<int, byte[]> taken = new ConcurrentDictionary<int, byte[]>();
             static readonly byte[] Every = new byte[0];
 
-            internal SceneShadows(RemeshSource geometry)
+            internal SceneShadows(RemeshSource geometry) : this(() => geometry) { }
+
+            internal SceneShadows(IReadOnlyList<RemeshShadowCaster> casters) : this(() => RemeshShadowCaster.Join(casters)) { }
+
+            SceneShadows(Func<RemeshSource> read)
             {
-                this.geometry = geometry;
-                rays = new Lazy<TriangleRays>(() => TriangleRays.Build(geometry.positions, geometry.indices),
+                geometry = new Lazy<RemeshSource>(read, System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
+                rays = new Lazy<TriangleRays>(() => TriangleRays.Build(geometry.Value.positions, geometry.Value.indices),
                     System.Threading.LazyThreadSafetyMode.ExecutionAndPublication);
             }
 
@@ -417,10 +431,11 @@ namespace SashaRX.MeshLab
 
             // Every: the mask takes all casters; null: none.
             byte[] Taken(int cullingMask) => taken.GetOrAdd(cullingMask, mask => {
-                int count = geometry.indices.Length / 3, kept = 0;
+                var casters = geometry.Value;
+                int count = casters.indices.Length / 3, kept = 0;
                 var allowed = new byte[count];
                 for (int t = 0; t < count; ++t)
-                    if ((mask & (1 << (FaceLayer(geometry, t) & 31))) != 0) { allowed[t] = 1; ++kept; }
+                    if ((mask & (1 << (FaceLayer(casters, t) & 31))) != 0) { allowed[t] = 1; ++kept; }
                 if (kept == 0) return null;
                 return kept == count ? Every : allowed;
             });
@@ -478,39 +493,49 @@ namespace SashaRX.MeshLab
             return va < vb;
         }
 
-        // Scene shadow casters outside the source's own BVH, captured in world space
-        // (geometry only). Nearest to the source first, up to a triangle budget so a city
-        // block does not turn one bake into a scene-wide BVH build.
         const long OccluderTriangleBudget = 4_000_000;
-        static RemeshSource CaptureOccluders(GameObject root, bool rootCasts, out string summary)
+
+        /// <summary>The scene's shadow casters outside the source's own BVH, read in world space, a renderer a step (main
+        /// thread), for a snapshot made without them (sceneCasts off); ForSpace is for after the last step. Nearest to the
+        /// source first, up to a triangle budget so a city block does not turn one bake into a scene-wide BVH build.</summary>
+        internal IEnumerator<bool> SceneCasterSteps(GameObject root, bool rootCasts)
         {
-            summary = "";
-            var casters = RemeshSource.CollectSceneShadowCasters();
-            if (casters.Count == 0) return null;
+            var casters = new List<Renderer>();
+            foreach (bool step in RemeshSource.CollectSceneShadowCasterSteps(casters)) yield return step;
+            if (casters.Count == 0) yield break;
             Bounds world = ComputeWorldBounds(root);
             // Only casters near the source take part: its bounds grown by twice their size
             // on every side. A tower three blocks away at a low sun is out of reach, and a
             // city scene no longer turns one bake into a scene-wide capture.
             Bounds reach = world; reach.Expand(world.size * 4f);
-            casters.RemoveAll(r => !r.bounds.Intersects(reach) && !r.transform.IsChildOf(root.transform));
-            if (!rootCasts) casters.RemoveAll(r => r.transform.IsChildOf(root.transform));
-            if (casters.Count == 0) return null;
-            casters.Sort((a, b) => a.bounds.SqrDistance(world.center).CompareTo(b.bounds.SqrDistance(world.center)));
-            var chosen = new List<Renderer>(casters.Count);
-            long triangles = 0; int skipped = 0;
+            var near = new List<(Renderer renderer, float distance)>();
             foreach (var renderer in casters) {
-                long count = TriangleCount(renderer);
+                yield return true;
+                if (!renderer) continue;
+                var bounds = renderer.bounds;
+                if (renderer.transform.IsChildOf(root.transform) ? rootCasts : bounds.Intersects(reach))
+                    near.Add((renderer, bounds.SqrDistance(world.center)));
+            }
+            near.Sort((a, b) => a.distance.CompareTo(b.distance));
+            var read = new List<RemeshShadowCaster>(near.Count);
+            var shown = new Dictionary<Mesh, RemeshShadowCaster>();
+            long triangles = 0, cast = 0; int chosen = 0, skipped = 0;
+            foreach (var (renderer, _) in near) {
+                yield return true;
+                long count = renderer ? TriangleCount(renderer) : -1;
                 if (count < 0) continue;
                 if (triangles + count > OccluderTriangleBudget) { ++skipped; continue; }
-                triangles += count; chosen.Add(renderer);
+                triangles += count; ++chosen;
+                var caster = RemeshShadowCaster.Read(renderer, Matrix4x4.identity, shown);
+                if (caster == null) continue;
+                read.Add(caster);
+                cast += caster.Triangles;
             }
-            RemeshSource occluded = null;
-            try { occluded = RemeshSource.Capture(Matrix4x4.identity, chosen, required: false, geometryOnly: true); }
-            catch (InvalidOperationException) { /* no capturable occluder: the bake runs without scene shadows */ }
-            if (occluded == null || occluded.indices == null || occluded.indices.Length < 3) return null;
-            summary = $"{chosen.Count:N0} scene shadow caster(s) within reach, {occluded.indices.Length / 3:N0} triangles" +
+            // No occluder that can be read: the bake runs without scene shadows.
+            if (read.Count == 0) yield break;
+            occluders = new SceneShadows(read);
+            occluderSummary = $"{chosen:N0} scene shadow caster(s) within reach, {cast:N0} triangles" +
                 (skipped > 0 ? $" ({skipped:N0} farthest renderer(s) over the {OccluderTriangleBudget / 1_000_000}M-triangle budget left out)" : "");
-            return occluded;
         }
 
         // A renderer's triangles as its mesh counts them; -1 without a mesh.

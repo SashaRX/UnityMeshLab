@@ -56,6 +56,38 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void FacingRayPastItsStartAgreesWithTheManagedTree()
+        {
+            TriangleRaysTests.Scene(out var vertices, out var triangles);
+            var bvh = new TriangleBvh(vertices, triangles);
+            using var rays = Native(vertices, triangles);
+            using var facing = Facing(vertices, triangles);
+            var rnd = new System.Random(43);
+            int hits = 0, passed = 0, differ = 0;
+            const int n = 20000;
+            for (int i = 0; i < n; i++)
+            {
+                var o = Point(rnd);
+                var d = TriangleRaysTests.Direction(rnd);
+                float past = (float)rnd.NextDouble() * 4f;
+                var m = bvh.RaycastFacingFiltered(o, d, 30f, past, facing.normals, facing.either);
+                var e = rays.Raycast(o, d, 30f, past, facing);
+                if (m.triangleIndex >= 0) hits++;
+                var first = bvh.RaycastFacingFiltered(o, d, 30f, facing.normals, facing.either);
+                if (first.triangleIndex >= 0 && first.t <= past) passed++;
+                // Nothing met before it: the same hit as from the start.
+                else Assert.AreEqual(first.triangleIndex, m.triangleIndex);
+                if ((m.triangleIndex < 0) != (e.triangleIndex < 0) || (m.triangleIndex >= 0 && Mathf.Abs(m.t - e.t) > 1e-4f * Mathf.Max(1f, m.t)))
+                    differ++;
+                Assert.GreaterOrEqual(e.t, past, "a hit past the start");
+                Assert.GreaterOrEqual(m.t, past, "a hit past the start");
+            }
+            Assert.Greater(hits, n / 10);
+            Assert.Greater(passed, n / 20, "rays that go on past a face");
+            Assert.LessOrEqual(differ, n / 5000, "facing hits at another distance");
+        }
+
+        [Test]
         public void ClosestToTargetAgreesWithTheManagedTree([Values(false, true)] bool filtered)
         {
             TriangleRaysTests.Scene(out var vertices, out var triangles);

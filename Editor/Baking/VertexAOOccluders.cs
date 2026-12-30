@@ -1,8 +1,7 @@
 // VertexAOOccluders.cs — what occludes a Vertex AO bake beside the meshes baked: where the
-// targets reach for occluders (VertexAOOccluderReach), a renderer's mesh, placement, bounds and
-// anchor, the model's collision meshes by their "_COL" names, a BoxCollider as a box mesh, and
-// the nearest occluders kept within a part's limits. The Baking tab gathers a part's
-// occluders through these; which renderers its model offers and the sidecar's hulls stay its own.
+// targets reach for occluders (VertexAOOccluderReach), a renderer's mesh, bounds and anchor, and the
+// nearest occluders kept within a part's limits. What a scene offers is a VertexAOOccluderPool's;
+// which root the Baking tab reads and the sidecar's hulls stay its own.
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -105,27 +104,6 @@ namespace SashaRX.MeshLab
             return false;
         }
 
-        /// <summary>A renderer as an occluder: its mesh, placement, world bounds and anchor.</summary>
-        internal static bool TryGetRendererOccluderData(
-            Renderer renderer,
-            out Mesh mesh,
-            out Matrix4x4 matrix,
-            out Bounds bounds,
-            out Vector3 anchor)
-        {
-            mesh = null;
-            matrix = Matrix4x4.identity;
-            bounds = default;
-            anchor = Vector3.zero;
-            if (!TryGetRendererMesh(renderer, out mesh) || mesh == null)
-                return false;
-
-            matrix = renderer.transform.localToWorldMatrix;
-            bounds = RendererWorldBounds(renderer, mesh, matrix);
-            anchor = RendererWorldAnchor(renderer, mesh, matrix);
-            return true;
-        }
-
         internal static Bounds RendererWorldBounds(Renderer renderer, Mesh mesh, Matrix4x4 matrix)
         {
             if (renderer is SkinnedMeshRenderer || mesh == null)
@@ -146,92 +124,6 @@ namespace SashaRX.MeshLab
             if (mesh == null)
                 return matrix.MultiplyPoint3x4(Vector3.zero);
             return matrix.MultiplyPoint3x4(mesh.bounds.center);
-        }
-
-        // ── collision ──
-
-        // Collision detection is by MESH-NAME suffix "_COL", not by GameObject
-        // node name. Walks both MeshCollider.sharedMesh and MeshFilter.
-        // sharedMesh; dedups per (GO, mesh) so a GO with both MC+MF pointing
-        // at the same asset isn't added twice. Strict trailing-"_COL" rule
-        // mirrors the renderer-skip key (mesh name minus "_COL").
-        internal static void CollisionMeshCandidates(
-            Transform root,
-            List<(GameObject go, Mesh mesh)> result)
-        {
-            if (root == null) return;
-
-            foreach (var mc in root.GetComponentsInChildren<MeshCollider>(true))
-            {
-                if (mc == null || mc.sharedMesh == null) continue;
-                if (!MeshNaming.IsCollision(mc.sharedMesh.name)) continue;
-                result.Add((mc.gameObject, mc.sharedMesh));
-            }
-
-            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
-            {
-                if (mf == null || mf.sharedMesh == null) continue;
-                if (!MeshNaming.IsCollision(mf.sharedMesh.name)) continue;
-
-                bool dup = false;
-                for (int i = 0; i < result.Count; i++)
-                {
-                    if (result[i].go == mf.gameObject && result[i].mesh == mf.sharedMesh)
-                    { dup = true; break; }
-                }
-                if (!dup) result.Add((mf.gameObject, mf.sharedMesh));
-            }
-        }
-
-        /// <summary>
-        /// The live collision objects under <paramref name="root"/> within <paramref name="reach"/>, each given to
-        /// <paramref name="add"/> with its placement: "_COL" meshes, and a "_COL" BoxCollider without one as a box mesh
-        /// made for it, kept in <paramref name="temporaries"/> for its owner to destroy. Returns how many were added.
-        /// </summary>
-        internal static int LiveCollision(
-            GameObject root,
-            VertexAOOccluderReach reach,
-            List<Mesh> temporaries,
-            Action<Mesh, Matrix4x4> add)
-        {
-            int added = 0;
-            var candidates = new List<(GameObject go, Mesh mesh)>();
-            CollisionMeshCandidates(root.transform, candidates);
-            foreach (var box in root.GetComponentsInChildren<BoxCollider>(true))
-            {
-                if (!box.gameObject.activeInHierarchy || !MeshNaming.IsCollision(box.name)) continue;
-                if (candidates.Any(c => c.go == box.gameObject)) continue;
-                // A box out of this part's reach gets no proxy: a scene baked in parts would keep one per part.
-                var boxMatrix = box.transform.localToWorldMatrix;
-                var boxBounds = MeshGeometry.TransformBounds(new Bounds(box.center, box.size), boxMatrix);
-                if (!reach.Reaches(boxBounds, boxMatrix.MultiplyPoint3x4(box.center))) continue;
-                var data = CollisionElementPreprocessor.Box(new MeshGeometry.OrientedBounds {
-                    origin = box.center, axes = new[] { Vector3.right, Vector3.up, Vector3.forward },
-                    min = -box.size * .5f, max = box.size * .5f
-                });
-                var proxy = new Mesh { name = box.name };
-                temporaries.Add(proxy);
-                proxy.vertices = data.positions; proxy.triangles = data.indices; proxy.RecalculateBounds();
-                candidates.Add((box.gameObject, proxy));
-            }
-            // CollisionMeshCandidates already dedups per (GO, mesh);
-            // don't dedup by mesh ID alone — instanced colliders (same
-            // _COL asset at different world positions) must each contribute
-            // a distinct occluder in the BVH.
-            foreach (var c in candidates)
-            {
-                if (c.go == null || !c.go.activeInHierarchy) continue;
-
-                var matrix = c.go.transform.localToWorldMatrix;
-                var bounds = MeshGeometry.TransformBounds(c.mesh.bounds, matrix);
-                var anchor = MeshWorldAnchor(c.mesh, matrix);
-                if (!reach.Reaches(bounds, anchor))
-                    continue;
-
-                add(c.mesh, matrix);
-                added++;
-            }
-            return added;
         }
 
         // ── limits ──

@@ -132,7 +132,7 @@ namespace SashaRX.MeshLab.Tests
             Set("bakedRawAO", new Dictionary<Mesh, float[]> { { first, new[] { 1f, 1f, 0f, 0f } }, { second, new[] { 0f, 0f, 1f, 1f } } });
             Unsaved.UnionWith(Baked.Keys);
             Call("PrintBakedMeshes");
-            Call("ApplyBlurInternal");
+            Call("AdjustResult");
             return context;
         }
 
@@ -146,6 +146,53 @@ namespace SashaRX.MeshLab.Tests
         void Call(string method) => typeof(VertexColorBakingTool).GetMethod(method, Private).Invoke(tool, null);
         Dictionary<Mesh, float[]> Baked => (Dictionary<Mesh, float[]>)Get("bakedRawAO");
         HashSet<Mesh> Unsaved => (HashSet<Mesh>)Get("aoUnsaved");
+
+        // One mesh of the list baked again, on the CPU: it is prepared as a bake of them all is.
+        void BakeAgain(UvToolContext context, Mesh mesh)
+        {
+            Set("bakeMode", 1);
+            Set("hierarchyEntries", context.MeshEntries.ToList());
+            typeof(VertexColorBakingTool).GetMethod("ExecuteRebakeSelected", Private)
+                .Invoke(tool, new object[] { context.MeshEntries.Single(e => e.originalMesh == mesh) });
+        }
+
+        // What is nearby is found for every part of a bake: on a level that is a job of its own before the rays.
+        [Test]
+        public void ABakeIsPreparedAsAJobAndCancelLeavesTheEarlierResult()
+        {
+            var context = BakedModel(out var first, out _);
+            var before = Baked[first];
+
+            BakeAgain(context, first);
+            var preparing = UiJob.Current;
+            Assert.IsNotNull(preparing, "The press only starts it");
+            Assert.IsTrue(Background.Working);
+            Assert.AreEqual("the bake in flight, the baked occlusion", ((IUvToolUnsaved)tool).Unsaved);
+
+            preparing.Cancel();
+            CollisionGenerateJobTests.Pump(preparing);
+            Assert.IsNull(UiJob.Current, "Nothing is baked after it");
+            Assert.IsFalse(Background.Working);
+            Assert.AreSame(before, Baked[first]);
+            Assert.AreEqual(UiState.Skipped, (((UiState state, string text)?)Get("bakeOutcome")).Value.state);
+        }
+
+        [Test]
+        public void ThePreparedBakeRunsToItsResult()
+        {
+            var context = BakedModel(out var first, out var second);
+            float[] before = Baked[first], other = Baked[second];
+
+            BakeAgain(context, first);
+            CollisionGenerateJobTests.Pump(UiJob.Current);
+            var baking = UiJob.Current;
+            Assert.IsNotNull(baking, "The rays follow as the bake's own job");
+            CollisionGenerateJobTests.Pump(baking);
+            Assert.IsFalse(Background.Working);
+            Assert.AreNotSame(before, Baked[first]);
+            Assert.AreEqual(4, Baked[first].Length);
+            Assert.AreSame(other, Baked[second], "The other mesh keeps its result");
+        }
 
         [Test]
         public void ARefreshOfTheSameMeshesKeepsTheResult()
@@ -204,6 +251,17 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreNotSame(first, filter.sharedMesh);
             tool.OnDeactivate();
             Assert.AreSame(first, filter.sharedMesh);
+        }
+
+        [Test]
+        public void AMeshAssignedWhileTheOcclusionPreviewIsOnStays()
+        {
+            var filter = BakedModel(out _, out _).MeshEntries[0].meshFilter;
+            Call("ActivatePreview");
+            var assigned = Plane();
+            filter.sharedMesh = assigned;
+            PreviewMeshSwaps.RestoreAll(false);
+            Assert.AreSame(assigned, filter.sharedMesh, "the save would store the mesh from before");
         }
 
         [Test]

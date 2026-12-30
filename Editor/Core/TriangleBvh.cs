@@ -374,10 +374,14 @@ namespace SashaRX.MeshLab
         /// faceNormals is indexed by local face index (same as returned triangleIndex).
         /// </summary>
         public RayHit RaycastFacingFiltered(Vector3 origin, Vector3 direction, float maxDist, Vector3[] faceNormals, bool[] eitherSide = null)
+            => RaycastFacingFiltered(origin, direction, maxDist, -1f, faceNormals, eitherSide);
+
+        /// <summary>The same, farther than minDist: the ray goes on past what it meets before (see RaycastInGroups).</summary>
+        internal RayHit RaycastFacingFiltered(Vector3 origin, Vector3 direction, float maxDist, float minDist, Vector3[] faceNormals, bool[] eitherSide)
         {
             var best = new RayHit { triangleIndex = -1, t = maxDist };
             var frame = new RayFrame(direction);
-            RaycastFacingRecursive(0, origin, direction, in frame, faceNormals, eitherSide, ref best);
+            RaycastFacingRecursive(0, origin, direction, in frame, minDist, faceNormals, eitherSide, ref best);
             return best;
         }
 
@@ -861,7 +865,7 @@ namespace SashaRX.MeshLab
             if (second >= 0) RaycastInGroupsRecursive(second, origin, dir, in frame, minDist, groups, accept, ref best);
         }
 
-        void RaycastFacingRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, Vector3[] fNrm, bool[] eitherSide, ref RayHit best)
+        void RaycastFacingRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, float minDist, Vector3[] fNrm, bool[] eitherSide, ref RayHit best)
         {
             ref Node node = ref nodes[nodeIdx];
             if (!RayEntersAabb(origin, dir, node.bMin, node.bMax, best.t, out _))
@@ -874,7 +878,7 @@ namespace SashaRX.MeshLab
                     int f = triIndices[i];
                     if (Vector3.Dot(fNrm[f], dir) > 0f && !(eitherSide != null && f < eitherSide.Length && eitherSide[f])) continue; // facing away from the ray origin
                     int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                    if (Watertight(in frame, origin, verts[i0], verts[i1], verts[i2], best.t, out float t, out Vector3 bary))
+                    if (Watertight(in frame, origin, verts[i0], verts[i1], verts[i2], best.t, out float t, out Vector3 bary) && t > minDist)
                     {
                         best.t = t;
                         best.triangleIndex = f;
@@ -885,8 +889,8 @@ namespace SashaRX.MeshLab
             }
 
             OrderChildren(node, origin, dir, best.t, out int first, out int second);
-            if (first >= 0) RaycastFacingRecursive(first, origin, dir, in frame, fNrm, eitherSide, ref best);
-            if (second >= 0) RaycastFacingRecursive(second, origin, dir, in frame, fNrm, eitherSide, ref best);
+            if (first >= 0) RaycastFacingRecursive(first, origin, dir, in frame, minDist, fNrm, eitherSide, ref best);
+            if (second >= 0) RaycastFacingRecursive(second, origin, dir, in frame, minDist, fNrm, eitherSide, ref best);
         }
 
         // bound: the node's RayTargetAabb distance, as its parent (or the caller, for the root) worked it out

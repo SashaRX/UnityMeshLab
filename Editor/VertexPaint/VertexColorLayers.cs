@@ -97,7 +97,10 @@ namespace SashaRX.MeshLab
         public VertexColorRampStop(float time, Color color) { this.time = time; this.color = color; }
     }
 
-    /// <summary>A colour ramp, linear between its stops (Unity's Gradient is native and kept off workers).</summary>
+    /// <summary>
+    /// A colour ramp, linear between its stops or, in Fixed mode, each stop's own colour from the stop before it up to its
+    /// time (Unity's Gradient is native and kept off workers).
+    /// </summary>
     [Serializable]
     internal sealed class VertexColorRamp
     {
@@ -106,6 +109,8 @@ namespace SashaRX.MeshLab
             new VertexColorRampStop(0f, Color.black),
             new VertexColorRampStop(1f, Color.white),
         };
+        // Blend or Fixed: Perceptual Blend is not worked out and is taken as Blend.
+        public GradientMode mode = GradientMode.Blend;
 
         public static VertexColorRamp Of(params VertexColorRampStop[] stops)
             => new VertexColorRamp { stops = new List<VertexColorRampStop>(stops) };
@@ -126,6 +131,7 @@ namespace SashaRX.MeshLab
             }
             if (below < 0) return stops[above].color;
             if (above < 0) return stops[below].color;
+            if (mode == GradientMode.Fixed) return stops[above].color;
             float t0 = stops[below].time, t1 = stops[above].time;
             if (t1 - t0 <= 1e-6f) return stops[below].color;
             return Color.LerpUnclamped(stops[below].color, stops[above].color, (t - t0) / (t1 - t0));
@@ -137,22 +143,33 @@ namespace SashaRX.MeshLab
         /// <summary>From a Unity Gradient (main thread): its colour and alpha keys merged into stops.</summary>
         public static VertexColorRamp FromGradient(Gradient gradient)
         {
-            var ramp = new VertexColorRamp { stops = new List<VertexColorRampStop>() };
             if (gradient == null) return new VertexColorRamp();
+            bool isFixed = gradient.mode == GradientMode.Fixed;
+            var ramp = new VertexColorRamp
+            {
+                stops = new List<VertexColorRampStop>(),
+                mode = isFixed ? GradientMode.Fixed : GradientMode.Blend,
+            };
             var times = new SortedSet<float>();
             foreach (var k in gradient.colorKeys) times.Add(k.time);
             foreach (var k in gradient.alphaKeys) times.Add(k.time);
             // A GradientField holds 8 keys: a ramp keeps no more stops than it can show, so editing it in the
             // field never drops stops it held. Past 8 the colour keys' times stay (alpha read at them).
             if (times.Count > MaxStops) times = new SortedSet<float>(gradient.colorKeys.Select(k => k.time).Take(MaxStops));
-            foreach (float t in times) ramp.stops.Add(new VertexColorRampStop(t, gradient.Evaluate(t)));
+            float before = 0f;
+            foreach (float t in times)
+            {
+                // A fixed colour changes at its key: it is read inside its band, not on the edge.
+                ramp.stops.Add(new VertexColorRampStop(t, gradient.Evaluate(isFixed ? (before + t) * 0.5f : t)));
+                before = t;
+            }
             return ramp;
         }
 
         /// <summary>As a Unity Gradient (main thread), for a GradientField; a ramp of more than 8 stops keeps the first 8.</summary>
         public Gradient ToGradient()
         {
-            var g = new Gradient();
+            var g = new Gradient { mode = mode };
             var list = new List<VertexColorRampStop>(stops ?? new List<VertexColorRampStop>());
             list.Sort((x, y) => x.time.CompareTo(y.time));
             if (list.Count > MaxStops) list.RemoveRange(MaxStops, list.Count - MaxStops);
@@ -168,7 +185,7 @@ namespace SashaRX.MeshLab
             return g;
         }
 
-        public VertexColorRamp Clone() => new VertexColorRamp { stops = new List<VertexColorRampStop>(stops ?? new List<VertexColorRampStop>()) };
+        public VertexColorRamp Clone() => new VertexColorRamp { stops = new List<VertexColorRampStop>(stops ?? new List<VertexColorRampStop>()), mode = mode };
     }
 
     /// <summary>
@@ -315,6 +332,19 @@ namespace SashaRX.MeshLab
                 foreach (var l in layers)
                     if (l != null && l.enabled && l.source == VertexColorSourceKind.Lighting) return true;
                 return false;
+            }
+        }
+
+        /// <summary>The parts of the light the stack's Lighting layers add up, together.</summary>
+        public VertexLightParts LightParts
+        {
+            get
+            {
+                var parts = VertexLightParts.None;
+                if (layers == null) return parts;
+                foreach (var l in layers)
+                    if (l != null && l.enabled && l.source == VertexColorSourceKind.Lighting) parts |= l.lightParts;
+                return parts;
             }
         }
 

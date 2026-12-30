@@ -90,6 +90,27 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // One writer packs both kinds: what a file does not hold must not cut its runs, what it holds must.
+        [TestCase(true)]
+        [TestCase(false)]
+        public void AlphaAloneCutsARunOnlyInAFileThatHoldsIt(bool alpha)
+        {
+            var pixels = new[] { new Color32(1, 2, 3, 10), new Color32(1, 2, 3, 20), new Color32(1, 2, 3, 20), new Color32(1, 2, 3, 30) };
+            using (var stream = new MemoryStream())
+            {
+                TextureAssets.WriteTgaRle(stream, pixels, 4, 1, alpha, CancellationToken.None);
+                byte[] encoded = stream.ToArray();
+                byte[] packets = alpha
+                    ? new byte[] { 0, 3, 2, 1, 10, 0x81, 3, 2, 1, 20, 0, 3, 2, 1, 30 }
+                    : new byte[] { 0x83, 3, 2, 1 };
+                Assert.AreEqual(alpha ? 32 : 24, encoded[16]);
+                Assert.AreEqual(alpha ? 8 : 0, encoded[17]);
+                CollectionAssert.AreEqual(packets, new ArraySegment<byte>(encoded, 18, encoded.Length - 18));
+                if (!alpha) CollectionAssert.AreEqual(encoded, TextureAssets.EncodeTgaRle(pixels, 4, 1));
+                Assert.IsTrue(stream.CanWrite, "The stream is its owner's to close.");
+            }
+        }
+
         [TestCase(0)]
         [TestCase(16)]
         [TestCase(32)]
@@ -673,6 +694,33 @@ namespace SashaRX.MeshLab.Tests
                 new int[4], new byte[4], true);
             for (int y = 0; y < 512; y++)
                 for (int x = 0; x < 512; x++) Assert.AreEqual(source.Sample(x, y, 512, 512), packed.Pixels[y * 512 + x]);
+        }
+
+        // Images of the output's size are copied, others interpolated a channel at a time: the bytes are the sample's either way.
+        [Test]
+        public void ChannelsOfSeveralImagesMatchTheirSamples([Values(true, false)] bool sameSize)
+        {
+            const int width = 131, height = 67;
+            var random = new System.Random(5);
+            TexturePackingImage Noise(int w, int h)
+            {
+                var pixels = new Color32[w * h];
+                for (int i = 0; i < pixels.Length; i++)
+                    pixels[i] = new Color32((byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256), (byte)random.Next(256));
+                return new TexturePackingImage(w, h, pixels);
+            }
+            var rgb = sameSize ? Noise(width, height) : Noise(40, 90);
+            var red = sameSize ? Noise(width, height) : Noise(17, 23);
+            var alpha = Noise(width, height);
+            var packed = TexturePackingImage.Compose(width, height, rgb, new[] { red, null, null, alpha }, new[] { 2, 0, 0, 1 }, new byte[4], true);
+            for (int y = 0; y < height; y++)
+                for (int x = 0; x < width; x++)
+                {
+                    var expected = rgb.Sample(x, y, width, height);
+                    expected.r = red.Sample(x, y, width, height).b;
+                    expected.a = alpha.Sample(x, y, width, height).g;
+                    Assert.AreEqual(expected, packed.Pixels[y * width + x], $"{x}, {y}");
+                }
         }
 
         [UnityTest]

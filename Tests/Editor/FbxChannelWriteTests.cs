@@ -1283,8 +1283,7 @@ namespace SashaRX.MeshLab.Tests
                 var red = new Color32(255, 0, 0, 255);
 
                 var results = VariantExportPipeline.ExportVariants(new UvToolContext().Assets, asset.Path, null,
-                    new[] { entry }, new[] { new VariantExportPipeline.Variant { color = red, suffix = "Red" } },
-                    VariantExportPipeline.ConflictPolicy.Overwrite);
+                    new[] { entry }, new[] { new VariantExportPipeline.Variant { color = red, suffix = "Red" } });
 
                 var result = results.Single();
                 Assert.IsTrue(result.ok, result.error);
@@ -1327,8 +1326,7 @@ namespace SashaRX.MeshLab.Tests
                 var red = new Color32(255, 0, 0, 255);
 
                 var result = VariantExportPipeline.ExportVariants(new UvToolContext().Assets, asset.Path, null,
-                    new[] { entry }, new[] { new VariantExportPipeline.Variant { color = red, suffix = "Red" } },
-                    VariantExportPipeline.ConflictPolicy.Overwrite).Single();
+                    new[] { entry }, new[] { new VariantExportPipeline.Variant { color = red, suffix = "Red" } }).Single();
 
                 Assert.IsTrue(result.ok, result.error);
                 var written = AssetDatabase.LoadAllAssetsAtPath(result.fbxPath).OfType<Mesh>().Single();
@@ -1366,7 +1364,7 @@ namespace SashaRX.MeshLab.Tests
                     new VariantExportPipeline.Variant { color = Color.blue, suffix = "Blue" },
                 };
                 using (var steps = VariantExportPipeline.ExportVariantSteps(new UvToolContext().Assets, asset.Path, null,
-                           new[] { entry }, variants, VariantExportPipeline.ConflictPolicy.Overwrite, results))
+                           new[] { entry }, variants, results))
                 {
                     Assert.IsTrue(steps.MoveNext());
                     Assert.AreEqual(0.5f, steps.Current);
@@ -1378,6 +1376,55 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsFalse(File.Exists(asset.assetFolder + "/source_Blue.fbx"), "The variant after the stop is never begun.");
             }
             finally { UnityEngine.Object.DestroyImmediate(node); }
+        }
+
+        /// <summary>In a job's steps a Cancel pressed once a variant's file is written waits for its prefab: the first
+        /// variant is whole, in the colours its stack gives, and the second never begun.</summary>
+        [Test]
+        public void VariantExportSteps_CancelledPastTheWrite_FinishTheVariant()
+        {
+            using var asset = new VertexAoAsset(WriteVertexAoSource(), true);
+            VertexChannels.LastAppliedTargetChannel = null;
+            var imported = asset.Imported();
+            var node = new GameObject(imported.name);
+            GameObject instance = null;
+            try
+            {
+                node.AddComponent<MeshFilter>().sharedMesh = imported;
+                node.AddComponent<MeshRenderer>();
+                var prefab = PrefabUtility.SaveAsPrefabAsset(node, asset.assetFolder + "/Tent.prefab");
+                instance = (GameObject)PrefabUtility.InstantiatePrefab(prefab);
+                var entry = new MeshEntry { renderer = instance.GetComponent<MeshRenderer>(), meshFilter = instance.GetComponent<MeshFilter>(), originalMesh = imported, fbxMesh = imported };
+                var results = new List<VariantExportPipeline.Result>();
+                var variants = new[] { "Red", "Blue" }.Select(name => new VariantExportPipeline.Variant
+                    { suffix = name, stack = VertexColorStack.Solid(name == "Red" ? Color.red : Color.blue) }).ToArray();
+                string red = asset.assetFolder + "/source_Red.fbx";
+                var outcome = UiJobOutcome.Failed;
+                var job = new UiJob("Variant export test")
+                    .InSlices("Writing", () => VariantExportPipeline.ExportVariantSteps(new UvToolContext().Assets, asset.Path, prefab,
+                        new[] { entry }, variants, results, sliced: true), sliceSeconds: 1e-9)
+                    .Then((ended, _) => outcome = ended);
+                Assert.IsTrue(job.Start(pump: false), "The job starts");
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                while (job.IsRunning && clock.ElapsedMilliseconds < 120000)
+                {
+                    job.Advance();
+                    if (job.IsRunning && File.Exists(red)) job.Cancel();
+                    if (job.IsRunning) System.Threading.Thread.Yield();
+                }
+
+                Assert.AreEqual(UiJobOutcome.Cancelled, outcome);
+                Assert.IsTrue(results.Single().ok, results[0].error);
+                Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(asset.assetFolder + "/Tent_Red.prefab"), "The prefab follows the written file.");
+                var written = AssetDatabase.LoadAllAssetsAtPath(red).OfType<Mesh>().Single();
+                Assert.That(written.colors32, Is.All.EqualTo(new Color32(255, 0, 0, 255)));
+                Assert.IsFalse(File.Exists(asset.assetFolder + "/source_Blue.fbx"), "The variant after the stop is never begun.");
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(node);
+                if (instance != null) UnityEngine.Object.DestroyImmediate(instance);
+            }
         }
 
         /// <summary>A variant FBX is imported once when it is written over one already imported, at most twice when
@@ -1410,7 +1457,7 @@ namespace SashaRX.MeshLab.Tests
                 {
                     MeshAccessImportWatch.Count = 0;
                     var result = VariantExportPipeline.ExportVariants(new UvToolContext().Assets, asset.Path, VariantExportPipeline.SourcePrefabOf(node),
-                        new[] { entry }, new[] { variant }, VariantExportPipeline.ConflictPolicy.Overwrite).Single();
+                        new[] { entry }, new[] { variant }).Single();
                     Assert.IsTrue(result.ok, result.error);
                     Assert.AreEqual(output, result.fbxPath);
                     Assert.AreEqual(asset.assetFolder + "/Tent_Red.prefab", result.prefabPath);
@@ -1543,6 +1590,7 @@ namespace SashaRX.MeshLab.Tests
                 var imported = Imported();
                 Assert.IsFalse(EditorUtility.IsDirty(imported));
                 typeof(VertexColorBakingTool).GetMethod("ApplyToMesh", PrivateInstance).Invoke(tool, null);
+                while (UiJob.Current != null) UiJob.Current.Advance();
                 Undo.FlushUndoRecordObjects();
                 Assert.IsTrue(EditorUtility.IsDirty(imported), "The real Apply must mark the imported mesh dirty.");
                 AssertImporterUnchanged();

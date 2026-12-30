@@ -85,17 +85,32 @@ namespace SashaRX.MeshLab
 
         public Color32 Sample(int x, int y, int targetWidth, int targetHeight)
         {
-            float sx = Mathf.Clamp((x + 0.5f) * Width / targetWidth - 0.5f, 0, Width - 1);
-            float sy = Mathf.Clamp((y + 0.5f) * Height / targetHeight - 0.5f, 0, Height - 1);
-            int x0 = (int)sx, y0 = (int)sy;
-            int x1 = Math.Min(x0 + 1, Width - 1), y1 = Math.Min(y0 + 1, Height - 1);
-            Color32 a = Pixels[y0 * Width + x0], b = Pixels[y0 * Width + x1];
-            Color32 c = Pixels[y1 * Width + x0], d = Pixels[y1 * Width + x1];
-            float tx = sx - x0, ty = sy - y0;
-            return new Color32(Interpolate(a.r, b.r, c.r, d.r, tx, ty),
-                Interpolate(a.g, b.g, c.g, d.g, tx, ty),
-                Interpolate(a.b, b.b, c.b, d.b, tx, ty),
-                Interpolate(a.a, b.a, c.a, d.a, tx, ty));
+            var at = new Footprint(this, x, y, targetWidth, targetHeight);
+            return new Color32(at.Blend(0), at.Blend(1), at.Blend(2), at.Blend(3));
+        }
+
+        /// <summary>The four pixels under a pixel of an output of another size, and where between them it stands.</summary>
+        private readonly struct Footprint
+        {
+            private readonly Color32 a, b, c, d;
+            private readonly float tx, ty;
+
+            internal Footprint(TexturePackingImage image, int x, int y, int targetWidth, int targetHeight)
+            {
+                float sx = Mathf.Clamp((x + 0.5f) * image.Width / targetWidth - 0.5f, 0, image.Width - 1);
+                float sy = Mathf.Clamp((y + 0.5f) * image.Height / targetHeight - 0.5f, 0, image.Height - 1);
+                int x0 = (int)sx, y0 = (int)sy;
+                int x1 = Math.Min(x0 + 1, image.Width - 1), y1 = Math.Min(y0 + 1, image.Height - 1);
+                a = image.Pixels[y0 * image.Width + x0];
+                b = image.Pixels[y0 * image.Width + x1];
+                c = image.Pixels[y1 * image.Width + x0];
+                d = image.Pixels[y1 * image.Width + x1];
+                tx = sx - x0;
+                ty = sy - y0;
+            }
+
+            internal byte Blend(int channel) => Interpolate(Channel(a, channel), Channel(b, channel),
+                Channel(c, channel), Channel(d, channel), tx, ty);
         }
 
         private static byte Interpolate(byte a, byte b, byte c, byte d, float x, float y)
@@ -126,18 +141,30 @@ namespace SashaRX.MeshLab
                 throw new ArgumentException("Four output channel bindings are required.");
             cancellation.ThrowIfCancellationRequested();
             var pixels = new Color32[checked(width * height)];
+            // An image of the output's own size, the usual case, gives its pixels as they are: nothing to interpolate.
+            bool SameSize(TexturePackingImage image) => image != null && image.Width == width && image.Height == height;
+            bool rgbAsIs = SameSize(rgb);
+            bool[] asIs = Array.ConvertAll(sources, SameSize);
+            Color32 Under(int x, int y, int at)
+            {
+                if (rgb == null) return new Color32(defaults[0], defaults[1], defaults[2], defaults[3]);
+                return rgbAsIs ? rgb.Pixels[at] : rgb.Sample(x, y, width, height);
+            }
+            byte Bound(int channel, int x, int y, int at) => asIs[channel]
+                ? Channel(sources[channel].Pixels[at], channels[channel])
+                : new Footprint(sources[channel], x, y, width, height).Blend(channels[channel]);
             Action<int> composeRow = y =>
             {
                 cancellation.ThrowIfCancellationRequested();
                 for (int x = 0; x < width; x++)
                 {
-                    Color32 pixel = rgb != null ? rgb.Sample(x, y, width, height) :
-                        new Color32(defaults[0], defaults[1], defaults[2], defaults[3]);
+                    int at = y * width + x;
+                    Color32 pixel = Under(x, y, at);
                     if (!sourceAlpha) pixel.a = defaults[3];
                     for (int channel = 0; channel < 4; channel++)
                     {
                         if (sources[channel] == null) continue;
-                        byte value = Channel(sources[channel].Sample(x, y, width, height), channels[channel]);
+                        byte value = Bound(channel, x, y, at);
                         switch (channel)
                         {
                             case 0: pixel.r = value; break;
@@ -146,7 +173,7 @@ namespace SashaRX.MeshLab
                             case 3: pixel.a = value; break;
                         }
                     }
-                    pixels[y * width + x] = pixel;
+                    pixels[at] = pixel;
                 }
             };
             // Parallelize disjoint rows of one output, rather than holding several full outputs in memory.
@@ -160,60 +187,7 @@ namespace SashaRX.MeshLab
 
         /// <summary>32-bit BGRA, type 10, bottom-left origin, eight alpha bits.</summary>
         public void WriteTgaRle(Stream stream, CancellationToken cancellation = default)
-        {
-            using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, true))
-            {
-                var header = new byte[18];
-                header[2] = 10;
-                header[12] = (byte)Width;
-                header[13] = (byte)(Width >> 8);
-                header[14] = (byte)Height;
-                header[15] = (byte)(Height >> 8);
-                header[16] = 32;
-                header[17] = 8;
-                writer.Write(header);
-                // Keep packets within scanlines for compatibility with strict TGA readers.
-                for (int row = 0; row < Height; row++)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    WriteRow(writer, row * Width, (row + 1) * Width);
-                }
-            }
-        }
-
-        private void WriteRow(BinaryWriter writer, int start, int end)
-        {
-            while (start < end)
-            {
-                int run = RunLength(start, end);
-                if (run > 1)
-                {
-                    writer.Write((byte)(0x80 | (run - 1)));
-                    WritePixel(writer, Pixels[start]);
-                    start += run;
-                    continue;
-                }
-                int rawStart = start++;
-                while (start < end && start - rawStart < 128 && RunLength(start, end) == 1) start++;
-                writer.Write((byte)(start - rawStart - 1));
-                for (int i = rawStart; i < start; i++) WritePixel(writer, Pixels[i]);
-            }
-        }
-
-        private int RunLength(int start, int end)
-        {
-            int count = 1;
-            while (count < 128 && start + count < end && Pixels[start].Equals(Pixels[start + count])) count++;
-            return count;
-        }
-
-        private static void WritePixel(BinaryWriter writer, Color32 pixel)
-        {
-            writer.Write(pixel.b);
-            writer.Write(pixel.g);
-            writer.Write(pixel.r);
-            writer.Write(pixel.a);
-        }
+            => TextureAssets.WriteTgaRle(stream, Pixels, Width, Height, alpha: true, cancellation);
 
         public static TexturePackingImage DecodeTga(byte[] bytes, CancellationToken cancellation = default)
         {

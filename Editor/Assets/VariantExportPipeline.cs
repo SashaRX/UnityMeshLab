@@ -12,8 +12,6 @@ namespace SashaRX.MeshLab
 {
     internal static class VariantExportPipeline
     {
-        public enum ConflictPolicy { Overwrite, AutoIncrement, Cancel }
-
         public struct Variant
         {
             public Color  color;
@@ -85,10 +83,21 @@ namespace SashaRX.MeshLab
             IReadOnlyDictionary<Mesh, Color[]> stackInput, List<Mesh> owned, BatchLighting batch = null)
         {
             var copies = new List<MeshEntry>();
-            var seeds = new List<Mesh>();
             if (entries == null) return copies;
-            foreach (var entry in entries)
+            var export = new Batch { entries = entries.ToList(), modelRoot = modelRoot, stackInput = stackInput, lighting = batch };
+            using (var steps = PaintedCopySteps(export, variant, owned, copies))
+                while (steps.MoveNext()) { /* every step at once */ }
+            return copies;
+        }
+
+        // The same in steps, a mesh a step; copies is whole when they are over. In a job's steps the stack is worked out on a worker.
+        internal static IEnumerator<float> PaintedCopySteps(Batch batch, Variant variant, List<Mesh> owned, List<MeshEntry> copies)
+        {
+            const float copied = .2f;
+            var seeds = new List<Mesh>();
+            for (int i = 0; i < batch.entries.Count; i++)
             {
+                var entry = batch.entries[i];
                 if (entry == null || entry.renderer == null || !entry.include) continue;
                 if (MeshNaming.IsCollision(entry.renderer.name)) continue;
                 var seed = entry.repackedMesh ?? entry.transferredMesh ?? entry.originalMesh ?? entry.fbxMesh;
@@ -102,46 +111,134 @@ namespace SashaRX.MeshLab
                 copy.writtenChannels |= FbxExportIntent.VertexColors;
                 copies.Add(copy);
                 seeds.Add(seed);
+                yield return copied * (i + 1) / batch.entries.Count;
             }
-            if (variant.stack != null) PaintStack(copies, seeds, variant.stack, modelRoot, stackInput, batch);
-            return copies;
+            if (variant.stack == null || copies.Count == 0) yield break;
+            using (var paint = PaintStackSteps(batch, variant.stack, copies, seeds))
+                while (paint.MoveNext()) yield return copied + (1f - copied) * paint.Current;
         }
 
-        // The copies read as one model, the stack worked out over it and each copy given its colours.
-        // The scene's light read once for an export batch and given to each variant's copies (null: none read yet).
-        internal sealed class BatchLighting { public VertexSceneLighting captured; }
-
-        static void PaintStack(List<MeshEntry> copies, List<Mesh> seeds, VertexColorStack stack, Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput, BatchLighting batch)
+        // The scene's light read once for an export batch and given to each variant's copies (null: none read yet), with
+        // the parts any variant of the batch fills with: the first to need it reads for the later ones too.
+        internal sealed class BatchLighting
         {
-            var worldToModel = modelRoot != null ? modelRoot.worldToLocalMatrix : Matrix4x4.identity;
+            public VertexSceneLighting captured;
+            internal readonly VertexLightParts parts;
+
+            internal BatchLighting(IEnumerable<Variant> variants)
+            {
+                foreach (var variant in variants)
+                    if (variant.stack != null) parts |= variant.stack.LightParts;
+            }
+        }
+
+        // The copies read as one model, a mesh a step, the stack worked out over it and each copy given its colours.
+        static IEnumerator<float> PaintStackSteps(Batch batch, VertexColorStack stack, List<MeshEntry> copies, List<Mesh> seeds)
+        {
+            const float read = .3f, lit = .5f, worked = .8f;
+            Matrix4x4 WorldToModel() => batch.modelRoot != null ? batch.modelRoot.worldToLocalMatrix : Matrix4x4.identity;
             var meshes = new List<VertexPaintMesh>(copies.Count);
+            var extent = new VertexPaintModel.Extent();
             for (int i = 0; i < copies.Count; i++)
             {
                 var e = copies[i];
-                var toModel = worldToModel * e.renderer.transform.localToWorldMatrix;
-                var read = VertexPaintMesh.Read(e.originalMesh, toModel, e.lodIndex, i);
-                if (stackInput != null && stackInput.TryGetValue(seeds[i], out var input) &&
-                    (input == null || input.Length == read.VertexCount))
-                    read.colors = input;
-                meshes.Add(read);
+                // The root's placement with the renderer's own: the whole model may be moved between two steps.
+                var mesh = VertexPaintMesh.Read(e.originalMesh, WorldToModel() * e.renderer.transform.localToWorldMatrix, e.lodIndex, i);
+                if (batch.stackInput != null && batch.stackInput.TryGetValue(seeds[i], out var input) &&
+                    (input == null || input.Length == mesh.VertexCount))
+                    mesh.colors = input;
+                meshes.Add(mesh);
+                extent.Add(mesh);
+                yield return read * (i + 1) / copies.Count;
             }
-            var model = new VertexPaintModel(meshes);
-            if (stack.NeedsLighting && copies.Count > 0)
+            var model = new VertexPaintModel(meshes, extent.bounds);
+
+            VertexSceneLighting light = null;
+            if (stack.NeedsLighting)
             {
-                var lighting = batch?.captured?.For(model);
-                if (lighting == null)
+                light = batch.lighting?.captured;
+                if (light == null || !light.Fits(model))
                 {
-                    lighting = VertexSceneLighting.Capture(modelRoot != null ? modelRoot : copies[0].renderer.transform.root,
-                        worldToModel.inverse, copies.Select(c => c.renderer).ToList(), model);
-                    if (batch != null) batch.captured = lighting;
+                    var root = batch.modelRoot != null ? batch.modelRoot : copies[0].renderer.transform.root;
+                    using (var steps = VertexSceneLighting.CaptureSteps(root, WorldToModel().inverse, copies.Select(c => c.renderer).ToList(),
+                               model, batch.lighting?.parts ?? stack.LightParts, captured => light = captured))
+                        while (steps.MoveNext()) yield return read;
                 }
-                model.lighting = lighting;
             }
-            var colors = VertexColorStackEval.Evaluate(stack, model);
+
+            // No Unity object from here to the colours: on a worker in a job's steps.
+            Color[][] WorkOut(Func<bool> cancelled)
+            {
+                model.lighting = light?.For(model);
+                return VertexColorStackEval.Evaluate(stack, model, cancelled);
+            }
+            Color[][] colors = null;
+            if (batch.sliced)
+            {
+                using (var working = UiJob.Wait("Working out the colours", token => WorkOut(() => token.IsCancellationRequested), done => colors = done, lit))
+                    while (working.MoveNext()) yield return working.Current;
+            }
+            else colors = WorkOut(null);
+            // The latest one: it also knows the light worked out for this variant.
+            if (batch.lighting != null && light != null) batch.lighting.captured = (VertexSceneLighting)model.lighting;
             for (int i = 0; i < copies.Count; i++)
+            {
                 if (colors[i] != null && colors[i].Length == copies[i].originalMesh.vertexCount)
                     VertexChannels.SetColors(copies[i].originalMesh, colors[i]);
+                yield return worked + (1f - worked) * (i + 1) / copies.Count;
+            }
+        }
+
+        // What every variant of an export shares.
+        internal sealed class Batch
+        {
+            internal MeshAssetOperations exporter;
+            internal string sourceFbxPath;
+            internal GameObject sourcePrefab;
+            internal IList<MeshEntry> entries;
+            internal Transform modelRoot;
+            internal IReadOnlyDictionary<Mesh, Color[]> stackInput;
+            internal BatchLighting lighting;
+            // The steps are a job's: the editor is live between them, and what needs no Unity object runs on a worker.
+            internal bool sliced;
+            // The objects' names as the batch started: a name decides what is collision (left unpainted), so a
+            // rename while it runs would change which meshes a variant paints.
+            internal List<string> names;
+            // And their placement in the model's frame: a stack's gradients and fields read the meshes there, so
+            // an object moved, turned or scaled meanwhile would paint the later variants differently.
+            internal List<Matrix4x4?> placements;
+
+            long frame;
+
+            // Whether the editor had time of its own since the last look: the steps of one frame follow each other with
+            // nothing in between, and a model of many meshes is not gone through after each.
+            internal bool EditorWasLive()
+            {
+                long now = UiJob.SliceFrames;
+                bool live = now != frame;
+                frame = now;
+                return live;
+            }
+
+            // Why the variant can no longer be the one asked for; null while the model stands as the batch found it.
+            internal string Changed(in Variant variant)
+            {
+                string renamed = RenamedEntry(entries, names);
+                if (renamed != null) return $"'{renamed}' was renamed while the export ran: export again.";
+                string moved = variant.stack != null ? MovedEntry(entries, modelRoot, placements) : null;
+                if (moved != null) return $"'{moved}' was moved, turned or scaled while the export ran: export again.";
+                return Lost();
+            }
+
+            // An entry whose renderer or mesh is gone since the click (an Undo restored the working meshes, the
+            // object was deleted while the export ran as a job) would be left out or painted from a dead mesh:
+            // the variant fails before any file is written.
+            internal string Lost()
+            {
+                string gone = DestroyedMesh(entries);
+                return gone == null ? null
+                    : $"A mesh of {gone} was removed or replaced while the export ran (an Undo, a deletion, a reload): export again.";
+            }
         }
 
         // Run a batch of variants against the same source FBX/prefab, all at once (the editor waits).
@@ -152,22 +249,22 @@ namespace SashaRX.MeshLab
             GameObject sourcePrefab,
             IList<MeshEntry> entries,
             IList<Variant> variants,
-            ConflictPolicy conflictPolicy,
             Transform modelRoot = null,
             IReadOnlyDictionary<Mesh, Color[]> stackInput = null)
         {
             var results = new List<Result>();
             // Each step writes one variant whole.
-            UiJob.RunToEnd(ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants, conflictPolicy,
+            UiJob.RunToEnd(ExportVariantSteps(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants,
                 results, modelRoot, stackInput));
             return results;
         }
 
         /// <summary>
-        /// A batch of variants as the steps of a job, one variant a step: its FBX written and imported, then its
-        /// Prefab Variant saved, each step whole, so a cancel between two steps leaves every variant done or not
-        /// begun. Each yields the share of the batch done; <paramref name="results"/> takes a result per variant
-        /// done (or the reasons the batch did not start).
+        /// A batch of variants as the steps of a job, one variant after another: its FBX written and imported, then its
+        /// Prefab Variant saved. <paramref name="sliced"/>: a variant goes in steps of its own, the editor live between them,
+        /// the stack worked out and the FBX read on a worker; else it is one step. Either way a cancel leaves every variant
+        /// done or not begun: once a variant's file is written, Cancel waits for its prefab. Each yields the share of the
+        /// batch done; <paramref name="results"/> takes a result per variant done (or the reasons the batch did not start).
         /// </summary>
         // Each variant must finish its export + import + prefab variant cycle
         // before the next one starts — wrapping the loop in
@@ -182,43 +279,28 @@ namespace SashaRX.MeshLab
             GameObject sourcePrefab,
             IList<MeshEntry> entries,
             IList<Variant> variants,
-            ConflictPolicy conflictPolicy,
             List<Result> results,
             Transform modelRoot = null,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput = null)
+            IReadOnlyDictionary<Mesh, Color[]> stackInput = null,
+            bool sliced = false)
         {
             if (!Validate(fbxExporter, sourceFbxPath, entries, variants, results)) yield break;
-            // The objects' names as the batch starts: a name decides what is collision (left unpainted), so a
-            // rename between two variants would change which meshes a variant paints.
-            var names = Names(entries);
-            // And their placement in the model's frame: a stack's gradients and fields read the meshes there, so
-            // an object moved, turned or scaled between two variants would paint the later ones differently.
-            var placements = Placements(entries, modelRoot);
-            // And the scene's light, read by the first variant that needs it and kept for the rest: a light
-            // changed between two variants would bake the later ones differently.
-            var lighting = new BatchLighting();
+            var batch = new Batch
+            {
+                exporter = fbxExporter, sourceFbxPath = sourceFbxPath, sourcePrefab = sourcePrefab, entries = entries,
+                modelRoot = modelRoot, stackInput = stackInput, sliced = sliced,
+                names = Names(entries), placements = Placements(entries, modelRoot),
+                // The scene's light, read by the first variant that needs it and kept for the rest: a light
+                // changed between two variants would bake the later ones differently.
+                lighting = new BatchLighting(variants),
+            };
             // Each variant paints copies of the meshes (PaintedCopies), never the
             // scene or asset meshes, so nothing is left to restore afterwards.
             for (int i = 0; i < variants.Count; i++)
             {
-                string renamed = RenamedEntry(entries, names);
-                if (renamed != null)
-                {
-                    results.Add(Fail(variants[i].suffix, variants[i].color,
-                        $"'{renamed}' was renamed while the export ran: export again."));
-                    yield return (i + 1f) / variants.Count;
-                    continue;
-                }
-                string moved = variants[i].stack != null ? MovedEntry(entries, modelRoot, placements) : null;
-                if (moved != null)
-                {
-                    results.Add(Fail(variants[i].suffix, variants[i].color,
-                        $"'{moved}' was moved, turned or scaled while the export ran: export again."));
-                    yield return (i + 1f) / variants.Count;
-                    continue;
-                }
-                results.Add(ExportSingleVariant(fbxExporter, sourceFbxPath, sourcePrefab, entries, variants[i], conflictPolicy,
-                    modelRoot, stackInput, lighting));
+                using (var steps = VariantSteps(batch, variants[i], results.Add))
+                    while (steps.MoveNext())
+                        if (sliced) yield return (i + steps.Current) / variants.Count;
                 yield return (i + 1f) / variants.Count;
             }
         }
@@ -260,8 +342,8 @@ namespace SashaRX.MeshLab
             }
             if (anyInvalid) return false;
 
-            // Detect duplicate suffixes inside the batch — would either fight
-            // for the same output path or auto-increment unpredictably.
+            // Detect duplicate suffixes inside the batch — they would fight
+            // for the same output path.
             // Case-insensitive: case-insensitive filesystems (default on Windows
             // and macOS) collapse "Red" and "red" to the same FBX path, which
             // would silently clobber one variant's output with the other.
@@ -334,50 +416,69 @@ namespace SashaRX.MeshLab
             return null;
         }
 
-        static Result ExportSingleVariant(
-            MeshAssetOperations fbxExporter,
-            string sourceFbxPath,
-            GameObject sourcePrefab,
-            IList<MeshEntry> entries,
-            Variant variant,
-            ConflictPolicy policy,
-            Transform modelRoot,
-            IReadOnlyDictionary<Mesh, Color[]> stackInput,
-            BatchLighting batch)
+        // One variant in steps; done hears what it came to, and is not called when the steps are stopped before its file is
+        // written. The model is looked at again once the editor was live between two of them: what is read next must be
+        // what the batch began with.
+        static IEnumerator<float> VariantSteps(Batch batch, Variant variant, Action<Result> done)
         {
-            if (!ResolveOutputPaths(sourceFbxPath, sourcePrefab, variant.suffix, policy,
-                                    out string outFbxPath, out string outPrefabPath, out string err))
-                return Fail(variant.suffix, variant.color, err);
-
-            // An entry whose renderer or mesh is gone since the click (an Undo restored the working meshes, the
-            // object was deleted while the export ran as a job) would be left out or painted from a dead mesh:
-            // the variant fails before any file is written.
-            string gone = DestroyedMesh(entries);
-            if (gone != null)
-                return Fail(variant.suffix, variant.color,
-                    $"A mesh of {gone} was removed or replaced while the export ran (an Undo, a deletion, a reload): export again.");
+            const float painted = .4f, written = .95f;
+            string error = batch.Changed(variant);
+            string outFbxPath = null, outPrefabPath = null;
+            if (error != null || !ResolveOutputPaths(batch.sourceFbxPath, batch.sourcePrefab, variant.suffix,
+                    out outFbxPath, out outPrefabPath, out error))
+            {
+                done(Fail(variant.suffix, variant.color, error));
+                yield break;
+            }
 
             var owned = new List<Mesh>();
+            // From the file's replacement to the prefab's save: a Cancel in between waits, so the variant is whole.
+            IDisposable pastWrite = null;
             try
             {
-                var painted = PaintedCopies(entries, variant, modelRoot, stackInput, owned, batch);
-                if (painted.Count == 0)
-                    return Fail(variant.suffix, variant.color, "No paintable meshes (all collision, excluded, or empty).");
-                if (!fbxExporter.ExportVertexColorsToFbxAs(sourceFbxPath, outFbxPath, painted))
-                    return Fail(variant.suffix, variant.color, "FBX export failed (see Console).");
+                var copies = new List<MeshEntry>();
+                using (var paint = PaintedCopySteps(batch, variant, owned, copies))
+                    while (error == null && paint.MoveNext())
+                    {
+                        yield return painted * paint.Current;
+                        if (batch.EditorWasLive()) error = batch.Changed(variant);
+                    }
+                if (error == null && copies.Count == 0) error = "No paintable meshes (all collision, excluded, or empty).";
+
+                bool saved = false;
+                if (error == null && !batch.sliced)
+                    saved = batch.exporter.ExportVertexColorsToFbxAs(batch.sourceFbxPath, outFbxPath, copies);
+                else if (error == null)
+                {
+                    using (var write = batch.exporter.ExportVertexColorsToFbxAsSteps(batch.sourceFbxPath, outFbxPath, copies, ok => saved = ok))
+                        while (error == null && write.MoveNext())
+                        {
+                            if (pastWrite == null && UiJob.Current is { CancelHeld: true }) pastWrite = UiJob.HoldCancel();
+                            yield return painted + (written - painted) * write.Current;
+                            // The written file reads the meshes no more.
+                            if (pastWrite == null && batch.EditorWasLive()) error = batch.Lost();
+                        }
+                    if (saved) yield return written;
+                }
+                if (error == null && !saved) error = "FBX export failed (see Console).";
+                // The save imported the new FBX with its final settings: its meshes are there to bind.
+                done(error != null ? Fail(variant.suffix, variant.color, error) : SavePrefab(batch, variant, outFbxPath, outPrefabPath));
             }
             finally
             {
                 foreach (var mesh in owned) UnityEngine.Object.DestroyImmediate(mesh);
+                pastWrite?.Dispose();
             }
+        }
 
-            // The save imported the new FBX with its final settings: its meshes are there to bind.
+        static Result SavePrefab(Batch batch, Variant variant, string outFbxPath, string outPrefabPath)
+        {
             string prefabPathOut = null;
-            if (sourcePrefab != null && !string.IsNullOrEmpty(outPrefabPath))
+            if (batch.sourcePrefab != null && !string.IsNullOrEmpty(outPrefabPath))
             {
                 try
                 {
-                    BuildPrefabVariant(sourcePrefab, sourceFbxPath, outFbxPath, outPrefabPath);
+                    BuildPrefabVariant(batch.sourcePrefab, batch.sourceFbxPath, outFbxPath, outPrefabPath);
                     prefabPathOut = outPrefabPath;
                 }
                 catch (Exception ex)
@@ -611,7 +712,6 @@ namespace SashaRX.MeshLab
             string sourceFbxPath,
             GameObject sourcePrefab,
             string suffix,
-            ConflictPolicy policy,
             out string outFbxPath,
             out string outPrefabPath,
             out string error)
@@ -628,51 +728,9 @@ namespace SashaRX.MeshLab
                 return false;
             }
 
-            string prefabSrcPath = sourcePrefab != null ? AssetDatabase.GetAssetPath(sourcePrefab) : null;
-            string MakeFbx(string s) => OutputFbxPath(sourceFbxPath, s);
-            string MakePrefab(string s) => OutputPrefabPath(prefabSrcPath, s);
-
-            string finalSuffix = suffix;
-            if (policy == ConflictPolicy.Cancel)
-            {
-                if (System.IO.File.Exists(MakeFbx(finalSuffix)))
-                {
-                    error = $"Output FBX exists: {MakeFbx(finalSuffix)}";
-                    return false;
-                }
-                var pp = MakePrefab(finalSuffix);
-                if (pp != null && System.IO.File.Exists(pp))
-                {
-                    error = $"Output Prefab exists: {pp}";
-                    return false;
-                }
-            }
-            else if (policy == ConflictPolicy.AutoIncrement)
-            {
-                // Test the current candidate, then bump if it conflicts. The
-                // exhaustion check sits BEFORE the bump so the final candidate
-                // (`{suffix}_99`) actually gets tested instead of being prepared
-                // and then immediately discarded.
-                int attempt = 2;
-                while (true)
-                {
-                    bool fbxConflict = System.IO.File.Exists(MakeFbx(finalSuffix));
-                    var pp = MakePrefab(finalSuffix);
-                    bool prefabConflict = pp != null && System.IO.File.Exists(pp);
-                    if (!fbxConflict && !prefabConflict) break;
-                    if (attempt >= 100)
-                    {
-                        error = "Auto-increment exhausted after 99 attempts.";
-                        return false;
-                    }
-                    finalSuffix = $"{suffix}_{attempt}";
-                    attempt++;
-                }
-            }
-            // Overwrite: nothing to check; the caller asked the user about the files there, the prefab's too.
-
-            outFbxPath = MakeFbx(finalSuffix);
-            outPrefabPath = MakePrefab(finalSuffix);
+            // Files already there are replaced: the caller asked the user about them, the prefab's too.
+            outFbxPath = OutputFbxPath(sourceFbxPath, suffix);
+            outPrefabPath = OutputPrefabPath(sourcePrefab != null ? AssetDatabase.GetAssetPath(sourcePrefab) : null, suffix);
             return true;
         }
 

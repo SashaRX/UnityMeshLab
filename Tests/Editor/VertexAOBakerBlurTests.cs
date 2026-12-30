@@ -90,5 +90,33 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.That(result, Has.Length.EqualTo(vertexCount));
         }
+
+        // Vertices a centimetre apart within ten: more around each one than are looked at.
+        [Test]
+        public void BlurAO3D_DenseSheet_SoftensAStepAlikeOnBothSides()
+        {
+            const int side = 120;
+            var ao = new float[side * side];
+            var positions = new Vector3[side * side];
+            for (int z = 0; z < side; z++)
+                for (int x = 0; x < side; x++)
+                {
+                    ao[z * side + x] = x < side / 2 ? 0f : 1f;
+                    positions[z * side + x] = new Vector3(x - side / 2, 0f, z) * 0.01f;
+                }
+
+            float[] result = VertexAOBaker.BlurAO3D(ao, positions, 1, 1f, 0.1f);
+
+            // The mean of a column of vertices clear of the sheet's ends.
+            float Column(int x)
+            {
+                float sum = 0f;
+                for (int z = 20; z < side - 20; z++) sum += result[z * side + x];
+                return sum / (side - 40);
+            }
+            for (int away = 0; away < 9; away++)
+                Assert.AreEqual(Column(side / 2 - 1 - away), 1f - Column(side / 2 + away), 0.02f, away + " cm from the step");
+            Assert.AreEqual(0.45f, Column(side / 2 - 1), 0.02f, "Beside the step: near the middle of both sides.");
+        }
     }
 }

@@ -81,7 +81,7 @@ namespace SashaRX.MeshLab.Tests
             // A corner stands inside its box: only a box that is met from within darkens it.
             var settings = Settings();
             settings.backfaceCulling = false;
-            // The two turn a vertex's rays by another angle each: with the tab's own 256 a few rays that differ weigh little.
+            // The two trace the same rays, but one along an edge may go either way: of the tab's own 256 it weighs little.
             settings.sampleCount = 256;
             Dictionary<Mesh, float[]> raw = null;
             string error = null;
@@ -149,6 +149,93 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator IgnoredBackFacesAndMirroredWallsAreThoseOfTheCpu()
+        {
+            // A floor between a wall mirrored into its place and one behind a sheet that turns its back to the floor.
+            var floor = Primitive(PrimitiveType.Plane);
+            var wall = Primitive(PrimitiveType.Cube);
+            var sheet = Primitive(PrimitiveType.Quad);
+            var targets = new List<(Mesh mesh, Matrix4x4 transform)> { (floor, Matrix4x4.Scale(Vector3.one * .2f)) };
+            var occluders = new List<(Mesh mesh, Matrix4x4 transform)>
+            {
+                (wall, Matrix4x4.TRS(new Vector3(-1.23f, .5f, .07f), Quaternion.identity, new Vector3(-.2f, 1f, 3f))),
+                (wall, Matrix4x4.TRS(new Vector3(1.43f, .5f, .07f), Quaternion.identity, new Vector3(.2f, 1f, 3f))),
+                (sheet, Matrix4x4.TRS(new Vector3(1.13f, .5f, .07f), Quaternion.Euler(0f, -90f, 0f), new Vector3(3f, 1f, 1f))),
+            };
+            var settings = Settings();
+            settings.groundPlane = false;
+            settings.sampleCount = 256;
+            Dictionary<Mesh, float[]> raw = null;
+            string error = null;
+            var job = VertexAOBaker.StartGPUBake(targets, occluders, settings, result => raw = result, message => error = message);
+            double from = EditorApplication.timeSinceStartup;
+            while (job.IsRunning && EditorApplication.timeSinceStartup - from < Patience) yield return null;
+            job.Cancel();
+            Assert.IsNull(error);
+            Assert.IsNotNull(raw, "the bake was not over in time");
+            var cpu = VertexAOBaker.BakeMultiMesh(targets, occluders, settings)[floor];
+            Assert.That(raw[floor], Is.EqualTo(cpu).Within(.05f));
+            // Both sides of the floor are darkened, by the mirrored wall and through the back of the sheet.
+            foreach (int side in new[] { -1, 1 })
+                Assert.Less(raw[floor].Where((_, v) => floor.vertices[v].x * side > 4f).Average(), .9f, "side " + side);
+        }
+
+        [UnityTest]
+        public IEnumerator ASmallObjectBesideALargeOneIsThatOfTheCpu()
+        {
+            // The box stands a centimetre over 20 m of floor: each goes by its own size, though they are baked together.
+            var floor = Primitive(PrimitiveType.Plane);
+            var mug = Primitive(PrimitiveType.Cube);
+            var targets = new List<(Mesh mesh, Matrix4x4 transform)>
+            {
+                (floor, Matrix4x4.Scale(Vector3.one * 2f)),
+                (mug, Matrix4x4.TRS(new Vector3(.3f, .06f, .2f), Quaternion.identity, Vector3.one * .1f)),
+            };
+            var settings = Settings();
+            settings.groundPlane = false;
+            settings.sampleCount = 256;
+            Dictionary<Mesh, float[]> raw = null;
+            string error = null;
+            var job = VertexAOBaker.StartGPUBake(targets, settings, result => raw = result, message => error = message);
+            double from = EditorApplication.timeSinceStartup;
+            while (job.IsRunning && EditorApplication.timeSinceStartup - from < Patience) yield return null;
+            job.Cancel();
+            Assert.IsNull(error);
+            Assert.IsNotNull(raw, "the bake was not over in time");
+            var cpu = VertexAOBaker.BakeMultiMesh(targets, settings);
+            Assert.Less(cpu[mug].Min(), .3f, "the floor darkens the bottom of the box");
+            foreach (var mesh in new[] { floor, mug }) Assert.That(raw[mesh], Is.EqualTo(cpu[mesh]).Within(.05f), mesh.name);
+        }
+
+        [UnityTest]
+        public IEnumerator HowTheVerticesAreSharedOutChangesNoAnswer()
+        {
+            var meshes = new[] { Primitive(PrimitiveType.Plane), Primitive(PrimitiveType.Sphere), Primitive(PrimitiveType.Cube) };
+            var targets = meshes.Select((mesh, i) => (mesh, Matrix4x4.Translate(Vector3.right * i))).ToList();
+            // As the bake goes, then a batch a tick with no dispatch over one thread group.
+            var answers = new List<Dictionary<Mesh, float[]>>();
+            foreach (bool split in new[] { false, true })
+            {
+                string error = null;
+                var settings = Settings();
+                settings.sampleCount = 256;
+                var job = VertexAOBaker.StartGPUBake(targets, settings, answers.Add, message => error = message);
+                Assert.IsNotNull(job);
+                if (split) { job.VerticesPerTick = 1; job.GroupsPerDispatch = 1; }
+                double from = EditorApplication.timeSinceStartup;
+                while (job.IsRunning && EditorApplication.timeSinceStartup - from < Patience) yield return null;
+                job.Cancel();
+                Assert.IsNull(error);
+            }
+            Assert.AreEqual(2, answers.Count, "both bakes were over in time");
+            foreach (var mesh in meshes)
+            {
+                CollectionAssert.AreEqual(answers[0][mesh], answers[1][mesh], mesh.name);
+                Assert.Greater(answers[0][mesh].Distinct().Count(), 1, "every vertex alike says nothing");
+            }
+        }
+
+        [UnityTest]
         public IEnumerator ACancelEndsTheBakeFromEveryPart(
             [Values("Compiling", "Reading meshes", "Preparing", "Handing", "Baking", "Reading back", "Correcting")] string part)
         {
@@ -162,6 +249,8 @@ namespace SashaRX.MeshLab.Tests
             var job = VertexAOBaker.StartGPUBake(new List<(Mesh, Matrix4x4)> { (plane, Matrix4x4.identity) }, settings,
                 _ => callbacks++, _ => callbacks++);
             Assert.IsNotNull(job);
+            // A batch a tick, or the plane's four would all go in one and the bake would never be seen halfway.
+            job.VerticesPerTick = 1;
             bool cancelled = false, overAtOnce = false;
 
             // Heard after each step of the job, so that no part of it passes unseen.

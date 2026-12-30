@@ -254,32 +254,12 @@ namespace SashaRX.MeshLab
 
         private static void CopyPackBitsPacket(Stream stream, byte[] row, int command, ref int output, ref int remaining)
         {
-            int count = command < 128 ? command + 1 : 257 - command;
+            int count = TexturePackingInput.PackBitsCount(command);
             if (count > row.Length - output) throw Invalid("PSD RLE row expands beyond its declared width.");
             int input = command < 128 ? count : 1;
             if (input > remaining) throw Invalid("Truncated PSD RLE packet.");
-            if (command < 128)
-            {
-                for (int i = 0; i < count; i++) row[output++] = (byte)ReadByte(stream);
-            }
-            else
-            {
-                byte value = (byte)ReadByte(stream);
-                for (int i = 0; i < count; i++) row[output++] = value;
-            }
+            if (!TexturePackingInput.CopyPackBits(stream, row, ref output, command)) throw Truncated();
             remaining -= input;
-        }
-
-        private static void UpdateChecksum(byte[] bytes, ref uint a, ref uint b)
-        {
-            // Keep sums bounded without performing modulo for every sample.
-            for (int start = 0; start < bytes.Length; start += 5552)
-            {
-                int end = Math.Min(bytes.Length, start + 5552);
-                for (int i = start; i < end; i++) { a += bytes[i]; b += a; }
-                a %= 65521;
-                b %= 65521;
-            }
         }
 
         private static void ReadExactly(Stream stream, byte[] bytes, CancellationToken cancellation)
@@ -297,7 +277,7 @@ namespace SashaRX.MeshLab
         private static int ReadByte(Stream stream)
         {
             int value = stream.ReadByte();
-            if (value < 0) throw Invalid("Truncated PSD data.");
+            if (value < 0) throw Truncated();
             return value;
         }
 
@@ -316,6 +296,7 @@ namespace SashaRX.MeshLab
         }
 
         private static InvalidDataException Invalid(string message) => new InvalidDataException(message);
+        private static InvalidDataException Truncated() => Invalid("Truncated PSD data.");
 
         private static bool ReadLayerTransparency(Stream stream, CancellationToken cancellation)
         {
@@ -481,10 +462,9 @@ namespace SashaRX.MeshLab
             private readonly Stream data;
             private readonly CancellationToken cancellation;
             private readonly DeflateStream inflater;
-            private readonly BoundedInput bounded;
+            private readonly TexturePackingInput.RangeStream payload;
             private readonly uint expectedChecksum;
-            private uint checksumA = 1;
-            private uint checksumB;
+            private readonly TexturePackingInput.Adler32 checksum = new TexturePackingInput.Adler32();
 
             internal CompositeInput(Stream source, int compression, CancellationToken cancellation)
             {
@@ -492,15 +472,16 @@ namespace SashaRX.MeshLab
                 this.cancellation = cancellation;
                 if (compression < 2) { data = source; return; }
                 expectedChecksum = ReadZipChecksum(source);
-                bounded = new BoundedInput(source, source.Length - source.Position - 4, cancellation);
-                inflater = new DeflateStream(bounded, CompressionMode.Decompress, true);
+                // The payload alone, without the zlib header and the checksum.
+                payload = new TexturePackingInput.RangeStream(source, source.Length - source.Position - 4, cancellation);
+                inflater = new DeflateStream(payload, CompressionMode.Decompress, true);
                 data = inflater;
             }
 
             private static uint ReadZipChecksum(Stream source)
             {
                 int cmf = ReadByte(source), flg = ReadByte(source);
-                if ((cmf & 15) != 8 || (cmf >> 4) > 7 || ((cmf << 8) + flg) % 31 != 0 || (flg & 32) != 0)
+                if (!TexturePackingInput.ZlibHeader(cmf, flg))
                     throw Invalid("Invalid or dictionary-based PSD ZIP header.");
                 long start = source.Position;
                 source.Seek(-4, SeekOrigin.End);
@@ -513,7 +494,7 @@ namespace SashaRX.MeshLab
 
             internal void AccumulateRowChecksum(byte[] row)
             {
-                if (inflater != null) TexturePackingPsd.UpdateChecksum(row, ref checksumA, ref checksumB);
+                if (inflater != null) checksum.Add(row, cancellation);
             }
 
             internal void Validate()
@@ -521,7 +502,7 @@ namespace SashaRX.MeshLab
                 if (inflater == null) return;
                 cancellation.ThrowIfCancellationRequested();
                 if (inflater.ReadByte() != -1) throw Invalid("PSD ZIP composite expands beyond its declared dimensions.");
-                if ((checksumB << 16 | checksumA) != expectedChecksum)
+                if (checksum.Value != expectedChecksum)
                     throw Invalid("PSD ZIP composite checksum mismatch.");
                 source.Position = source.Length;
             }
@@ -529,36 +510,8 @@ namespace SashaRX.MeshLab
             public void Dispose()
             {
                 try { inflater?.Dispose(); }
-                finally { bounded?.Dispose(); }
+                finally { payload?.Dispose(); }
             }
-        }
-
-        /// <summary>Exposes only the deflate payload, excluding the zlib header and checksum.</summary>
-        private sealed class BoundedInput : Stream
-        {
-            private readonly Stream input;
-            private readonly CancellationToken cancellation;
-            private long remaining;
-
-            internal BoundedInput(Stream input, long length, CancellationToken cancellation)
-            { this.input = input; remaining = length; this.cancellation = cancellation; }
-
-            public override bool CanRead => true;
-            public override bool CanSeek => false;
-            public override bool CanWrite => false;
-            public override long Length => throw new NotSupportedException();
-            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-            public override int Read(byte[] buffer, int offset, int count)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                int read = input.Read(buffer, offset, (int)Math.Min(Math.Min(count, 8192), remaining));
-                remaining -= read;
-                return read;
-            }
-            public override void Flush() { /* Read-only view has nothing to flush. */ }
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
     }
 }

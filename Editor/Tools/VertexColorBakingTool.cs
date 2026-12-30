@@ -68,10 +68,10 @@ namespace SashaRX.MeshLab
         float ppContrast   = 1f;
         // Lower LODs take LOD0's AO at their nearest point (VertexLodMatch), so a LOD switch shows the same shading.
         bool matchLods = true;
-        // The map from the lower LODs to LOD0's surface, for the result it was made for (bakedRawAO's meshes).
-        VertexLodMatch.Sample[][] aoLodMap;
-        List<Mesh> aoLodMeshes;
-        Dictionary<Mesh, float[]> aoLodMapFor;
+        // Works bakedFinalAO out of the result as baked, by the settings above; null until a result is there.
+        VertexAOAdjustment aoAdjustment;
+        // Its state as the frame was laid out: a slider moved in the middle of a frame asks for new values.
+        bool adjustingShown, adjustFailedShown;
         // Bake settings
         bool  backfaceCulling = true;
         bool  cosineWeighted  = true;
@@ -84,7 +84,7 @@ namespace SashaRX.MeshLab
         static readonly string[] bakeModeLabels = { "GPU", "CPU" };
         static readonly string[] bakeTypeLabels = { "Ambient Occlusion", "Thickness" };
         // Hard safety ceilings prevent crafted or accidental LOD meshes from exhausting
-        // editor/GPU memory. A LOD is baked in parts (see BuildLodBatches), each with the
+        // editor/GPU memory. A LOD is baked in parts (see LodBatchSteps), each with the
         // occluders near its own targets; the per-part ceilings bound one part's tree and
         // buffers, and parts are split until they fit. The per-bake ceiling bounds the
         // retained result arrays.
@@ -95,6 +95,8 @@ namespace SashaRX.MeshLab
         // A LOD's targets go to parts of at most this many, split in space, so a part's
         // occluders are those near its own targets and not around a whole scene.
         const int MaxTargetsPerPart = 128;
+        // Targets measured in one step of the job that prepares a bake.
+        const int TargetsAStep = 64;
         bool applySelectedRendererOnly;
         bool applySelectedSubmeshOnly;
         int selectedSubmeshIndex;
@@ -167,15 +169,21 @@ namespace SashaRX.MeshLab
         Stopwatch bakeStopwatch;
         // The CPU bake: a job that reads the meshes a LOD a step and bakes on a worker.
         UiJob cpuJob;
+        // Before either: finds what is nearby and builds the parts of the bake (PrepareBake).
+        UiJob preparingJob;
 
         // ── Preview ──
         // The user wants the result on the model: Hide keeps it off until it is shown again or something new is baked.
         bool aoPreviewOn = true;
-        bool previewActive;
-        List<(MeshFilter mf, Mesh originalMesh, Material[] originalMats)> previewBackups
-            = new List<(MeshFilter, Mesh, Material[])>();
+        // The baked occlusion on the model, and the layers' colours: never both at once.
+        readonly VertexColorPreview aoPreview, layerPreview;
         Material previewMaterial;
-        readonly List<Mesh> previewMeshes = new List<Mesh>();
+
+        public VertexColorBakingTool()
+        {
+            aoPreview = new VertexColorPreview(ToolName + ": the occlusion on the model", PreviewMaterial, ShowKeptAoPreview, RepaintViews);
+            layerPreview = new VertexColorPreview(ToolName + ": the colours on the model", PreviewMaterial, ShowLayerPreview, RepaintViews);
+        }
 
         // ── Lifecycle ──
 
@@ -190,6 +198,8 @@ namespace SashaRX.MeshLab
             public int partCount = 1;
             // The base of the ground plane every part of the LOD stands on; NaN: under this batch's own targets.
             public float groundBaseY = float.NaN;
+            // The box of the targets this batch had before BakeEachMeshOnce, when some went; null: of targetMeshes.
+            public Bounds? targetBox;
             public List<MeshEntry> targetEntries = new List<MeshEntry>();
             public List<(Mesh mesh, Matrix4x4 transform)> targetMeshes = new List<(Mesh mesh, Matrix4x4 transform)>();
             public List<(Mesh mesh, Matrix4x4 transform)> occluderMeshes = new List<(Mesh mesh, Matrix4x4 transform)>();
@@ -216,7 +226,11 @@ namespace SashaRX.MeshLab
         }
 
         static VertexAOSettings SettingsFor(LodBakeBatch batch, VertexAOSettings settings)
-            => batch == null || settings == null || float.IsNaN(batch.groundBaseY) ? settings : settings.OnGround(batch.groundBaseY);
+        {
+            if (batch == null || settings == null) return settings;
+            var own = float.IsNaN(batch.groundBaseY) ? settings : settings.OnGround(batch.groundBaseY);
+            return batch.targetBox is Bounds box ? own.Within(box) : own;
+        }
 
         protected override void OnActivated()
         {
@@ -261,7 +275,7 @@ namespace SashaRX.MeshLab
 
         // ── Work behind another tab ──
 
-        bool BakeInFlight => activeGpuJob != null || pendingLodBatches != null || cpuJob != null || queuedCpu != null;
+        bool BakeInFlight => preparingJob != null || activeGpuJob != null || pendingLodBatches != null || cpuJob != null || queuedCpu != null;
 
         // The GPU bake and the texture bake are the tab's own runs (the CPU bake is its job): the strip at the
         // bottom of the window shows them, with Cancel.
@@ -303,6 +317,8 @@ namespace SashaRX.MeshLab
         {
             shown = false;
             LeaveLayerStack();
+            // Unity may be quitting or loading the scripts again: a write left on its worker would not end.
+            VertexColorStackStore.FinishColours();
             textureAo.Clear();
             textureLight.Clear();
             RestorePreview();
@@ -684,9 +700,7 @@ namespace SashaRX.MeshLab
             CountUnsaved();
             bakedPrints.Clear();
             bakedRawAO = null;
-            aoLodMap = null;
-            aoLodMeshes = null;
-            aoLodMapFor = null;
+            DropAdjustment();
             bakedFaceAreaAO = null;
             bakedFinalAO = null;
             bakedVertexCount = 0;
@@ -699,7 +713,10 @@ namespace SashaRX.MeshLab
         void CancelGpuJob()
         {
             CancelQueuedCpu();
-            // The CPU job's own end disposes the meshes it read from (StartCpuJob).
+            // A job's own end disposes the meshes it holds (PrepareBake, StartCpuJob).
+            var preparing = preparingJob;
+            preparingJob = null;
+            preparing?.Cancel();
             var cpu = cpuJob;
             cpuJob = null;
             cpu?.Cancel();
@@ -906,6 +923,8 @@ namespace SashaRX.MeshLab
         public override void OnDrawSidebar()
         {
             RestorePreferences();
+            // What a run over the meshes was started for stands until it is over; its Cancel is in the strip.
+            using var still = new EditorGUI.DisabledScope(MeshRunInFlight);
             UiSection.Gap();
             DrawBakeKindSelector();
             DrawPreviewNotice();
@@ -936,7 +955,7 @@ namespace SashaRX.MeshLab
         // While a preview stands in for the model, a line over everything says that nothing happened to the materials.
         void DrawPreviewNotice()
         {
-            if (!previewActive && layerPreviewBackups.Count == 0) return;
+            if (!aoPreview.On && !layerPreview.On) return;
             UiSection.Gap();
             using (new EditorGUILayout.HorizontalScope())
             {
@@ -949,7 +968,7 @@ namespace SashaRX.MeshLab
 
         void HidePreview()
         {
-            if (previewActive) aoPreviewOn = false;
+            if (aoPreview.On) aoPreviewOn = false;
             if (bakeKind == BakeKind.Layers) layerPreviewOn = false;
             RestorePreview();
             Repaint();
@@ -1026,9 +1045,8 @@ namespace SashaRX.MeshLab
             bakeOutcome = applyOutcome = null;
             if (kind == BakeKind.TextureAO || kind == BakeKind.TextureLighting) textureKind = kind;
             else vertexKind = kind;
-            if (bakeKind != BakeKind.AO && previewActive)
-                RestorePreview();
-            if (bakeKind != BakeKind.Layers) RestoreLayerPreview();
+            if (bakeKind != BakeKind.AO) aoPreview.Restore();
+            if (bakeKind != BakeKind.Layers) layerPreview.Restore();
             else { RequestLayers(); AskLayerCheck(true); }
             if (bakeKind == BakeKind.AO && !BakeInFlight) ActivatePreview();
             Repaint();
@@ -1067,9 +1085,10 @@ namespace SashaRX.MeshLab
             toExport = VariantsToWrite(toExport, sourceFbxPath, sourcePrefab != null ? AssetDatabase.GetAssetPath(sourcePrefab) : null);
             if (toExport.Count == 0) return;
 
-            // One variant a step, the window live: its FBX, its import and its Prefab Variant, whole. Cancel in the
-            // strip stops between two variants; the ones done stay written. The variants' stacks are copied, so an
-            // edit in the list meanwhile does not reach the variants still to come.
+            // One variant after another, the window live: its colours on a worker, its FBX, its import, its Prefab Variant.
+            // Cancel in the strip leaves out the variant whose file is not written yet and those after it; the ones done
+            // stay written. The variants' stacks are copied, so an edit in the list meanwhile does not reach the variants
+            // still to come.
             var batch = toExport.Select(v => { v.stack = v.stack?.Clone(); return v; }).ToList();
             var results = new List<VariantExportPipeline.Result>();
             var modelRoot = LayerModelRoot(entries);
@@ -1077,7 +1096,7 @@ namespace SashaRX.MeshLab
             var job = new UiJob("Export Variants")
                 .InSlices("Writing " + batch.Count + " variant(s)", () => VariantExportPipeline.ExportVariantSteps(
                     fbxExporter, sourceFbxPath, sourcePrefab, entries, batch,
-                    VariantExportPipeline.ConflictPolicy.Overwrite, results, modelRoot, stackInput))
+                    results, modelRoot, stackInput, sliced: true))
                 .Then((outcome, error) =>
                 {
                     variantFilesUntil = 0;
@@ -1235,7 +1254,7 @@ namespace SashaRX.MeshLab
             if (UiActions.Primary("Bake Vertex AO", "Bake by the settings above and show the result on the model, dark where it is occluded. Nothing is saved yet.", blocked))
                 Later(ExecuteBake);
             if (UiActions.Button("Load from Mesh", "Take the values already stored in the target channel of these meshes as the result, to adjust them and save them again.", UiRole.Check,
-                    BakeInFlight ? busy : null))
+                    BakeInFlight ? busy : UiJob.BusyReason))
                 Later(LoadFromMesh);
             DrawOutcome(bakeOutcome);
         }
@@ -1271,7 +1290,9 @@ namespace SashaRX.MeshLab
             ppBrightness = UiFields.Slider("Brightness", "Above 0: lighter, below 0: darker.", ppBrightness, -1f, 1f);
             ppContrast = UiFields.Slider("Contrast", "Above 1: darks and lights drift apart, below 1: flatter.", ppContrast, 0f, 3f);
             DrawAoSmoothing();
-            faceAreaStrength = UiFields.Slider("Fix Black Faces", "Lightens faces that turned black next to open surfaces because one of their corners is buried in another mesh. 0: off.", faceAreaStrength, 0f, 1f);
+            // In a thickness black is a thick place: nothing is corrected there.
+            if (aoOrigin is not { Thickness: true, mixed: false })
+                faceAreaStrength = UiFields.Slider("Fix Black Faces", "Lightens faces that turned black next to open surfaces because one of their corners is buried in another mesh. 0: off.", faceAreaStrength, 0f, 1f);
             if (!hierarchyMode)
                 matchLods = UiFields.Check("Match LODs", "On: every lower LOD takes the values LOD0 has at the same place, so the shading does not jump when the LODs switch.\nOff: each LOD keeps its own bake.", matchLods);
             if (EditorGUI.EndChangeCheck())
@@ -1315,7 +1336,7 @@ namespace SashaRX.MeshLab
         {
             if (bakedRawAO != null) MarkUnsaved(bakedRawAO.Keys);
             applyOutcome = null;
-            ApplyBlur();
+            AdjustResult();
         }
 
         // Apply to one object, or one of its submeshes, instead of every baked mesh.
@@ -1350,12 +1371,19 @@ namespace SashaRX.MeshLab
         // The preview, Apply, Clear and, in Hierarchy mode, which FBX files Overwrite FBX writes.
         void DrawApplyAndExportRow() => UiSection.Draw("Show and Apply", () =>
         {
-            bool show = UiFields.Check(ShowOnModelLabel, "Show the result on the model, in the Scene view and in the 3D view here, in grey instead of its materials. Nothing is written.", previewActive);
-            if (show != previewActive) Later(() => ShowAoPreview(show));
+            bool show = UiFields.Check(ShowOnModelLabel, "Show the result on the model, in the Scene view and in the 3D view here, in grey instead of its materials. Nothing is written.", aoPreview.On);
+            if (show != aoPreview.On) Later(() => ShowAoPreview(show));
+            if (Event.current.type == EventType.Layout)
+            {
+                adjustingShown = aoAdjustment != null && aoAdjustment.Pending;
+                adjustFailedShown = aoAdjustment != null && aoAdjustment.Failed;
+            }
+            if (adjustingShown) UiStatus.Line(UiState.Running, "Working out the adjustment…");
+            if (adjustFailedShown) UiStatus.Line(UiState.Error, AdjustFailedWords);
             DrawApplyFilters();
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (UiActions.Button(ApplyLabel, $"Write the result into {TargetChannelName} of the meshes in memory, to see it under their own materials. Every object with these meshes shows it. It is lost when the model is imported again: Overwrite FBX saves it. Undo takes it back.", UiRole.Apply))
+                if (UiActions.Button(ApplyLabel, $"Write the result into {TargetChannelName} of the meshes in memory, to see it under their own materials. Every object with these meshes shows it. It is lost when the model is imported again: Overwrite FBX saves it. Undo takes it back.", UiRole.Apply, AdjustBlockedBy ?? UiJob.BusyReason))
                     Later(ApplyToMesh);
                 if (UiActions.Button("Clear", "Drop the result. What was applied or saved stays.", UiRole.Danger))
                     Later(ClearAo);
@@ -1385,7 +1413,7 @@ namespace SashaRX.MeshLab
             => FbxSaveSelection.Draw("VertexColors.FbxFiles", hierarchyEntries, fbxOverwriteMap, ref fbxOverwriteScroll, listVisibleRows);
 
         bool HasSaveEntries => ctx != null && !UvProgress.IsActive && activeGpuJob == null && cpuJob == null &&
-            !OnTextures && HoldsSaveResult && ActiveEntries().Any(IsSaveEntry);
+            !OnTextures && HoldsSaveResult && (bakeKind != BakeKind.AO || AdjustSettled) && ActiveEntries().Any(IsSaveEntry);
 
         // Something to save at all: an AO result, or the colours of a stack in use on the model. A save writes what the
         // preview shows, applied or not. Asked before the entries: the footer asks every event, and a level's root holds
@@ -1395,6 +1423,9 @@ namespace SashaRX.MeshLab
         public bool CanExportFbx => HasSaveEntries && ActiveEntries().Any(e => IsSaveEntry(e) &&
             SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(e.fbxMesh)) &&
             (!hierarchyMode || !fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) || use));
+
+        // Ticked in the list of FBX files.
+        bool IsPickedFile(Mesh mesh) => fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(mesh), out var use) && use;
 
         bool IsSaveEntry(MeshEntry entry)
         {
@@ -1411,13 +1442,25 @@ namespace SashaRX.MeshLab
 
         bool Baked(Mesh mesh) => mesh != null && bakedFinalAO.ContainsKey(mesh);
 
-        internal List<MeshEntry> SaveEntries(List<Mesh> owned)
+        /// <summary>
+        /// The entries a save writes, each over a copy of its mesh with this tab's values in it. What a copy holds hangs on
+        /// the mesh alone, so the objects that show one mesh share one copy. The copies go into <paramref name="owned"/>
+        /// for the caller to destroy; an entry <paramref name="picked"/> refuses gets none.
+        /// </summary>
+        internal List<MeshEntry> SaveEntries(List<Mesh> owned, Func<MeshEntry, bool> picked = null)
         {
             var entries = new List<MeshEntry>();
+            var copies = new Dictionary<Mesh, Mesh>();
             foreach (var entry in ActiveEntries())
             {
-                if (!IsSaveEntry(entry)) continue;
-                var mesh = CloneSaveMesh(entry, owned);
+                if (!IsSaveEntry(entry) || picked != null && !picked(entry)) continue;
+                var seed = SaveSeed(entry, out var values);
+                if (seed == null) continue;
+                if (!copies.TryGetValue(seed, out var mesh))
+                {
+                    mesh = CloneSaveMesh(seed, values, owned);
+                    copies.Add(seed, mesh);
+                }
                 if (mesh == null) continue;
                 var copy = entry.PreviewCopy(mesh);
                 // The AO channel is this tab's edit: Apply wrote it into the imported mesh too, so that
@@ -1438,16 +1481,15 @@ namespace SashaRX.MeshLab
         Mesh SaveSeed(MeshEntry entry, out float[] values)
         {
             values = null;
-            if (bakeKind != BakeKind.AO) return ctx.Assets.GetResultMesh(entry);
+            if (bakeKind != BakeKind.AO) return LayerSourceMesh(entry);
             foreach (var mesh in new[] { entry.originalMesh, entry.repackedMesh, entry.transferredMesh, entry.fbxMesh })
                 if (mesh != null && bakedFinalAO != null && bakedFinalAO.TryGetValue(mesh, out values)) return mesh;
             return null;
         }
 
-        Mesh CloneSaveMesh(MeshEntry entry, List<Mesh> owned)
+        // Null: the mesh has no such submesh to write.
+        Mesh CloneSaveMesh(Mesh seed, float[] values, List<Mesh> owned)
         {
-            var seed = SaveSeed(entry, out var values);
-            if (seed == null) return null;
             var mesh = UnityEngine.Object.Instantiate(seed);
             owned.Add(mesh);
             if (bakeKind != BakeKind.AO)
@@ -1465,17 +1507,19 @@ namespace SashaRX.MeshLab
         {
             // The model changed since the colours were worked out: they are worked out again, and nothing is written.
             if (bakeKind == BakeKind.Layers && LayerColorsReady && LayersOutOfDate()) return;
+            if (bakeKind == BakeKind.AO && !AdjustSettled)
+            {
+                applyOutcome = Refused("Nothing was saved. " + AdjustBlockedBy);
+                Repaint();
+                return;
+            }
             var owned = new List<Mesh>();
             void Release() { foreach (var mesh in owned.Where(m => m != null)) UnityEngine.Object.DestroyImmediate(mesh); }
             bool handedOff = false;
             try
             {
-                var entries = SaveEntries(owned);
-                if (hierarchyMode)
-                {
-                    SyncFbxOverwriteMap();
-                    entries = entries.Where(e => fbxOverwriteMap.TryGetValue(AssetDatabase.GetAssetPath(e.fbxMesh), out var use) && use).ToList();
-                }
+                if (hierarchyMode) SyncFbxOverwriteMap();
+                var entries = SaveEntries(owned, e => !hierarchyMode || IsPickedFile(e.fbxMesh));
                 if (entries.Count == 0)
                 {
                     applyOutcome = Refused(bakeKind == BakeKind.AO && applySelectedRendererOnly && applySelectedSubmeshOnly
@@ -1538,8 +1582,57 @@ namespace SashaRX.MeshLab
             UvtLog.Info($"[Vertex AO] Project color space: {PlayerSettings.colorSpace}. " +
                         $"AO values are linear in [0,1]; vertex color / UV writes store them as-is.");
 
-            var batches = BuildLodBatches(entries, settings);
-            RunBatches(batches, settings, entries, seedFromExisting: false);
+            PrepareBake(batches => PrepareLods(entries, settings, batches), settings, entries, seedFromExisting: false);
+        }
+
+        IEnumerator<float> PrepareLods(List<MeshEntry> entries, VertexAOSettings settings, List<LodBakeBatch> batches)
+        {
+            var building = LodBatchSteps(entries, settings, batches);
+            while (building.MoveNext()) yield return building.Current;
+            BakeEachMeshOnce(batches);
+        }
+
+        /// <summary>
+        /// The parts of a bake made by <paramref name="building"/> as a job, a few milliseconds a frame: on a level it goes
+        /// through every object of the scene. The bake itself starts once they are there. Cancel in the strip stops it, and
+        /// the earlier result stays.
+        /// </summary>
+        void PrepareBake(Func<List<LodBakeBatch>, IEnumerator<float>> building, VertexAOSettings settings, List<MeshEntry> entries,
+            bool seedFromExisting)
+        {
+            var batches = new List<LodBakeBatch>();
+            var job = new UiJob("Vertex AO");
+            job.InSlices("Finding what is nearby", () => building(batches))
+                .Then((outcome, error) =>
+                {
+                    bool current = ReferenceEquals(preparingJob, job);
+                    if (current) preparingJob = null;
+                    if (current && outcome == UiJobOutcome.Done)
+                    {
+                        RunBatches(batches, settings, entries, seedFromExisting);
+                        return;
+                    }
+                    foreach (var batch in batches)
+                        DisposeBatchTemporaryMeshes(batch);
+                    if (current) BakeStopped(outcome, error);
+                });
+            preparingJob = job;
+            if (Run(job)) return;
+            preparingJob = null;
+            NotBaked(UiJob.BusyReason ?? "The bake could not start.");
+        }
+
+        // A bake's job that ended with no result: why is said under Bake, and the earlier result is shown again.
+        void BakeStopped(UiJobOutcome outcome, Exception error)
+        {
+            if (outcome == UiJobOutcome.Cancelled)
+            {
+                UvtLog.Info("[Vertex AO] Bake cancelled.");
+                bakeOutcome = (UiState.Skipped, CancelledText);
+            }
+            else bakeOutcome = Refused("The bake failed: " + (error?.Message ?? "the Console says why."), UiState.Error);
+            if (shown) ActivatePreview();
+            Repaint();
         }
 
         VertexAOSettings BuildSettingsFromUI() => new VertexAOSettings
@@ -1703,28 +1796,35 @@ namespace SashaRX.MeshLab
 
             var settings = BuildSettingsFromUI();
 
-            // Single-target batch, as one part of a full bake: the other hierarchy targets within its reach occlude
-            // it, CollectAdditionalOccluders layers in nearby / collision geometry per the occluder mode (skipping
-            // the renderers pre-added), and it stands on the ground of the whole hierarchy.
-            var target = PartTargetOf(selEntry, selectedMesh);
+            var listed = hierarchyEntries.ToList();
+            PrepareBake(batches => PrepareOne(selEntry, selectedMesh, listed, settings, batches), settings,
+                new List<MeshEntry> { selEntry }, seedFromExisting: true);
+        }
+
+        // Single-target batch, as one part of a full bake: the other hierarchy targets within its reach occlude
+        // it, CollectAdditionalOccluders layers in nearby / collision geometry per the occluder mode (skipping
+        // the renderers pre-added), and it stands on the ground of the whole hierarchy.
+        IEnumerator<float> PrepareOne(MeshEntry selEntry, Mesh selectedMesh, List<MeshEntry> listed, VertexAOSettings settings,
+            List<LodBakeBatch> batches)
+        {
             var included = new List<PartTarget>();
-            foreach (var e in hierarchyEntries)
+            var reading = TargetsOf(listed.Where(e => e == selEntry || e.include), included);
+            while (reading.MoveNext()) yield return -1f;
+            var target = included.Find(t => t.entry == selEntry);
+            if (target == null)
             {
-                if (!e.include || e.renderer == null) continue;
-                Mesh m = e == selEntry ? selectedMesh : e.originalMesh ?? e.fbxMesh;
-                if (m != null) included.Add(e == selEntry ? target : PartTargetOf(e, m));
+                if (selEntry.renderer == null) yield break;
+                target = PartTargetOf(selEntry, selectedMesh);
+                included.Add(target);
             }
-            if (!included.Contains(target)) included.Add(target);
-            var batch = BuildPart(0, new List<PartTarget> { target }, included,
-                included.Min(t => t.bounds.min.y), hierarchyEntries, settings);
+            var part = new List<PartTarget> { target };
+            var build = new PartsBuild(listed, settings);
+            var nearby = ReadNearby(part, build);
+            while (nearby.MoveNext()) yield return -1f;
+            var batch = BuildPart(0, part, included, included.Min(t => t.bounds.min.y), build);
+            batches.Add(batch);
             if (!PartFits(batch, out _))
                 KeepNearestOccluders(batch);
-
-            RunBatches(
-                new List<LodBakeBatch> { batch },
-                settings,
-                new List<MeshEntry> { selEntry },
-                seedFromExisting: true);
         }
 
         // A target of a part: its entry, mesh, placement and world bounds.
@@ -1748,94 +1848,174 @@ namespace SashaRX.MeshLab
             };
         }
 
+        // The meshes to bake, each in its place; those that are gone are left out. A few a step.
+        static IEnumerator<bool> TargetsOf(IEnumerable<MeshEntry> entries, List<PartTarget> targets)
+        {
+            foreach (var entry in entries)
+            {
+                if (entry?.renderer == null)
+                    continue;
+
+                Mesh mesh = entry.originalMesh ?? entry.fbxMesh;
+                if (mesh == null)
+                    continue;
+
+                targets.Add(PartTargetOf(entry, mesh));
+                if (targets.Count % TargetsAStep == 0) yield return true;
+            }
+        }
+
+        // What the parts of one bake share: its entries and settings, and what each root offers to darken them, read once.
+        sealed class PartsBuild
+        {
+            readonly Dictionary<GameObject, VertexAOOccluderPool> pools = new Dictionary<GameObject, VertexAOOccluderPool>();
+            readonly Dictionary<int, HashSet<int>> otherLevels = new Dictionary<int, HashSet<int>>();
+
+            internal PartsBuild(List<MeshEntry> entries, VertexAOSettings settings)
+            {
+                Entries = entries;
+                Settings = settings;
+            }
+
+            internal List<MeshEntry> Entries { get; }
+            internal VertexAOSettings Settings { get; }
+
+            /// <summary>Whether anything but the baked meshes darkens them.</summary>
+            internal bool TakesNearby => Settings.bakeType == AOBakeType.AmbientOcclusion && Settings.occluderMode != VertexAOOccluderMode.SelfOnly;
+
+            internal bool TryPoolOf(GameObject root, out VertexAOOccluderPool pool) => pools.TryGetValue(root, out pool);
+
+            internal void Keep(GameObject root, VertexAOOccluderPool pool) => pools[root] = pool;
+
+            /// <summary>The renderers of the levels other than <paramref name="lodIndex"/>, by instance ID.</summary>
+            internal HashSet<int> OtherLevels(int lodIndex)
+            {
+                if (otherLevels.TryGetValue(lodIndex, out var ids)) return ids;
+                ids = new HashSet<int>();
+                foreach (var entry in Entries)
+                    if (entry?.renderer != null && entry.lodIndex != lodIndex) ids.Add(entry.renderer.SessionId());
+                return otherLevels[lodIndex] = ids;
+            }
+        }
+
         /// <summary>
         /// The bake's batches: per LOD, its targets in parts split in space, each part with the occluders within reach
         /// of its own targets (the targets of the other parts among them). A part over the safety limits is split
         /// again; a single target still over them keeps its nearest occluders. Every part of a LOD stands on the
-        /// LOD's ground.
+        /// LOD's ground. In steps, a part at a time, each batch in <paramref name="batches"/> once it is built: its owner
+        /// lets go of the meshes made for it, also when the steps end early.
         /// </summary>
-        List<LodBakeBatch> BuildLodBatches(List<MeshEntry> entries, VertexAOSettings settings)
+        IEnumerator<float> LodBatchSteps(List<MeshEntry> entries, VertexAOSettings settings, List<LodBakeBatch> batches)
         {
-            var batches = new List<LodBakeBatch>();
-
+            var build = new PartsBuild(entries, settings);
+            int built = 0;
             foreach (var group in entries.GroupBy(e => e.lodIndex).OrderBy(g => g.Key))
             {
                 var targets = new List<PartTarget>();
-                foreach (var entry in group)
-                {
-                    if (entry?.renderer == null)
-                        continue;
-
-                    Mesh mesh = entry.originalMesh ?? entry.fbxMesh;
-                    if (mesh == null)
-                        continue;
-
-                    targets.Add(PartTargetOf(entry, mesh));
-                }
+                var reading = TargetsOf(group, targets);
+                while (reading.MoveNext()) yield return -1f;
 
                 if (targets.Count == 0)
                     continue;
 
-                float groundBaseY = targets.Min(t => t.bounds.min.y);
-                var parts = new List<LodBakeBatch>();
-                BuildParts(group.Key, targets, targets, groundBaseY, entries, settings, parts);
-                for (int i = 0; i < parts.Count; i++)
-                {
-                    parts[i].partIndex = i;
-                    parts[i].partCount = parts.Count;
-                    // One part bakes as the whole LOD did, on its own targets' ground.
-                    if (parts.Count == 1) parts[i].groundBaseY = float.NaN;
-                }
-                if (parts.Count > 1)
-                    UvtLog.Info($"[Vertex AO] LOD{group.Key}: {targets.Count:N0} targets baked in {parts.Count} parts, " +
+                int first = batches.Count;
+                var parts = PartSteps(group.Key, targets, build, batches);
+                while (parts.MoveNext()) yield return parts.Current < 0 ? -1f : (float)(built + parts.Current) / entries.Count;
+                built += targets.Count;
+
+                int count = batches.Count - first;
+                NumberParts(batches.GetRange(first, count));
+                // One part bakes as the whole LOD did, on its own targets' ground.
+                if (count == 1) batches[first].groundBaseY = float.NaN;
+                else
+                    UvtLog.Info($"[Vertex AO] LOD{group.Key}: {targets.Count:N0} targets baked in {count} parts, " +
                                 "each with the occluders near its own targets.");
-                batches.AddRange(parts);
             }
-
-            return batches;
         }
 
-        void BuildParts(int lodIndex, List<PartTarget> part, List<PartTarget> lodTargets, float groundBaseY,
-            List<MeshEntry> entries, VertexAOSettings settings, List<LodBakeBatch> parts)
+        static void NumberParts(List<LodBakeBatch> lod)
         {
-            if (part.Count > MaxTargetsPerPart)
+            for (int i = 0; i < lod.Count; i++)
             {
-                SplitPart(lodIndex, part, lodTargets, groundBaseY, entries, settings, parts);
-                return;
+                lod[i].partIndex = i;
+                lod[i].partCount = lod.Count;
             }
-
-            var batch = BuildPart(lodIndex, part, lodTargets, groundBaseY, entries, settings);
-            if (PartFits(batch, out _))
-            {
-                parts.Add(batch);
-                return;
-            }
-            if (part.Count > 1)
-            {
-                DisposeBatchTemporaryMeshes(batch);
-                SplitPart(lodIndex, part, lodTargets, groundBaseY, entries, settings, parts);
-                return;
-            }
-            KeepNearestOccluders(batch);
-            parts.Add(batch);
         }
 
-        void SplitPart(int lodIndex, List<PartTarget> part, List<PartTarget> lodTargets, float groundBaseY,
-            List<MeshEntry> entries, VertexAOSettings settings, List<LodBakeBatch> parts)
+        // A LOD's parts, one a step: each step gives the targets in the parts built so far, below 0 while what is nearby is read.
+        IEnumerator<int> PartSteps(int lodIndex, List<PartTarget> targets, PartsBuild build, List<LodBakeBatch> batches)
         {
-            // Halves at the median along the longest side of the targets' centres.
+            float groundBaseY = targets.Min(t => t.bounds.min.y);
+            int built = 0;
+            // The half split off first is built first: the parts come in the order they lie in.
+            var left = new Stack<List<PartTarget>>();
+            left.Push(targets);
+            while (left.Count > 0)
+            {
+                var part = left.Pop();
+                if (part.Count > MaxTargetsPerPart || part.Count > 1 && !TargetsFit(part))
+                {
+                    SplitPart(part, left);
+                    continue;
+                }
+                var nearby = ReadNearby(part, build);
+                while (nearby.MoveNext()) yield return -1;
+
+                var batch = BuildPart(lodIndex, part, targets, groundBaseY, build);
+                bool fits = PartFits(batch, out _);
+                if (!fits && part.Count > 1)
+                {
+                    DisposeBatchTemporaryMeshes(batch);
+                    SplitPart(part, left);
+                    continue;
+                }
+                if (!fits) KeepNearestOccluders(batch);
+                batches.Add(batch);
+                built += part.Count;
+                yield return built;
+            }
+        }
+
+        // The occluders of the root a part is under, read a few objects a step unless a part before it read them.
+        IEnumerator<bool> ReadNearby(List<PartTarget> part, PartsBuild build)
+        {
+            if (!build.TakesNearby) yield break;
+            var root = ResolveOccluderRoot(part.Select(t => t.entry).ToList());
+            if (root == null || build.TryPoolOf(root, out _)) yield break;
+            var pool = new VertexAOOccluderPool(root, build.Settings.includeCollisionOccluders, ModelMeshOf);
+            var reading = pool.Reading();
+            while (reading.MoveNext()) yield return true;
+            build.Keep(root, pool);
+        }
+
+        // Whether a part's own meshes are within the limits: over them it is split before anything is looked for around it.
+        static bool TargetsFit(List<PartTarget> part)
+        {
+            long vertices = 0;
+            ulong indices = 0;
+            foreach (var target in part)
+            {
+                if (target.mesh == null) continue;
+                vertices += target.mesh.vertexCount;
+                indices += VertexAOOccluders.IndexCount(target.mesh);
+            }
+            return vertices <= MaxVerticesPerLodBatch && indices <= (ulong)MaxIndicesPerLodBatch;
+        }
+
+        // Halves at the median along the longest side of the targets' centres; the first of them is the next to build.
+        static void SplitPart(List<PartTarget> part, Stack<List<PartTarget>> left)
+        {
             var box = new Bounds(part[0].bounds.center, Vector3.zero);
             foreach (var t in part) box.Encapsulate(t.bounds.center);
             var size = box.size;
             int axis = size.x >= size.y && size.x >= size.z ? 0 : size.y >= size.z ? 1 : 2;
             var sorted = part.OrderBy(t => t.bounds.center[axis]).ToList();
             int half = sorted.Count / 2;
-            BuildParts(lodIndex, sorted.GetRange(0, half), lodTargets, groundBaseY, entries, settings, parts);
-            BuildParts(lodIndex, sorted.GetRange(half, sorted.Count - half), lodTargets, groundBaseY, entries, settings, parts);
+            left.Push(sorted.GetRange(half, sorted.Count - half));
+            left.Push(sorted.GetRange(0, half));
         }
 
-        LodBakeBatch BuildPart(int lodIndex, List<PartTarget> part, List<PartTarget> lodTargets, float groundBaseY,
-            List<MeshEntry> entries, VertexAOSettings settings)
+        LodBakeBatch BuildPart(int lodIndex, List<PartTarget> part, List<PartTarget> lodTargets, float groundBaseY, PartsBuild build)
         {
             var batch = new LodBakeBatch { lodIndex = lodIndex, groundBaseY = groundBaseY };
             var reach = new VertexAOOccluderReach();
@@ -1844,7 +2024,7 @@ namespace SashaRX.MeshLab
             {
                 batch.targetEntries.Add(t.entry);
                 batch.targetMeshes.Add((t.mesh, t.matrix));
-                reach.Add(t.bounds, t.anchor, VertexAOOccluders.ReachOf(t.bounds, settings));
+                reach.Add(t.bounds, t.anchor, VertexAOOccluders.ReachOf(t.bounds, build.Settings));
                 inPart.Add(t.entry);
             }
 
@@ -1861,8 +2041,42 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            CollectAdditionalOccluders(batch, entries, settings, reach);
+            CollectAdditionalOccluders(batch, build, reach);
             return batch;
+        }
+
+        /// <summary>
+        /// A mesh several objects show has one set of colours, the one baked for the last of them: only that object stays a
+        /// target, and the others darken their part as they did. A part left with no target goes, with its meshes.
+        /// </summary>
+        static void BakeEachMeshOnce(List<LodBakeBatch> batches)
+        {
+            var baked = new HashSet<Mesh>();
+            int shown = 0;
+            for (int b = batches.Count - 1; b >= 0; b--)
+            {
+                var batch = batches[b];
+                shown += batch.targetMeshes.Count;
+                // The parts stand and the rays start as they would with every object baked: by the box of them all.
+                var box = MeshTransform.CombinedBounds(batch.targetMeshes);
+                for (int i = batch.targetMeshes.Count - 1; i >= 0; i--)
+                {
+                    if (baked.Add(batch.targetMeshes[i].mesh)) continue;
+                    batch.targetBox = box;
+                    // Not one of those counted as nearby: it is one of the meshes chosen for the bake.
+                    batch.occluderMeshes.Add(batch.targetMeshes[i]);
+                    batch.occluderIsCollider.Add(false);
+                    batch.targetMeshes.RemoveAt(i);
+                    batch.targetEntries.RemoveAt(i);
+                }
+                if (batch.targetMeshes.Count > 0) continue;
+                DisposeBatchTemporaryMeshes(batch);
+                batches.RemoveAt(b);
+            }
+            if (shown == baked.Count) return;
+            foreach (var lod in batches.GroupBy(batch => batch.lodIndex))
+                NumberParts(lod.ToList());
+            UvtLog.Info($"[Vertex AO] {shown:N0} objects show {baked.Count:N0} meshes: a mesh several of them show is baked once, for the last of them.");
         }
 
         /// <summary>
@@ -1884,101 +2098,37 @@ namespace SashaRX.MeshLab
                             $"{MaxVerticesPerLodBatch:N0} vertices). Lower Radius or Nearby Within to bake with fewer.");
         }
 
-        void CollectAdditionalOccluders(
-            LodBakeBatch batch,
-            List<MeshEntry> allEntries,
-            VertexAOSettings settings,
-            VertexAOOccluderReach reach)
+        // What the part's root offers within reach of it, but its targets, the LOD's others added before, and the other levels
+        // of a LODGroup. A "_COL" mesh stands in for the renderer whose mesh it is named after (VertexAOOccluderPool).
+        void CollectAdditionalOccluders(LodBakeBatch batch, PartsBuild build, VertexAOOccluderReach reach)
         {
-            if (batch == null || batch.targetEntries.Count == 0)
-                return;
-            if (settings.bakeType != AOBakeType.AmbientOcclusion)
-                return;
-            if (settings.occluderMode == VertexAOOccluderMode.SelfOnly)
+            if (!build.TakesNearby || batch.targetEntries.Count == 0)
                 return;
 
             var root = ResolveOccluderRoot(batch.targetEntries);
-            if (root == null)
+            if (root == null || !build.TryPoolOf(root, out var pool))
                 return;
 
-            var candidateRenderers = root.GetComponentsInChildren<Renderer>(true);
-            if (candidateRenderers == null || candidateRenderers.Length == 0)
-                return;
-
-            var targetRendererIds = new HashSet<int>(
+            var left = new HashSet<int>(
                 batch.targetEntries
                     .Where(e => e.renderer != null)
                     .Select(e => e.renderer.SessionId()));
-
-            var alternateLodRendererIds = new HashSet<int>();
             if (ctx?.LodGroup != null)
-            {
-                foreach (var entry in allEntries)
-                {
-                    if (entry?.renderer == null || entry.lodIndex == batch.lodIndex)
-                        continue;
-                    alternateLodRendererIds.Add(entry.renderer.SessionId());
-                }
-            }
+                left.UnionWith(build.OtherLevels(batch.lodIndex));
+            if (batch.preAddedOccluderRendererIds != null)
+                left.UnionWith(batch.preAddedOccluderRendererIds);
 
-            // When colliders are enabled as occluders, a collider mesh whose
-            // .name ends with "_COL" REPLACES the renderer whose mesh name
-            // equals the collider base (the collider name minus "_COL"). The
-            // suffix lives on the mesh asset name — the GameObject node may
-            // be named anything. Pre-walk collision mesh candidates to
-            // collect base keys; renderers whose mesh name matches are
-            // skipped below.
-            HashSet<string> collCoveredKeys = null;
-            if (settings.includeCollisionOccluders)
-            {
-                collCoveredKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var collCandidates = new List<(GameObject go, Mesh mesh)>();
-                VertexAOOccluders.CollisionMeshCandidates(root.transform, collCandidates);
-                foreach (var c in collCandidates)
-                {
-                    string baseName = MeshNaming.StripCollision(c.mesh.name);
-                    if (!string.IsNullOrEmpty(baseName))
-                        collCoveredKeys.Add(baseName);
-                }
-            }
+            pool.TakeRenderers(reach, left, (mesh, matrix) => batch.AddOccluder(mesh, matrix, collider: false));
 
-            var seenRenderers = new HashSet<int>();
-            foreach (var renderer in candidateRenderers)
-            {
-                if (renderer == null || !renderer.enabled || !renderer.gameObject.activeInHierarchy)
-                    continue;
-
-                int rendererId = renderer.SessionId();
-                if (!seenRenderers.Add(rendererId))
-                    continue;
-                if (targetRendererIds.Contains(rendererId))
-                    continue;
-                if (alternateLodRendererIds.Contains(rendererId))
-                    continue;
-                if (batch.preAddedOccluderRendererIds != null &&
-                    batch.preAddedOccluderRendererIds.Contains(rendererId))
-                    continue;
-                if (MeshHygieneUtility.IsCollisionNodeName(renderer.name))
-                    continue;
-                if (!VertexAOOccluders.TryGetRendererOccluderData(renderer, out var mesh, out var matrix, out var bounds, out var anchor))
-                    continue;
-                if (collCoveredKeys != null && collCoveredKeys.Count > 0 &&
-                    mesh != null && collCoveredKeys.Contains(mesh.name))
-                    continue; // replaced by matching "<meshName>_COL" collider below
-                if (!reach.Reaches(bounds, anchor))
-                    continue;
-
-                batch.AddOccluder(mesh, matrix, collider: false);
-            }
-
-            if (!settings.includeCollisionOccluders)
+            if (!build.Settings.includeCollisionOccluders)
                 return;
 
-            int liveColliderCount = CollectLiveCollisionOccluders(batch, root, reach);
+            int liveColliderCount = pool.TakeCollision(reach, batch.temporaryMeshesToDestroy,
+                (mesh, matrix) => batch.AddOccluder(mesh, matrix, collider: true));
             if (liveColliderCount > 0 || string.IsNullOrEmpty(ctx?.SourceFbxPath))
                 return;
 
-            CollectSidecarCollisionOccluders(batch, candidateRenderers, reach);
+            CollectSidecarCollisionOccluders(batch, pool.Shown, reach);
         }
 
         GameObject ResolveOccluderRoot(List<MeshEntry> targetEntries)
@@ -2003,16 +2153,9 @@ namespace SashaRX.MeshLab
             return prefabRoot != null ? prefabRoot : firstRenderer.transform.root.gameObject;
         }
 
-        int CollectLiveCollisionOccluders(
-            LodBakeBatch batch,
-            GameObject root,
-            VertexAOOccluderReach reach)
-            => VertexAOOccluders.LiveCollision(root, reach, batch.temporaryMeshesToDestroy,
-                (mesh, matrix) => batch.AddOccluder(mesh, matrix, collider: true));
-
         void CollectSidecarCollisionOccluders(
             LodBakeBatch batch,
-            Renderer[] candidateRenderers,
+            IReadOnlyList<Renderer> candidateRenderers,
             VertexAOOccluderReach reach)
         {
             var sidecarEntries = SidecarStore.CollisionMeshes(ctx.SourceFbxPath);
@@ -2064,7 +2207,7 @@ namespace SashaRX.MeshLab
             batch.usedSidecarCollisionFallback = addedAny;
         }
 
-        Renderer FindBestSidecarRenderer(string meshName, Renderer[] candidateRenderers, LodBakeBatch batch, CollisionMeshEntry sourceMetadata = null)
+        Renderer FindBestSidecarRenderer(string meshName, IReadOnlyList<Renderer> candidateRenderers, LodBakeBatch batch, CollisionMeshEntry sourceMetadata = null)
         {
             Renderer best = null;
             int bestScore = 0;
@@ -2354,14 +2497,7 @@ namespace SashaRX.MeshLab
                     }
                     bakeStopwatch = null;
                     pendingAoOrigin = null;
-                    if (outcome == UiJobOutcome.Cancelled)
-                    {
-                        UvtLog.Info("[Vertex AO] CPU bake cancelled.");
-                        bakeOutcome = (UiState.Skipped, CancelledText);
-                    }
-                    else bakeOutcome = Refused("The bake failed: " + (error?.Message ?? "the Console says why."), UiState.Error);
-                    if (shown) ActivatePreview();
-                    Repaint();
+                    BakeStopped(outcome, error);
                 });
             cpuJob = job;
             if (Run(job)) return;
@@ -2419,7 +2555,7 @@ namespace SashaRX.MeshLab
             aoPreviewOn = true;
             bakeOutcome = applyOutcome = null;
 
-            ApplyBlurInternal();
+            AdjustResult();
 
             int lodCount = entries.Select(e => e.lodIndex).Distinct().Count();
             string bakeTypeName = bakeTypeIndex == 0 ? "AO" : "Thickness";
@@ -2432,6 +2568,40 @@ namespace SashaRX.MeshLab
             if (shown) ActivatePreview();
             Repaint();
         }
+
+        // ── Over the meshes ──
+
+        // The job in which a result is written into the meshes or read from them: a level's root has thousands.
+        UiJob meshRun;
+        // How long its steps go on before the editor gets its frame; tests give 0, a mesh a step.
+        internal double meshRunSlice = UiJob.SliceSeconds;
+
+        bool MeshRunInFlight => meshRun != null && meshRun.IsRunning;
+
+        /// <summary>
+        /// Runs <paramref name="steps"/> over the meshes as a job, a few milliseconds a frame, with Cancel in the strip;
+        /// <paramref name="ended"/> is told how it came out. False when another job is running.
+        /// </summary>
+        bool RunOverMeshes(string title, string phase, Func<IEnumerator<float>> steps, Action<UiJobOutcome> ended)
+        {
+            var job = new UiJob(title).InSlices(phase, steps).Then((outcome, _) =>
+            {
+                ended(outcome);
+                Repaint();
+            });
+            if (!Run(job)) return false;
+            meshRun = job;
+            return true;
+        }
+
+        // What is said under the button of a run over the meshes that ended before its end, and what is there now.
+        static (UiState, string) RunStopped(UiJobOutcome outcome, string left) => outcome == UiJobOutcome.Cancelled
+            ? (UiState.Skipped, "Cancelled. " + left)
+            : (UiState.Error, "It failed: the Console says why. " + left);
+
+        // What an Apply that ended early leaves: the meshes it reached hold the result, with their undo.
+        static string AppliedInPart(int written, int all) => written == 0 ? "Nothing was applied."
+            : $"Applied to {written} of {Meshes(all)}: Undo takes it back, Apply writes the rest too.";
 
         void LoadFromMesh()
         {
@@ -2447,13 +2617,35 @@ namespace SashaRX.MeshLab
                 return;
             }
 
+            var channel = TargetChannel;
+            string channelName = TargetChannelName;
+            var values = new Dictionary<Mesh, float[]>();
+            if (!RunOverMeshes("Vertex AO", "Reading " + channelName, () => LoadSteps(entries, channel, values), outcome =>
+                {
+                    if (outcome == UiJobOutcome.Done && values.Count > 0)
+                    {
+                        TakeLoaded(values, channelName);
+                        // The window can have gone to another model while the meshes were read: what is not of it is let go.
+                        CheckResultsLater();
+                    }
+                    // Nothing there, or not all of it was read: the result already here stays.
+                    else bakeOutcome = outcome == UiJobOutcome.Done
+                        ? Refused($"Nothing is stored in {channelName} of these meshes. Choose the Target the values were saved into, or bake.")
+                        : RunStopped(outcome, "What was there before stays.");
+                    if (shown) ActivatePreview();
+                }))
+                bakeOutcome = Refused(UiJob.BusyReason ?? "The read could not start.");
+            Repaint();
+        }
+
+        // The channel of each mesh of the entries, a mesh a step: a mesh many objects show is read once.
+        IEnumerator<float> LoadSteps(List<MeshEntry> entries, AOTargetChannel channel, Dictionary<Mesh, float[]> values)
+        {
             // The meshes in the scene are the preview's clones until it is taken off.
             RestorePreview();
-            var channel = TargetChannel;
-            var values = new Dictionary<Mesh, float[]>();
-
-            foreach (var e in entries)
+            for (int i = 0; i < entries.Count; i++)
             {
+                var e = entries[i];
                 Mesh mesh = e.originalMesh ?? e.fbxMesh;
                 if (ctx != null && ctx.StandaloneMesh &&
                     e.renderer != null &&
@@ -2462,154 +2654,108 @@ namespace SashaRX.MeshLab
                 {
                     mesh = currentMesh;
                 }
-                if (mesh == null) continue;
+                if (mesh == null || values.ContainsKey(mesh)) continue;
 
                 var ao = VertexChannels.Read(mesh, channel);
-                if (ao == null) continue;
-
-                values[mesh] = ao;
+                if (ao != null) values[mesh] = ao;
+                yield return (i + 1f) / entries.Count;
             }
+        }
 
-            // Nothing there: the result already here stays.
-            if (values.Count == 0)
-            {
-                bakeOutcome = Refused($"Nothing is stored in {TargetChannelName} of these meshes. Choose the Target the values were saved into, or bake.");
-                ActivatePreview();
-                Repaint();
-                return;
-            }
-
+        void TakeLoaded(Dictionary<Mesh, float[]> values, string channelName)
+        {
             ClearResults();
             bakedRawAO = values;
             CountBakedVertices();
             PrintBakedMeshes();
-            aoOrigin = new AoOrigin { readFrom = TargetChannelName };
+            aoOrigin = new AoOrigin { readFrom = channelName };
             aoPreviewOn = true;
             lastTargetMeshCount = bakedRawAO.Count;
             lastRenderableOccluderCount = 0;
             lastColliderOccluderCount = 0;
             lastUsedSidecarCollisionFallback = false;
             bakeTimeSeconds = 0;
-            ApplyBlurInternal();
-            ActivatePreview();
-            Repaint();
-            UvtLog.Info($"[Vertex AO] Loaded {bakedVertexCount} vertices from {TargetChannelName}");
+            AdjustResult();
+            UvtLog.Info($"[Vertex AO] Loaded {bakedVertexCount} vertices from {channelName}");
         }
 
-        void ApplyBlur()
+        // ── Adjust ──
+
+        VertexAOAdjustSettings AdjustSettings => new VertexAOAdjustSettings
+        {
+            faceArea = faceAreaStrength,
+            surfacePasses = topoBlurIter, surfaceStrength = topoBlurStr, crossHardEdges = topoCrossHardEdges, crossUvSeams = topoCrossUvSeams,
+            spacePasses = spatialBlurIter, spaceStrength = spatialBlurStr, spaceRadius = spatialBlurRadius,
+            brightness = ppBrightness, contrast = ppContrast,
+            matchLods = matchLods && !hierarchyMode,
+        };
+
+        // Works the result out as adjusted now. The levels alone are there at once; what has to be smoothed or matched
+        // first comes in a later tick, and a result just baked or read is there with its levels meanwhile.
+        void AdjustResult()
         {
             if (bakedRawAO == null) return;
-            // Reset to raw, then apply blur
-            bakedFinalAO = new Dictionary<Mesh, float[]>();
-            foreach (var kvp in bakedRawAO)
-                bakedFinalAO[kvp.Key] = (float[])kvp.Value.Clone();
-            ApplyBlurInternal();
-            if (previewActive)
+            bool anew = aoAdjustment == null || !aoAdjustment.IsOf(bakedRawAO);
+            if (anew)
             {
-                // Re-create preview with updated blur results
-                RestoreAoPreview();
-                ActivatePreview();
+                DropAdjustment();
+                aoAdjustment = new VertexAOAdjustment(bakedRawAO, bakedFaceAreaAO, PlacesOf, TakeAdjusted, AdjustFailed);
             }
+            aoAdjustment.Ask(AdjustSettings);
+            if (anew && !AdjustSettled) TakeAdjusted(aoAdjustment.Levelled());
             Repaint();
         }
 
-        void ApplyBlurInternal()
+        // New values are a new dictionary: a save that began with the ones before knows them by it (SaveEnded).
+        void TakeAdjusted(Dictionary<Mesh, float[]> values)
         {
-            if (bakedRawAO == null) return;
-
-            // Start from raw or face-area-blended base
-            bakedFinalAO = new Dictionary<Mesh, float[]>();
-            foreach (var mesh in bakedRawAO.Keys)
-            {
-                float[] faa = null;
-                if (faceAreaStrength > 0f && bakedFaceAreaAO != null) bakedFaceAreaAO.TryGetValue(mesh, out faa);
-                bakedFinalAO[mesh] = VertexChannels.Blend(bakedRawAO[mesh], faa, faceAreaStrength);
-            }
-
-            // 1. Topology blur
-            if (topoBlurIter > 0)
-            {
-                foreach (var mesh in bakedFinalAO.Keys.ToList())
-                {
-                    var uv0List = new List<Vector2>();
-                    mesh.GetUVs(0, uv0List);
-                    var uv0Arr = uv0List.Count == mesh.vertexCount ? uv0List.ToArray() : null;
-
-                    bakedFinalAO[mesh] = VertexAOBaker.BlurAO(
-                        bakedFinalAO[mesh], mesh.triangles, mesh.vertexCount,
-                        topoBlurIter, topoBlurStr,
-                        mesh.vertices, mesh.normals, uv0Arr,
-                        topoCrossHardEdges, topoCrossUvSeams);
-                }
-            }
-
-            // 2. 3D Spatial blur (stacks on top of topology blur), over the vertices at their size in the scene: the
-            // radius is in metres on a scaled object too.
-            if (spatialBlurIter > 0)
-            {
-                var scales = SceneScales();
-                foreach (var mesh in bakedFinalAO.Keys.ToList())
-                {
-                    var positions = mesh.vertices;
-                    if (scales.TryGetValue(mesh, out var scale) && scale != Vector3.one)
-                        for (int i = 0; i < positions.Length; i++) positions[i] = Vector3.Scale(positions[i], scale);
-                    bakedFinalAO[mesh] = VertexAOBaker.BlurAO3D(
-                        bakedFinalAO[mesh], positions,
-                        spatialBlurIter, spatialBlurStr, spatialBlurRadius);
-                }
-            }
-
-            // 3. Brightness / Contrast
-            if (ppBrightness != 0f || ppContrast != 1f)
-                foreach (var ao in bakedFinalAO.Values)
-                    VertexChannels.Levels(ao, ppBrightness, ppContrast);
-
-            // 4. The lower LODs take LOD0's values.
-            if (matchLods && !hierarchyMode) MatchAoLods();
+            bakedFinalAO = values;
+            if (aoPreview.On) ShowAoColours();
+            Repaint();
         }
 
-        // How large each mesh stands in the scene: the scale of the first object that shows it.
-        Dictionary<Mesh, Vector3> SceneScales()
+        void AdjustFailed(Exception ex)
         {
-            var scales = new Dictionary<Mesh, Vector3>();
-            foreach (var e in ActiveEntries())
-            {
-                if (e == null || e.renderer == null) continue;
-                foreach (var mesh in new[] { e.originalMesh, e.fbxMesh, e.repackedMesh, e.transferredMesh })
-                    if (mesh != null && !scales.ContainsKey(mesh)) scales[mesh] = e.renderer.transform.lossyScale;
-            }
-            return scales;
+            UvtLog.Error("[Vertex AO] The adjustment could not be worked out: " + ex.Message);
+            Repaint();
         }
 
-        // Each lower LOD's AO becomes LOD0's at the nearest point of LOD0's surface. The map is made once per bake.
-        void MatchAoLods()
+        void DropAdjustment()
         {
-            if (aoLodMapFor != bakedRawAO || aoLodMap == null)
+            aoAdjustment?.Drop();
+            aoAdjustment = null;
+        }
+
+        // bakedFinalAO holds the values of the settings as they stand: what may be applied and saved.
+        bool AdjustSettled => aoAdjustment == null || !aoAdjustment.Pending && !aoAdjustment.Failed;
+
+        const string AdjustFailedWords = "The adjustment could not be worked out: the Console says why.";
+
+        string AdjustBlockedBy => AdjustSettled ? null
+            : aoAdjustment.Failed ? AdjustFailedWords : "Wait for the adjustment to be worked out.";
+
+        // How each mesh of a result stands in the model: by the first entry that shows it.
+        VertexAOPlace?[] PlacesOf(IReadOnlyList<Mesh> meshes)
+        {
+            var owners = OwnersOfMeshes(e => e.renderer != null);
+            var shownBy = meshes.Select(mesh => owners.TryGetValue(mesh, out var owner) ? owner : null).ToList();
+            var root = LayerModelRoot(shownBy.Where(owner => owner != null).ToList());
+            var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
+            return shownBy.Select(owner => owner == null ? (VertexAOPlace?)null
+                : new VertexAOPlace(worldToModel * owner.renderer.transform.localToWorldMatrix, owner.renderer.transform.lossyScale, owner.lodIndex)).ToArray();
+        }
+
+        // The entry of each mesh of the model, the first that has it: a level's root holds thousands of both.
+        Dictionary<Mesh, MeshEntry> OwnersOfMeshes(Func<MeshEntry, bool> counts)
+        {
+            var owners = new Dictionary<Mesh, MeshEntry>();
+            foreach (var entry in ActiveEntries())
             {
-                aoLodMapFor = bakedRawAO;
-                aoLodMeshes = new List<Mesh>();
-                aoLodMap = null;
-                var entries = ActiveEntries();
-                var owners = new List<MeshEntry>();
-                foreach (var mesh in bakedRawAO.Keys)
-                {
-                    var owner = entries.FirstOrDefault(e => e != null && e.renderer != null &&
-                        (e.originalMesh == mesh || e.fbxMesh == mesh || e.repackedMesh == mesh || e.transferredMesh == mesh));
-                    if (owner == null) continue;
-                    aoLodMeshes.Add(mesh);
-                    owners.Add(owner);
-                }
-                var root = LayerModelRoot(owners);
-                var worldToModel = root != null ? root.worldToLocalMatrix : Matrix4x4.identity;
-                var read = new List<VertexPaintMesh>();
-                for (int i = 0; i < aoLodMeshes.Count; i++)
-                    read.Add(VertexPaintMesh.Read(aoLodMeshes[i], worldToModel * owners[i].renderer.transform.localToWorldMatrix,
-                        owners[i].lodIndex, i));
-                aoLodMap = VertexLodMatch.Map(read);
+                if (entry == null || !counts(entry)) continue;
+                foreach (var mesh in ResultMeshesOf(entry))
+                    if (!owners.ContainsKey(mesh)) owners.Add(mesh, entry);
             }
-            if (aoLodMap == null) return;
-            var values = aoLodMeshes.Select(m => bakedFinalAO.TryGetValue(m, out var v) ? v : null).ToArray();
-            VertexLodMatch.Apply(aoLodMap, values);
+            return owners;
         }
 
         // ── Apply ──
@@ -2617,84 +2763,122 @@ namespace SashaRX.MeshLab
         void ApplyToMesh()
         {
             if (bakedFinalAO == null) return;
-            RestorePreview();
+            // The values there are those of the settings before: written, they would be taken for the ones asked for since.
+            if (AdjustBlockedBy is string adjusting)
+            {
+                applyOutcome = Refused("Nothing applied. " + adjusting);
+                Repaint();
+                return;
+            }
 
             var channel = TargetChannel;
             LastAppliedTargetChannel = channel;
-            var appliedMeshes = new HashSet<Mesh>();
-            var inScene = new List<Mesh>();
-            int results = 0, inFbx = 0;
-            var selectedRenderer = Selection.activeGameObject != null
-                ? Selection.activeGameObject.GetComponentInParent<Renderer>()
-                : null;
-            foreach (var kvp in bakedFinalAO)
+            var run = new AoApply
             {
-                Mesh seedMesh = kvp.Key;
-                var ao = kvp.Value;
+                values = bakedFinalAO, channel = channel, channelName = TargetChannelName,
+                selectedOnly = applySelectedRendererOnly, submesh = applySelectedRendererOnly && applySelectedSubmeshOnly ? selectedSubmeshIndex : (int?)null,
+                selected = Selection.activeGameObject != null ? Selection.activeGameObject.GetComponentInParent<Renderer>() : null,
+            };
+            applyOutcome = null;
+            if (!RunOverMeshes("Vertex AO", "Writing " + run.channelName, () => ApplySteps(run), outcome => AoApplied(run, outcome)))
+                applyOutcome = Refused("Nothing applied. " + UiJob.BusyReason);
+            Repaint();
+        }
+
+        const string ApplyAoUndo = "Write AO Channel";
+
+        // What Apply was pressed for, and how far it is: the window goes on while the meshes are written.
+        sealed class AoApply
+        {
+            internal Dictionary<Mesh, float[]> values;
+            internal AOTargetChannel channel;
+            internal string channelName;
+            // The object 'Selected Object Only' names, and the one submesh of it where only that is written.
+            internal bool selectedOnly;
+            internal Renderer selected;
+            internal int? submesh;
+            internal readonly HashSet<Mesh> written = new HashSet<Mesh>();
+            internal readonly List<Mesh> inScene = new List<Mesh>();
+            internal int results, inFbx;
+        }
+
+        // The result into its meshes, a result a step, all of it one step of the Undo.
+        IEnumerator<float> ApplySteps(AoApply run)
+        {
+            RestorePreview();
+            var owners = OwnersOfMeshes(_ => true);
+            var results = run.values.ToList();
+            using var undo = MeshHygieneUtility.BeginSlicedUndo(ApplyAoUndo, joined: true);
+            var slice = Stopwatch.StartNew();
+            for (int i = 0; i < results.Count; i++)
+            {
+                if (slice.Elapsed.TotalSeconds >= meshRunSlice)
+                {
+                    undo.Pause();
+                    yield return (float)i / results.Count;
+                    undo.Resume();
+                    slice.Restart();
+                }
+                var (seedMesh, ao) = (results[i].Key, results[i].Value);
                 if (seedMesh == null || ao == null) continue;
-
-                // AO bake runs on original working meshes, but FBX export can use
-                // repacked/transferred variants. Mirror AO into all mesh variants
-                // of the same entry so overwrite export persists the selected channel.
-                var targetMeshes = new List<Mesh> { seedMesh };
-                MeshEntry owner = ActiveEntries().FirstOrDefault(e =>
-                    e.originalMesh == seedMesh ||
-                    e.fbxMesh == seedMesh ||
-                    e.repackedMesh == seedMesh ||
-                    e.transferredMesh == seedMesh);
-                if (owner != null)
-                {
-                    if (owner.originalMesh != null) targetMeshes.Add(owner.originalMesh);
-                    if (owner.repackedMesh != null) targetMeshes.Add(owner.repackedMesh);
-                    if (owner.transferredMesh != null) targetMeshes.Add(owner.transferredMesh);
-                    if (owner.fbxMesh != null) targetMeshes.Add(owner.fbxMesh);
-                }
-
-                if (applySelectedRendererOnly)
-                {
-                    if (selectedRenderer == null)
-                        continue;
-                    if (owner == null || owner.renderer != selectedRenderer)
-                        continue;
-                }
-                results++;
-                // A mesh of the scene has no other place to be saved in than the scene.
-                if (targetMeshes.Any(m => m != null && SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(m)))) inFbx++;
-                else inScene.Add(seedMesh);
-                foreach (var mesh in targetMeshes)
-                {
-                    if (mesh == null) continue;
-                    if (!appliedMeshes.Add(mesh)) continue;
-                    if (mesh.vertexCount != ao.Length) continue;
-
-                    if (applySelectedRendererOnly && applySelectedSubmeshOnly)
-                    {
-                        if (!VertexChannels.WriteSubmesh(mesh, ao, channel, selectedSubmeshIndex, "Write AO Channel"))
-                        {
-                            UvtLog.Warn($"[Vertex AO] Submesh index {selectedSubmeshIndex} is out of range for mesh '{mesh.name}'.");
-                            continue;
-                        }
-                    }
-                    else
-                    {
-                        VertexChannels.Write(mesh, ao, channel, "Write AO Channel");
-                    }
-                    EditorUtility.SetDirty(mesh);
-                }
+                owners.TryGetValue(seedMesh, out var owner);
+                if (run.selectedOnly && (run.selected == null || owner == null || owner.renderer != run.selected)) continue;
+                WriteResult(run, seedMesh, ao, owner);
             }
+        }
 
-            UvtLog.Info($"[Vertex AO] Applied to {appliedMeshes.Count} mesh(es) → {TargetChannelName}");
-            if (results == 0)
+        static void WriteResult(AoApply run, Mesh seedMesh, float[] ao, MeshEntry owner)
+        {
+            // AO bake runs on original working meshes, but FBX export can use
+            // repacked/transferred variants. Mirror AO into all mesh variants
+            // of the same entry so overwrite export persists the selected channel.
+            var targetMeshes = new List<Mesh> { seedMesh };
+            if (owner != null) targetMeshes.AddRange(ResultMeshesOf(owner));
+            run.results++;
+            // A mesh of the scene has no other place to be saved in than the scene.
+            if (targetMeshes.Any(m => SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(m)))) run.inFbx++;
+            else run.inScene.Add(seedMesh);
+            foreach (var mesh in targetMeshes)
             {
-                applyOutcome = Refused("Nothing applied: 'Selected Object Only' is on, and the selected object has no result.");
-                Repaint();
+                if (!run.written.Add(mesh)) continue;
+                if (mesh.vertexCount != ao.Length) continue;
+
+                if (run.submesh is int submesh)
+                {
+                    if (!VertexChannels.WriteSubmesh(mesh, ao, run.channel, submesh, ApplyAoUndo))
+                    {
+                        UvtLog.Warn($"[Vertex AO] Submesh index {submesh} is out of range for mesh '{mesh.name}'.");
+                        continue;
+                    }
+                }
+                else
+                {
+                    VertexChannels.Write(mesh, ao, run.channel, ApplyAoUndo);
+                }
+                EditorUtility.SetDirty(mesh);
+            }
+        }
+
+        void AoApplied(AoApply run, UiJobOutcome outcome)
+        {
+            UvtLog.Info($"[Vertex AO] Applied to {run.written.Count} mesh(es) → {run.channelName}");
+            if (outcome != UiJobOutcome.Done || run.results == 0)
+            {
+                applyOutcome = outcome != UiJobOutcome.Done ? RunStopped(outcome, AppliedInPart(run.results, run.values.Count))
+                    : Refused("Nothing applied: 'Selected Object Only' is on, and the selected object has no result.");
+                if (shown) ActivatePreview();
+                return;
+            }
+            applyOutcome = AppliedOutcome(run.results, run.inFbx);
+            // A result baked since is not what was written: it is shown, and still to be applied.
+            if (!ReferenceEquals(bakedFinalAO, run.values))
+            {
+                if (shown) ActivatePreview();
                 return;
             }
             // Applied to be seen under the model's own materials.
             aoPreviewOn = false;
-            applyOutcome = AppliedOutcome(results, inFbx);
-            if (!(applySelectedRendererOnly && applySelectedSubmeshOnly)) TakeAsSaved(inScene);
-            Repaint();
+            if (run.submesh == null) TakeAsSaved(run.inScene);
         }
 
         /// <summary>What an Apply says under its button: how many meshes took the result, and that the file did not.</summary>
@@ -2718,10 +2902,24 @@ namespace SashaRX.MeshLab
         void ActivatePreview()
         {
             // The Layers preview owns the model while Layers is chosen, and a texture is shown in the canvas; AO's comes
-            // back on a switch to AO.
-            if (bakedFinalAO == null || previewActive || !aoPreviewOn || bakeKind != BakeKind.AO) return;
-            PreviewMaterial();
-            ActivateAoPreview();
+            // back on a switch to AO, and after a run over the meshes, which reads and writes the model's own.
+            if (bakedFinalAO == null || aoPreview.On || !aoPreviewOn || bakeKind != BakeKind.AO || MeshRunInFlight) return;
+            ShowAoColours();
+        }
+
+        // The result in grey on every object that has one. The objects that show one mesh have one result, and wear one copy.
+        void ShowAoColours()
+        {
+            var targets = new List<VertexColorPreview.Target>();
+            foreach (var e in ActiveEntries())
+            {
+                if (!e.include || e.meshFilter == null || !(e.renderer is MeshRenderer renderer)) continue;
+                Mesh mesh = e.originalMesh ?? e.fbxMesh;
+                // A mesh changed since the bake is not painted with values of another vertex count.
+                if (mesh == null || !bakedFinalAO.TryGetValue(mesh, out var values) || values.Length != mesh.vertexCount) continue;
+                targets.Add(new VertexColorPreview.Target(e.meshFilter, renderer, mesh, mesh, copy => copy.colors32 = VertexChannels.Greyscale(values)));
+            }
+            aoPreview.Show(targets);
         }
 
         // A preview went on the model or off it: the Scene view and the window's own canvas both show the model as it stands.
@@ -2749,71 +2947,7 @@ namespace SashaRX.MeshLab
             return previewMaterial;
         }
 
-        void ActivateAoPreview()
-        {
-            var previewedMeshFilters = new HashSet<MeshFilter>();
-            foreach (var e in ActiveEntries())
-            {
-                if (!e.include || e.renderer == null) continue;
-                var mf = e.meshFilter;
-                if (mf == null) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
-                // A mesh changed since the bake is not painted with values of another vertex count.
-                if (mesh == null || !bakedFinalAO.TryGetValue(mesh, out var values) || values.Length != mesh.vertexCount) continue;
-
-                var mr = e.renderer as MeshRenderer;
-                if (mr == null || !previewedMeshFilters.Add(mf)) continue;
-
-                // Backup
-                previewBackups.Add((mf, mf.sharedMesh, mr.sharedMaterials));
-
-                // Clone mesh with AO in vertex colors
-                var readable = MeshAccess.Readable(mesh, out bool isCopy);
-                var clone = isCopy ? readable : UnityEngine.Object.Instantiate(mesh);
-                previewMeshes.Add(clone);
-                aoPreviewOwnMeshes[clone] = mf.sharedMesh;
-                clone.hideFlags = HideFlags.HideAndDontSave;
-                clone.colors32 = VertexChannels.Greyscale(values);
-                mf.sharedMesh = clone;
-
-                var mats = new Material[mr.sharedMaterials.Length];
-                for (int i = 0; i < mats.Length; i++)
-                    mats[i] = previewMaterial;
-                mr.sharedMaterials = mats;
-            }
-
-            // Nothing of the result is on the model shown: there is no preview to take off.
-            if (previewBackups.Count == 0) return;
-            previewActive = true;
-            PreviewMeshSwaps.Register(aoPreviewOwner, RestoreAoPreviewFor, CollectAoMaterialLayers);
-            RepaintViews();
-        }
-
-        // While its clones stand in the MeshFilters the AO preview is listed in PreviewMeshSwaps, under a key of its own
-        // beside the colour layers': a scene or prefab save, a scene closing, play mode and the hub's rebuild after Undo
-        // put the model's own meshes and materials back first, so nothing of the preview is saved or read as the model's.
-        readonly object aoPreviewOwner = new object();
-        // The model's own mesh under each clone (ModelMeshOf).
-        readonly Dictionary<Mesh, Mesh> aoPreviewOwnMeshes = new Dictionary<Mesh, Mesh>();
-
-        // The authored slots under the preview material, so a material inspection reads them, not the preview.
-        void CollectAoMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
-        {
-            foreach (var (filter, _, materials) in previewBackups)
-                if (filter != null && filter.GetComponent<MeshRenderer>() == renderer)
-                    layers.Add(new PreviewSafetyGuard.MaterialLayer(previewMaterial, materials));
-        }
-
-        // showAgain: a save or play mode puts the preview back afterwards, after the save's own delayed steps, as the
-        // colour layers' does (ShowLayerPreviewAfterSave); another preview taking the model does not.
-        void RestoreAoPreviewFor(bool showAgain)
-        {
-            RestoreAoPreview();
-            if (showAgain) UiLater.Run(ShowAoPreviewAfterSave);
-        }
-
-        void ShowAoPreviewAfterSave() => UiLater.Run(ShowKeptAoPreview);
-
+        // Asked for by the preview itself, taken off for a save or Play.
         void ShowKeptAoPreview()
         {
             if (shown && !BakeInFlight) ActivatePreview();
@@ -2821,30 +2955,8 @@ namespace SashaRX.MeshLab
 
         internal void RestorePreview()
         {
-            RestoreLayerPreview();
-            RestoreAoPreview();
+            layerPreview.Restore();
+            aoPreview.Restore();
         }
-
-        void RestoreAoPreview()
-        {
-            if (!previewActive && previewBackups.Count == 0 && previewMeshes.Count == 0) return;
-            foreach (var (mf, originalMesh, originalMats) in previewBackups)
-            {
-                if (mf == null) continue;
-                mf.sharedMesh = originalMesh;
-                // A material assigned over the preview meanwhile stays.
-                var mr = mf.GetComponent<MeshRenderer>();
-                if (mr != null) mr.sharedMaterials = PreviewSafetyGuard.MaterialsForWrite(mr, originalMats, previewMaterial);
-            }
-            previewBackups.Clear();
-            foreach (var mesh in previewMeshes)
-                if (mesh != null) UnityEngine.Object.DestroyImmediate(mesh);
-            previewMeshes.Clear();
-            aoPreviewOwnMeshes.Clear();
-            previewActive = false;
-            PreviewMeshSwaps.Unregister(aoPreviewOwner);
-            RepaintViews();
-        }
-
     }
 }

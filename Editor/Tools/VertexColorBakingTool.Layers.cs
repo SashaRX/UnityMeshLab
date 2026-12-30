@@ -55,8 +55,6 @@ namespace SashaRX.MeshLab
         IEnumerator<bool> layerRead;
         bool layerCheckDue;
         double layerCheckAfter;
-        // The next target the preview puts its colours on; -1 while none is being put.
-        int layerPreviewNext = -1;
 
         // How often what the stack paints is checked while nothing tells of a change:
         // at least four times the last check's length apart. Reads/uploads share the preview scheduler.
@@ -66,11 +64,6 @@ namespace SashaRX.MeshLab
         bool layerPreviewOn = true;
         // Apply took the preview off, to show the meshes under their own materials: the next edit brings it back.
         bool layerPreviewAfterEdit;
-        readonly List<(MeshFilter filter, MeshRenderer renderer, Mesh mesh, Material[] materials)> layerPreviewBackups =
-            new List<(MeshFilter, MeshRenderer, Mesh, Material[])>();
-        readonly Dictionary<MeshFilter, Mesh> layerPreviewClones = new Dictionary<MeshFilter, Mesh>();
-        // The model's own mesh of each filter the preview holds: what a read of the hierarchy takes for it.
-        readonly Dictionary<MeshFilter, Mesh> layerPreviewOwnMeshes = new Dictionary<MeshFilter, Mesh>();
         // The colours worked out, by the mesh they are for: a mesh several objects show takes the first one's, as Apply writes.
         readonly Dictionary<Mesh, Color[]> layerColorsByMesh = new Dictionary<Mesh, Color[]>();
         Color[][] layerColorsMapped;
@@ -79,6 +72,8 @@ namespace SashaRX.MeshLab
 
         // ── The stack written into the meshes, and what they had before ──
         VertexColorsBefore layerBefore = new VertexColorsBefore();
+        // The model's kept record while it is read on a worker; null once layerBefore is it.
+        VertexColorStackStore.ColoursAhead layerBeforeRead;
         bool layerBeforeUnkept;
         // The scene's meshes it holds, each with the object showing it, until that one is seen saved in its scene: from then on
         // it has a name that lasts (NameLayerBefore).
@@ -339,6 +334,8 @@ namespace SashaRX.MeshLab
         // no control is held, so a drag of a slider writes one file.
         void FollowLayerStack()
         {
+            // What Apply writes meanwhile is kept with the stack it was pressed for, at its end.
+            if (MeshRunInFlight) return;
             var owner = SelectedObject();
             if (!stackRead || owner != stackOwner) Later(TakeLayerStack);
             else if (stackUnkept && GUIUtility.hotControl == 0) KeepLayerStack();
@@ -346,6 +343,8 @@ namespace SashaRX.MeshLab
 
         void TakeLayerStack()
         {
+            // Asked for before Apply was pressed: the next draw after it asks again.
+            if (MeshRunInFlight) return;
             var owner = SelectedObject();
             if (stackRead && owner == stackOwner) return;
             LeaveLayerStack();
@@ -358,7 +357,8 @@ namespace SashaRX.MeshLab
             stackKey = key;
             var kept = VertexColorStackStore.Load(StackFolder, key);
             // They are of the stack kept: without it the colours there now are the start.
-            layerBefore = kept != null ? VertexColorStackStore.LoadColours(StackFolder, key) : new VertexColorsBefore();
+            layerBefore = new VertexColorsBefore();
+            layerBeforeRead = kept != null ? VertexColorStackStore.LoadColoursAhead(StackFolder, key) : null;
             layerBeforeUnkept = false;
             layerBeforeUnnamed.Clear();
             stackOnlyHere = false;
@@ -376,6 +376,21 @@ namespace SashaRX.MeshLab
             variantFilesUntil = 0;
             ReadLayersAgain();
             Repaint();
+        }
+
+        // The meshes are read for the stack only once it is in: it says what they start from.
+        bool LayerBeforeComing => layerBeforeRead != null && !layerBeforeRead.Ended;
+
+        // The colours the meshes had before the stack was written into them. Whoever asks before the read is over waits for it.
+        VertexColorsBefore LayerBefore
+        {
+            get
+            {
+                var read = layerBeforeRead;
+                layerBeforeRead = null;
+                if (read != null) layerBefore = read.Colours;
+                return layerBefore;
+            }
         }
 
         // The model or the tab is left, or the window closes: the scene may have been saved since the last check.
@@ -401,7 +416,7 @@ namespace SashaRX.MeshLab
             });
             if (!layerBeforeUnkept) return;
             layerBeforeUnkept = false;
-            VertexColorStackStore.SaveColours(StackFolder, stackKey, layerBefore, IsLastingKey);
+            VertexColorStackStore.SaveColoursLater(StackFolder, stackKey, LayerBefore, IsLastingKey);
         }
 
         // The stack was written into meshes: it is kept with the colours they had, where the model has a name to keep them by.
@@ -611,12 +626,16 @@ namespace SashaRX.MeshLab
             layer.lightExposure = Mathf.Max(0f, UiFields.Float("Exposure", "The light times this; 1 keeps the scene's values (linear, may pass 1).", layer.lightExposure));
             if (!string.IsNullOrEmpty(layerLightingSummary)) UiStatus.Note(layerLightingSummary);
             if (UiActions.Button("Read Lights Again", "Read the scene's lights, ambient, lightmaps and probes again, after a change in the scene or a new bake.",
-                    UiRole.Check, layerModel == null ? "Wait for the meshes to be read." : null))
-            {
-                layerModel.lighting = null;
-                layerLightingSummary = null;
-                RequestLayers();
-            }
+                    UiRole.Check, layerModel == null ? "Wait for the meshes to be read." : null)) ReadLightsAgain();
+        }
+
+        void ReadLightsAgain()
+        {
+            layerModel.lighting = null;
+            layerLightingSummary = null;
+            layerLitModel = null;
+            layerLight = null;
+            RequestLayers();
         }
 
         void DrawRamp(VertexColorRamp ramp, string label, string tooltip)
@@ -627,7 +646,10 @@ namespace SashaRX.MeshLab
             gradient = UiFields.Ramp(label, tooltip, gradient);
             if (!EditorGUI.EndChangeCheck()) return;
             rampGradients[ramp] = gradient;
-            ramp.stops = VertexColorRamp.FromGradient(gradient).stops;
+            var chosen = VertexColorRamp.FromGradient(gradient);
+            ramp.stops = chosen.stops;
+            // The field shows what the model gets: a mode the ramp does not know goes back to the one it takes.
+            ramp.mode = gradient.mode = chosen.mode;
         }
 
         static void DrawPalette(VertexColorLayer layer)
@@ -705,7 +727,7 @@ namespace SashaRX.MeshLab
                     field.frequency = UiFields.Float("Frequency", "Cycles per model unit: more is finer.", field.frequency);
                     field.octaves = UiFields.IntSlider("Octaves", "Finer noise added on top, each twice as fine.", field.octaves, 1, 8);
                     field.roughness = UiFields.Slider("Roughness", "Each octave's weight against the one before.", field.roughness, 0f, 1f);
-                    field.seed = UiFields.Int("Seed", "Another pattern.", field.seed);
+                    field.seed = UiFields.Int("Seed", "Another pattern. 0 is one flat value on a model whose vertices all stand on whole units.", field.seed);
                     break;
                 case VertexColorFieldKind.Element:
                     field.seed = UiFields.Int("Seed", "Another random value per piece.", field.seed);
@@ -744,11 +766,19 @@ namespace SashaRX.MeshLab
         internal const float FacingEdge = .8f;
         static readonly float FirstEdge = new VertexColorField().edge;
 
-        /// <summary>Another field: an edge the user did not move goes where the new one is cut well.</summary>
+        // At seed 0 the noise is the same value at every whole unit: a wall whose vertices stand on a 1 m grid would be one flat
+        // colour.
+        const int FirstNoiseSeed = 1;
+
+        /// <summary>
+        /// Another field: an edge the user did not move goes where the new one is cut well, and noise starts with a seed that
+        /// shows on any model.
+        /// </summary>
         internal static void ChooseField(VertexColorField field, VertexColorFieldKind kind)
         {
             float before = field.kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
             if (Mathf.Approximately(field.edge, before)) field.edge = kind == VertexColorFieldKind.Facing ? FacingEdge : FirstEdge;
+            if (kind == VertexColorFieldKind.Noise && field.seed == 0) field.seed = FirstNoiseSeed;
             field.kind = kind;
         }
 
@@ -835,7 +865,7 @@ namespace SashaRX.MeshLab
             layerPreviewOn = on;
             layerPreviewAfterEdit = false;
             if (on) layerInUse = true;
-            if (on) ShowLayerPreview(); else RestoreLayerPreview();
+            if (on) ShowLayerPreview(); else layerPreview.Restore();
             Repaint();
         }
 
@@ -947,7 +977,7 @@ namespace SashaRX.MeshLab
                 if ((i & 63) == 63) yield return true;
             }
             layerFbxPaths = files.Where(SidecarStore.IsFbxPath).ToList();
-            RestoreLayerPreview();
+            layerPreview.Restore();
             layerTargets = targets;
             layerModelKey = key.Value;
             layerModel = null;
@@ -971,7 +1001,7 @@ namespace SashaRX.MeshLab
         bool NameLayerBefore(Mesh mesh, Renderer shownBy)
         {
             if (mesh == null || shownBy == null || !VertexColorStackStore.IsSaved(shownBy)) return false;
-            if (layerBefore.AlsoUnder(ColourKeys(mesh, shownBy))) layerBeforeUnkept = stackUnkept = true;
+            if (LayerBefore.AlsoUnder(ColourKeys(mesh, shownBy))) layerBeforeUnkept = stackUnkept = true;
             return true;
         }
 
@@ -988,17 +1018,18 @@ namespace SashaRX.MeshLab
             return first != null ? first.transform.root : null;
         }
 
-        // The meshes of the targets in the model's frame, one a step; then the stack is worked out on a worker.
+        // The meshes of the targets in the model's frame, one a step; then the stack is worked out on a worker. Until it is
+        // started the colours there are those of the stack before (layerDirty): nothing is applied or saved meanwhile.
         IEnumerator<bool> LayerRunSteps()
         {
-            layerDirty = false;
             layerFailed = false;
             var targets = layerTargets;
-            if (targets.Count == 0) { layerColors = null; yield break; }
+            if (targets.Count == 0) { layerDirty = false; layerColors = null; yield break; }
             if (layerModel == null)
             {
                 var root = LayerModelRoot(targets);
                 var meshes = new List<VertexPaintMesh>(targets.Count);
+                var extent = new VertexPaintModel.Extent();
                 layerResultMeshes = layerChangedMeshes = 0;
                 layerLastStands = false;
                 layerCarried = new List<Color[]>(targets.Count);
@@ -1011,9 +1042,11 @@ namespace SashaRX.MeshLab
                     var mesh = ReadLayerTarget(targets[i], worldToModel, i);
                     if (mesh == null) yield break;
                     meshes.Add(mesh);
+                    extent.Add(mesh);
                     yield return true;
                 }
-                layerModel = new VertexPaintModel(meshes);
+                // Its elements are found on the worker, by the first layer that asks for them.
+                layerModel = new VertexPaintModel(meshes, extent.bounds);
                 if (!layerLastStands) ApplyIsGone(targets);
             }
             if (!layerInUse && editedVariant < 0 && layerModel.meshes.Any(m => m.colors != null) && IsStartStack(layerStack))
@@ -1021,6 +1054,8 @@ namespace SashaRX.MeshLab
                 StartOverExisting(layerStack);
                 layerStackText = JsonUtility.ToJson(layerStack);
             }
+            using (var light = LayerLightSteps(targets))
+                while (light.MoveNext()) yield return true;
             StartLayerTask();
         }
 
@@ -1052,6 +1087,7 @@ namespace SashaRX.MeshLab
             catch (Exception ex)
             {
                 layerFailed = true;
+                layerDirty = false;
                 UvtLog.Error("[Vertex Colors] Could not read the meshes for the layers: " + ex.Message);
                 return null;
             }
@@ -1085,9 +1121,11 @@ namespace SashaRX.MeshLab
         void UnhookLayerUpdate() => layerUpdateWork?.Cancel();
 
         // From the editor update, a few ms a tick: takes a finished run's colours, checks what the stack paints when
-        // asked, reads the meshes and starts the next run for the stack as edited, puts the colours on the model.
+        // asked, reads the meshes and starts the next run for the stack as edited.
         UiPreviewScheduler.Result LayerUpdate(long until)
         {
+            // The meshes change with every step of an Apply: they are looked at again when it is over.
+            if (MeshRunInFlight) return UiPreviewScheduler.Result.Wait;
             try
             {
                 bool busy = LayerBusy;
@@ -1099,15 +1137,14 @@ namespace SashaRX.MeshLab
                     {
                         layerRead = null;
                         layerCheckDue = false;
-                        layerPreviewNext = -1;
                     }
                 }
                 bool more = LayerBusy || layerCheckDue || layerDirty && shown && bakeKind == BakeKind.Layers;
                 if (!more) UnhookLayerUpdate();
-                // The sidebar's line changes when a read, a run or the preview ends.
+                // The sidebar's line changes when a read or a run ends.
                 if (busy != LayerBusy) Repaint();
                 if (!more) return UiPreviewScheduler.Result.Done;
-                return layerRead != null || layerPreviewNext >= 0 || layerTask == null
+                return layerRead != null || layerTask == null && !LayerBeforeComing
                     ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Wait;
             }
             catch
@@ -1122,15 +1159,15 @@ namespace SashaRX.MeshLab
                 layerTaskTargets = null; // a worker already running cannot publish for the failed inputs
                 layerCancel?.Cancel();
                 UnhookLayerUpdate();
-                try { failed?.Dispose(); RestoreLayerPreview(); }
+                try { failed?.Dispose(); layerPreview.Restore(); }
                 finally { if (layerTask != null) HookLayerUpdate(); } // still observe its completion and release its token
                 throw;
             }
         }
 
-        bool LayerBusy => layerRead != null || layerPreviewNext >= 0 || layerTask != null;
+        bool LayerBusy => layerRead != null || layerTask != null;
 
-        // The layers' work until the tick's share is spent: a check asked for, else the next run's read, then the preview.
+        // The layers' work until the tick's share is spent: a check asked for, else the next run's read.
         void StepLayers(long until)
         {
             if (layerRead == null && layerCheckDue)
@@ -1138,11 +1175,9 @@ namespace SashaRX.MeshLab
                 layerCheckDue = false;
                 layerRead = LayerCheckSteps();
             }
-            if (layerRead == null && layerDirty && layerTask == null) layerRead = LayerRunSteps();
+            if (layerRead == null && layerDirty && layerTask == null && !LayerBeforeComing) layerRead = LayerRunSteps();
             while (layerRead != null && Stopwatch.GetTimestamp() < until)
                 if (!layerRead.MoveNext()) layerRead = null;
-            while (layerRead == null && layerPreviewNext >= 0 && Stopwatch.GetTimestamp() < until)
-                StepLayerPreview();
         }
 
         void TakeLayerResult()
@@ -1155,7 +1190,7 @@ namespace SashaRX.MeshLab
             {
                 layerFailed = true;
                 layerColors = null;
-                RestoreLayerPreview();
+                layerPreview.Restore();
                 UvtLog.Error("[Vertex Colors] The layer stack failed: " + task.Exception?.GetBaseException().Message);
             }
             else if (!task.IsCanceled && task.Result != null && layerTaskTargets == layerTargets && !layerDirty)
@@ -1163,7 +1198,7 @@ namespace SashaRX.MeshLab
                 layerFailed = false;
                 layerColors = task.Result;
                 layerChange = layerTaskChange?[0];
-                if (layerPreviewOn && layerInUse) ShowLayerPreview(); else RestoreLayerPreview();
+                if (layerPreviewOn && layerInUse) ShowLayerPreview(); else layerPreview.Restore();
             }
             Repaint();
         }
@@ -1173,8 +1208,8 @@ namespace SashaRX.MeshLab
         {
             var read = VertexPaintMesh.Read(source, worldToModel * e.renderer.transform.localToWorldMatrix, hierarchyMode ? 0 : e.lodIndex, index);
             layerCarried.Add(read.colors);
-            if (layerBefore.IsEmpty) return read;
-            var held = layerBefore.Start(ColourKeysOf(e, source), read.colors, out read.colors, out bool lastStands);
+            if (LayerBefore.IsEmpty) return read;
+            var held = LayerBefore.Start(ColourKeysOf(e, source), read.colors, out read.colors, out bool lastStands);
             if (held == VertexColorsBefore.Held.Result) layerResultMeshes++;
             else if (held == VertexColorsBefore.Held.Changed) layerChangedMeshes++;
             layerLastStands |= lastStands;
@@ -1203,7 +1238,6 @@ namespace SashaRX.MeshLab
         {
             layerDirty = false;
             var stack = layerStack.Clone();
-            if (stack.NeedsLighting && layerModel.lighting == null) CaptureLayerLighting();
             var model = layerModel;
             var carried = layerCarried;
             var cancel = new CancellationTokenSource();
@@ -1219,24 +1253,61 @@ namespace SashaRX.MeshLab
             }, token);
         }
 
-        // The scene's light for the model as read (main thread): lights, ambient, shadow casters around the
-        // model, each renderer's lightmap and light probe. Read again by Read Lights Again or a new model.
-        void CaptureLayerLighting()
+        // The scene's light for the model as read, where the stack asks for it: lights, ambient, shadow casters around the
+        // model, each renderer's lightmap and light probe, a renderer a step. Read again by Read Lights Again, which drops
+        // the read in flight, or for a new model; one that failed is not tried again with every edit of the stack. The
+        // lightmaps are read once a layer fills with them.
+        IEnumerator<bool> LayerLightSteps(List<MeshEntry> targets)
         {
-            try
+            while (layerStack.NeedsLighting && (layerLitModel != layerModel || (layerStack.LightParts & ~layerLitParts & VertexLightParts.Lightmap) != 0))
             {
-                var renderers = layerTargets.Select(e => e.renderer).ToList();
-                var lighting = VertexSceneLighting.Capture(LayerModelRoot(), renderers, layerModel);
-                layerModel.lighting = lighting;
-                layerLightingSummary = lighting?.Summary ?? "No root to light: the Lighting fill is black.";
+                var parts = layerStack.LightParts;
+                layerLight = ReadLayerLight(targets, parts);
+                while (StepLayerLight()) yield return true;
+                if (layerLight == null) continue;
+                layerLight = null;
+                layerLitModel = layerModel;
+                layerLitParts = parts;
             }
+        }
+
+        IEnumerator<bool> ReadLayerLight(List<MeshEntry> targets, VertexLightParts parts)
+        {
+            var root = LayerModelRoot(targets);
+            if (root == null)
+            {
+                layerLightingSummary = "No root to light: the Lighting fill is black.";
+                yield break;
+            }
+            var model = layerModel;
+            var renderers = targets.Select(e => e.renderer).ToList();
+            void Take(VertexSceneLighting lighting)
+            {
+                model.lighting = lighting;
+                layerLightingSummary = lighting.Summary;
+            }
+            using (var steps = model.lighting is VertexSceneLighting read
+                       ? read.LightmapSteps(renderers)
+                       : VertexSceneLighting.CaptureSteps(root, root.localToWorldMatrix, renderers, model, parts, Take))
+                while (steps.MoveNext()) yield return true;
+        }
+
+        // False when the read is over, with the scene's light or without, or was dropped.
+        bool StepLayerLight()
+        {
+            try { return layerLight != null && layerLight.MoveNext(); }
             catch (Exception ex)
             {
                 layerLightingSummary = "The scene's light could not be read: " + ex.Message;
                 UvtLog.Error("[Vertex Colors] " + layerLightingSummary);
+                return false;
             }
         }
 
+        // The read of the scene's light in flight; the model it was last done for and the parts of the light asked for then.
+        IEnumerator<bool> layerLight;
+        VertexPaintModel layerLitModel;
+        VertexLightParts layerLitParts;
         string layerLightingSummary;
 
         void ForgetLayers()
@@ -1248,8 +1319,10 @@ namespace SashaRX.MeshLab
             layerRead = null;
             layerCheckDue = false;
             layerCheckAfter = 0;
-            RestoreLayerPreview();
+            layerPreview.Restore();
             layerModel = null;
+            layerLitModel = null;
+            layerLight = null;
             layerModelKey = null;
             layerColors = null;
             layerChange = null;
@@ -1262,122 +1335,34 @@ namespace SashaRX.MeshLab
 
         // ── On the model ──
 
-        bool CanShowLayerPreview => shown && layerPreviewOn && layerInUse && bakeKind == BakeKind.Layers && layerColors != null &&
+        // Not while Apply writes: the meshes on the model are its own then.
+        bool CanShowLayerPreview => shown && !MeshRunInFlight && layerPreviewOn && layerInUse && bakeKind == BakeKind.Layers && layerColors != null &&
                                     layerColors.Length == layerTargets.Count;
 
-        // The colours go on the model in the ticks after this one, a few meshes a tick (LayerUpdate).
         void ShowLayerPreview()
         {
             if (!CanShowLayerPreview) return;
-            layerPreviewNext = 0;
-            HookLayerUpdate();
+            var targets = new List<VertexColorPreview.Target>();
+            for (int i = 0; i < layerTargets.Count; i++)
+            {
+                var e = layerTargets[i];
+                var colors = layerColors[i];
+                if (e.meshFilter == null || colors == null || !(e.renderer is MeshRenderer renderer)) continue;
+                // Colours of an object's own: two objects with one mesh can have others each.
+                targets.Add(new VertexColorPreview.Target(e.meshFilter, renderer, LayerSourceMesh(e), e.meshFilter,
+                    copy => { if (copy.vertexCount == colors.Length) copy.colors = colors; }));
+            }
+            layerPreview.Show(targets);
         }
 
-        // One target's colours on the model: its clone made the first time, in place of its mesh, under the preview material.
-        void StepLayerPreview()
-        {
-            if (!CanShowLayerPreview || layerPreviewNext >= layerTargets.Count)
-            {
-                layerPreviewNext = -1;
-                RepaintViews();
-                return;
-            }
-            int i = layerPreviewNext++;
-            var e = layerTargets[i];
-            var filter = e.meshFilter;
-            var renderer = e.renderer as MeshRenderer;
-            var colors = layerColors[i];
-            if (filter == null || renderer == null || colors == null) return;
-            if (!layerPreviewClones.TryGetValue(filter, out var clone) || clone == null)
-            {
-                var source = LayerSourceMesh(e);
-                if (source == null) return;
-                var readable = MeshAccess.Readable(source, out bool isCopy);
-                clone = isCopy ? readable : UnityEngine.Object.Instantiate(source);
-                clone.hideFlags = HideFlags.HideAndDontSave;
-                layerPreviewClones[filter] = clone;
-                layerPreviewBackups.Add((filter, renderer, filter.sharedMesh, renderer.sharedMaterials));
-                layerPreviewOwnMeshes[filter] = filter.sharedMesh;
-                filter.sharedMesh = clone;
-                LayerPreviewOwner(this, true);
-                renderer.sharedMaterials = Enumerable.Repeat(PreviewMaterial(), renderer.sharedMaterials.Length).ToArray();
-            }
-            if (clone.vertexCount == colors.Length) clone.colors = colors;
-        }
-
-        // The model's own meshes go back at once (a save or another preview needs them now); the clones are destroyed
-        // in the ticks after, a few a tick: a level's thousands took 100–200 ms in one call.
-        void RestoreLayerPreview()
-        {
-            layerPreviewNext = -1;
-            if (layerPreviewBackups.Count == 0 && layerPreviewClones.Count == 0) return;
-            // Only what is still the preview's goes back: a mesh or a material slot the user assigned
-            // meanwhile stays.
-            foreach (var (filter, renderer, mesh, materials) in layerPreviewBackups)
-            {
-                if (filter == null) continue;
-                if (layerPreviewClones.TryGetValue(filter, out var clone) && filter.sharedMesh == clone)
-                    filter.sharedMesh = mesh;
-                if (renderer != null)
-                    renderer.sharedMaterials = PreviewSafetyGuard.MaterialsForWrite(renderer, materials, previewMaterial);
-            }
-            layerPreviewBackups.Clear();
-            layerPreviewOwnMeshes.Clear();
-            foreach (var clone in layerPreviewClones.Values)
-                if (clone != null) DestroyCloneLater(clone);
-            layerPreviewClones.Clear();
-            LayerPreviewOwner(this, false);
-            RepaintViews();
-        }
-
-        // The filter's mesh, or the model's own under a preview's clone, the colours' or the occlusion's: what the hierarchy's
+        // The filter's mesh, or the model's own under a preview's copy, the colours' or the occlusion's: what the hierarchy's
         // list reads.
         Mesh ModelMeshOf(MeshFilter filter)
         {
             var mesh = filter.sharedMesh;
             if (mesh == null) return null;
-            if (layerPreviewClones.TryGetValue(filter, out var clone) && clone == mesh &&
-                layerPreviewOwnMeshes.TryGetValue(filter, out var own)) return own;
-            if (!previewActive || !aoPreviewOwnMeshes.TryGetValue(mesh, out own)) return mesh;
-            return own;
+            return layerPreview.TryGetOwn(filter, mesh, out var own) || aoPreview.TryGetOwn(filter, mesh, out own) ? own : mesh;
         }
-
-        // A clone out of the filters: its caches are told now, the mesh destroyed a few a tick (UiDestroyLater).
-        static void DestroyCloneLater(Mesh clone)
-        {
-            VertexChannels.RaiseChanged(clone);
-            UiDestroyLater.Destroy(clone);
-        }
-
-        // While its clones stand in the MeshFilters the tab is listed in PreviewMeshSwaps: a scene or prefab save,
-        // a scene closing, play mode and the hub's rebuild after Undo put the model's own meshes back first, so
-        // no clone is saved or read as the model's mesh; the preview comes back after the save's own delayed
-        // steps, where its colours still hold.
-        static void LayerPreviewOwner(VertexColorBakingTool tool, bool on)
-        {
-            if (on) PreviewMeshSwaps.Register(tool, tool.RestoreLayerPreviewFor, tool.CollectLayerMaterialLayers);
-            else PreviewMeshSwaps.Unregister(tool);
-        }
-
-        // The authored slots under the preview material, so a material inspection reads them, not the preview.
-        void CollectLayerMaterialLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
-        {
-            foreach (var (filter, own, _, materials) in layerPreviewBackups)
-                if (filter != null && own == renderer)
-                    layers.Add(new PreviewSafetyGuard.MaterialLayer(previewMaterial, materials));
-        }
-
-        // showAgain: a save or play mode puts the preview back afterwards; another preview taking the
-        // model (the hub's Checker, Shells or Lightmap view, its rebuild after Undo) does not.
-        void RestoreLayerPreviewFor(bool showAgain)
-        {
-            RestoreLayerPreview();
-            if (showAgain && layerPreviewOn) UiLater.Run(ShowLayerPreviewAfterSave);
-        }
-
-        // A save's own delayed steps (FbxSceneSaveGuard's Resume puts the scene edits' working meshes back) run
-        // in the same delayed batch: the preview waits one batch more so its backups hold those meshes.
-        void ShowLayerPreviewAfterSave() => UiLater.Run(ShowLayerPreview);
 
         // ── Apply ──
 
@@ -1395,69 +1380,129 @@ namespace SashaRX.MeshLab
             return true;
         }
 
-        void ApplyLayers()
+        const string ApplyLayersUndo = "Apply Vertex Colour Layers";
+
+        // What Apply was pressed for, and how far it is: the window goes on while the meshes are written.
+        sealed class LayerApply
         {
-            if (layerColors == null || layerColors.Length != layerTargets.Count || LayersOutOfDate()) return;
-            RestoreLayerPreview();
-            appliedLayerMeshes.Clear();
-            int painted = 0, results = 0, inFbx = 0;
+            internal List<MeshEntry> targets;
+            internal VertexPaintModel model;
+            internal Color[][] colors;
+            // The model as it stands with what was written.
+            internal long key;
+            internal int results, inFbx;
             // A mesh several objects share holds one set of colours: the first object's is written, and a
             // later object whose result differs (a palette by mesh, a ramp across instances) is named.
-            var writtenBy = new Dictionary<Mesh, int>();
-            var conflicts = new List<string>();
-            for (int i = 0; i < layerTargets.Count; i++)
-            {
-                var e = layerTargets[i];
-                var colors = layerColors[i];
-                results++;
-                if (SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(FbxMeshOf(e)))) inFbx++;
-                // Every mesh the entry shows or saves through, where it has the source's vertices.
-                foreach (var mesh in MeshesOf(e).Distinct())
-                {
-                    if (mesh == null || colors == null || mesh.vertexCount != colors.Length) continue;
-                    if (writtenBy.TryGetValue(mesh, out int first))
-                    {
-                        if (first != i && !SameColors(layerColors[first], colors))
-                            conflicts.Add($"'{mesh.name}' ({layerTargets[first].renderer.name} kept, {e.renderer.name} differs)");
-                        // A mesh of the scene is known by each object that shows it.
-                        if (first != i && !EditorUtility.IsPersistent(mesh)) KeepBeforeOf(mesh, e, first);
-                        continue;
-                    }
-                    writtenBy[mesh] = i;
-                    Undo.RecordObject(mesh, "Apply Vertex Colour Layers");
-                    VertexChannels.SetColors(mesh, colors);
-                    EditorUtility.SetDirty(mesh);
-                    appliedLayerMeshes[mesh] = EditorUtility.GetDirtyCount(mesh);
-                    KeepBeforeOf(mesh, e, i);
-                    painted++;
-                }
-            }
-            UvtLog.Info($"[Vertex Colors] Layers applied to {painted} mesh(es).");
-            if (conflicts.Count > 0)
-                UvtLog.Warn("[Vertex Colors] Shared meshes take one set of colours, the first object's: " + string.Join(", ", conflicts) +
-                            ". Give those objects their own meshes to paint them apart.");
-            // The model read before Apply stays, under the meshes' new key: the stack keeps the colours it was worked out
-            // from (Start from Existing, an Existing source, a channel mask). Read again after another tab, an Undo or a
-            // restart, the meshes give the same colours (layerBefore), and after an Undo of the Apply their own.
-            layerModelKey = LayerTargetsKey(layerTargets);
-            layerResultMeshes = writtenBy.Values.Distinct().Count();
-            layerChangedMeshes = 0;
-            layerCarried = layerColors.ToList();
-            KeepLayerBefore();
-            applyOutcome = conflicts.Count == 0 ? AppliedOutcome(results, inFbx)
-                : (UiState.Warning, AppliedOutcome(results, inFbx).text + " Objects that share a mesh take the colours of the first of them: the Console names them.");
-            layerChange = null;
-            // Applied to be seen under the model's own materials.
-            layerPreviewAfterEdit |= layerPreviewOn;
-            layerPreviewOn = false;
+            internal readonly Dictionary<Mesh, int> writtenBy = new Dictionary<Mesh, int>();
+            internal readonly List<string> conflicts = new List<string>();
+        }
+
+        void ApplyLayers()
+        {
+            if (!LayerColorsWorkedOut || LayersOutOfDate()) return;
+            var run = new LayerApply { targets = layerTargets, model = layerModel, colors = layerColors };
+            applyOutcome = null;
+            if (!RunOverMeshes("Vertex Colors", "Writing the vertex colours", () => ApplyLayerSteps(run), outcome => LayersApplied(run, outcome)))
+                applyOutcome = Refused("Nothing applied. " + UiJob.BusyReason);
             Repaint();
         }
 
-        // The colours target i was worked out from and the ones written into a mesh for it.
-        void KeepBeforeOf(Mesh mesh, MeshEntry shownBy, int i)
+        // The stack's colours into the meshes, an object a step, all of it one step of the Undo.
+        IEnumerator<float> ApplyLayerSteps(LayerApply run)
         {
-            if (layerModel == null || i >= layerModel.meshes.Count) return;
-            layerBefore.Keep(ColourKeys(mesh, shownBy.renderer), layerModel.meshes[i].colors, layerColors[i]);
+            layerPreview.Restore();
+            // A check in flight has seen some of the meshes as they were.
+            if (layerRead != null) { layerRead = null; AskLayerCheck(true); }
+            appliedLayerMeshes.Clear();
+            var key = new LayerKey(LayerModelRoot(run.targets));
+            using var undo = MeshHygieneUtility.BeginSlicedUndo(ApplyLayersUndo, joined: true);
+            var slice = Stopwatch.StartNew();
+            for (int i = 0; i < run.targets.Count; i++)
+            {
+                if (slice.Elapsed.TotalSeconds >= meshRunSlice)
+                {
+                    undo.Pause();
+                    yield return (float)i / run.targets.Count;
+                    undo.Resume();
+                    slice.Restart();
+                }
+                var e = run.targets[i];
+                if (e.renderer != null) WriteLayers(run, e, i);
+                key.Add(e.renderer != null ? LayerSourceMesh(e) : null, e.renderer);
+                run.key = key.Value;
+            }
+        }
+
+        // Every mesh the entry shows or saves through takes its colours, where it has the source's vertices.
+        void WriteLayers(LayerApply run, MeshEntry e, int i)
+        {
+            var colors = run.colors[i];
+            run.results++;
+            if (SidecarStore.IsFbxPath(AssetDatabase.GetAssetPath(FbxMeshOf(e)))) run.inFbx++;
+            foreach (var mesh in MeshesOf(e).Distinct())
+            {
+                if (mesh == null || colors == null || mesh.vertexCount != colors.Length) continue;
+                if (run.writtenBy.TryGetValue(mesh, out int first))
+                {
+                    if (first != i && !SameColors(run.colors[first], colors))
+                        run.conflicts.Add($"'{mesh.name}' ({NameOf(run.targets[first])} kept, {NameOf(e)} differs)");
+                    // A mesh of the scene is known by each object that shows it.
+                    if (first != i && !EditorUtility.IsPersistent(mesh)) KeepBeforeOf(mesh, e, run, first);
+                    continue;
+                }
+                run.writtenBy[mesh] = i;
+                Undo.RecordObject(mesh, ApplyLayersUndo);
+                VertexChannels.SetColors(mesh, colors);
+                EditorUtility.SetDirty(mesh);
+                // The record is closed first: the revision is the one the mesh stays at.
+                Undo.FlushUndoRecordObjects();
+                appliedLayerMeshes[mesh] = EditorUtility.GetDirtyCount(mesh);
+                KeepBeforeOf(mesh, e, run, i);
+            }
+        }
+
+        static string NameOf(MeshEntry e) => e.renderer != null ? e.renderer.name : "deleted";
+
+        void LayersApplied(LayerApply run, UiJobOutcome outcome)
+        {
+            int painted = run.writtenBy.Count;
+            UvtLog.Info($"[Vertex Colors] Layers applied to {painted} mesh(es).");
+            if (run.conflicts.Count > 0)
+                UvtLog.Warn("[Vertex Colors] Shared meshes take one set of colours, the first object's: " + string.Join(", ", run.conflicts) +
+                            ". Give those objects their own meshes to paint them apart.");
+            if (painted > 0) KeepLayerBefore();
+            // The colours read before Apply stand for the model still: it was not read again nor let go of meanwhile.
+            bool same = ReferenceEquals(layerTargets, run.targets) && ReferenceEquals(layerModel, run.model);
+            if (outcome != UiJobOutcome.Done)
+            {
+                applyOutcome = RunStopped(outcome, AppliedInPart(run.results, run.targets.Count));
+                if (!same) return;
+                // The preview is back on the model with the stack's colours, and a mesh that was written is read again.
+                ShowLayerPreview();
+                AskLayerCheck(true);
+                return;
+            }
+            applyOutcome = run.conflicts.Count == 0 ? AppliedOutcome(run.results, run.inFbx)
+                : (UiState.Warning, AppliedOutcome(run.results, run.inFbx).text + " Objects that share a mesh take the colours of the first of them: the Console names them.");
+            // Applied to be seen under the model's own materials.
+            layerPreviewAfterEdit |= layerPreviewOn;
+            layerPreviewOn = false;
+            if (!same) return;
+            // The model read before Apply stays, under the meshes' new key: the stack keeps the colours it was worked out
+            // from (Start from Existing, an Existing source, a channel mask). Read again after another tab, an Undo or a
+            // restart, the meshes give the same colours (layerBefore), and after an Undo of the Apply their own.
+            layerModelKey = run.key;
+            layerResultMeshes = run.writtenBy.Values.Distinct().Count();
+            layerChangedMeshes = 0;
+            layerCarried = run.colors.ToList();
+            layerChange = null;
+        }
+
+        // The colours target i was worked out from and the ones written into a mesh for it.
+        void KeepBeforeOf(Mesh mesh, MeshEntry shownBy, LayerApply run, int i)
+        {
+            if (run.model == null || i >= run.model.meshes.Count) return;
+            LayerBefore.Keep(ColourKeys(mesh, shownBy.renderer), run.model.meshes[i].colors, run.colors[i]);
             if (!EditorUtility.IsPersistent(mesh)) layerBeforeUnnamed.Add((mesh, shownBy.renderer));
         }
 
@@ -1465,7 +1510,7 @@ namespace SashaRX.MeshLab
         // kept already, and saved as it stands when the stack is not in use.
         void AskColours(AskedSave asked)
         {
-            asked.coloursBefore = layerBefore;
+            asked.coloursBefore = LayerBefore;
             asked.stackKey = stackKey ?? VertexColorStackStore.KeyOf(stackOwner, null);
             var seen = new HashSet<Mesh>();
             for (int i = 0; i < layerTargets.Count && i < layerModel.meshes.Count; i++)
@@ -1501,7 +1546,7 @@ namespace SashaRX.MeshLab
                 layerBeforeUnnamed.UnionWith(asked.edits);
                 KeepLayerBefore();
             }
-            else if (any) VertexColorStackStore.SaveColours(StackFolder, asked.stackKey, asked.coloursBefore, IsLastingKey);
+            else if (any) VertexColorStackStore.SaveColoursLater(StackFolder, asked.stackKey, asked.coloursBefore, IsLastingKey);
             if (!same) return;
             if (files.Count > 0 && files.Count >= asked.files.Count && asked.stackText == layerStackText)
             {
@@ -1509,7 +1554,7 @@ namespace SashaRX.MeshLab
                 // changed while the save ran stays in use.
                 appliedLayerMeshes.Clear();
                 layerInUse = false;
-                RestoreLayerPreview();
+                layerPreview.Restore();
             }
             // The import may have been read before this was known.
             if (any) ReadLayersAgain();
@@ -1549,10 +1594,10 @@ namespace SashaRX.MeshLab
             if (layerModel == null || layerTargets.Count != layerModel.meshes.Count ||
                 layerModelKey != LayerTargetsKey(layerTargets))
             {
-                if (layerBefore.IsEmpty) return null;
+                if (LayerBefore.IsEmpty) return null;
                 foreach (var e in entries)
                     foreach (var mesh in MeshesOf(e))
-                        if (mesh != null && !input.ContainsKey(mesh) && layerBefore.Start(ColourKeysOf(e, mesh),
+                        if (mesh != null && !input.ContainsKey(mesh) && LayerBefore.Start(ColourKeysOf(e, mesh),
                                 ColoursOf(mesh), out var start, out _) == VertexColorsBefore.Held.Result) input[mesh] = start;
                 return input;
             }
@@ -1586,7 +1631,7 @@ namespace SashaRX.MeshLab
         // stands as Apply left it.
         bool IsLayerSaveEntry(MeshEntry entry)
         {
-            var mesh = ctx.Assets.GetResultMesh(entry);
+            var mesh = LayerSourceMesh(entry);
             if (layerInUse) return LayerColorsOf(mesh) != null;
             return mesh != null && appliedLayerMeshes.TryGetValue(mesh, out int revision) && EditorUtility.GetDirtyCount(mesh) == revision;
         }
