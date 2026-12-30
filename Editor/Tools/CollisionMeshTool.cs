@@ -136,10 +136,12 @@ namespace SashaRX.MeshLab
             ctx = Context;
             ReadPreferences();
             WatchSettings();
+            InvalidatePreview();
             existingStale = true;
             partRowsStale = true;
             previewHierarchy++;
             EditorApplication.hierarchyChanged += MarkExistingStale;
+            EditorApplication.projectChanged += OnRefresh;
             SelectionChanges(PickFromScene, true);
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
@@ -176,6 +178,7 @@ namespace SashaRX.MeshLab
         void StopWatching()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
+            EditorApplication.projectChanged -= OnRefresh;
             SelectionChanges(PickFromScene, false);
             Updates(EstimateStep, false);
             Updates(PreviewStep, false);
@@ -202,7 +205,7 @@ namespace SashaRX.MeshLab
             estimate.SetSources(null, Array.Empty<(Mesh, string, float)>());
             estimateSourceKey = null;
             // An edit in place may leave a mesh its stamp.
-            meshesRead.Clear();
+            InvalidatePreview();
             refreshCount++;
             existingStale = true;
             partRowsStale = true;
@@ -899,7 +902,7 @@ namespace SashaRX.MeshLab
             {
                 // A preview under way is given up: the build below takes its turn. What a preview built is not taken
                 // on trust: the meshes are read again, and a part is found as built only by what is read now.
-                StopPreview();
+                InvalidatePreview();
                 sources = PartSources(out float modelSize);
                 var target = plan.target;
                 string planned = JsonUtility.ToJson(plan);

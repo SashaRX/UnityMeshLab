@@ -342,13 +342,19 @@ any model fit.
   part without the tab being told. A result no run asked for in the last four runs is dropped. Hashing cost 0.2 ms for
   20,000 triangles and 11 ms for 600,000.
 - **The preview** starts 0.3 s after the plan stops changing, reads the meshes for at most 4 ms a step and keeps nothing
-  for the save. It compares the model by its meshes' counts, bounds, placement and dirty count, so a mesh edited in
+  for the save. It compares the model by its meshes' counts, submesh topology/index ranges/base vertices, bounds, placement and dirty count, so a mesh edited in
   place with none of these changed is not seen by it. A change of the plan reads no mesh again: the preview keeps what it
-  read while those stand, until the window reads its model again or the tab is left. Generate reads the meshes itself and
-  takes nothing from the preview on trust.
+  read while those stand. A model refresh (including mesh Undo/Redo), a project change, returning to the tab and toggling
+  Live Preview discard both the read cache and the completed/in-flight preview; clearing only the arrays would leave
+  an unchanged preview key current forever. A completed worker's key is checked again before publication. Generate
+  also retires that snapshot, reads the meshes itself and takes nothing from the preview on trust. Built parts still
+  reuse their content keys. An external script that edits geometry without changing the stamp or notifying the window
+  must trigger a refresh (toggling Live Preview also rereads it); before saving, run Generate again. These cheap stamps,
+  including the generated-result save gate, are not content fingerprints. There is no periodic full-geometry scan.
 - One build at a time: a cancelled run may still be inside a native call when the next one starts, so the next waits its
   turn.
 - The preview does not measure the fit. Generate does.
+- The Unity 6000.7.1f1 regression profile is in [Collision preview validation](../Tests/COLLISION_PREVIEW_6000_7.md).
 - In the Scene view and the 3D view the colliders of the picked row keep their colour and the others fade; an object
   selected in the scene picks its row.
 - **A result can be saved while its settings, its plan and its model stand.** After a change of any of them the save

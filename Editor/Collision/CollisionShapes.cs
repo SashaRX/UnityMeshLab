@@ -173,6 +173,11 @@ namespace SashaRX.MeshLab
             {
                 throw new OperationCanceledException(cancel);
             }
+            catch (AggregateException failed)
+            {
+                var causes = failed.Flatten().InnerExceptions;
+                ExceptionDispatchInfo.Capture(causes.FirstOrDefault(cause => cause is OperationCanceledException) ?? causes[0]).Throw();
+            }
         }
 
         // Long work of uneven length, a part or a mesh of the model: each item started in the order given as a core gets

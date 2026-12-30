@@ -49,7 +49,7 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Main thread, cheap: what tells a mesh's contents from before without reading its arrays: its counts, its
-        /// bounds and how often the editor marked it changed. An edit in place that keeps all of them (UVs moved
+        /// bounds, submesh topology/ranges and how often the editor marked it changed. An edit in place that keeps all of them (UVs moved
         /// without a dirty mark) goes unseen.
         /// </summary>
         internal static string Stamp(Mesh mesh)
@@ -57,7 +57,9 @@ namespace SashaRX.MeshLab
             if (mesh == null) return "-";
             var stamp = new System.Text.StringBuilder();
             stamp.Append(mesh.vertexCount).Append('/').Append(mesh.subMeshCount);
-            for (int i = 0; i < mesh.subMeshCount; i++) stamp.Append('/').Append(mesh.GetIndexCount(i));
+            for (int i = 0; i < mesh.subMeshCount; i++)
+                stamp.Append('/').Append(mesh.GetIndexCount(i)).Append('/').Append((int)mesh.GetTopology(i))
+                    .Append('/').Append(mesh.GetBaseVertex(i)).Append('/').Append(mesh.GetIndexStart(i));
             var b = mesh.bounds;
             foreach (float v in new[] { b.center.x, b.center.y, b.center.z, b.extents.x, b.extents.y, b.extents.z })
                 stamp.Append('/').Append(v.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
@@ -73,7 +75,13 @@ namespace SashaRX.MeshLab
         {
             if (mesh == null) return Fold(hash, 0);
             hash = Fold(Fold(hash, (uint)mesh.vertexCount), (uint)mesh.subMeshCount);
-            for (int i = 0; i < mesh.subMeshCount; i++) hash = Fold(hash, mesh.GetIndexCount(i));
+            for (int i = 0; i < mesh.subMeshCount; i++)
+            {
+                hash = Fold(hash, mesh.GetIndexCount(i));
+                hash = Fold(hash, (uint)mesh.GetTopology(i));
+                hash = Fold(hash, mesh.GetBaseVertex(i));
+                hash = Fold(hash, mesh.GetIndexStart(i));
+            }
             var bounds = mesh.bounds;
             for (int axis = 0; axis < 3; axis++)
             {

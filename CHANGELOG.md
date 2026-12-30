@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- Collision: refreshing the model, returning to the tab or toggling Live Preview rereads meshes even when their counts and bounds have not changed; Generate retires the old preview, and a finished preview for an older plan is not shown. Submesh topology, base vertices and index ranges now invalidate the source cache too.
+- Collision: Cancel is checked before reusing a cached repair and after a native decomposition returns, before starting a fallback.
+- LOD saves: the scene-save question is not opened in batch mode or an unattended job; unsaved scenes remain protected by the rename's existing checks.
+
 ### Added
 - Unity 6.4 and newer: Mesh Lab works there too, checked in Unity 6.7. Unity names objects and scenes there by 64-bit ids and refuses the calls that take or give a number, so Mesh Lab numbers them itself while the editor is open. On Unity 6.3 the versions since 10 December 2026 did not compile, and do again; on 6.0 to 6.2 nothing changes.
 - Prepare, Fix: **Convert to Metres** (a recipe setting, on; older recipes get it too). An FBX exported in centimetres or another unit is converted to metres in the file itself, so the Units check passes, and the model in Unity stays as it was: size, places, meshes and their IDs, normals, UVs, bones, blend shapes, animation, and with them the prefabs and scenes that use it. The file is imported both ways and compared before it is replaced; on any difference it is left alone, with the reason. Mesh Compression rounds a compressed model's normals anew, within the error it had; the plan says so.
@@ -724,7 +729,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Collision: a model that comes from no FBX file has its own kind of object, methods, Undo and Keep Existing; before, all such models shared one set.
 - Collision: the window no longer hitches after every change of the hierarchy with a model of hundreds of parts open.
 - Collision: saving the collision of an unpacked model with many meshes no longer holds the editor.
-- Collision: Cancel stops Cut into Convex Pieces after the piece being cut, and the next Generate no longer waits for the cancelled one to end.
+- Collision: Cancel stops Cut into Convex Pieces after the current native call returns. A following Generate can still wait for that call to release the decomposition gate.
 - Collision: the last steps of Generate no longer hold the editor on a model of many parts.
 - Collision: a thin tube or bar that stands far from its mesh's pivot keeps its section; more than a hundred metres away it could be taken for a thick part and folded flat.
 - Collision: Cut into Convex Pieces no longer fails for the whole model because of one leftover face without area, such as a triangle with two corners at one place; such faces get no hull, and a mesh of nothing else says that it has no faces with area.

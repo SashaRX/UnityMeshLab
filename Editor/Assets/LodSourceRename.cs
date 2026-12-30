@@ -138,10 +138,20 @@ namespace SashaRX.MeshLab
         static string WouldBeLost(string shownBy) => $"'{shownBy}' shows a mesh edit not saved to a file, which reloading the scene would lose";
 
         // The open scenes with unsaved changes, offered to be saved: the time of the answer is the user's, no hold of the editor.
-        static void AskToSaveScenes()
+        internal static void AskToSaveScenes()
         {
+            // This Unity dialog bypasses UiDialogs. A command or batch run has nobody to answer it;
+            // leave dirty scenes alone and let the rebind's existing unsaved-scene checks refuse the write.
+            var hears = UiJob.AskedInstead;
+            if (Application.isBatchMode && hears == null) return;
             var dirty = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).Where(s => s.isLoaded && s.isDirty).ToArray();
-            if (dirty.Length > 0) UiHoldMeter.WhileUserAnswers(() => EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty));
+            if (dirty.Length == 0) return;
+            if (hears != null)
+            {
+                hears("LOD0 rename: save modified scenes before rebinding the model");
+                return;
+            }
+            UiHoldMeter.WhileUserAnswers(() => EditorSceneManager.SaveModifiedScenesIfUserWantsTo(dirty));
         }
 
         static (string scene, string path) PlaceOf(LODGroup group) => (group.gameObject.scene.path, HierarchyPath(group.transform));

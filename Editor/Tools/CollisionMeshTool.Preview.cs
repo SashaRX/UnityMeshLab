@@ -89,11 +89,31 @@ namespace SashaRX.MeshLab
                 foreach (var mesh in gone) meshes.Remove(mesh);
             }
 
-            internal void Clear() => meshes.Clear();
+            internal void Clear()
+            {
+                meshes.Clear();
+                asked.Clear();
+            }
         }
 
         readonly MeshesRead meshesRead = new MeshesRead();
         internal int PreviewMeshesRead => meshesRead.Reads;
+
+        // A refresh can mean new contents with the very same cheap stamp. Dropping only the arrays
+        // would leave the completed preview current, or let the worker publish its old snapshot.
+        void InvalidatePreview()
+        {
+            StopPreview();
+            DropPreview();
+            meshesRead.Clear();
+            ForgetElements();
+            previewStoppedKey = null;
+            previewNow = null;
+            // A fresh preview must not be hidden by a generated result with the same cheap stamp.
+            madeKey = null;
+            previewFailure = null;
+            previewNextLook = 0;
+        }
 
         // The preview shown, and the run under way: its meshes being read, then its parts built on a worker.
         PartsPreview preview;
@@ -365,6 +385,8 @@ namespace SashaRX.MeshLab
                 return true;
             }
             var made = task.Result;
+            // The model or plan may have changed between the last look and this worker's completion.
+            if (!IsActive || !livePreview || mode != CollisionMode.Parts || ModelObject == null || made.key != PreviewKey()) return false;
             foreach (var (part, lines) in made.edges)
                 made.shown.Add(new Shown { source = PlaceOf(part), method = part.decision.method, row = part.host, lines = lines });
             made.edges.Clear();
@@ -470,12 +492,7 @@ namespace SashaRX.MeshLab
         {
             livePreview = live;
             WritePreferences();
-            previewStoppedKey = null;
-            if (!live)
-            {
-                StopPreview();
-                DropPreview();
-            }
+            InvalidatePreview();
             Repaint();
             SceneView.RepaintAll();
         }

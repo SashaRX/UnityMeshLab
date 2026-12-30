@@ -9,6 +9,26 @@ namespace SashaRX.MeshLab.Tests
     /// <summary>A part that is not closed made closed before it is decomposed; corners joined by position alone.</summary>
     public class CollisionOpenRepairTests
     {
+        [Test]
+        public void AKeptRepairStillHonoursCancellation()
+        {
+            CollisionOpenRepair.ForgetRepairs();
+            try
+            {
+                Wall(true, out var positions, out var indices);
+                var first = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+                Assert.AreEqual(CollisionOpenRepair.Outcome.Closed, first.outcome);
+                using var cancel = new CancellationTokenSource();
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() =>
+                    CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f, cancel: cancel.Token));
+                var next = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+                CollectionAssert.AreEqual(first.positions, next.positions);
+                CollectionAssert.AreEqual(first.indices, next.indices);
+            }
+            finally { CollisionOpenRepair.ForgetRepairs(); }
+        }
+
         // A wall 4 wide, 3 high, 0.2 thick with a doorway 1 wide and 2 high from its bottom edge,
         // wound outwards; withUnderside false leaves out the two faces it stands on, as a barrier
         // modelled without its underside. Every face has its own corners, as a model splits them.

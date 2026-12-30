@@ -437,8 +437,15 @@ namespace SashaRX.MeshLab
             int[] indices = source.indices;
             result.sourceTriCount = indices.Length / 3;
 
-            if (settings.engine == ConvexEngine.CoACD && DecomposeWithCoacd(source.name, positions, indices, settings, ref result))
-                return result;
+            if (settings.engine == ConvexEngine.CoACD)
+            {
+                bool finished = DecomposeWithCoacd(source.name, positions, indices, settings, ref result);
+                cancel.ThrowIfCancellationRequested();
+                if (finished) return result;
+            }
+
+            // CoACD is native and cannot be interrupted. Do not start a second native run after Cancel.
+            cancel.ThrowIfCancellationRequested();
 
             // Bound vertices by the triangle budget, not PhysX's vertex limit.
             int maxVPH = Mathf.Clamp(settings.maxVertsPerHull, 8, MaxConvexVertices);
@@ -459,6 +466,8 @@ namespace SashaRX.MeshLab
                     Mathf.Clamp(settings.fillMode, 0, 2),
                     Mathf.Clamp(settings.minEdgeLength, 1, 8),
                     settings.findBestPlane ? 1 : 0);
+
+                cancel.ThrowIfCancellationRequested();
 
                 if (ctx == IntPtr.Zero)
                 {

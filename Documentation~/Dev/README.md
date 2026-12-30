@@ -137,5 +137,6 @@ Documents marked *(ru)* are in Russian, in whole or in part.
 | Document | What it answers | Kind |
 |---|---|---|
 | [EDITMODE_CI](Tests/EDITMODE_CI.md) | How CI runs every EditMode test in shards, what fails a run, how to run it by hand, how the runners keep memory | Reference |
+| [COLLISION_PREVIEW_6000_7](Tests/COLLISION_PREVIEW_6000_7.md) | Collision preview cache, Undo, import and cancellation checks on Unity 6000.7.1f1; scene-dialog investigation | Validation plan |
 | [GRAPHICS_API](Tests/GRAPHICS_API.md) | How to check the editor and the shaders on every graphics API, what is known to fail on Vulkan | How to measure |
 | [SONAR](Tests/SONAR.md) | What SonarQube scans, which findings block, how coverage of main is measured | Reference |

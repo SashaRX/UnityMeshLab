@@ -72,6 +72,7 @@ namespace SashaRX.MeshLab
         internal static Repaired Repair(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError = 0,
             CancellationToken cancel = default)
         {
+            cancel.ThrowIfCancellationRequested();
             // A part's mesh is repaired by each shape asked of it (Auto's hull, then the proxy; the budget's steps): the
             // same mesh and settings come to the same repair, so it is made once and handed out as a copy.
             if (indices != null && indices.Length > 3 * MaxKeptTriangles) return RepairAnew(positions, indices, mode, maxClosedGap, maxError, cancel);
@@ -83,6 +84,7 @@ namespace SashaRX.MeshLab
                         var hit = Memo[m];
                         Memo.RemoveAt(m);
                         Memo.Add(hit);
+                        cancel.ThrowIfCancellationRequested();
                         return Copy(hit.repaired);
                     }
             var repaired = RepairAnew(positions, indices, mode, maxClosedGap, maxError, cancel);

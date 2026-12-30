@@ -405,6 +405,26 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        [Test]
+        public void WorkOverTheCoresPreservesTheBodyException()
+        {
+            var cause = new InvalidOperationException("shape failed");
+            var thrown = Assert.Throws<InvalidOperationException>(() =>
+                CollisionShapes.Each(8, CancellationToken.None, i => { if (i == 3) throw cause; }));
+            Assert.AreSame(cause, thrown);
+        }
+
+        [Test]
+        public void WorkOverTheCoresStillPrioritizesRequestedCancellation()
+        {
+            using var cancel = new CancellationTokenSource();
+            Assert.Throws<OperationCanceledException>(() => CollisionShapes.Each(8, cancel.Token, i =>
+            {
+                cancel.Cancel();
+                throw new InvalidOperationException("cancelled shape");
+            }));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void LongWorkOverTheCores_DoesEveryItemOnce(bool inTurn)
@@ -434,9 +454,9 @@ namespace SashaRX.MeshLab.Tests
             {
                 Interlocked.Increment(ref started);
                 cancel.Cancel();
-                cancel.Token.ThrowIfCancellationRequested();
             }, inTurn), Throws.InstanceOf<OperationCanceledException>());
             Assert.That(started, Is.LessThan(1000), "no item is started after the cancel");
+            if (inTurn) Assert.AreEqual(1, started, "the loop itself observes cancellation before starting the next item");
         }
     }
 }
