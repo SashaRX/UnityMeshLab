@@ -994,6 +994,28 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        [Test]
+        public void OnlyAnImportOfTheModelsOwnMeshesDropsThePreview()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            string path = "Assets/CollisionPreview_" + Guid.NewGuid().ToString("N") + ".asset";
+            try
+            {
+                UnityEditor.AssetDatabase.CreateAsset(Ctx.MeshEntries[0].originalMesh, path);
+                PreviewToEnd();
+                ChangeWatch.AfterImports(new[] { "Assets/Another.fbx" }, new string[0]);
+                Assert.IsTrue(tool.PreviewCurrent, "another asset's import is not this model's");
+                ChangeWatch.AfterImports(new[] { path }, new string[0]);
+                Assert.IsFalse(tool.PreviewCurrent);
+                tool.OnDeactivate();
+                int before = Field<int>("refreshCount");
+                ChangeWatch.AfterImports(new[] { path }, new string[0]);
+                Assert.AreEqual(before, Field<int>("refreshCount"), "a tab that is left hears no imports");
+            }
+            finally { UnityEditor.AssetDatabase.DeleteAsset(path); }
+        }
+
         [UnityTest]
         public IEnumerator AssetReimportInvalidatesThePreviewThroughTheProjectEvent()
         {

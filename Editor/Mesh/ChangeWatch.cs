@@ -40,9 +40,20 @@ namespace SashaRX.MeshLab
         /// <summary>The prefabs under Assets/ imported or moved to, and those deleted or moved away, after each batch of imports.</summary>
         internal static event Action<List<string>, List<string>> PrefabsChanged;
 
+        /// <summary>
+        /// The assets imported or moved to, after each batch of imports. EditorApplication.projectChanged is no word for it:
+        /// Unity does not raise it for a file imported again where it stands.
+        /// </summary>
+        internal static event Action<List<string>> Imported;
+
         /// <summary>Called by the project's one watcher of imports, on the main thread.</summary>
         internal static void AfterImports(IEnumerable<string> present, IEnumerable<string> gone)
         {
+            if (Imported != null)
+            {
+                var imported = present.ToList();
+                if (imported.Count > 0) Imported(imported);
+            }
             if (PrefabsChanged == null) return;
             List<string> stand = present.Where(IsPrefab).ToList(), left = gone.Where(IsPrefab).ToList();
             if (stand.Count + left.Count > 0) PrefabsChanged(stand, left);

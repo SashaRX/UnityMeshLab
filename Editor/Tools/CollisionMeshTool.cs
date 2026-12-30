@@ -142,6 +142,7 @@ namespace SashaRX.MeshLab
             previewHierarchy++;
             EditorApplication.hierarchyChanged += MarkExistingStale;
             EditorApplication.projectChanged += OnProjectChanged;
+            ChangeWatch.Imported += OnImported;
             SelectionChanges(PickFromScene, true);
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
@@ -179,6 +180,7 @@ namespace SashaRX.MeshLab
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
             EditorApplication.projectChanged -= OnProjectChanged;
+            ChangeWatch.Imported -= OnImported;
             SelectionChanges(PickFromScene, false);
             Updates(EstimateStep, false);
             Updates(PreviewStep, false);
@@ -221,6 +223,19 @@ namespace SashaRX.MeshLab
             partRowsStale = true;
             previewHierarchy++;
             Repaint();
+        }
+
+        // A file imported again where it stands is no change of the project to Unity: its meshes, the same objects with new
+        // contents, are told by the import itself.
+        void OnImported(List<string> paths)
+        {
+            if (ctx == null) return;
+            foreach (var entry in ctx.MeshEntries)
+                if (paths.Contains(AssetDatabase.GetAssetPath(entry.originalMesh)) || paths.Contains(AssetDatabase.GetAssetPath(entry.fbxMesh)))
+                {
+                    OnProjectChanged();
+                    return;
+                }
         }
 
         // The estimate of One Surface follows the model and the settings while the tab shows it and nothing runs.
