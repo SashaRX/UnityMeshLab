@@ -163,6 +163,8 @@ namespace SashaRX.MeshLab.Tests
                 mesh.vertices = vertices;
                 Assert.IsFalse(inspection.Pick(items, new Vector3(.1f, .2f, -1), Vector3.forward, out _));
                 mesh.triangles = new[] { 0, 2, 3 };
+                // A mesh is met, as it is drawn, only within its bounds, and writing vertices leaves those as they were.
+                mesh.RecalculateBounds();
                 Assert.IsTrue(inspection.Pick(items, new Vector3(10.1f, .2f, -1), Vector3.forward, out _));
             }
         }

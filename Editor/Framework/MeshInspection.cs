@@ -308,7 +308,8 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// The item whose surface the ray meets first; false when there is none. Where a dense mesh stands in the ray's way
+        /// The item whose surface the ray meets first; false when there is none. A mesh is met only within its bounds, outside
+        /// of which Unity does not draw it either. Where a dense mesh stands in the ray's way
         /// and the caller takes the answer <paramref name="later"/>, its tree is built on a worker: false then, and later is
         /// told the item once it is found, unless the items are others by that time. Without later every answer is given in
         /// the call. A new pick takes the place of one that waits.
