@@ -87,6 +87,8 @@ namespace SashaRX.MeshLab.Tests
                 undo.Pause();
                 Rename(dragged);
             }
+            // The button is let go before Ctrl+Z: Unity takes nothing back during a drag.
+            GUIUtility.hotControl = 0;
             Undo.PerformUndo();
             Assert.IsFalse(Renamed(dragged));
             Assert.IsTrue(Renamed(first), "the step keeps an undo of its own");
