@@ -604,18 +604,26 @@ namespace SashaRX.MeshLab
             if (string.IsNullOrEmpty(path)) return;
             var rows = new List<VisibilityExport.Row>();
             string problem = null;
+            bool written = false;
             StartAside(new UiJob(ToolName)
                 .InSlices("Reading the list", () => turnedOff ? TurnedOffExportRows(off, rows) : ListedExportRows(shown, rows))
-                .OnWorker("Writing the file", _ =>
+                .OnWorker("Writing the file", worker =>
                 {
-                    try { WholeFile.WriteAllText(path, json ? VisibilityExport.Json(list, scenes, rows) : VisibilityExport.Csv(rows)); }
+                    string text = json ? VisibilityExport.Json(list, scenes, rows) : VisibilityExport.Csv(rows);
+                    // A Cancel from here on comes too late: the file is written, and the end says so.
+                    worker.ThrowIfCancelled();
+                    try
+                    {
+                        WholeFile.WriteAllText(path, text);
+                        written = true;
+                    }
                     catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { problem = error.Message; }
-                }), "Exporting the list", (outcome, error) => Exported(path, rows.Count, outcome, problem ?? error?.Message));
+                }), "Exporting the list", (outcome, error) => Exported(path, rows.Count, outcome == UiJobOutcome.Cancelled && !written, problem ?? error?.Message));
         }
 
-        void Exported(string path, int count, UiJobOutcome outcome, string problem)
+        void Exported(string path, int count, bool cancelled, string problem)
         {
-            if (outcome == UiJobOutcome.Cancelled) { SetStatus("Cancelled.", false); return; }
+            if (cancelled) { SetStatus("Cancelled.", false); return; }
             if (problem != null)
             {
                 UvtLog.Warn($"[Visibility] Could not write {path}: {problem}");
