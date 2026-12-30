@@ -126,20 +126,18 @@ namespace SashaRX.MeshLab
         {
             float diagonal = piece.Diagonal;
             if (!(diagonal > 0)) return (piece.points, piece.triangles);
-            double volume = SignedVolume(piece.points, piece.triangles);
+            double volume = MeshGeometry.SignedVolume(piece.points, piece.triangles, piece.points[0]);
             (Vector3[] positions, int[] indices) finest = (piece.points, piece.triangles);
+            var prepared = CollisionSimplifier.Prepare(piece.points, piece.triangles,
+                new CollisionSimplifier.Settings { featureAngle = 180, openMeshes = CollisionMeshBuilder.OpenMeshes.Leave }, cancel);
             float error = tolerance;
             for (int attempt = 0; attempt < Attempts; attempt++, error *= ErrorStep)
             {
                 cancel.ThrowIfCancellationRequested();
-                var simplified = CollisionSimplifier.Simplify(piece.points, piece.triangles, new CollisionSimplifier.Settings
-                {
-                    maxError = Mathf.Min(1f, error / diagonal), featureAngle = 180,
-                    openMeshes = CollisionMeshBuilder.OpenMeshes.Leave,
-                });
+                var simplified = CollisionSimplifier.Reduce(prepared, Mathf.Min(1f, error / diagonal));
                 if (!simplified.ok) continue;
                 finest = (simplified.positions, simplified.indices);
-                if (SignedVolume(simplified.positions, simplified.indices) >= volume * KeptVolume &&
+                if (MeshGeometry.SignedVolume(simplified.positions, simplified.indices, piece.points[0]) >= volume * KeptVolume &&
                     CollisionProxy.Covers(piece, simplified.positions, simplified.indices, tolerance * Reach))
                     return finest;
             }
@@ -159,19 +157,6 @@ namespace SashaRX.MeshLab
             foreach (var p in positions) { min = Vector3.Min(min, p); max = Vector3.Max(max, p); }
             var size = max - min;
             return Mathf.Max(size.x, Mathf.Max(size.y, size.z));
-        }
-
-        static double SignedVolume(Vector3[] positions, int[] indices)
-        {
-            double volume = 0;
-            for (int i = 0; i + 2 < indices.Length; i += 3)
-            {
-                Vector3 a = positions[indices[i]], b = positions[indices[i + 1]], c = positions[indices[i + 2]];
-                volume += (double)a.x * ((double)b.y * c.z - (double)b.z * c.y)
-                        - (double)a.y * ((double)b.x * c.z - (double)b.z * c.x)
-                        + (double)a.z * ((double)b.x * c.y - (double)b.y * c.x);
-            }
-            return volume / 6;
         }
     }
 }

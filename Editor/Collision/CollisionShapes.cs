@@ -1,6 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -68,24 +72,14 @@ namespace SashaRX.MeshLab
         {
             var result = new Result();
             if (!ValidSettings(settings)) { result.error = "Tolerance must be over 0 and at most 25% of the size, Max Shapes 1 or more, corners 4-255"; return result; }
-            // A missing underside is no opening: holes a flat cap closes are closed first.
-            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
-            if (!HasArea(repaired.positions, repaired.indices)) { result.error = "The mesh has no faces with area"; return result; }
-            var axes = CollisionFrame.Axes(repaired.positions, repaired.indices);
-            var local = new Vector3[repaired.positions.Length];
-            for (int v = 0; v < local.Length; v++)
-            {
-                var p = repaired.positions[v];
-                local[v] = new Vector3(Vector3.Dot(p, axes[0]), Vector3.Dot(p, axes[1]), Vector3.Dot(p, axes[2]));
-            }
-            float diagonal = CollisionSimplifier.Diagonal(local);
-            if (!(diagonal > 0)) { result.error = "The mesh has no size"; return result; }
-            float tolerance = settings.tolerance * diagonal;
+            var mesh = CollisionFramed.Read(positions, indices, cancel);
+            if (mesh.error != null) { result.error = mesh.error; return result; }
+            var air = mesh.air;
+            float diagonal = mesh.diagonal, tolerance = settings.tolerance * diagonal;
             result.tolerance = result.joinedAt = tolerance;
-            var air = new CollisionAir(local, repaired.indices, CollisionPiece.ClosedTriangles(local.Length, repaired.indices));
 
             progress?.Invoke(.05f);
-            var elements = CollisionPiece.Islands(local, repaired.indices);
+            var elements = CollisionPiece.Islands(mesh.positions, mesh.indices);
             result.elements = elements.Count;
             var pieces = Split(elements, air, tolerance, cancel);
             result.pieces = pieces.Count;
@@ -112,9 +106,7 @@ namespace SashaRX.MeshLab
                 cancel.ThrowIfCancellationRequested();
                 var shape = Finish(piece, air, tolerance, settings.maxVertices);
                 if (shape == null) continue;
-                for (int v = 0; v < shape.positions.Length; v++) shape.positions[v] = World(shape.positions[v], axes);
-                shape.center = World(shape.center, axes);
-                shape.axes = new[] { WorldDirection(shape.axes[0], axes), WorldDirection(shape.axes[1], axes), WorldDirection(shape.axes[2], axes) };
+                ToNode(shape, mesh.axes);
                 result.shapes.Add(shape);
                 if (shape.kind == Kind.Box) result.boxes++; else result.hulls++;
                 result.triangles += shape.indices.Length / 3;
@@ -132,8 +124,18 @@ namespace SashaRX.MeshLab
             return false;
         }
 
+        /// <summary>A point along the axes, and back in the frame the axes are given in.</summary>
+        internal static Vector3 Local(Vector3 p, Vector3[] axes) => new Vector3(Vector3.Dot(p, axes[0]), Vector3.Dot(p, axes[1]), Vector3.Dot(p, axes[2]));
         internal static Vector3 World(Vector3 p, Vector3[] axes) => axes[0] * p.x + axes[1] * p.y + axes[2] * p.z;
         internal static Vector3 WorldDirection(Vector3 d, Vector3[] axes) => MeshGeometry.UnitDirection(World(d, axes));
+
+        /// <summary>A shape made along the axes, put into the frame they are given in: the node's.</summary>
+        internal static void ToNode(Shape shape, Vector3[] axes)
+        {
+            for (int v = 0; v < shape.positions.Length; v++) shape.positions[v] = World(shape.positions[v], axes);
+            shape.center = World(shape.center, axes);
+            shape.axes = Array.ConvertAll(shape.axes, axis => WorldDirection(axis, axes));
+        }
 
         // ── Cutting ──
 
@@ -165,11 +167,52 @@ namespace SashaRX.MeshLab
         {
             try
             {
-                System.Threading.Tasks.Parallel.For(0, count, new System.Threading.Tasks.ParallelOptions { CancellationToken = cancel }, body);
+                Parallel.For(0, count, new ParallelOptions { CancellationToken = cancel }, body);
             }
             catch (AggregateException) when (cancel.IsCancellationRequested)
             {
                 throw new OperationCanceledException(cancel);
+            }
+            catch (AggregateException failed)
+            {
+                var causes = failed.Flatten().InnerExceptions;
+                ExceptionDispatchInfo.Capture(causes.FirstOrDefault(cause => cause is OperationCanceledException) ?? causes[0]).Throw();
+            }
+        }
+
+        // Long work of uneven length, a part or a mesh of the model: each item started in the order given as a core gets
+        // free, one core left to the editor; in turn on this thread for work of which two may not run at once. What a body
+        // throws comes out as it was thrown, a cancel before anything else: a cancel stays a cancel, a stall a stall.
+        internal static void EachLong(IEnumerable<int> items, CancellationToken cancel, Action<int> body, bool inTurn = false)
+        {
+            if (inTurn)
+            {
+                foreach (int item in items)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    body(item);
+                }
+                cancel.ThrowIfCancellationRequested();
+                return;
+            }
+            var options = new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = Mathf.Max(1, Environment.ProcessorCount - 1) };
+            try
+            {
+                Parallel.ForEach(Partitioner.Create(items, EnumerablePartitionerOptions.NoBuffering), options, item =>
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    body(item);
+                });
+                cancel.ThrowIfCancellationRequested();
+            }
+            catch (AggregateException) when (cancel.IsCancellationRequested)
+            {
+                throw new OperationCanceledException(cancel);
+            }
+            catch (AggregateException failed)
+            {
+                var causes = failed.Flatten().InnerExceptions;
+                ExceptionDispatchInfo.Capture(causes.FirstOrDefault(cause => cause is OperationCanceledException) ?? causes[0]).Throw();
             }
         }
 

@@ -5,6 +5,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 
 ## [Unreleased]
 
+### Fixed
+- Collision: importing the model again, refreshing it, returning to the tab or toggling Live Preview rereads meshes even when their counts and bounds have not changed; Generate retires the old preview, and a finished preview for an older plan is not shown. Submesh topology, base vertices and index ranges now invalidate the source cache too.
+- Collision: Cancel is checked before reusing a cached repair and after a native decomposition returns, before starting a fallback.
+- LOD saves: the scene-save question is not opened in batch mode or an unattended job; unsaved scenes remain protected by the rename's existing checks.
+
 ### Added
 - Unity 6.4 and newer: Mesh Lab works there too, checked in Unity 6.7. Unity names objects and scenes there by 64-bit ids and refuses the calls that take or give a number, so Mesh Lab numbers them itself while the editor is open. On Unity 6.3 the versions since 10 December 2026 did not compile, and do again; on 6.0 to 6.2 nothing changes.
 - Prepare, Fix: **Convert to Metres** (a recipe setting, on; older recipes get it too). An FBX exported in centimetres or another unit is converted to metres in the file itself, so the Units check passes, and the model in Unity stays as it was: size, places, meshes and their IDs, normals, UVs, bones, blend shapes, animation, and with them the prefabs and scenes that use it. The file is imported both ways and compared before it is replaced; on any difference it is left alone, with the reason. Mesh Compression rounds a compressed model's normals anew, within the error it had; the plan says so.
@@ -295,6 +300,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prepare: the Colliders step looks each surface up once for all collision meshes, and the Materials step looks the materials of many slots up at once, so both take less time in a large project.
 - Prepare: a selection of many scene objects is read faster, and the Prepare menu opens faster on one.
 - Prepare on First Import: a project with no recipe that runs on import no longer opens each imported model's importer.
+- Collision: Generate pressed during the live preview, or a part changed again, goes on from the parts already built instead of starting over.
+- Collision: the live preview reads the model's meshes once and not again after every change of a setting, and large meshes are read faster.
+- Collision: One Surface, its triangle estimate and the measured fit use all processor cores but one, so a model of many meshes is ready sooner; Rebuild Solid still takes one mesh after another.
+- Collision: the hull of a dense round part is made in a fraction of a second; one with 20,000 corners took many seconds.
+- Collision: Wrap no longer prepares the whole shell again at each try of its simplification, which cuts the wait on a fine grid (128 cells and more).
+- Collision: Each on Its Own takes a mesh of thousands of loose pieces apart in one pass, also for the live preview.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -715,6 +726,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Prepare: a finding on an object or mesh with an apostrophe in its name finds it in the Scene view, and a mesh error that Fix cures is recognised there too.
 - Prepare: an error of Validate that a later step of the run may cure is shown as a warning in the step's row and in the table, as the headline counts it.
 - Project Settings: a script reload no longer leaves a copy of the settings object in memory.
+- Collision: a model that comes from no FBX file has its own kind of object, methods, Undo and Keep Existing; before, all such models shared one set.
+- Collision: the window no longer hitches after every change of the hierarchy with a model of hundreds of parts open.
+- Collision: saving the collision of an unpacked model with many meshes no longer holds the editor.
+- Collision: Cancel stops Cut into Convex Pieces after the current native call returns. A following Generate can still wait for that call to release the decomposition gate.
+- Collision: the last steps of Generate no longer hold the editor on a model of many parts.
+- Collision: a thin tube or bar that stands far from its mesh's pivot keeps its section; more than a hundred metres away it could be taken for a thick part and folded flat.
+- Collision: Cut into Convex Pieces no longer fails for the whole model because of one leftover face without area, such as a triangle with two corners at one place; such faces get no hull, and a mesh of nothing else says that it has no faces with area.
+- Collision: a model of hundreds of small open pieces (bolts, cobbles, tiles without an underside) is made in seconds instead of up to a minute, and Cancel is seen meanwhile.
+- Collision: with Live Preview on, the open tab no longer makes megabytes of garbage a second on a model of many meshes while nothing changes.
+- Collision: after Generate the editor no longer stops to find the edges of a large result the first time it is drawn, or again when the tab is opened anew.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.

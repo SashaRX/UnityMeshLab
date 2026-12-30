@@ -68,14 +68,7 @@ namespace SashaRX.MeshLab
             if (!ValidConcavity(concavity)) return Status.BadInput;
             Weld(positions, indices, out var welded, out var faces);
             if (!Closed(faces)) return Status.NotClosed;
-            var flat = new float[welded.Length * 3];
-            for (int v = 0; v < welded.Length; v++)
-            {
-                flat[v * 3] = welded[v].x;
-                flat[v * 3 + 1] = welded[v].y;
-                flat[v * 3 + 2] = welded[v].z;
-            }
-            var ctx = ConvexDecompNative.CoACD_Compute(flat, faces,
+            var ctx = ConvexDecompNative.CoACD_Compute(MeshSimplifier.PackPositions(welded), faces,
                 Mathf.Clamp(Concavity(concavity), MinConcavity, MaxConcavity), maxHulls, maxVertsPerHull, 0, out int status);
             if (ctx == IntPtr.Zero) return status == (int)Status.Ok ? Status.Failed : (Status)status;
             try
@@ -87,7 +80,8 @@ namespace SashaRX.MeshLab
             finally { ConvexDecompNative.ConvexDecomp_Destroy(ctx); }
         }
 
-        static Hull ReadHull(IntPtr ctx, int h)
+        /// <summary>A hull of a native result, V-HACD's as well: both engines answer with the same record.</summary>
+        internal static Hull ReadHull(IntPtr ctx, int h)
         {
             int vertexCount = ConvexDecompNative.ConvexDecomp_GetHullVertexCount(ctx, h);
             int indexCount = ConvexDecompNative.ConvexDecomp_GetHullIndexCount(ctx, h);

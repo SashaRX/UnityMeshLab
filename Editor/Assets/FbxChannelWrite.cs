@@ -1655,12 +1655,7 @@ namespace SashaRX.MeshLab
                 else donor.signatureColors = mesh.colors;
             }
 
-            var vertices = mesh.vertices;
-            donor.positions = new float[vertices.Length * 3];
-            for (int i = 0; i < vertices.Length; i++)
-            {
-                donor.positions[i * 3] = vertices[i].x; donor.positions[i * 3 + 1] = vertices[i].y; donor.positions[i * 3 + 2] = vertices[i].z;
-            }
+            donor.positions = MeshSimplifier.PackPositions(mesh.vertices);
             ReadFaces(mesh, out donor.faces, out donor.faceSizes);
             return donor;
         }

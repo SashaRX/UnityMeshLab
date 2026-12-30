@@ -68,7 +68,7 @@ namespace SashaRX.MeshLab
         {
             var result = new Result();
             if (!ValidSettings(settings)) { result.error = "Tolerance must be over 0 and at most 25% of the size, corners 4-255"; return result; }
-            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
+            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0, cancel: cancel);
             if (!CollisionShapes.HasArea(repaired.positions, repaired.indices)) { result.error = "The mesh has no faces with area"; return result; }
             // In the node's own space: a box or a capsule lies along the node's axes unless one turned against them is far
             // smaller, and a model of no flat faces (a pram) has no frame of its own worth a tilted box.

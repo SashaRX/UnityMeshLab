@@ -694,6 +694,10 @@ namespace SashaRX.MeshLab
         // Bindings follow new point identities. Refuse unsupported caches before
         // replacing scratch documents rather than losing their data.
         static void SplitPointBindings(Node objects, long meshId, FbxUvPointSplit plan, int oldCount)
+            => WalkPointBindings(objects, meshId, child => SplitPointBinding(child, plan, oldCount));
+
+        // Each deformer and shape bound to the mesh's points, over the ones between, once.
+        static void WalkPointBindings(Node objects, long meshId, Action<Node> bound)
         {
             var pending = new Queue<long>(); pending.Enqueue(meshId);
             var seen = new HashSet<long> { meshId };
@@ -702,7 +706,7 @@ namespace SashaRX.MeshLab
                 foreach (var child in BoundPointNodes(objects, parent)) {
                     long id = BitConverter.ToInt64(child.properties[0],1); if (!seen.Add(id)) continue;
                     pending.Enqueue(id);
-                    SplitPointBinding(child, plan, oldCount);
+                    bound(child);
                 }
             }
         }
@@ -797,12 +801,19 @@ namespace SashaRX.MeshLab
             var (oldPoints, next, polygonCount) = ReadPolygons(polygonNode);
             var points = plan.corners.Select(c => oldPoints[c]).ToArray();
             var newNext = CornerSuccessors(plan.sizes, points.Length);
-            var (edgeMap, oldEdgeCount) = RemapEdges(mesh.Child(EdgesName), oldPoints, next, plan.corners, points, newNext);
+            var edges = RemapEdges(mesh.Child(EdgesName), oldPoints, next, plan.corners, points, newNext);
+            WritePolygons(mesh, plan, points, oldPoints.Length, polygonCount, edges);
+        }
+
+        // The plan's polygons on their points, and every layer on the corners, polygons and edges that are left.
+        // edges: for each new edge the one it takes its values from, and how many there were.
+        static void WritePolygons(Node mesh, FbxPolygonSplit plan, int[] points, int oldCorners, int oldPolygons, (int[] map, int count) edges)
+        {
             foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
-                RemapLayer(layer, plan, oldPoints.Length, polygonCount, edgeMap, oldEdgeCount);
+                RemapLayer(layer, plan, oldCorners, oldPolygons, edges.map, edges.count);
             int at = 0;
             foreach (int size in plan.sizes) { at += size; points[at - 1] = ~points[at - 1]; }
-            SetInts(polygonNode, points);
+            SetInts(mesh.Child(PolygonIndexName), points);
         }
 
         static (int[] points, int[] next, int count) ReadPolygons(Node polygonNode)

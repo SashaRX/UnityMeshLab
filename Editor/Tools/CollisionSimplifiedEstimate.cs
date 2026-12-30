@@ -1,11 +1,12 @@
 // CollisionSimplifiedEstimate.cs — what Simplified would make for the tab's settings, kept up to date while they
 // change, so the tab shows the triangles before Generate. The source meshes are read on the main thread a mesh a
-// step (a mesh made readable may be copied); the simplification runs on a worker once a setting has stopped
-// changing, and one under way for older settings is cancelled between two meshes.
+// step; the simplification runs on a worker once a setting has stopped
+// changing, the meshes beside each other on the cores, and one under way for older settings is cancelled between two meshes or two pieces of one.
 
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
@@ -106,19 +107,7 @@ namespace SashaRX.MeshLab
             s.featureAngle.ToString("R", CultureInfo.InvariantCulture), s.targetRatio.ToString("R", CultureInfo.InvariantCulture),
             ((int)s.openMeshes).ToString(CultureInfo.InvariantCulture));
 
-        static void Read(Input input)
-        {
-            Mesh readable = null;
-            bool isCopy = false;
-            try
-            {
-                if (input.mesh == null) { input.error = "The mesh is gone"; return; }
-                readable = MeshAccess.Readable(input.mesh, out isCopy);
-                if (!CollisionMeshBuilder.ValidateSource(readable, out input.error)) return;
-                CollisionMeshBuilder.ExtractMeshData(readable, out input.positions, out input.indices);
-            }
-            finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
-        }
+        static void Read(Input input) => input.error = CollisionMeshBuilder.ReadSource(input.mesh, out input.positions, out input.indices);
 
         void Start(CollisionSimplifier.Settings settings, string key)
         {
@@ -149,32 +138,36 @@ namespace SashaRX.MeshLab
 
         static List<Line> Estimate(Input[] inputs, CollisionSimplifier.Settings settings, CancellationToken token)
         {
-            var lines = new List<Line>(inputs.Length);
-            foreach (var input in inputs)
+            var lines = new Line[inputs.Length];
+            // As Generate makes them: a piece rebuilt as a solid is no work for two threads at once.
+            CollisionShapes.EachLong(Enumerable.Range(0, inputs.Length), token, i => lines[i] = Estimate(inputs[i], settings, token),
+                inTurn: settings.openMeshes == CollisionMeshBuilder.OpenMeshes.Remesh);
+            return new List<Line>(lines);
+        }
+
+        static Line Estimate(Input input, CollisionSimplifier.Settings settings, CancellationToken token)
+        {
+            var line = new Line { mesh = input.name };
+            line.failure = input.positions == null ? input.error ?? "Not readable" : CollisionMeshBuilder.SourceError(input.positions, input.indices);
+            if (line.failure != null) return line;
+            try
             {
-                token.ThrowIfCancellationRequested();
-                var line = new Line { mesh = input.name };
-                if (input.positions == null) { line.failure = input.error ?? "Not readable"; lines.Add(line); continue; }
-                try
+                var result = CollisionSimplifier.Simplify(input.positions, input.indices, settings, token);
+                line.sourceTriangles = result.sourceTriangles;
+                if (result.ok)
                 {
-                    var result = CollisionSimplifier.Simplify(input.positions, input.indices, settings);
-                    line.sourceTriangles = result.sourceTriangles;
-                    if (result.ok)
-                    {
-                        line.resultTriangles = result.indices.Length / 3;
-                        line.error = result.resultError * input.metres;
-                    }
-                    else line.failure = result.error;
+                    line.resultTriangles = result.indices.Length / 3;
+                    line.error = result.resultError * input.metres;
                 }
-                catch (InvalidOperationException e) when (CollisionMeshBuilder.IsNativeLoadFailure(e.InnerException))
-                {
-                    line.failure = e.Message;
-                    // An estimate for every change of a setting: Generate says it once, in full.
-                    UvtLog.Verbose("[Collision] " + e.InnerException.Message);
-                }
-                lines.Add(line);
+                else line.failure = result.error;
             }
-            return lines;
+            catch (InvalidOperationException e) when (CollisionMeshBuilder.IsNativeLoadFailure(e.InnerException))
+            {
+                line.failure = e.Message;
+                // An estimate for every change of a setting: Generate says it once, in full.
+                UvtLog.Verbose("[Collision] " + e.InnerException.Message);
+            }
+            return line;
         }
 
         /// <summary>The lines as the tab words them: the total first, then a mesh a line when there are several.</summary>

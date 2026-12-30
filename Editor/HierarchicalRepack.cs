@@ -3381,17 +3381,6 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static float[] FlattenVectors(Vector3[] values)
-        {
-            var flat = new float[values.Length * 3];
-            for (int i = 0; i < values.Length; ++i) {
-                flat[i * 3] = values[i].x;
-                flat[i * 3 + 1] = values[i].y;
-                flat[i * 3 + 2] = values[i].z;
-            }
-            return flat;
-        }
-
         /// <summary>Drive xatlasAddMesh + ComputeCharts + PackCharts on a
         /// raw 3D mesh (positions + normals + indices). Returns the packed
         /// per-output-vertex UV2 array and the corresponding output index
@@ -3408,8 +3397,8 @@ namespace SashaRX.MeshLab
             int ic = tris.Length;
             if (vc == 0 || ic == 0) return (null, null, null);
 
-            var positionsFlat = FlattenVectors(verts);
-            float[] normalsFlat = normals != null && normals.Length == vc ? FlattenVectors(normals) : null;
+            var positionsFlat = MeshSimplifier.PackPositions(verts);
+            float[] normalsFlat = normals != null && normals.Length == vc ? MeshSimplifier.PackPositions(normals) : null;
             var indicesU = new uint[ic];
             for (int i = 0; i < ic; i++) indicesU[i] = (uint)tris[i];
 

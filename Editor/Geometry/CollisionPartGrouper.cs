@@ -24,10 +24,12 @@ namespace SashaRX.MeshLab
             }
         }
 
+        /// <summary>The parts of a mesh; none for a mesh whose faces have no area.</summary>
         internal static List<Part> Group(Vector3[] vertices, int[] indices, float gapRatio, float angle)
         {
             if (indices.Length == 0) return new List<Part>();
-            var slots = CollisionWeld.Slots(vertices, CollisionWeld.Tolerance(vertices), out _, out _);
+            float tolerance = CollisionWeld.Tolerance(vertices);
+            var slots = CollisionWeld.Slots(vertices, tolerance, out _, out _);
             int faceCount = indices.Length / 3;
             var forest = new DisjointSet(faceCount);
             var edgeFace = new Dictionary<(int, int), int>();
@@ -47,9 +49,11 @@ namespace SashaRX.MeshLab
             var parts = new List<Part>();
             var rootToPart = new Dictionary<int, int>();
             var pointSets = new List<HashSet<Vector3>>();
-            Vector3 min = vertices[indices[0]], max = min;
             for (int f = 0; f < faceCount; f++)
             {
+                // A face with two corners at one place is a leftover of the modelling or of an export: no part of its own, and
+                // no edge more in the part it hangs on. Compared exactly: a face a hair wide taken out of a part leaves a crack.
+                if (Collapsed(vertices[indices[f * 3]], vertices[indices[f * 3 + 1]], vertices[indices[f * 3 + 2]])) continue;
                 int root = forest.Find(f);
                 if (!rootToPart.TryGetValue(root, out int part))
                 {
@@ -67,10 +71,18 @@ namespace SashaRX.MeshLab
                     if (parts[part].points.Count == 0) parts[part].bounds = new Bounds(point, Vector3.zero);
                     else parts[part].bounds.Encapsulate(point);
                     parts[part].points.Add(point);
+                }
+            }
+            // Nothing convex can be made of a part no wider than a line, and one such part would fail the whole mesh.
+            parts.RemoveAll(part => !HasWidth(vertices, part, tolerance));
+            if (parts.Count == 0) return parts;
+            Vector3 min = parts[0].points[0], max = min;
+            foreach (var part in parts)
+                foreach (var point in part.points)
+                {
                     min = Vector3.Min(min, point);
                     max = Vector3.Max(max, point);
                 }
-            }
             foreach (var part in parts)
                 MeshGeometry.PrincipalExtents(part.points, out part.normal);
             float gap = (max - min).magnitude * gapRatio;
@@ -112,6 +124,21 @@ namespace SashaRX.MeshLab
             }
             foreach (var part in merged) MeshGeometry.PrincipalExtents(part.points, out part.normal);
             return merged;
+        }
+
+        static bool Collapsed(Vector3 a, Vector3 b, Vector3 c) => a.Equals(b) || b.Equals(c) || a.Equals(c);
+
+        // Its faces' area over its length, against what the weld tells from one point: an area of 0 would miss a line aslant
+        // to the axes, whose cross products are rounding.
+        static bool HasWidth(Vector3[] vertices, Part part, float tolerance)
+        {
+            float area = 0;
+            for (int i = 0; i < part.indices.Count; i += 3)
+            {
+                Vector3 a = vertices[part.indices[i]], b = vertices[part.indices[i + 1]], c = vertices[part.indices[i + 2]];
+                area += Vector3.Cross(b - a, c - a).magnitude;
+            }
+            return area > tolerance * part.bounds.size.magnitude;
         }
 
         static bool SurfacesNear(Vector3[] positions, List<int> indices, TriangleBvh target, float gap)

@@ -313,25 +313,5 @@ namespace SashaRX.MeshLab
             if (uvs == null) mesh.SetUVs(channel, (List<Vector2>)null); else mesh.SetUVs(channel, uvs);
             RaiseChanged(mesh);
         }
-
-        /// <summary>The mesh's colours at its vertex count, or null when it has none (for <see cref="RestoreColors"/>).</summary>
-        internal static Color32[] SnapshotColors(Mesh mesh)
-        {
-            if (mesh == null) return null;
-            var c = mesh.colors32;
-            return c != null && c.Length == mesh.vertexCount ? c : null;
-        }
-
-        /// <summary>Puts a <see cref="SnapshotColors"/> result back; a null snapshot (the mesh
-        /// had no colours) removes the colour stream again rather than leaving one behind.
-        /// With Undo and SetDirty.</summary>
-        internal static void RestoreColors(Mesh mesh, Color32[] snapshot, string undoLabel)
-        {
-            if (mesh == null) return;
-            if (undoLabel != null) Undo.RecordObject(mesh, undoLabel);
-            mesh.colors32 = snapshot ?? Array.Empty<Color32>();
-            EditorUtility.SetDirty(mesh);
-            RaiseChanged(mesh);
-        }
     }
 }

@@ -36,12 +36,8 @@ namespace SashaRX.MeshLab
             var newNext = CornerSuccessors(plan.sizes, points.Length);
             var vertices = mesh.Child("Vertices");
             var coordinates = vertices == null ? null : Doubles(vertices);
-            var (edgeMap, oldEdgeCount) = KeptEdges(mesh.Child(EdgesName), oldPoints, next, plan.corners, points, newNext, coordinates);
-            foreach (var layer in mesh.children.Where(n => n.name.StartsWith(LayerElementPrefix, StringComparison.Ordinal)))
-                RemapLayer(layer, plan, oldPoints.Length, polygonCount, edgeMap, oldEdgeCount);
-            int at = 0;
-            foreach (int size in plan.sizes) { at += size; points[at - 1] = ~points[at - 1]; }
-            SetInts(polygonNode, points);
+            var edges = KeptEdges(mesh.Child(EdgesName), oldPoints, next, plan.corners, points, newNext, coordinates);
+            WritePolygons(mesh, plan, points, oldPoints.Length, polygonCount, edges);
         }
 
         // Each entry of the edge table whose side some polygon still has, on its own corner where
@@ -133,21 +129,7 @@ namespace SashaRX.MeshLab
 
         // Clusters, shapes and a skin's blend weights on the mesh's points keep the entries of the points that stay, renumbered.
         static void KeepPointBindings(Node objects, long meshId, int[] newIndex)
-        {
-            var pending = new Queue<long>(); pending.Enqueue(meshId);
-            var seen = new HashSet<long> { meshId };
-            while (pending.Count > 0)
-            {
-                long parent = pending.Dequeue();
-                foreach (var child in BoundPointNodes(objects, parent))
-                {
-                    long id = BitConverter.ToInt64(child.properties[0], 1);
-                    if (!seen.Add(id)) continue;
-                    pending.Enqueue(id);
-                    KeepPointBinding(child, newIndex);
-                }
-            }
-        }
+            => WalkPointBindings(objects, meshId, child => KeepPointBinding(child, newIndex));
 
         static void KeepPointBinding(Node child, int[] newIndex)
         {

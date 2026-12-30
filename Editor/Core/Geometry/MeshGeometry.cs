@@ -9,7 +9,7 @@ namespace SashaRX.MeshLab
     /// <summary>
     /// The one home for the small geometry routines every projecting or baking tool
     /// needs — face normals, bit-exact position welding, evenly spread sample
-    /// directions, 2D barycentrics, point–box distance. Pure math, thread-safe, no
+    /// directions, 2D barycentrics, distances between boxes. Pure math, thread-safe, no
     /// UnityEngine.Object access except the owned-mesh channel completion helper,
     /// so the array routines run inside the bake workers. <see cref="TriangleBvh"/>
     /// (3D) and <see cref="TriangleBvh2D"/> (UV space) are the spatial queries; this
@@ -474,6 +474,43 @@ namespace SashaRX.MeshLab
             return (min, max);
         }
 
+        /// <summary>Some triangles of a mesh, given by their corners, on vertices of their own: the ones they use, in the order of first use.</summary>
+        internal static void Submesh(Vector3[] positions, List<int> corners, out Vector3[] own, out int[] indices)
+        {
+            var slots = new Dictionary<int, int>();
+            var kept = new List<Vector3>();
+            indices = new int[corners.Count];
+            for (int i = 0; i < corners.Count; i++)
+            {
+                if (!slots.TryGetValue(corners[i], out int slot))
+                {
+                    slot = kept.Count;
+                    slots.Add(corners[i], slot);
+                    kept.Add(positions[corners[i]]);
+                }
+                indices[i] = slot;
+            }
+            own = kept.ToArray();
+        }
+
+        /// <summary>
+        /// The volume inside closed triangles that face outwards, below 0 where they face in. The corners are taken from
+        /// <paramref name="origin"/>, a point on or by the mesh: for a small mesh far from the frame's origin the sum
+        /// would else be the small difference of large numbers.
+        /// </summary>
+        internal static double SignedVolume(Vector3[] positions, int[] indices, Vector3 origin)
+        {
+            double volume = 0;
+            for (int i = 0; i + 2 < indices.Length; i += 3)
+            {
+                Vector3 a = positions[indices[i]] - origin, b = positions[indices[i + 1]] - origin, c = positions[indices[i + 2]] - origin;
+                volume += a.x * ((double)b.y * c.z - (double)b.z * c.y)
+                        - a.y * ((double)b.x * c.z - (double)b.z * c.x)
+                        + a.z * ((double)b.x * c.y - (double)b.y * c.x);
+            }
+            return volume / 6;
+        }
+
         /// <summary>The axis-aligned box that encloses <paramref name="bounds"/> after <paramref name="matrix"/> (all eight corners carried through).</summary>
         public static Bounds TransformBounds(Bounds bounds, Matrix4x4 matrix)
         {
@@ -497,15 +534,6 @@ namespace SashaRX.MeshLab
             float dy = Mathf.Max(0f, Mathf.Max(a.min.y - b.max.y, b.min.y - a.max.y));
             float dz = Mathf.Max(0f, Mathf.Max(a.min.z - b.max.z, b.min.z - a.max.z));
             return Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
-        }
-
-        /// <summary>Squared distance from q to the box [min, max]; 0 inside.</summary>
-        public static float SqDistToAabb(Vector3 q, Vector3 min, Vector3 max)
-        {
-            float dx = q.x < min.x ? min.x - q.x : (q.x > max.x ? q.x - max.x : 0f);
-            float dy = q.y < min.y ? min.y - q.y : (q.y > max.y ? q.y - max.y : 0f);
-            float dz = q.z < min.z ? min.z - q.z : (q.z > max.z ? q.z - max.z : 0f);
-            return dx * dx + dy * dy + dz * dz;
         }
     }
 }

@@ -49,7 +49,7 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Main thread, cheap: what tells a mesh's contents from before without reading its arrays: its counts, its
-        /// bounds and how often the editor marked it changed. An edit in place that keeps all of them (UVs moved
+        /// bounds, submesh topology/ranges and how often the editor marked it changed. An edit in place that keeps all of them (UVs moved
         /// without a dirty mark) goes unseen.
         /// </summary>
         internal static string Stamp(Mesh mesh)
@@ -57,13 +57,41 @@ namespace SashaRX.MeshLab
             if (mesh == null) return "-";
             var stamp = new System.Text.StringBuilder();
             stamp.Append(mesh.vertexCount).Append('/').Append(mesh.subMeshCount);
-            for (int i = 0; i < mesh.subMeshCount; i++) stamp.Append('/').Append(mesh.GetIndexCount(i));
+            for (int i = 0; i < mesh.subMeshCount; i++)
+                stamp.Append('/').Append(mesh.GetIndexCount(i)).Append('/').Append((int)mesh.GetTopology(i))
+                    .Append('/').Append(mesh.GetBaseVertex(i)).Append('/').Append(mesh.GetIndexStart(i));
             var b = mesh.bounds;
             foreach (float v in new[] { b.center.x, b.center.y, b.center.z, b.extents.x, b.extents.y, b.extents.z })
                 stamp.Append('/').Append(v.ToString("R", System.Globalization.CultureInfo.InvariantCulture));
             stamp.Append('/').Append(UnityEditor.EditorUtility.GetDirtyCount(mesh));
             return stamp.ToString();
         }
+
+        /// <summary>
+        /// As <see cref="Stamp"/>, by the same facts, folded into <paramref name="hash"/> as a number: for a key over all the
+        /// meshes of a model that is made many times a second while nothing changes, and leaves no garbage.
+        /// </summary>
+        internal static ulong StampHash(Mesh mesh, ulong hash)
+        {
+            if (mesh == null) return Fold(hash, 0);
+            hash = Fold(Fold(hash, (uint)mesh.vertexCount), (uint)mesh.subMeshCount);
+            for (int i = 0; i < mesh.subMeshCount; i++)
+            {
+                hash = Fold(hash, mesh.GetIndexCount(i));
+                hash = Fold(hash, (uint)mesh.GetTopology(i));
+                hash = Fold(hash, mesh.GetBaseVertex(i));
+                hash = Fold(hash, mesh.GetIndexStart(i));
+            }
+            var bounds = mesh.bounds;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                hash = Fold(hash, (uint)System.BitConverter.SingleToInt32Bits(bounds.center[axis]));
+                hash = Fold(hash, (uint)System.BitConverter.SingleToInt32Bits(bounds.extents[axis]));
+            }
+            return Fold(hash, (uint)UnityEditor.EditorUtility.GetDirtyCount(mesh));
+        }
+
+        static ulong Fold(ulong hash, uint value) { unchecked { return (hash ^ value) * 1099511628211UL; } }
 
         /// <summary>Any thread: the features of a source read by <see cref="Source"/>, found again only when its settings changed.</summary>
         internal LodFeatures Features(int meshId, LodSurface surface, LodFeatures.Settings settings, CancellationToken cancel)

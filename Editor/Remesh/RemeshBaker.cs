@@ -41,7 +41,7 @@ namespace SashaRX.MeshLab
             // In the pipelined GPU path build/evaluate measure worker execution;
             // resolve/AO include await/Editor-pump latency. These spans overlap:
             // use gpuPipelineMs for wall time, never their sum.
-            public int gpuBands, gpuRayBatches, gpuNearestBatches, gpuProjectionBatches;
+            public int gpuBands, gpuNearestBatches, gpuProjectionBatches;
             public long gpuQueries;
             public double gpuPrepareMs, gpuSetupMs, gpuBuildRequestsMs, gpuResolveMs, gpuEvaluateMs, gpuAoMs, gpuFinishMs;
             public double gpuPipelineMs;
@@ -134,7 +134,7 @@ namespace SashaRX.MeshLab
                 ctx.result.gpu = gpu != null;
                 ctx.result.gpuAO = aoGpu != null;
                 if (gpu != null) {
-                    ctx.result.gpuRayBatches = gpu.RayBatchCount; ctx.result.gpuNearestBatches = gpu.NearestBatchCount;
+                    ctx.result.gpuNearestBatches = gpu.NearestBatchCount;
                     ctx.result.gpuProjectionBatches = gpu.ProjectionBatchCount;
                     ctx.result.gpuSubmitMs = gpu.ProjectionSubmitMs;
                     ctx.result.gpuReadbackReadyMs = gpu.ProjectionReadbackMs;

@@ -324,11 +324,12 @@ namespace SashaRX.MeshLab
         {
             var matrices = new Dictionary<string, Matrix4x4>(StringComparer.Ordinal);
             var meshes = new Dictionary<Mesh, string>();
+            var below = new CollisionHierarchyAnalyzer.Paths();
             foreach (var top in tops)
                 foreach (var filter in top.GetComponentsInChildren<MeshFilter>(true))
                 {
                     if (filter.sharedMesh == null) continue;
-                    string path = CollisionHierarchyAnalyzer.RelativePath(model.transform, filter.transform);
+                    string path = below.Of(model.transform, filter.transform);
                     matrices[path] = model.transform.worldToLocalMatrix * filter.transform.localToWorldMatrix;
                     meshes[filter.sharedMesh] = path;
                 }
@@ -340,9 +341,10 @@ namespace SashaRX.MeshLab
         {
             var matrices = new Dictionary<string, Matrix4x4>(StringComparer.Ordinal);
             if (model == null) return matrices;
+            var below = new CollisionHierarchyAnalyzer.Paths();
             foreach (string path in paths)
             {
-                var node = CollisionHierarchyAnalyzer.Find(model.transform, path);
+                var node = below.At(model.transform, path);
                 if (node != null) matrices[path] = model.transform.worldToLocalMatrix * node.localToWorldMatrix;
             }
             return matrices;

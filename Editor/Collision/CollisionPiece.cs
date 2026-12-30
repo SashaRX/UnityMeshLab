@@ -100,20 +100,8 @@ namespace SashaRX.MeshLab
 
         static CollisionPiece Compact(Vector3[] points, List<int> faces)
         {
-            var remap = new Dictionary<int, int>();
-            var own = new List<Vector3>();
-            var indices = new int[faces.Count];
-            for (int i = 0; i < faces.Count; i++)
-            {
-                if (!remap.TryGetValue(faces[i], out int index))
-                {
-                    index = own.Count;
-                    remap.Add(faces[i], index);
-                    own.Add(points[faces[i]]);
-                }
-                indices[i] = index;
-            }
-            return new CollisionPiece(own.ToArray(), indices);
+            MeshGeometry.Submesh(points, faces, out var own, out var indices);
+            return new CollisionPiece(own, indices);
         }
 
         /// <summary>
