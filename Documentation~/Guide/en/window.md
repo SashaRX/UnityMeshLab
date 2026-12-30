@@ -94,7 +94,7 @@ Mouse and keys:
 
 - In UV: the wheel zooms, a drag with the middle button (or with Alt and the left one) moves the layout.
 - In 3D: a drag with the left button turns the model, a drag with the middle button (or with Alt and the left one) moves it, the wheel zooms.
-- F over the canvas shows everything, in UV and in 3D.
+- F over the canvas, or a double click of the middle button, shows everything, in UV and in 3D.
 - Tab over the canvas switches between UV and 3D.
 
 ## Saving

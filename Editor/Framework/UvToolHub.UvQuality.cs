@@ -13,6 +13,8 @@ namespace SashaRX.MeshLab
     {
         bool uvQualityExpanded;
         int uvQualityKey, uvQualityRequestKey;
+        // The key of what the window draws, taken on the layout pass for every event after it.
+        int uvQualityShownKey;
         bool uvQualityHasKey;
         LightmapUvQuality.Report uvQualityReport;
         Task<LightmapUvQuality.Report> uvQualityTask;
@@ -55,13 +57,28 @@ namespace SashaRX.MeshLab
                     // version, where hashing its content every frame would cost O(faces).
                     key = key * 397 + (entry?.reverseTransferJson != null ? RuntimeHelpers.GetHashCode(entry.reverseTransferJson) : 0);
                 }
-                foreach (var entry in ctx.MeshEntries.Where(e => e.include && e.lodIndex == 0)) {
-                    var mesh = ctx.DMesh(entry);
+                foreach (var (mesh, _, matrix) in QualityReference()) {
                     key = key * 397 + (mesh ? mesh.SessionId() : 0);
-                    key = key * 397 + ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null).GetHashCode();
+                    key = key * 397 + matrix.GetHashCode();
                 }
                 return key;
             }
+        }
+
+        // A lower LOD is held against LOD0; LOD0 itself and a tab's own layout against nothing.
+        bool QualityHasReference => ctx.PreviewLod != 0 && !toolOwnsUvContent;
+
+        // LOD0's meshes with their places in the model, the transforms above them read once: the key asks ten times a second,
+        // and a level's thousands of renderers each walked up to the root held the editor.
+        IEnumerable<(Mesh mesh, MeshEntry entry, Matrix4x4 matrix)> QualityReference()
+        {
+            if (!QualityHasReference) yield break;
+            var root = ctx.PreviewRoot;
+            placements.Clear();
+            foreach (var entry in ctx.MeshEntries)
+                if (entry.include && entry.lodIndex == 0)
+                    yield return (ctx.DMesh(entry), entry, PreviewSpace.LocalToRoot(entry.renderer ? entry.renderer.transform : null, root, placements));
+            placements.Clear();
         }
 
         // The meshes of a measure to read (the shown ones, then LOD0's as its reference), read a mesh a step in the
@@ -82,12 +99,9 @@ namespace SashaRX.MeshLab
                 // A mesh without the channel has no layout to rate: rated, all its triangles would count as defects.
                 if (UvTopology.HasUv(item.mesh, ctx.PreviewUvChannel)) uvQualityReads.Add((item.mesh, viewportEntries[i], item.matrix, false));
             }
-            uvQualityHasReference = ctx.PreviewLod != 0 && !toolOwnsUvContent;
-            if (uvQualityHasReference)
-                foreach (var entry in ctx.MeshEntries.Where(e => e.include && e.lodIndex == 0)) {
-                    var mesh = ctx.DMesh(entry);
-                    if (UvTopology.HasUv(mesh, ctx.PreviewUvChannel)) uvQualityReads.Add((mesh, entry, ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null), true));
-                }
+            uvQualityHasReference = QualityHasReference;
+            foreach (var (mesh, entry, matrix) in QualityReference())
+                if (UvTopology.HasUv(mesh, ctx.PreviewUvChannel)) uvQualityReads.Add((mesh, entry, matrix, true));
             uvQualityRead = 0; uvQualityReadKey = key; uvQualityReadChannel = ctx.PreviewUvChannel;
             uvQualityReadWork ??= new UiPreviewScheduler.Work(ReadQualityStep);
             uvQualityReadWork.Schedule();
@@ -174,8 +188,11 @@ namespace SashaRX.MeshLab
 
         void DrawUvQualityButton()
         {
-            if (Event.current.type == EventType.Layout) qualityBlockedBy = QualityBlockedBy();
-            bool current = uvQualityHasKey && uvQualityKey == UvQualityKey();
+            if (Event.current.type == EventType.Layout) {
+                qualityBlockedBy = QualityBlockedBy();
+                uvQualityShownKey = UvQualityKey();
+            }
+            bool current = uvQualityHasKey && uvQualityKey == uvQualityShownKey;
             var report = current && qualityBlockedBy == null ? uvQualityReport : null;
             string label = QualityLabel(qualityBlockedBy, report?.score, current && uvQualityError != null);
             const string tooltip = "A mark from 0 to 100 for the UV layout shown, as a lightmap layout. Press it for its parts: packing, stretch, density, defects, match with LOD0.";
@@ -193,7 +210,7 @@ namespace SashaRX.MeshLab
         void DrawUvQualityPanel()
         {
             if (!uvQualityExpanded || qualityBlockedBy != null) return;
-            var report = uvQualityHasKey && uvQualityKey == UvQualityKey() ? uvQualityReport : null;
+            var report = uvQualityHasKey && uvQualityKey == uvQualityShownKey ? uvQualityReport : null;
             if (report == null) {
                 if (uvQualityError == null) UiStatus.Line(UiState.Running, "Measuring the UVs shown…");
                 else UiStatus.Line(UiState.Error, "The UVs could not be measured: " + uvQualityError);

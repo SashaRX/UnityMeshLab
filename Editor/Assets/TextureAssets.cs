@@ -64,8 +64,7 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// The pixels as a run-length encoded true-colour TGA: image type 10, 24-bit BGR, bottom-left origin.
-        /// Packets stay within scanlines and hold at most 128 pixels; no gamma conversion and no alpha. Pure
+        /// The pixels as a run-length encoded true-colour TGA without alpha, as <see cref="WriteTgaRle"/> writes it. Pure
         /// data, safe on a worker; <paramref name="token"/> is looked at once per scanline.
         /// </summary>
         internal static byte[] EncodeTgaRle(Color32[] pixels, int width, int height, CancellationToken token = default)
@@ -73,33 +72,82 @@ namespace SashaRX.MeshLab
             if (pixels == null || width < 1 || width > ushort.MaxValue || height < 1 || height > ushort.MaxValue ||
                 pixels.Length != checked(width * height)) throw new ArgumentException("Invalid TGA dimensions or pixels.");
             using (var stream = new MemoryStream())
-            using (var writer = new BinaryWriter(stream)) {
-                var header = new byte[18]; header[2] = 10; header[16] = 24;
-                header[12] = (byte)width; header[13] = (byte)(width >> 8);
-                header[14] = (byte)height; header[15] = (byte)(height >> 8);
-                writer.Write(header);
-                bool Same(int a, int b) => pixels[a].r == pixels[b].r && pixels[a].g == pixels[b].g && pixels[a].b == pixels[b].b;
-                void Pixel(int i) { var p = pixels[i]; writer.Write(p.b); writer.Write(p.g); writer.Write(p.r); }
-                for (int y = 0; y < height; ++y) {
-                    token.ThrowIfCancellationRequested();
-                    int i = y * width, end = i + width;
-                    while (i < end) {
-                        int count = 1;
-                        while (count < 128 && i + count < end && Same(i, i + count)) ++count;
-                        if (count > 1) { writer.Write((byte)(0x80 | (count - 1))); Pixel(i); }
-                        else {
-                            while (count < 128 && i + count < end) {
-                                if (i + count + 1 < end && Same(i + count, i + count + 1)) break;
-                                ++count;
-                            }
-                            writer.Write((byte)(count - 1));
-                            for (int j = 0; j < count; ++j) Pixel(i + j);
-                        }
-                        i += count;
-                    }
-                }
+            {
+                WriteTgaRle(stream, pixels, width, height, alpha: false, token);
                 return stream.ToArray();
             }
+        }
+
+        // What one packet of a run-length encoded TGA holds at most.
+        const int TgaPacket = 128;
+
+        /// <summary>
+        /// Writes the pixels (bottom row first) as a run-length encoded true-colour TGA: image type 10, bottom-left origin,
+        /// 32-bit BGRA or, with <paramref name="alpha"/> off, 24-bit BGR. Packets stay within scanlines, for strict readers;
+        /// no gamma conversion. The stream stays open. Pure data, safe on a worker; <paramref name="token"/> is looked at
+        /// once per scanline.
+        /// </summary>
+        internal static void WriteTgaRle(Stream stream, Color32[] pixels, int width, int height, bool alpha, CancellationToken token)
+        {
+            int depth = alpha ? 4 : 3;
+            var header = new byte[18];
+            header[2] = 10;
+            header[12] = (byte)width;
+            header[13] = (byte)(width >> 8);
+            header[14] = (byte)height;
+            header[15] = (byte)(height >> 8);
+            header[16] = (byte)(depth * 8);
+            header[17] = (byte)(alpha ? 8 : 0);
+            stream.Write(header, 0, header.Length);
+            // A scanline at its longest: no two pixels alike, and a byte in front of every packet.
+            var line = new byte[width * depth + (width + TgaPacket - 1) / TgaPacket];
+            for (int y = 0; y < height; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                stream.Write(line, 0, PackTgaLine(pixels, y * width, (y + 1) * width, alpha, line));
+            }
+        }
+
+        // The packets of the pixels from start to end, in line; returns their length.
+        static int PackTgaLine(Color32[] pixels, int start, int end, bool alpha, byte[] line)
+        {
+            int length = 0;
+            while (start < end)
+            {
+                int run = TgaRun(pixels, start, end, alpha);
+                if (run > 1)
+                {
+                    line[length++] = (byte)(0x80 | (run - 1));
+                    length = PutTgaPixel(line, length, pixels[start], alpha);
+                    start += run;
+                    continue;
+                }
+                int raw = start++;
+                while (start < end && start - raw < TgaPacket && TgaRun(pixels, start, end, alpha) == 1) start++;
+                line[length++] = (byte)(start - raw - 1);
+                for (int i = raw; i < start; i++) length = PutTgaPixel(line, length, pixels[i], alpha);
+            }
+            return length;
+        }
+
+        // How many pixels from start on are the same, as many as a packet holds.
+        static int TgaRun(Color32[] pixels, int start, int end, bool alpha)
+        {
+            var first = pixels[start];
+            int count = 1;
+            while (count < TgaPacket && start + count < end && SameTgaPixel(first, pixels[start + count], alpha)) count++;
+            return count;
+        }
+
+        static bool SameTgaPixel(Color32 a, Color32 b, bool alpha) => a.r == b.r && a.g == b.g && a.b == b.b && (!alpha || a.a == b.a);
+
+        static int PutTgaPixel(byte[] line, int at, Color32 pixel, bool alpha)
+        {
+            line[at++] = pixel.b;
+            line[at++] = pixel.g;
+            line[at++] = pixel.r;
+            if (alpha) line[at++] = pixel.a;
+            return at;
         }
 
         // ── files ──

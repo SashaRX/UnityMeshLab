@@ -255,14 +255,15 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Welds vertices by bit-exact position: slot[i] is the index of vertex i's
+        /// Welds vertices by exact position: slot[i] is the index of vertex i's
         /// position among the distinct ones (0..count−1). Exact, not tolerance-based,
         /// because every producer in this package (xatlas, the simplifier, the capture)
-        /// copies coordinates verbatim when it splits a vertex.
+        /// copies coordinates verbatim when it splits a vertex. The two zeros are one
+        /// coordinate: the mirrored half of a mesh holds -0 on its seam.
         /// </summary>
         public static int[] WeldPositions(Vector3[] positions, out int count)
         {
-            if (positions.Length >= NativeWeldVertices && NativeWeldAllowed && OnlyPlainCoordinates(positions))
+            if (positions.Length >= NativeWeldVertices && NativeWeldAllowed && !HoldsNaN(positions))
             {
                 var weld = WeldPositionsNative(positions, out count);
                 if (weld != null) return weld;
@@ -271,8 +272,8 @@ namespace SashaRX.MeshLab
         }
 
         // meshoptimizer's position remap (in the xatlas-unity plugin) on a large mesh: it compares coordinates as floats,
-        // so -0 meets +0 and NaN meets nothing, where the weld above goes by bits. With neither in the mesh the two are one
-        // test and give the same slots; a mesh with either stays with the managed weld.
+        // so NaN meets nothing, where the managed weld goes by bits and joins equal ones. Without a NaN the two are one
+        // test and give the same slots; a mesh with one stays with the managed weld.
         const int NativeWeldVertices = 4096;
         static int nativeWeld;   // 0 untried, 1 loaded, -1 missing
 
@@ -282,14 +283,19 @@ namespace SashaRX.MeshLab
         // Tests: whether the plugin's remap has answered (not the managed weld standing in for a missing entry point).
         internal static bool NativeWeldRan => Volatile.Read(ref nativeWeld) > 0;
 
-        static bool OnlyPlainCoordinates(Vector3[] positions)
+        static bool HoldsNaN(Vector3[] positions)
         {
             foreach (var p in positions)
-                if (!Plain(p.x) || !Plain(p.y) || !Plain(p.z)) return false;
-            return true;
+                if (float.IsNaN(p.x) || float.IsNaN(p.y) || float.IsNaN(p.z)) return true;
+            return false;
         }
 
-        static bool Plain(float value) => !float.IsNaN(value) && BitConverter.SingleToInt32Bits(value) != int.MinValue;
+        // A coordinate as the weld compares it: its bits, those of -0 taken as those of +0.
+        static int WeldKey(float value)
+        {
+            int bits = BitConverter.SingleToInt32Bits(value);
+            return bits == int.MinValue ? 0 : bits;
+        }
 
         static int[] WeldPositionsNative(Vector3[] positions, out int count)
         {
@@ -325,7 +331,7 @@ namespace SashaRX.MeshLab
             var map = new Dictionary<(int, int, int), int>(positions.Length);
             for (int i = 0; i < positions.Length; ++i) {
                 var p = positions[i];
-                var key = (BitConverter.SingleToInt32Bits(p.x), BitConverter.SingleToInt32Bits(p.y), BitConverter.SingleToInt32Bits(p.z));
+                var key = (WeldKey(p.x), WeldKey(p.y), WeldKey(p.z));
                 if (!map.TryGetValue(key, out int slot)) { slot = map.Count; map[key] = slot; }
                 slots[i] = slot;
             }

@@ -19,7 +19,9 @@ namespace SashaRX.MeshLab
         {
             var neighbors = new Vector3[styles.Length]; var normals = new Vector3[styles.Length];
             if (!PrepareFaces(triangles, positions, styles, neighbors, normals, token)) return (neighbors,normals);
-            var vertices = WeldPositions(positions, token);
+            token.ThrowIfCancellationRequested();
+            var vertices = MeshGeometry.WeldPositions(positions, out _);
+            token.ThrowIfCancellationRequested();
             ConnectFaces(triangles, vertices, styles, neighbors, normals, token);
             return (neighbors,normals);
         }
@@ -37,17 +39,6 @@ namespace SashaRX.MeshLab
                 normals[face] = Vector3.Cross(positions[triangles[t+1]]-positions[triangles[t]], positions[triangles[t+2]]-positions[triangles[t]]).normalized;
             }
             return different;
-        }
-
-        static int[] WeldPositions(Vector3[] positions, CancellationToken token)
-        {
-            var welded = new Dictionary<Vector3,int>(ExactVector3Comparer.Instance); var vertices = new int[positions.Length];
-            for (int i = 0; i < positions.Length; ++i) {
-                if ((i & 4095) == 0) token.ThrowIfCancellationRequested();
-                if (!welded.TryGetValue(positions[i],out int id)) { id = welded.Count; welded.Add(positions[i],id); }
-                vertices[i] = id;
-            }
-            return vertices;
         }
 
         static void ConnectFaces(int[] triangles, int[] vertices, int[] styles, Vector3[] neighbors, Vector3[] normals, CancellationToken token)

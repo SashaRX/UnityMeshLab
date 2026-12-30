@@ -84,25 +84,10 @@ namespace SashaRX.MeshLab
                 cancellation.ThrowIfCancellationRequested();
                 int control = RequiredByte(input);
                 if (control == 128) continue;
-                written = CopyPackBitsPacket(input, output, written, control);
+                if (TexturePackingInput.PackBitsCount(control) > output.Length - written)
+                    throw new InvalidDataException("TIFF PackBits packet exceeds its strip or tile.");
+                if (!TexturePackingInput.CopyPackBits(input, output, ref written, control)) throw TruncatedBlock();
             }
-        }
-
-        private static int CopyPackBitsPacket(Stream input, byte[] output, int written, int control)
-        {
-            int count = control < 128 ? control + 1 : 257 - control;
-            if (count > output.Length - written)
-                throw new InvalidDataException("TIFF PackBits packet exceeds its strip or tile.");
-            if (control < 128)
-            {
-                for (int i = 0; i < count; i++) output[written++] = (byte)RequiredByte(input);
-            }
-            else
-            {
-                byte value = (byte)RequiredByte(input);
-                for (int i = 0; i < count; i++) output[written++] = value;
-            }
-            return written;
         }
 
         private static void DecodeLzw(Stream input, byte[] output, CancellationToken cancellation)
@@ -110,14 +95,14 @@ namespace SashaRX.MeshLab
             new LzwDecoder(input, output).DecodeIntoOutput(cancellation);
         }
 
-        private static void DecodeDeflate(RangeStream input, byte[] output, CancellationToken cancellation)
+        private static void DecodeDeflate(TexturePackingInput.RangeStream input, byte[] output, CancellationToken cancellation)
         {
             if (input.Length < 6) throw new InvalidDataException("Truncated TIFF zlib stream.");
             int cmf = RequiredByte(input), flags = RequiredByte(input);
-            if ((cmf & 15) != 8 || (cmf >> 4) > 7 || ((cmf << 8) + flags) % 31 != 0 || (flags & 32) != 0)
+            if (!TexturePackingInput.ZlibHeader(cmf, flags))
                 throw new InvalidDataException("TIFF Deflate requires a valid zlib stream without a preset dictionary.");
             long compressedLength = input.Length - 6;
-            using (var payload = new RangeStream(input, compressedLength, cancellation))
+            using (var payload = new TexturePackingInput.RangeStream(input, compressedLength, cancellation))
             using (var inflater = new DeflateStream(payload, CompressionMode.Decompress, true))
             {
                 ReadExactly(inflater, output, cancellation);
@@ -126,28 +111,22 @@ namespace SashaRX.MeshLab
                     throw new InvalidDataException("TIFF Deflate data exceeds its strip or tile.");
             }
             // DeflateStream can finish before reading all padding in the bounded payload.
-            input.SkipTo(input.Length - 4);
+            if (!input.SkipTo(input.Length - 4)) throw new InvalidDataException("Invalid TIFF compressed range.");
             uint expected = (uint)RequiredByte(input) << 24 | (uint)RequiredByte(input) << 16 |
                 (uint)RequiredByte(input) << 8 | (uint)RequiredByte(input);
-            uint a = 1, b = 0;
-            for (int start = 0; start < output.Length; start += 5552)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                int end = Math.Min(start + 5552, output.Length);
-                // Adler-32's standard NMAX keeps both accumulators within uint.
-                for (int i = start; i < end; i++) { a += output[i]; b += a; }
-                a %= 65521;
-                b %= 65521;
-            }
-            if ((b << 16 | a) != expected) throw new InvalidDataException("TIFF zlib checksum mismatch.");
+            var checksum = new TexturePackingInput.Adler32();
+            checksum.Add(output, cancellation);
+            if (checksum.Value != expected) throw new InvalidDataException("TIFF zlib checksum mismatch.");
         }
 
         private static int RequiredByte(Stream stream)
         {
             int value = stream.ReadByte();
-            if (value < 0) throw new InvalidDataException("Truncated TIFF compressed data.");
+            if (value < 0) throw TruncatedBlock();
             return value;
         }
+
+        private static InvalidDataException TruncatedBlock() => new InvalidDataException("Truncated TIFF compressed data.");
 
         private static void UndoPredictor(byte[] data, ImageInfo image, int rows, int components,
             bool littleEndian, CancellationToken cancellation)
@@ -694,11 +673,11 @@ namespace SashaRX.MeshLab
                     throw new InvalidDataException("TIFF directory/tag points outside the file.");
             }
 
-            internal RangeStream OpenRange(uint offset, uint count)
+            internal TexturePackingInput.RangeStream OpenRange(uint offset, uint count)
             {
                 CheckRange(offset, count);
                 stream.Position = offset;
-                return new RangeStream(stream, count, cancellation);
+                return new TexturePackingInput.RangeStream(stream, count, cancellation);
             }
         }
 
@@ -714,48 +693,6 @@ namespace SashaRX.MeshLab
                 available -= width;
                 return (int)(buffer >> available & ((1u << width) - 1));
             }
-        }
-
-        /// <summary>Limits compressed reads without taking ownership of the source stream.</summary>
-        private sealed class RangeStream : Stream
-        {
-            private readonly Stream source;
-            private readonly long length;
-            private readonly CancellationToken cancellation;
-            private long position;
-            internal RangeStream(Stream source, long length, CancellationToken cancellation)
-            { this.source = source; this.length = length; this.cancellation = cancellation; }
-            public override bool CanRead => true;
-            public override bool CanSeek => false;
-            public override bool CanWrite => false;
-            public override long Length => length;
-            public override long Position { get => position; set => throw new NotSupportedException(); }
-            public override int Read(byte[] buffer, int offset, int count)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                int read = source.Read(buffer, offset, (int)Math.Min(Math.Min(count, 65536), length - position));
-                position += read;
-                return read;
-            }
-            public override int ReadByte()
-            {
-                cancellation.ThrowIfCancellationRequested();
-                if (position >= length) return -1;
-                int value = source.ReadByte();
-                if (value >= 0) position++;
-                return value;
-            }
-            internal void SkipTo(long target)
-            {
-                cancellation.ThrowIfCancellationRequested();
-                if (target < position || target > length) throw new InvalidDataException("Invalid TIFF compressed range.");
-                if (source.CanSeek) { source.Seek(target - position, SeekOrigin.Current); position = target; return; }
-                while (position < target) RequiredByte(this);
-            }
-            public override void Flush() { }
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long value) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         }
     }
 }

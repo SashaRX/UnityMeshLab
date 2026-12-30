@@ -208,6 +208,18 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
+        /// The same at minDist or farther: the ray goes on past a surface it meets before, as past one that does not face it.
+        /// </summary>
+        internal TriangleBvh.RayHit Raycast(Vector3 origin, Vector3 direction, float maxDist, float minDist, Facing facing)
+        {
+            if (facing == null) return Raycast(origin, direction, maxDist, minDist, (byte[])null);
+            if (owner == null) return bvh.RaycastFacingFiltered(origin, direction, maxDist, minDist, facing.normals, facing.either);
+            var hit = NativeRays.IntersectFacing(scene, origin, direction, maxDist, minDist, facing, direction);
+            GC.KeepAlive(owner);
+            return RayHitOf(hit, maxDist);
+        }
+
+        /// <summary>
         /// The hit on [0, maxDist) closest to origin + direction * preferredT (TriangleBvh.RaycastClosestToTarget), on a triangle
         /// facing (null: any). The returned t is the ray's own. On the plugin three queries answer it: the first hit from the
         /// target on, the first hit from the target back toward the origin, and the first in a hair's breadth around the target;

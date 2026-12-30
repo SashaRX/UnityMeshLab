@@ -47,27 +47,19 @@ namespace SashaRX.MeshLab
     internal static class UiSteps
     {
         static readonly Dictionary<string, Vector2> Scrolls = new Dictionary<string, Vector2>();
-        static GUIStyle stepStyle;
         // The list whose chosen step is to be scrolled into view on the next repaint (a key chose it).
         static string reveal;
 
         // A step's name in bold over its summary, room for the state's icon before them.
-        static GUIStyle StepStyle
+        static readonly UiStyle stepStyle = new UiStyle(() => new GUIStyle(GUI.skin.button)
         {
-            get
-            {
-                if (stepStyle == null)
-                    stepStyle = new GUIStyle(GUI.skin.button)
-                    {
-                        alignment = TextAnchor.MiddleLeft,
-                        richText = true,
-                        wordWrap = true,
-                        fixedHeight = 0f,
-                        padding = new RectOffset(IconRoom, 6, 6, 6),
-                    };
-                return stepStyle;
-            }
-        }
+            alignment = TextAnchor.MiddleLeft,
+            richText = true,
+            wordWrap = true,
+            fixedHeight = 0f,
+            padding = new RectOffset(IconRoom, 6, 6, 6),
+        });
+        static GUIStyle StepStyle => stepStyle.Value;
 
         static int IconRoom => Mathf.RoundToInt(UiTheme.StateIconWidth) + 8;
 

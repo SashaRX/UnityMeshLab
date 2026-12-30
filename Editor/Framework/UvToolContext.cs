@@ -53,6 +53,8 @@ namespace SashaRX.MeshLab
         // ── Selection ──
         public LODGroup LodGroup;
         public int SourceLodIndex;
+        // The object SourceLodIndex was chosen on; null until a LODGroup is shown.
+        GameObject sourceLodRoot;
         public List<MeshEntry> MeshEntries = new List<MeshEntry>();
 
         /// <summary>Renderer placement in the isolated model, without the scene root's TRS.</summary>
@@ -314,17 +316,22 @@ namespace SashaRX.MeshLab
         public readonly FaceToShellCache UvPreviewShellCache = new FaceToShellCache();
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public readonly Dictionary<int, SourceMeshData> SrcCache = new Dictionary<int, SourceMeshData>();
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public readonly Dictionary<int, int[]> BoundaryEdgeCache = new Dictionary<int, int[]>();
         internal readonly Dictionary<int, TriangleBvh> PreviewBvhCache = new Dictionary<int, TriangleBvh>();
         internal readonly Dictionary<long, int[]> UvBoundaryEdgeCache = new Dictionary<long, int[]>();
         public readonly Dictionary<long, PreviewShellData> PreviewShellDataCache = new Dictionary<long, PreviewShellData>();
         public readonly Dictionary<long, HashSet<Vector2Int>> OccupiedTilesPerMesh = new Dictionary<long, HashSet<Vector2Int>>();
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public readonly Dictionary<long, int> ShellColorKeyCache = new Dictionary<long, int>();
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public readonly Dictionary<int, (int[] vertToShell, ShellDescriptor[] descs)> Uv0ShellMapCache
             = new Dictionary<int, (int[] vertToShell, ShellDescriptor[] descs)>();
 
-        /// <summary>Lazy-invalidation flag for shell color fill mode. Set true on any cache clear; checked by the canvas fill renderer.</summary>
+        /// <summary>Moves on whenever the contents of a mesh the context holds changed: what the views built from the older
+        /// ones is made again.</summary>
         internal int PreviewCacheVersion;
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public bool ShellColorKeyCacheDirty = true;
         public bool PostResetColoring;
 
@@ -496,16 +503,7 @@ namespace SashaRX.MeshLab
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
             HasRepack = HasTransfer = false;
-            BoundaryEdgeCache.Clear();
-            ++PreviewCacheVersion;
-            PreviewBvhCache.Clear();
-            UvBoundaryEdgeCache.Clear();
-            UvPreviewShellCache.Clear();
-            PreviewShellDataCache.Clear();
-            OccupiedTilesPerMesh.Clear();
-            ShellColorKeyCache.Clear();
-            Uv0ShellMapCache.Clear();
-            ShellColorKeyCacheDirty = true;
+            ClearAllCaches();
 
             LodGroup = lodGroup;
             StandaloneMesh = false;
@@ -517,33 +515,12 @@ namespace SashaRX.MeshLab
 
             CompactLodArray(LodGroup);
             var lods = LodGroup.GetLODs();
+            KeepSourceLodOf(LodGroup.gameObject, lods.Length);
             for (int li = 0; li < lods.Length; li++)
             {
                 if (lods[li].renderers == null) continue;
                 foreach (var r in lods[li].renderers)
-                {
-                    if (r == null) continue;
-                    var mf = r.GetComponent<MeshFilter>();
-                    if (mf == null || mf.sharedMesh == null) continue;
-                    var fbm = mf.sharedMesh;
-                    var uv2Check = new List<Vector2>();
-                    fbm.GetUVs(1, uv2Check);
-                    // A registered edit on the renderer keeps the imported mesh as the entry's file
-                    // reference; a pipeline copy an Undo brought back is the working mesh, and the
-                    // scene edit it was taken from, if any, stays the baseline.
-                    bool known = SceneEditRegistry.TryGetImported(mf, fbm, out var imported, out bool workingCopy, out var baseline);
-                    MeshEntries.Add(new MeshEntry
-                    {
-                        lodIndex = li,
-                        renderer = r,
-                        meshFilter = mf,
-                        originalMesh = fbm,
-                        fbxMesh = known ? imported : fbm,
-                        sceneEditMesh = !known ? null : workingCopy ? baseline : fbm,
-                        hasExistingUv2 = uv2Check.Count > 0,
-                        meshGroupKey = ExtractGroupKey(r.name)
-                    });
-                }
+                    if (EntryOf(r, li) is MeshEntry entry) MeshEntries.Add(entry);
             }
 
             // Resolve source FBX path for the CURRENT selection.
@@ -574,6 +551,15 @@ namespace SashaRX.MeshLab
 
             RestoreReverseProvenance();
             OnMeshEntriesChanged?.Invoke();
+        }
+
+        // The source level is a choice made on one model: another one starts from its LOD0. Told by the object, since a rebuilt
+        // LODGroup is a new component on the same one; a level set before any model was shown stands.
+        void KeepSourceLodOf(GameObject root, int levels)
+        {
+            if (!ReferenceEquals(sourceLodRoot, null) && sourceLodRoot != root) SourceLodIndex = 0;
+            sourceLodRoot = root;
+            SourceLodIndex = Mathf.Clamp(SourceLodIndex, 0, Mathf.Max(0, levels - 1));
         }
 
         /// <summary>
@@ -634,8 +620,8 @@ namespace SashaRX.MeshLab
         {
             if (!StandaloneMesh || !StandaloneRoot) return false;
             var now = StandaloneRenderers(StandaloneRoot);
-            if (now.Count == MeshEntries.Count && now.TrueForAll(r => MeshEntries.Exists(e => e != null && e.renderer == r)))
-                return false;
+            var shown = new HashSet<Renderer>(MeshEntries.Where(e => e != null).Select(e => e.renderer));
+            if (now.Count == MeshEntries.Count && now.TrueForAll(shown.Contains)) return false;
             RefreshStandalone();
             return true;
         }
@@ -704,16 +690,7 @@ namespace SashaRX.MeshLab
             SceneEditRegistry.Collect(MeshEntries);
             MeshEntries.Clear();
             HasRepack = HasTransfer = false;
-            BoundaryEdgeCache.Clear();
-            ++PreviewCacheVersion;
-            PreviewBvhCache.Clear();
-            UvBoundaryEdgeCache.Clear();
-            UvPreviewShellCache.Clear();
-            PreviewShellDataCache.Clear();
-            OccupiedTilesPerMesh.Clear();
-            ShellColorKeyCache.Clear();
-            Uv0ShellMapCache.Clear();
-            ShellColorKeyCacheDirty = true;
+            ClearAllCaches();
 
             LodGroup = null;
             StandaloneMesh = false;
@@ -722,29 +699,8 @@ namespace SashaRX.MeshLab
             // Do not reuse a previously valid FBX path from another selection, even when nothing is shown now.
             SourceFbxPath = null;
 
-            var uv2Check = new List<Vector2>();
             foreach (var mr in renderers)
-            {
-                if (mr == null) continue;
-                var mf = mr.GetComponent<MeshFilter>();
-                if (mf == null || mf.sharedMesh == null) continue;
-
-                var fbm = mf.sharedMesh;
-                uv2Check.Clear();
-                fbm.GetUVs(1, uv2Check);
-                bool known = SceneEditRegistry.TryGetImported(mf, fbm, out var imported, out bool workingCopy, out var baseline);
-                MeshEntries.Add(new MeshEntry
-                {
-                    lodIndex = 0,
-                    renderer = mr,
-                    meshFilter = mf,
-                    originalMesh = fbm,
-                    fbxMesh = known ? imported : fbm,
-                    sceneEditMesh = !known ? null : workingCopy ? baseline : fbm,
-                    hasExistingUv2 = uv2Check.Count > 0,
-                    meshGroupKey = ExtractGroupKey(mr.name)
-                });
-            }
+                if (EntryOf(mr, 0) is MeshEntry entry) MeshEntries.Add(entry);
             if (MeshEntries.Count == 0) return;
             StandaloneMesh = true;
             StandaloneRoot = root;
@@ -752,6 +708,7 @@ namespace SashaRX.MeshLab
             StandaloneTakesUv2 = root || (renderers.Count == 1 && TakesNewUv2(renderers[0], null));
             PreviewLod = 0;
             SourceLodIndex = 0;
+            sourceLodRoot = null;
 
             // Resolve source FBX path for the CURRENT standalone renderers.
             foreach (var e in MeshEntries)
@@ -769,6 +726,35 @@ namespace SashaRX.MeshLab
             OnMeshEntriesChanged?.Invoke();
         }
 
+        /// <summary>
+        /// A renderer as the context holds it, at a level: its mesh, the file's mesh behind it and whether it has a lightmap
+        /// UV already. Null for a renderer with no mesh.
+        /// </summary>
+        internal static MeshEntry EntryOf(Renderer renderer, int lodIndex)
+        {
+            var filter = renderer ? renderer.GetComponent<MeshFilter>() : null;
+            var shown = filter ? filter.sharedMesh : null;
+            if (!shown) return null;
+            // A registered edit on the renderer keeps the imported mesh as the entry's file
+            // reference; a pipeline copy an Undo brought back is the working mesh, and the
+            // scene edit it was taken from, if any, stays the baseline.
+            bool known = SceneEditRegistry.TryGetImported(filter, shown, out var imported, out bool workingCopy, out var baseline);
+            Mesh sceneEdit = null;
+            if (known) sceneEdit = workingCopy ? baseline : shown;
+            return new MeshEntry
+            {
+                lodIndex = lodIndex,
+                renderer = renderer,
+                meshFilter = filter,
+                originalMesh = shown,
+                fbxMesh = known ? imported : shown,
+                sceneEditMesh = sceneEdit,
+                // The channel's presence, never its data: a level has thousands of meshes.
+                hasExistingUv2 = UvTopology.HasUv(shown, 1),
+                meshGroupKey = ExtractGroupKey(renderer.name)
+            };
+        }
+
         void RestoreReverseProvenance()
         {
             foreach (var entry in MeshEntries) SidecarStore.RestoreReverseProvenance(entry);
@@ -776,16 +762,12 @@ namespace SashaRX.MeshLab
 
         public void ClearAllCaches()
         {
-            BoundaryEdgeCache.Clear();
             ++PreviewCacheVersion;
             PreviewBvhCache.Clear();
             UvBoundaryEdgeCache.Clear();
             UvPreviewShellCache.Clear();
             PreviewShellDataCache.Clear();
             OccupiedTilesPerMesh.Clear();
-            ShellColorKeyCache.Clear();
-            Uv0ShellMapCache.Clear();
-            ShellColorKeyCacheDirty = true;
         }
 
         /// <summary>Count unique mesh groups for a LOD level.</summary>

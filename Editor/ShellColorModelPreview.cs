@@ -88,6 +88,8 @@ namespace SashaRX.MeshLab
         }
 
         static readonly List<RendererBackup> backups = new List<RendererBackup>();
+        // Where a renderer's backup stands in the list: the 3D view asks for each shown renderer on every repaint.
+        static readonly Dictionary<Renderer, int> backupAt = new Dictionary<Renderer, int>();
 
         /// <summary>Appends the shell color preview layer captured for the renderer, if one exists.</summary>
         /// <param name="renderer">The renderer whose preview backup is requested.</param>
@@ -95,12 +97,8 @@ namespace SashaRX.MeshLab
         internal static void CollectMaterialLayers(
             Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
         {
-            foreach (var backup in backups)
-                if (backup.renderer == renderer)
-                {
-                    layers.Add(new PreviewSafetyGuard.MaterialLayer(vertexColorMaterial, backup.origMaterials));
-                    return;
-                }
+            if (backupAt.TryGetValue(renderer, out int at))
+                layers.Add(new PreviewSafetyGuard.MaterialLayer(vertexColorMaterial, backups[at].origMaterials));
         }
         static Material vertexColorMaterial;
         static bool isActive;
@@ -113,21 +111,26 @@ namespace SashaRX.MeshLab
         public static void Apply(List<(Renderer renderer, Mesh sourceMesh, int[] faceColorKeys)> entries, Color32[] palette)
         {
             Restore();
+            var colored = new List<(Renderer renderer, Mesh mesh)>();
+            if (entries != null)
+                foreach (var (renderer, sourceMesh, faceColorKeys) in entries)
+                    if (renderer != null && sourceMesh != null) colored.Add((renderer, Colored(sourceMesh, palette, faceColorKeys)));
+            ApplyColored(colored);
+        }
+
+        /// <summary>A copy of the mesh in its faces' colours, for <see cref="ApplyColored"/>; null for a mesh with no faces.</summary>
+        internal static Mesh Colored(Mesh sourceMesh, Color32[] palette, int[] faceColorKeys) => BuildColorizedClone(sourceMesh, palette, faceColorKeys);
+
+        /// <summary>Shows copies made by <see cref="Colored"/> on their renderers. The preview owns them from here on.</summary>
+        internal static void ApplyColored(List<(Renderer renderer, Mesh mesh)> entries)
+        {
+            Restore();
             EnsureMaterial();
-            if (vertexColorMaterial == null || entries == null || entries.Count == 0) return;
-
-            backups.Clear();
-            var captured = new Dictionary<Renderer, int>();
-            for (int i = 0; i < entries.Count; i++)
+            foreach (var (renderer, mesh) in entries)
             {
-                var renderer = entries[i].renderer;
-                var sourceMesh = entries[i].sourceMesh;
-                if (renderer == null || sourceMesh == null) continue;
-
-                Mesh tempMesh = BuildColorizedClone(sourceMesh, palette, entries[i].faceColorKeys);
-                if (tempMesh == null) continue;
-
-                ApplyToRenderer(renderer, tempMesh, captured);
+                if (mesh == null) continue;
+                if (renderer == null || vertexColorMaterial == null) Object.DestroyImmediate(mesh);
+                else ApplyToRenderer(renderer, mesh);
             }
 
             isActive = backups.Count > 0;
@@ -141,8 +144,6 @@ namespace SashaRX.MeshLab
             EnsureMaterial();
             if (vertexColorMaterial == null || entries == null || entries.Count == 0) return;
 
-            backups.Clear();
-            var captured = new Dictionary<Renderer, int>();
             for (int i = 0; i < entries.Count; i++)
             {
                 var renderer = entries[i].renderer;
@@ -152,7 +153,7 @@ namespace SashaRX.MeshLab
                 Mesh tempMesh = BuildColorizedClone(sourceMesh, palette, cache);
                 if (tempMesh == null) continue;
 
-                ApplyToRenderer(renderer, tempMesh, captured);
+                ApplyToRenderer(renderer, tempMesh);
             }
 
             isActive = backups.Count > 0;
@@ -179,7 +180,7 @@ namespace SashaRX.MeshLab
                 }
             }
 
-            backups.Clear();
+            backups.Clear(); backupAt.Clear();
             isActive = false;
             SceneView.RepaintAll();
         }
@@ -191,9 +192,9 @@ namespace SashaRX.MeshLab
             vertexColorMaterial = null;
         }
 
-        static void ApplyToRenderer(Renderer renderer, Mesh tempMesh, Dictionary<Renderer, int> captured)
+        static void ApplyToRenderer(Renderer renderer, Mesh tempMesh)
         {
-            bool alreadyCaptured = captured.TryGetValue(renderer, out int at);
+            bool alreadyCaptured = backupAt.TryGetValue(renderer, out int at);
             var backup = alreadyCaptured ? backups[at] : new RendererBackup
             {
                 renderer = renderer,
@@ -222,7 +223,7 @@ namespace SashaRX.MeshLab
             for (int m = 0; m < mats.Length; m++) mats[m] = vertexColorMaterial;
             renderer.sharedMaterials = mats;
             if (alreadyCaptured) backups[at] = backup;
-            else { captured.Add(renderer, backups.Count); backups.Add(backup); }
+            else { backupAt.Add(renderer, backups.Count); backups.Add(backup); }
             // Only this preview's superseded clone is owned here. Never record
             // it as the renderer's original mesh or leave it alive after replacement.
             if (previousPreview != null) Object.DestroyImmediate(previousPreview);

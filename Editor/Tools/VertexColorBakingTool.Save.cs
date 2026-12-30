@@ -74,6 +74,7 @@ namespace SashaRX.MeshLab
                 if (bakeKind == BakeKind.AO)
                 {
                     if (!HoldsSaveResult) return "Nothing baked yet.";
+                    if (!AdjustSettled) return AdjustBlockedBy;
                     if (!ActiveEntries().Any(IsSaveEntry))
                         return applySelectedRendererOnly ? "Selected Object Only is on, and the selected object has no result."
                             : "Every mesh with a result is left out: " + TickWords;
@@ -167,8 +168,8 @@ namespace SashaRX.MeshLab
         {
             if (asked.kind == BakeKind.AO)
             {
-                // An adjustment makes the values anew (ApplyBlurInternal).
-                if (!asked.submeshOnly && ReferenceEquals(asked.values, bakedFinalAO))
+                // An adjustment makes the values anew (AdjustResult), or is still at it.
+                if (!asked.submeshOnly && AdjustSettled && ReferenceEquals(asked.values, bakedFinalAO))
                     TakeAsSaved(end.saved.SelectMany(path => asked.files.TryGetValue(path, out var meshes) ? meshes : Enumerable.Empty<Mesh>()));
             }
             else if (asked.overwritten) LayersSaved(asked, end.saved);

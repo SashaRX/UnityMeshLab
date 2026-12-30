@@ -62,18 +62,13 @@ namespace SashaRX.MeshLab
 
         const string SortHelp = "Click: order the list by this column. Again: the other way round. A third time: the list's own order.";
 
-        static GUIStyle sortStyle;
-
         // A title that orders the list is a button of the header's toolbar, its text at the left as a plain title's.
-        static GUIStyle SortStyle
+        static readonly UiStyle sortStyle = new UiStyle(() => new GUIStyle(EditorStyles.toolbarButton)
         {
-            get
-            {
-                if (sortStyle == null)
-                    sortStyle = new GUIStyle(EditorStyles.toolbarButton) { alignment = TextAnchor.MiddleLeft, fontSize = EditorStyles.miniLabel.fontSize };
-                return sortStyle;
-            }
-        }
+            alignment = TextAnchor.MiddleLeft,
+            fontSize = EditorStyles.miniLabel.fontSize,
+        });
+        static GUIStyle SortStyle => sortStyle.Value;
 
         /// <summary>The titles over the columns; a width of 0 takes the rest of the row.</summary>
         internal static void Header(params (string title, float width)[] columns)

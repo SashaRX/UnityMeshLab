@@ -87,8 +87,6 @@ namespace SashaRX.MeshLab
         int _cachedLodCount;
         int _cachedRendererCount;
         int cachedLodRendererKey;
-        // The object of the LODGroup last shown, by its ID: an Undo destroys the component, and a Redo may make the object anew.
-        int shownGroupRoot;
         int _checkerUvChannel = 1;
         bool _checkerColorMode;
         bool _checkerShowR = true;
@@ -119,8 +117,14 @@ namespace SashaRX.MeshLab
             return w;
         }
 
+        // The windows that may have a lightmap preview on the model: a search through all loaded objects for them, once a
+        // renderer, is what the 3D view of a level spent its repaints on.
+        static readonly List<UvToolHub> openWindows = new List<UvToolHub>();
+        internal static IReadOnlyList<UvToolHub> OpenWindows => openWindows;
+
         void OnEnable()
         {
+            openWindows.Add(this);
             wantsMouseMove = true;
             windowDebugTag = BuildWindowDebugTag();
             titleContent = new GUIContent(WindowTitle, VersionText());
@@ -292,6 +296,8 @@ namespace SashaRX.MeshLab
             if (ShellColorModelPreview.IsActive)
                 ShellColorModelPreview.Restore();
             RestoreLightmapPreview();
+            openWindows.Remove(this);
+            DropShellPreview();
             if (canvas != null) canvas.CurrentPreviewMode = UvCanvasView.PreviewMode.Off;
 
             ctx?.HoldSceneLod(-1);
@@ -389,6 +395,7 @@ namespace SashaRX.MeshLab
         {
             // Work going on behind the shown tab was started on the entries about to go: it is dropped first.
             RefreshToolsBehind();
+            NoteModelWithoutGroup();
             // Restore the old model before refreshing entries, retaining the user's display mode.
             RestorePreviewOverrides();
             ctx.HoldSceneLod(-1);
@@ -402,7 +409,7 @@ namespace SashaRX.MeshLab
             _cachedLodCount = ctx.LodCount;
             _cachedRendererCount = ctx.LodGroup ? CountValidRenderers(ctx.LodGroup) : ctx.MeshEntries.Count;
             cachedLodRendererKey = LodRendererKey(ctx.LodGroup);
-            if (ctx.LodGroup) shownGroupRoot = ctx.LodGroup.gameObject.SessionId();
+            FollowGroupRoot();
             reapplyPreview = true;
         }
 
@@ -458,7 +465,7 @@ namespace SashaRX.MeshLab
                 _cachedRendererCount = CountValidRenderers(ctx.LodGroup);
                 ctx.PreviewLod = Mathf.Clamp(ctx.PreviewLod, 0, Mathf.Max(0, ctx.LodCount - 1));
             }
-            else if (ctx.StandaloneMesh && !ctx.RefreshStandalone())
+            else if (ctx.StandaloneMesh ? !ctx.RefreshStandalone() : ctx.MeshEntries.Count > 0 && !ShowWithoutGroup())
             {
                 ctx.Refresh(null);
                 _cachedLodCount = 0;
@@ -468,16 +475,6 @@ namespace SashaRX.MeshLab
             ActiveTool?.OnRefresh(); InvalidateViewportCaches();
             SayUndoDropped(held);
             Repaint();
-        }
-
-        // The shown model's LODGroup as an Undo left it. A step that made the component anew (LodGroupUtility.Rebuild: Generate,
-        // Create LODGroup) takes the one shown away when it is undone and puts the one before it back: the same model. Only on
-        // the same object: the LODGroups that Create LODGroup replaced below its root come back as models of their own.
-        LODGroup GroupPutBack()
-        {
-            if (ctx.StandaloneMesh || ctx.MeshEntries.Count == 0) return null;
-            var root = SessionIds.ToObject(shownGroupRoot) as GameObject;
-            return root ? root.GetComponent<LODGroup>() : null;
         }
 
         void OnGUI()
@@ -1292,7 +1289,7 @@ namespace SashaRX.MeshLab
             viewportSpotPointerValid = false; selectViewportSpotWhenReady = false;
             canvas.ForgetUvSpotPointer();
             // Hover belongs to the view it was picked in; selection carries over.
-            canvas.HasHoveredShell = false; canvas.HoveredShellDebug = null; canvas.HoverHitValid = false;
+            canvas.ClearSpotHover();
             Repaint(); SceneView.RepaintAll();
         }
 
@@ -1408,8 +1405,8 @@ namespace SashaRX.MeshLab
                     }
                 else {
                     viewportSpotPointerValid = false; selectViewportSpotWhenReady = false; uvQualityHasKey = false;
-                    // The UV layer's textures in Lightmap mode show the lightmap, which its key does not hold: a change
-                    // of a renderer's lightmap or of its texture (in the content key) draws them again.
+                    // In Lightmap mode the UV layer's textures show the UVs where the renderer has them in the lightmap, which
+                    // their key does not hold: a change of that place (in the content key) draws them again.
                     if (canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Lightmap) uvLayer?.Invalidate();
                 }
             }
@@ -1562,13 +1559,15 @@ namespace SashaRX.MeshLab
 
         // Spot mode in 3D: the face under the mouse (camera ray against the context
         // meshes) feeds the same hover/selection state the UV canvas and the tools read.
-        bool pendingShellPreview;
-
         void OnPreviewReady()
         {
-            if (pendingShellPreview && canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Shells3D)
-                ApplyPreviewMode(UvCanvasView.PreviewMode.Shells3D);
-            if (canvas3D && canvas.SpotMode && viewportSpotPointerValid && !canvas.SpotSelectionLocked && !topologyPreview.Active)
+            if (awaitedShells.Count > 0 && canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Shells3D) {
+                // Only the meshes still waited for are asked, and what they lack goes to the workers.
+                int none = 0;
+                awaitedShells.RemoveAll(awaited => !awaited.mesh || canvas.ShellColorsReady(ctx, awaited.mesh, awaited.entry, ref none));
+                if (awaitedShells.Count == 0) ApplyPreviewMode(UvCanvasView.PreviewMode.Shells3D);
+            }
+            if (canvas3D && canvas.SpotMode && viewportSpotPointerValid && !canvas.SpotSelectionLocked && !topologyPreview.Active && uvLayer.PickWaits)
                 RefreshViewportSpot();
         }
 
@@ -1624,6 +1623,8 @@ namespace SashaRX.MeshLab
             return press.HasValue && (e.mousePosition - press.Value).sqrMagnitude <= SpotClickSlop * SpotClickSlop;
         }
 
+        void Inspect(int item) { inspectedItem = item; Repaint(); }
+
         void DrawViewport()
         {
             var rect = GUILayoutUtility.GetRect(GUIContent.none, GUIStyle.none, GUILayout.ExpandWidth(true), GUILayout.ExpandHeight(true));
@@ -1646,7 +1647,7 @@ namespace SashaRX.MeshLab
                 topologyPreview.Input(viewport, e, items);
                 if (inspectMesh && e.type == EventType.MouseDown && e.button == 0 && e.control && rect.Contains(e.mousePosition) &&
                     viewport.TryScreenRay(e.mousePosition, out var origin, out var direction)) {
-                    if (inspection.Pick(items, origin, direction, out int item)) { inspectedItem = item; Repaint(); }
+                    if (inspection.Pick(items, origin, direction, out int item, Inspect)) Inspect(item);
                     e.Use();
                 }
                 if (!topologyPreview.Active) HandleViewportSpot(rect, e);
@@ -1818,9 +1819,14 @@ namespace SashaRX.MeshLab
         void ExportSidebarFbx(bool overwriteSource)
         {
             if (UvProgress.IsActive) return;
-            if (!(ActiveTool is IUvToolFbxExport)) { ctx.Assets.ExportFbxPublic(overwriteSource); return; }
-            try { BeforeAssetWrite(); TryExportToolFbx(ActiveTool as IUvToolFbxExport, overwriteSource); }
-            finally { FinishAssetWrite(); }
+            if (!(ActiveTool is IUvToolFbxExport exporter)) { ctx.Assets.ExportFbxPublic(overwriteSource); return; }
+            // A save that goes on as a job after this call holds a scope of its own: the previews come back, and the views
+            // drop what they read of the old files, once after its last file.
+            using (ctx.Assets.PreservePreviewDuringWrite())
+            {
+                BeforeAssetWrite();
+                TryExportToolFbx(exporter, overwriteSource);
+            }
         }
 
         // Get Version from main as a job: git reads the file from the branch on a worker (an LFS file may be fetched, which
@@ -2007,7 +2013,9 @@ namespace SashaRX.MeshLab
                 "Delete", "Cancel"))
                 return;
 
-            var kept = sidecarPaths.Where(path => !AssetDatabase.DeleteAsset(path)).ToList();
+            // One pass of the asset database for all of them, not one each.
+            var kept = new List<string>();
+            AssetDatabase.DeleteAssets(sidecarPaths.ToArray(), kept);
             UvtLog.Info($"[Sidecar] deleted {sidecarPaths.Count - kept.Count} of {files}.");
             if (kept.Count == 0) return;
             UvtLog.Warn("[Sidecar] Unity could not delete: " + string.Join(", ", kept));
@@ -2048,6 +2056,9 @@ namespace SashaRX.MeshLab
             public Material tempMat;
         }
         readonly List<LightmapBackup> lightmapBackups = new List<LightmapBackup>();
+        // Every layer this window put on a renderer: the 3D view asks for each shown renderer on every repaint.
+        readonly Dictionary<Renderer, List<PreviewSafetyGuard.MaterialLayer>> lightmapLayers =
+            new Dictionary<Renderer, List<PreviewSafetyGuard.MaterialLayer>>();
         Shader lightmapPreviewShader;
 
         /// <summary>A renderer's authored materials under every preview layer (<see cref="PreviewMaterials.Original"/>).</summary>
@@ -2059,20 +2070,11 @@ namespace SashaRX.MeshLab
         /// <param name="layers">The destination list; existing entries are retained.</param>
         internal void CollectLightmapPreviewLayers(Renderer renderer, List<PreviewSafetyGuard.MaterialLayer> layers)
         {
-            foreach (var backup in lightmapBackups)
-                if (backup.renderer == renderer)
-                    layers.Add(new PreviewSafetyGuard.MaterialLayer(backup.tempMat, backup.origMaterials));
+            if (lightmapLayers.TryGetValue(renderer, out var captured)) layers.AddRange(captured);
         }
 
-        // ── Shell color palette ──
-        static readonly Color32[] shellPalette = {
-            new Color(.20f,.60f,1f),  new Color(1f,.40f,.20f),
-            new Color(.30f,.85f,.40f),new Color(.90f,.25f,.60f),
-            new Color(.95f,.85f,.20f),new Color(.55f,.30f,.90f),
-            new Color(0f,.80f,.80f),  new Color(.85f,.55f,.20f),
-            new Color(.60f,.90f,.20f),new Color(.90f,.20f,.20f),
-            new Color(.40f,.40f,.90f),new Color(.90f,.70f,.40f),
-        };
+        // The canvas's island colours, as a mesh holds them: one island has one colour in both views.
+        static readonly Color32[] shellPalette = Array.ConvertAll(UvCanvasView.pal, color => (Color32)color);
 
         void RestorePreviewOverrides()
         {
@@ -2080,6 +2082,7 @@ namespace SashaRX.MeshLab
             // preview gives back what it found.
             PreviewMeshSwaps.RestoreAll(false);
             canvas.CheckerEnabled = false;
+            DropShellPreview();
             // Every preview's renderers are released together: once per prefab instance, not per renderer,
             // which is what a LOD switch with a preview on spent its time on.
             using (CheckerTexturePreview.BatchReleases())
@@ -2154,84 +2157,134 @@ namespace SashaRX.MeshLab
             }
         }
 
+        // The meshes the UV islands preview waits for: their colours are still being worked out.
+        readonly List<(Mesh mesh, MeshEntry entry)> awaitedShells = new List<(Mesh, MeshEntry)>();
+        PreviewCopies shellCopies;
+
         void ApplyShellPreview()
         {
-            var shellEntries = new List<(Renderer renderer, Mesh sourceMesh, int[] faceColorKeys)>();
-            bool hasShellUv = canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel);
-            pendingShellPreview = false;
+            if (!canvas.HasPreviewChannel(ctx, ctx.PreviewUvChannel)) {
+                UvtLog.Warn($"[Shells3D] No meshes with UV{ctx.PreviewUvChannel}.");
+                return;
+            }
+            // A transfer takes every preview off by itself before it reads the scene.
+            shellCopies ??= new PreviewCopies(ColorShells, PutShellsOn, () => canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Shells3D,
+                ShellColorModelPreview.Restore);
+            int atOnce = ShellPreviewColors.VerticesAtOnce;
             foreach (var e in canvas.Entries(ctx)) {
                 if (e == null || !e.include || e.renderer == null) continue;
                 var mesh = canvas.DisplayMesh(ctx, e);
                 if (!mesh || !UvTopology.HasUv(mesh, ctx.PreviewUvChannel) || !SubmeshTopology.OnlyFaces(mesh)) continue;
-                var colors = canvas.FaceColorKeys(ctx, mesh, e);
-                if (colors == null) pendingShellPreview = true;
-                else shellEntries.Add((e.renderer, mesh, colors));
+                if (!canvas.ShellColorsReady(ctx, mesh, e, ref atOnce)) awaitedShells.Add((mesh, e));
+                shellCopies.Add(e, mesh);
             }
-            if (hasShellUv) {
-                // Apply the complete cohort together after background preparation.
-                if (!pendingShellPreview && shellEntries.Count > 0)
-                    ShellColorModelPreview.Apply(shellEntries, shellPalette);
-            }
-            else UvtLog.Warn($"[Shells3D] No meshes with UV{ctx.PreviewUvChannel}.");
+            // Apply the complete cohort together after background preparation.
+            if (awaitedShells.Count > 0) shellCopies.Drop();
+            else shellCopies.Start();
         }
 
-        void ApplyLightmapPreview()
+        Mesh ColorShells(MeshEntry entry, Mesh mesh)
         {
-            try {
-                foreach (var e in ctx.ForLod(ctx.PreviewLod)) ApplyLightmapPreviewEntry(e);
-            }
-            catch {
-                // Roll back this window and turn the failed mode off before the next canvas update.
-                RestoreLightmapPreviewSafe();
-                throw;
-            }
-            if (lightmapBackups.Count == 0) UvtLog.Warn("[Lightmap] No lightmapped meshes found.");
+            var keys = canvas.FaceColorKeys(ctx, mesh, entry);
+            if (keys != null) return ShellColorModelPreview.Colored(mesh, shellPalette, keys);
+            // Its islands changed since: the whole is made again once they are there.
+            shellCopies.Drop();
+            awaitedShells.Add((mesh, entry));
+            return null;
         }
 
-        /// <summary>Applies a lightmap preview to an eligible mesh entry and registers its material layer.</summary>
+        void PutShellsOn(List<(MeshEntry entry, Mesh copy)> colored)
+        {
+            if (colored.Count == 0) return;
+            ShellColorModelPreview.ApplyColored(colored.ConvertAll(shell => (shell.entry.renderer, shell.copy)));
+            Repaint(); SceneView.RepaintAll();
+        }
+
+        internal void DropShellPreview()
+        {
+            awaitedShells.Clear();
+            shellCopies?.Drop();
+        }
+
+        PreviewCopies lightmapCopies;
+
+        void ApplyLightmapPreview() => ApplyLightmapPreviewTo(ctx.ForLod(ctx.PreviewLod));
+
+        /// <summary>Shows the entries' meshes with their lightmap, each of those that has one.</summary>
         /// <remarks>
         /// Captures the current materials and mesh for restoration; entries without usable lightmap data are skipped.
-        /// Missing shaders or incomplete UV2 data also skip the preview; mesh read and import failures propagate.
+        /// Missing shaders or incomplete UV2 data also skip the preview; mesh read and import failures propagate, with
+        /// this window's preview taken off and its mode turned off before the next canvas update.
         /// </remarks>
         /// <exception cref="System.InvalidOperationException">
-        /// The source mesh has invalid vertex data, or requires a readable fallback but has no model importer.
+        /// A source mesh has invalid vertex data, or requires a readable fallback but has no model importer.
         /// </exception>
-        void ApplyLightmapPreviewEntry(MeshEntry e)
+        void ApplyLightmapPreviewTo(List<MeshEntry> entries)
         {
-            if (e.renderer == null) return;
-            int lmIdx = e.renderer.lightmapIndex;
-            if (lmIdx < 0 || lmIdx >= LightmapSettings.lightmaps.Length) return;
-            var lmData = LightmapSettings.lightmaps[lmIdx];
-            if (lmData.lightmapColor == null) return;
             if (lightmapPreviewShader == null) lightmapPreviewShader = Shader.Find("Unlit/Texture");
             if (lightmapPreviewShader == null) return;
-            Mesh tempMesh = CreateLightmapPreviewMesh(ctx.DMesh(e), e.renderer.lightmapScaleOffset);
-            if (tempMesh == null) return;
-            var mat = new Material(lightmapPreviewShader) { hideFlags = HideFlags.HideAndDontSave };
-            mat.mainTexture = lmData.lightmapColor;
-            mat.mainTextureScale = Vector2.one;
-            mat.mainTextureOffset = Vector2.zero;
+            lightmapCopies ??= new PreviewCopies((entry, mesh) => CreateLightmapPreviewMesh(mesh, entry.renderer.lightmapScaleOffset),
+                PutLightmapsOn, () => canvas.CurrentPreviewMode == UvCanvasView.PreviewMode.Lightmap, RestoreLightmapPreviewSafe);
+            // Read once: the property makes the whole array anew each time.
+            var lightmaps = LightmapSettings.lightmaps;
+            foreach (var entry in entries)
+            {
+                var mesh = ctx.DMesh(entry);
+                if (mesh && LightmapOf(entry.renderer, lightmaps)) lightmapCopies.Add(entry, mesh);
+            }
+            lightmapCopies.Start();
+        }
 
-            var mf = e.renderer.GetComponent<MeshFilter>();
+        static Texture2D LightmapOf(Renderer renderer, LightmapData[] lightmaps)
+        {
+            int index = renderer ? renderer.lightmapIndex : -1;
+            return index >= 0 && index < lightmaps.Length ? lightmaps[index]?.lightmapColor : null;
+        }
+
+        void PutLightmapsOn(List<(MeshEntry entry, Mesh copy)> copies)
+        {
+            var lightmaps = LightmapSettings.lightmaps;
+            // The copies carry each renderer's place in the lightmap in their UVs: one material for a lightmap shows them all.
+            var materials = new Dictionary<Texture2D, Material>();
+            foreach (var (entry, copy) in copies)
+            {
+                var lightmap = LightmapOf(entry.renderer, lightmaps);
+                // Taken away while the copies were made.
+                if (!lightmap) { DestroyImmediate(copy); continue; }
+                if (!materials.TryGetValue(lightmap, out var material))
+                    materials[lightmap] = material = new Material(lightmapPreviewShader) { hideFlags = HideFlags.HideAndDontSave, mainTexture = lightmap };
+                PutLightmapOn(entry.renderer, copy, material);
+            }
+            if (lightmapBackups.Count == 0) UvtLog.Warn("[Lightmap] No lightmapped meshes found.");
+            Repaint(); SceneView.RepaintAll();
+        }
+
+        void PutLightmapOn(Renderer renderer, Mesh copy, Material material)
+        {
+            var filter = renderer.GetComponent<MeshFilter>();
+            var authored = renderer.sharedMaterials;
             lightmapBackups.Add(new LightmapBackup
             {
-                renderer = e.renderer,
-                origMaterials = e.renderer.sharedMaterials,
-                meshFilter = mf,
-                origMesh = mf != null ? mf.sharedMesh : null,
-                tempMesh = tempMesh,
-                tempMat = mat
+                renderer = renderer,
+                origMaterials = authored,
+                meshFilter = filter,
+                origMesh = filter != null ? filter.sharedMesh : null,
+                tempMesh = copy,
+                tempMat = material
             });
+            if (!lightmapLayers.TryGetValue(renderer, out var layers)) lightmapLayers[renderer] = layers = new List<PreviewSafetyGuard.MaterialLayer>();
+            layers.Add(new PreviewSafetyGuard.MaterialLayer(material, authored));
             PreviewSafetyGuard.AddLightmapPreviewLayer();
-            if (mf != null && tempMesh != null) mf.sharedMesh = tempMesh;
-            var mats = new Material[e.renderer.sharedMaterials.Length];
-            for (int i = 0; i < mats.Length; i++) mats[i] = mat;
-            e.renderer.sharedMaterials = mats;
+            if (filter != null) filter.sharedMesh = copy;
+            var shown = new Material[authored.Length];
+            for (int i = 0; i < shown.Length; i++) shown[i] = material;
+            renderer.sharedMaterials = shown;
         }
 
         static Mesh CreateLightmapPreviewMesh(Mesh srcMesh, Vector4 so)
         {
-            if (srcMesh == null) return null;
+            // A mesh without the channel is not copied only to find that out.
+            if (srcMesh == null || !UvTopology.HasUv(srcMesh, 1)) return null;
             var tempMesh = MeshAccess.ReadableCopy(srcMesh);
             tempMesh.name = srcMesh.name + "_LmPreview";
             tempMesh.hideFlags = HideFlags.HideAndDontSave;
@@ -2286,7 +2339,9 @@ namespace SashaRX.MeshLab
                     CheckerTexturePreview.DestroyAfterRelease(b.tempMat);
                 }
             }
-            lightmapBackups.Clear();
+            lightmapBackups.Clear(); lightmapLayers.Clear();
+            // Last: when putting the copies on failed half way, some of them stood on the renderers until here.
+            lightmapCopies?.Drop();
         }
 
         void OnPreviewChannelChanged(int newChannel)
@@ -2383,8 +2438,6 @@ namespace SashaRX.MeshLab
                 else ActiveTool?.OnRefresh();
                 InvalidateViewportCaches();
                 ctx.PostResetColoring = true;
-                ctx.ShellColorKeyCache.Clear();
-                ctx.ShellColorKeyCacheDirty = true;
             }
             UpdateSelectedSidecar();
             Repaint();

@@ -53,7 +53,26 @@ namespace SashaRX.MeshLab
         int contextVersion, sourceLod;
         internal int Revision(MeshEntry entry, int channel) => entry != null && bindings.TryGetValue((entry, channel), out var b) ? b.revision : 0;
 
-        internal Dictionary<int, int> Get(UvToolContext ctx, Mesh mesh, PreviewShellData shells, MeshEntry entry, out bool ready, bool immediate = false)
+        /// <summary>The vertices one pass over the shown meshes may prepare at once: a small mesh, the source its colours come
+        /// from and the matching of the two, so that a model of one shows its colours with the click.</summary>
+        internal const int VerticesAtOnce = 3 * UvPreviewGeometry.AtOncePoints;
+
+        /// <summary>Whether work over a mesh of so many vertices may be done within the call, taken off what is left of the
+        /// pass; false sends it to a worker.</summary>
+        internal static bool TakeAtOnce(int vertices, ref int left)
+        {
+            if (vertices > UvPreviewGeometry.AtOncePoints || vertices > left) return false;
+            left -= vertices;
+            return true;
+        }
+
+        internal Dictionary<int, int> Get(UvToolContext ctx, Mesh mesh, PreviewShellData shells, MeshEntry entry, out bool ready)
+        {
+            int none = 0;
+            return Get(ctx, mesh, shells, entry, out ready, ref none);
+        }
+
+        internal Dictionary<int, int> Get(UvToolContext ctx, Mesh mesh, PreviewShellData shells, MeshEntry entry, out bool ready, ref int atOnce)
         {
             RefreshContext(ctx);
             ready = true;
@@ -66,7 +85,7 @@ namespace SashaRX.MeshLab
             // to them as another LOD is.
             if (reference == entry && (mesh == sourceMesh || ctx.PreviewUvChannel == 0 && !reference.repackedMesh)) return shells.colorKeys;
             int channel = sourceMesh.HasVertexAttribute(VertexAttribute.TexCoord0) ? 0 : ctx.PreviewUvChannel;
-            var source = GetSource(sourceMesh, channel, immediate && sourceMesh.vertexCount <= 2048);
+            var source = GetSource(sourceMesh, channel, ref atOnce);
             if (source.data == null) { ready = false; return shells.colorKeys; }
             if (source.data.shells == null) return shells.colorKeys;
             var key = (entry, ctx.PreviewUvChannel);
@@ -79,7 +98,7 @@ namespace SashaRX.MeshLab
             binding?.Dispose();
             binding = new Binding { mesh = mesh, shells = shells, source = source.data, provenance = provenance };
             bindings[key] = binding;
-            return PrepareBinding(ctx, reference, entry, binding, immediate, out ready);
+            return PrepareBinding(ctx, reference, entry, binding, TakeAtOnce(mesh.vertexCount, ref atOnce), out ready);
         }
 
         Dictionary<int, int> PrepareBinding(UvToolContext ctx, MeshEntry reference, MeshEntry entry, Binding binding, bool immediate, out bool ready)
@@ -123,12 +142,12 @@ namespace SashaRX.MeshLab
         static Matrix4x4 PreviewMatrix(UvToolContext ctx, MeshEntry entry) =>
             entry.renderer ? ctx.PreviewMatrix(entry.renderer.transform) : Matrix4x4.identity;
 
-        Source GetSource(Mesh mesh, int channel, bool immediate)
+        Source GetSource(Mesh mesh, int channel, ref int atOnce)
         {
             var key = (mesh, channel);
             if (sources.TryGetValue(key, out var source)) return source;
             source = new Source(); sources.Add(key, source);
-            if (immediate) {
+            if (TakeAtOnce(mesh.vertexCount, ref atOnce)) {
                 var readable = MeshAccess.Readable(mesh, out bool copy);
                 try { source.data = new SourceData(readable.vertices, UvTopology.ReadUv(readable, channel), readable.triangles); }
                 finally { if (copy) Object.DestroyImmediate(readable); }

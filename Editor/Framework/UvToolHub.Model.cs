@@ -67,7 +67,8 @@ namespace SashaRX.MeshLab
         void ShowModel(GameObject go)
         {
             if (!OtherModel(go)) return;
-            PrepareModelSelection();
+            // The context tells of the change as it begins (BeforeRefresh), and the old model is handed over there, once:
+            // told twice in one click, a tab behind takes the second time for a change of the model its work is on.
             var group = go.GetComponentInParent<LODGroup>();
             var mesh = group == null ? SingleMesh(go) : null;
             if (group != null)
@@ -88,6 +89,7 @@ namespace SashaRX.MeshLab
                 ctx.Refresh(null);
                 _cachedLodCount = 0;
                 _cachedRendererCount = 0;
+                shownGroupRoot = 0;
             }
             // No mesh of a character brings the save buttons: a click on one is not offered.
             onlyMeshesBelow = group == null && mesh == null && MeshBelow(go) ? go : null;
@@ -224,6 +226,56 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < (tools?.Count ?? 0); i++)
                 took |= tools[i] is IUvToolUndo undo && undo.TakeUndo();
             return took;
+        }
+
+        // The object of the LODGroup last shown, by its ID: an Undo destroys the component, and a Redo may make the object
+        // anew. 0 once another model is shown.
+        int shownGroupRoot;
+        // The model shown without a LODGroup before one was made on it or above it: its root, or its one mesh.
+        GameObject modelWithoutGroup;
+        bool modelWithoutGroupIsRoot;
+
+        // Before another model is read. A LODGroup read again leaves the note of what stood there before it.
+        void NoteModelWithoutGroup()
+        {
+            if (ctx.MeshEntries.Count == 0) modelWithoutGroup = null;
+            if (!ctx.StandaloneMesh) return;
+            modelWithoutGroup = ctx.ShownRoot;
+            modelWithoutGroupIsRoot = ctx.StandaloneRoot;
+        }
+
+        // Once it was read.
+        void FollowGroupRoot()
+        {
+            if (ctx.LodGroup)
+            {
+                shownGroupRoot = ctx.LodGroup.gameObject.SessionId();
+                if (!PartOf(modelWithoutGroup, ctx.LodGroup.gameObject)) modelWithoutGroup = null;
+            }
+            else if (!PartOf(ctx.ShownRoot, GroupRoot)) shownGroupRoot = 0;
+        }
+
+        GameObject GroupRoot => SessionIds.ToObject(shownGroupRoot) as GameObject;
+
+        static bool PartOf(GameObject go, GameObject root) => go && root && go.transform.IsChildOf(root.transform);
+
+        // The shown model's LODGroup as an Undo or a Redo left it. A step that made the component anew (LodGroupUtility.Rebuild:
+        // Generate, Create LODGroup) takes the one shown away when it is undone and puts the one before it back: the same model.
+        // Only on the same object: the LODGroups that Create LODGroup replaced below its root come back as models of their own.
+        LODGroup GroupPutBack()
+        {
+            var root = GroupRoot;
+            return root ? root.GetComponent<LODGroup>() : null;
+        }
+
+        // An Undo took the LODGroup shown and none stands in its place: the model is shown as it was before it was made. False
+        // where nothing was, or where its meshes belong to the LODGroups the undone one had replaced.
+        bool ShowWithoutGroup()
+        {
+            if (!modelWithoutGroup || modelWithoutGroup.GetComponentInParent<LODGroup>() != null) return false;
+            if (modelWithoutGroupIsRoot) ctx.RefreshStandaloneHierarchy(modelWithoutGroup);
+            else ctx.RefreshStandalone(modelWithoutGroup.GetComponent<MeshRenderer>());
+            return ctx.StandaloneMesh;
         }
 
         // The levels hold the renderers they held when the model was read, and every mesh listed still has its object.

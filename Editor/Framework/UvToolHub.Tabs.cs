@@ -261,8 +261,8 @@ namespace SashaRX.MeshLab
             EditorGUI.DrawRect(HubTabBar.ProgressGlint(track, time), UiTheme.TabProgressGlint);
         }
 
-        static GUIStyle groupStyle;
-        static GUIStyle GroupStyle => groupStyle ??= new GUIStyle(EditorStyles.toolbarButton) { fontStyle = FontStyle.Bold };
+        static readonly UiStyle groupStyle = new UiStyle(() => new GUIStyle(EditorStyles.toolbarButton) { fontStyle = FontStyle.Bold });
+        static GUIStyle GroupStyle => groupStyle.Value;
 
         // A button's width by its words and the style's font, measured once: the rows measure every button on every event
         // of the window. A font of another size (the editor's text size changed) measures again.

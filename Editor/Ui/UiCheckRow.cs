@@ -77,7 +77,8 @@ namespace SashaRX.MeshLab
         const string StaleTooltip = "A change made after this check may have changed what it found. The row's button checks it again first.";
         const string ShowTooltip = "Highlight these problems in the 3D and UV previews of this window; the Scene view does not show them.";
 
-        static GUIStyle statusStyle;
+        static readonly UiStyle statusStyle = new UiStyle(() => new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft });
+        static GUIStyle StatusStyle => statusStyle.Value;
 
         /// <summary>The row's icon: not checked, out of date, its level with problems, OK without, left out when nothing was read.</summary>
         internal static UiState State(UiCheck check) => check.Run switch
@@ -109,7 +110,6 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static UiCheckPress Draw(UiCheck check, string blockedBy = null)
         {
-            statusStyle ??= new GUIStyle(EditorStyles.miniLabel) { clipping = TextClipping.Clip, alignment = TextAnchor.MiddleLeft };
             var state = State(check);
             string statusTip = check.Run == UiCheckRun.Stale ? StaleTooltip : check.StatusTooltip ?? check.Tooltip;
             var press = UiCheckPress.None;
@@ -121,9 +121,9 @@ namespace SashaRX.MeshLab
             // The status takes what the row leaves and is cut there: long words never widen the sidebar.
             var status = new GUIContent(StatusText(check), statusTip);
             // The row's height, so the small text stands level with the name.
-            var statusRect = GUILayoutUtility.GetRect(GUIContent.none, statusStyle,
+            var statusRect = GUILayoutUtility.GetRect(GUIContent.none, StatusStyle,
                 GUILayout.Height(EditorGUIUtility.singleLineHeight), GUILayout.ExpandWidth(true));
-            GUI.Label(statusRect, status, statusStyle);
+            GUI.Label(statusRect, status, StatusStyle);
 
             // Show only once the run found problems that have a place on the model: an idle chip would only
             // take the status's room.

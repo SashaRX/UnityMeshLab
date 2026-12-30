@@ -70,13 +70,13 @@ namespace SashaRX.MeshLab
             GUILayout.Space(4);
         }
 
-        static GUIStyle triangleCountStyle;
-        static GUIStyle TriangleCountStyle => triangleCountStyle ??= new GUIStyle(EditorStyles.toolbarButton)
+        static readonly UiStyle triangleCountStyle = new UiStyle(() => new GUIStyle(EditorStyles.toolbarButton)
         {
             normal = { textColor = UiTheme.StateColor(UiState.Ok) },
             fontStyle = FontStyle.Bold,
             alignment = TextAnchor.MiddleCenter,
-        };
+        });
+        static GUIStyle TriangleCountStyle => triangleCountStyle.Value;
 
         // The button of a row that is chosen stands in the primary colour.
         static UiActions.TintScope Chosen(bool on) => new UiActions.TintScope(on ? UiRole.Primary : UiRole.Neutral);

@@ -102,8 +102,10 @@ namespace SashaRX.MeshLab
             }
             MeshSlot[] slots;
 
-            // Readback requests (one per mesh)
+            // Readback requests (one per mesh), what each has answered so far, and how many have not yet
             AsyncGPUReadbackRequest[] readbackRequests;
+            float[][] answers;
+            int unanswered;
             AsyncGPUReadbackRequest cancellationBarrier;
             bool hasCancellationBarrier;
 
@@ -117,6 +119,19 @@ namespace SashaRX.MeshLab
             int dirCount;
             int dirBatchSize;
             int totalBatches;  // per mesh
+
+            /// <summary>
+            /// How many vertices one tick traces a batch of directions for. Small meshes go together up to here, since the
+            /// next tick is a long wait beside their rays; a larger mesh goes alone. The dispatches of one tick reach the
+            /// driver together, so their sum stays near one of a large mesh, for the driver's time limit and for a cancel.
+            /// </summary>
+            internal int VerticesPerTick { get; set; } = 65536;
+
+            // The vertices of one thread group, [numthreads] of both kernels.
+            const int GroupVertices = 64;
+
+            /// <summary>The thread groups one dispatch may have; a mesh with more vertices goes in several.</summary>
+            internal int GroupsPerDispatch { get; set; } = 65535;
 
             // Progress tracking
             int curMesh;
@@ -318,13 +333,9 @@ namespace SashaRX.MeshLab
             void BindShared()
             {
                 bool isThickness = settings.bakeType == AOBakeType.Thickness;
-                float extent = Mathf.Max(geometry.Bounds.extents.magnitude, 0.0001f);
                 gpuBvh.Bind(cs, bakeKernel);
                 cs.SetBuffer(bakeKernel, "_Directions", dirBuf);
-                cs.SetInt("_DirectionCount", dirCount);
                 cs.SetFloat("_MaxDist", settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue);
-                cs.SetFloat("_NormalOffset", 0.001f * extent);
-                cs.SetFloat("_MinHitDist", 0.003f * extent);
                 cs.SetFloat("_CosineWeighted", settings.cosineWeighted ? 1f : 0f);
                 cs.SetFloat("_BinaryHit", settings.binaryHit ? 1f : 0f);
                 cs.SetFloat("_FlipNormals", isThickness ? 1f : 0f);
@@ -425,18 +436,38 @@ namespace SashaRX.MeshLab
 
             void TickDispatching()
             {
-                ref var slot = ref slots[curMesh];
-                int dirStart = curBatch * dirBatchSize;
-                int dirEnd = Mathf.Min(dirStart + dirBatchSize, dirCount);
-
+                double until = EditorApplication.timeSinceStartup + UiJob.SliceSeconds;
+                int sent = 0, bound = -1;
                 BindShared();
+                do
+                {
+                    if (bound != curMesh) BindTarget(slots[curMesh]);
+                    bound = curMesh;
+                    sent += slots[curMesh].vertCount;
+                    DispatchBatch();
+                }
+                while (phase == Phase.Dispatching && sent + slots[curMesh].vertCount <= VerticesPerTick
+                       && EditorApplication.timeSinceStartup < until);
+            }
+
+            void BindTarget(in MeshSlot slot)
+            {
+                float extent = geometry.RayExtent(slot.target, settings);
+                cs.SetFloat("_NormalOffset", 0.001f * extent);
+                cs.SetFloat("_MinHitDist", 0.003f * extent);
                 cs.SetInt("_VertexCount", slot.vertCount);
-                cs.SetInt("_DirStart", dirStart);
-                cs.SetInt("_DirEnd", dirEnd);
                 cs.SetBuffer(bakeKernel, "_Positions", slot.posBuf);
                 cs.SetBuffer(bakeKernel, "_Normals", slot.normBuf);
                 cs.SetBuffer(bakeKernel, "_AOCounters", slot.counterBuf);
-                cs.Dispatch(bakeKernel, Mathf.CeilToInt(slot.vertCount / 64f), 1, 1);
+            }
+
+            // The next batch of directions of the mesh at hand, and on to the next mesh after its last.
+            void DispatchBatch()
+            {
+                int dirStart = curBatch * dirBatchSize;
+                cs.SetInt("_DirStart", dirStart);
+                cs.SetInt("_DirEnd", Mathf.Min(dirStart + dirBatchSize, dirCount));
+                DispatchVertices(bakeKernel, slots[curMesh].vertCount);
 
                 completedDispatches++;
                 curBatch++;
@@ -450,12 +481,27 @@ namespace SashaRX.MeshLab
                 }
             }
 
+            // A dispatch with too many thread groups is refused with a line in the Console and no exception.
+            void DispatchVertices(int kernel, int vertCount)
+            {
+                int most = GroupsPerDispatch * GroupVertices;
+                for (int start = 0; start < vertCount; start += most)
+                {
+                    cs.SetInt("_VertexStart", start);
+                    cs.Dispatch(kernel, (Mathf.Min(most, vertCount - start) + GroupVertices - 1) / GroupVertices, 1, 1);
+                }
+            }
+
             void BeginFinalize()
             {
                 bool isThickness = settings.bakeType == AOBakeType.Thickness;
+                stallStart = EditorApplication.timeSinceStartup;
+                phase = Phase.ReadingBack;
 
                 // Dispatch FinalizeAO for all meshes and issue async readback
                 readbackRequests = new AsyncGPUReadbackRequest[slots.Length];
+                answers = new float[slots.Length][];
+                unanswered = slots.Length;
                 for (int i = 0; i < slots.Length; i++)
                 {
                     ref var slot = ref slots[i];
@@ -466,68 +512,59 @@ namespace SashaRX.MeshLab
                     cs.SetFloat("_FlipNormals", isThickness ? 1f : 0f);
                     cs.SetBuffer(finalKernel, "_AOCounters", slot.counterBuf);
                     cs.SetBuffer(finalKernel, "_AOResult", slot.resultBuf);
-                    cs.Dispatch(finalKernel, Mathf.CeilToInt(slot.vertCount / 64f), 1, 1);
+                    DispatchVertices(finalKernel, slot.vertCount);
 
-                    readbackRequests[i] = AsyncGPUReadback.Request(slot.resultBuf);
+                    int mesh = i;
+                    readbackRequests[i] = AsyncGPUReadback.Request(slot.resultBuf, request => TakeAnswer(mesh, request));
                 }
+            }
 
-                stallStart = EditorApplication.timeSinceStartup;
-                phase = Phase.ReadingBack;
+            // Unity keeps what a readback brought for one frame, and those of one bake may end frames apart: each is copied
+            // as it comes. One that failed leaves its place empty.
+            void TakeAnswer(int mesh, AsyncGPUReadbackRequest request)
+            {
+                // After a cancel or a stall nobody waits for it.
+                if (phase != Phase.ReadingBack) return;
+                unanswered--;
+                if (!request.hasError) answers[mesh] = request.GetData<float>().ToArray();
             }
 
             void TickReadback()
             {
-                bool allDone = true;
-                for (int i = 0; i < readbackRequests.Length; i++)
-                {
-                    if (!readbackRequests[i].done)
-                    {
-                        allDone = false;
-                        break;
-                    }
-                }
-                if (!allDone)
+                if (unanswered > 0)
                 {
                     if (EditorApplication.timeSinceStartup - stallStart > kReadbackTimeoutSec)
                         FailStalled("result readback");
                     return;
                 }
 
-                // All readbacks complete — extract results
-                var answers = new Dictionary<BakeGeometry.Target, float[]>();
-                bool hasError = false;
+                var byTarget = new Dictionary<BakeGeometry.Target, float[]>();
                 for (int i = 0; i < slots.Length; i++)
-                {
-                    if (readbackRequests[i].hasError)
-                    {
-                        hasError = true;
-                        break;
-                    }
-                    var data = readbackRequests[i].GetData<float>();
-                    var aoData = new float[slots[i].vertCount];
-                    data.CopyTo(aoData);
-                    answers[slots[i].target] = aoData;
-                }
+                    if (answers[i] != null) byTarget[slots[i].target] = answers[i];
+                bool complete = byTarget.Count == slots.Length;
                 readbackRequests = null;
+                answers = null;
                 ReleaseBuffers();
 
-                if (hasError)
+                if (!complete)
                 {
                     phase = Phase.Done;
                     Cleanup();
                     onError?.Invoke("AsyncGPUReadback failed.");
                     return;
                 }
-                traced = geometry.ByMesh(answers);
+                traced = geometry.ByMesh(byTarget);
                 phase = Phase.Correcting;
-                worker = Task.Run(() => CorrectFaces(answers), stop.Token);
+                worker = Task.Run(() => CorrectFaces(byTarget), stop.Token);
             }
 
-            // On a worker, which frees the tree it builds: the meshlab-rays plugin when it loads, else TriangleBvh.
-            void CorrectFaces(Dictionary<BakeGeometry.Target, float[]> answers)
+            // On a worker, which frees the tree it builds: the meshlab-rays plugin when it loads, else TriangleBvh. The
+            // rays of the bake went through the GPU's tree, so this one is built only for a bake that has a face to correct.
+            void CorrectFaces(Dictionary<BakeGeometry.Target, float[]> byTarget)
             {
-                using var rays = TriangleRays.Build(geometry.AllVerts, geometry.AllTris, stop.Token);
-                geometry.Correct(answers, corrected, rays, directions, settings, () => stop.IsCancellationRequested);
+                using var rays = geometry.AnyFaceToCorrect(byTarget, settings)
+                    ? TriangleRays.Build(geometry.AllVerts, geometry.AllTris, stop.Token) : null;
+                geometry.Correct(byTarget, corrected, rays, directions, settings, () => stop.IsCancellationRequested);
             }
 
             void TickCorrecting()
@@ -587,6 +624,7 @@ namespace SashaRX.MeshLab
 
                 ReleaseBuffers();
                 reading = null;
+                answers = null;
                 tree = null;
                 faceNormals = directions = null;
                 // No worker is left running here: only Building and Correcting have one, and a cancel waits for it.

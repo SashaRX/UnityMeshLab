@@ -15,7 +15,7 @@ StructuredBuffer<SurfacePoint> _SourcePoints;
 StructuredBuffer<float3> _Directions;
 RWStructuredBuffer<float2> _AOCounters;
 RWStructuredBuffer<float> _AOResult;
-uint _PointCount, _DirStart, _DirEnd;
+uint _PointStart, _PointCount, _DirStart, _DirEnd; // a dispatch traces _PointCount points from _PointStart on
 float _MaxDist, _MinHitDist, _Intensity;
 float _CosineWeighted, _BinaryHit, _BackfaceCulling, _GroundPlane;
 float3 _GroundNormal;
@@ -25,7 +25,8 @@ float _GroundHeight;
 void BakeAO(uint3 id : SV_DispatchThreadID)
 {
     if (id.x >= _PointCount) return;
-    SurfacePoint surface = _SourcePoints[id.x];
+    uint index = _PointStart + id.x;
+    SurfacePoint surface = _SourcePoints[index];
     float angle = (float)((surface.seed * 2654435761u) % 360u) * 0.017453292519943;
     float cosine = cos(angle), sine = sin(angle);
     float total = 0, occluded = 0;
@@ -47,7 +48,7 @@ void BakeAO(uint3 id : SV_DispatchThreadID)
         }
         if (reach < _MaxDist) occluded += weight * (_BinaryHit > .5 ? 1 : 1 - reach / _MaxDist);
     }
-    _AOCounters[id.x] += float2(occluded, total);
+    _AOCounters[index] += float2(occluded, total);
 }
 
 [numthreads(64, 1, 1)]
