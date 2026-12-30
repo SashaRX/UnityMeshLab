@@ -61,9 +61,21 @@ namespace SashaRX.MeshLab.Tests
         // A LODGroup of that many boxes side by side, one level, and the tab over it with its rows read.
         void Model(int count)
         {
+            ctx = new UvToolContext();
+            ShowNewModel(count);
+            tool = new CollisionMeshTool();
+            tool.OnActivate(ctx, null);
+            tool.ReadRowsWhenStale();
+            Undo.IncrementCurrentGroup();
+        }
+
+        // Another such model in the window's place of the one before; the tab hears of it by its refresh.
+        void ShowNewModel(int count)
+        {
             var root = new GameObject("Blocks");
             owned.Add(root);
-            ctx = new UvToolContext { LodGroup = root.AddComponent<LODGroup>() };
+            ctx.LodGroup = root.AddComponent<LODGroup>();
+            ctx.MeshEntries.Clear();
             for (int i = 0; i < count; i++)
             {
                 CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 2, out var positions, out var indices);
@@ -76,10 +88,15 @@ namespace SashaRX.MeshLab.Tests
                 node.AddComponent<MeshFilter>().sharedMesh = mesh;
                 ctx.MeshEntries.Add(new MeshEntry { renderer = node.AddComponent<MeshRenderer>(), originalMesh = mesh, include = true, lodIndex = 0 });
             }
-            tool = new CollisionMeshTool();
-            tool.OnActivate(ctx, null);
+        }
+
+        void ShowModel(LODGroup group, List<MeshEntry> entries)
+        {
+            ctx.LodGroup = group;
+            ctx.MeshEntries.Clear();
+            ctx.MeshEntries.AddRange(entries);
+            tool.OnRefresh();
             tool.ReadRowsWhenStale();
-            Undo.IncrementCurrentGroup();
         }
 
         GameObject Child(Transform parent, string name)
@@ -187,6 +204,53 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void TwoModelsInNoFbxFile_EachHaveTheirOwnPlanAndUndo()
+        {
+            Model(2);
+            var first = ctx.LodGroup;
+            var its = new List<MeshEntry>(ctx.MeshEntries);
+            tool.ApplyKind("Dynamic Prop");
+            Undo.IncrementCurrentGroup();
+            tool.EditPlan("a method", () => CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.None);
+
+            ShowNewModel(2);
+            tool.OnRefresh();
+            tool.ReadRowsWhenStale();
+            Assert.IsFalse(CollisionPlan.SetsAnything(tool.plan), "nothing was chosen for the second model");
+            Assert.AreEqual("", tool.CurrentKind());
+
+            UndoOfTheTab();
+            Assert.IsFalse(CollisionPlan.SetsAnything(tool.plan), "a step on the first model is no change of the second");
+
+            // A tool that makes the LODGroup anew leaves the object, and with it the plan.
+            var root = first.gameObject;
+            Object.DestroyImmediate(first);
+            ShowModel(root.AddComponent<LODGroup>(), its);
+            Assert.AreEqual("Dynamic Prop", tool.CurrentKind(), "the first model's plan is there again, a step back");
+            Assert.IsNull(CollisionPlan.Find(tool.plan, Block(1)));
+        }
+
+        [Test]
+        public void KeepExistingOnAModelInNoFbxFile_IsThatModelsAlone_AndIsNotWrittenDown()
+        {
+            Model(1);
+            tool.ApplyKind("Surface");
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            ReadRowsAgain();
+            tool.KeepExisting();
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.StayingInTheFile);
+
+            ShowNewModel(1);
+            Child(ctx.LodGroup.transform, "Block0_COL");
+            tool.OnRefresh();
+            tool.ReadRowsWhenStale();
+            tool.ApplyKind("Surface");   // the way is the first model's own
+            CollectionAssert.AreEqual(new[] { "Block0_COL" }, tool.LeavingWithTheSave(), "nobody asked to keep the second model's");
+            StringAssert.DoesNotContain("scene:", EditorPrefs.GetString(MeshLabWindowPreferences.Key("collision_mesh"), ""),
+                "the object's number is another object's in the next session");
+        }
+
+        [Test]
         public void AKindLeavesTheRowsBelowAsTheyWere()
         {
             Model(2);
@@ -243,7 +307,7 @@ namespace SashaRX.MeshLab.Tests
             // And back: the first one's plan is the shown model's again.
             var plans = (Dictionary<string, CollisionPlan.Model>)typeof(CollisionMeshTool).GetField("sessionPlans", Private).GetValue(tool);
             Assert.AreSame(ground, plans["Assets/Ground.fbx"]);
-            plans[""] = ground;
+            plans[(string)planModel.GetValue(tool)] = ground;
             planModel.SetValue(tool, "Assets/Chair.fbx");
             ReadRowsAgain();
             Assert.AreEqual(0, Way);

@@ -140,6 +140,82 @@ namespace SashaRX.MeshLab.Tests
 
         [TestCase(false)]
         [TestCase(true)]
+        public void CheapStampsIncludeSubmeshTopologyAndBaseVertex(bool changeBaseVertex)
+        {
+            var mesh = new Mesh();
+            owned.Add(mesh);
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward,
+                Vector3.one, Vector3.right * 2, Vector3.up * 2, Vector3.forward * 2 };
+            var indices = new[] { 0, 1, 2, 0, 2, 3, 0, 3, 1, 1, 3, 2 };
+            mesh.SetIndices(indices, MeshTopology.Triangles, 0, false);
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            var cache = new LodSourceCache();
+            var first = cache.Source(mesh);
+            string stamp = LodSourceCache.Stamp(mesh);
+            ulong hash = LodSourceCache.StampHash(mesh, 17);
+            int dirty = UnityEditor.EditorUtility.GetDirtyCount(mesh);
+            mesh.SetIndices(indices, changeBaseVertex ? MeshTopology.Triangles : MeshTopology.Quads, 0, false,
+                baseVertex: changeBaseVertex ? 4 : 0);
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            Assert.AreEqual(dirty, UnityEditor.EditorUtility.GetDirtyCount(mesh));
+            Assert.AreNotEqual(stamp, LodSourceCache.Stamp(mesh));
+            Assert.AreNotEqual(hash, LodSourceCache.StampHash(mesh, 17));
+            Assert.AreNotSame(first, cache.Source(mesh));
+            Assert.AreEqual(2, cache.Reads);
+            Assert.IsNull(CollisionMeshBuilder.ReadSource(mesh, out _, out var faces));
+            Assert.AreEqual(changeBaseVertex ? 12 : 18, faces.Length);
+        }
+
+        [Test]
+        public void CheapStampsIncludeTheActiveIndexRange()
+        {
+            var mesh = new Mesh();
+            owned.Add(mesh);
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            var bounds = mesh.bounds;
+            var flags = UnityEngine.Rendering.MeshUpdateFlags.DontRecalculateBounds;
+            mesh.SetSubMesh(0, new UnityEngine.Rendering.SubMeshDescriptor(0, 3), flags);
+            mesh.bounds = bounds;
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            string stamp = LodSourceCache.Stamp(mesh);
+            ulong hash = LodSourceCache.StampHash(mesh, 17);
+            int dirty = UnityEditor.EditorUtility.GetDirtyCount(mesh);
+            mesh.SetSubMesh(0, new UnityEngine.Rendering.SubMeshDescriptor(3, 3), flags);
+            mesh.bounds = bounds;
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            Assert.AreEqual(dirty, UnityEditor.EditorUtility.GetDirtyCount(mesh));
+            Assert.AreNotEqual(stamp, LodSourceCache.Stamp(mesh));
+            Assert.AreNotEqual(hash, LodSourceCache.StampHash(mesh, 17));
+        }
+
+        [Test]
+        public void AStampIsNotAContentFingerprint_ExplicitClearReadsUnmarkedEdits()
+        {
+            var mesh = new Mesh();
+            owned.Add(mesh);
+            mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward };
+            mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
+            var bounds = mesh.bounds;
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            string stamp = LodSourceCache.Stamp(mesh);
+            ulong hash = LodSourceCache.StampHash(mesh, 17);
+            var cache = new LodSourceCache();
+            var before = cache.Source(mesh);
+            var moved = mesh.vertices;
+            moved[0] = Vector3.one * .1f;
+            mesh.vertices = moved;
+            mesh.bounds = bounds;
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            Assert.AreEqual(stamp, LodSourceCache.Stamp(mesh));
+            Assert.AreEqual(hash, LodSourceCache.StampHash(mesh, 17));
+            cache.Clear();
+            Assert.AreNotSame(before, cache.Source(mesh));
+            Assert.AreEqual(2, cache.Reads);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
         public void SourcesReducedSideBySideGetTheLevelsEachGetsAlone(bool kept)
         {
             RequireNative();

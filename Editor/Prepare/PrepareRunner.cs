@@ -525,7 +525,7 @@ namespace SashaRX.MeshLab
                 try
                 {
                     // Each kept as it ends: an error in one leaves what the ones before it changed in the object, and the result says so.
-                    foreach (var step in left) done.AddRange(Pass(context, new[] { step }, true));
+                    foreach (var step in left) Pass(context, new[] { step }, true, done);
                 }
                 finally { Undo.CollapseUndoOperations(group); }
                 Over(new PrepareResult(context.Target, Ordered(steps, done), true));
@@ -569,7 +569,7 @@ namespace SashaRX.MeshLab
             var results = steps.Select(s => done.FirstOrDefault(r => r.Step == s) ?? LeftOut(target, s, StoppedEarly)).ToList();
             // Of the hierarchy's steps only a scene object's are among these: a prefab stopped on the way is not saved.
             string where = done.Any(r => r.Changes && !(r.Step is IImporterStep)) ? "" : " in the model";
-            string changed = HasChanges(done) ? $"; what the steps before it changed{where} stays" : "";
+            string changed = HasChanges(done) ? $"; what was changed{where} by then stays" : "";
             return NotSaved(new PrepareResult(target, results, true), StoppedEarly + changed);
         }
 
@@ -615,19 +615,30 @@ namespace SashaRX.MeshLab
 
         static bool HasChanges(IEnumerable<PrepareStepResult> results) => results.Any(r => r.Changes);
 
-        static List<PrepareStepResult> Pass(PrepareContext context, IReadOnlyList<IPrepareStep> steps, bool apply)
+        // The steps' plans, or their changes made, added to the results given. A step that ends in an error is among them
+        // when it had changed something by then: that stays in the object.
+        static List<PrepareStepResult> Pass(PrepareContext context, IReadOnlyList<IPrepareStep> steps, bool apply, List<PrepareStepResult> results = null)
         {
-            var results = new List<PrepareStepResult>(steps.Count);
+            results ??= new List<PrepareStepResult>(steps.Count);
             foreach (var step in steps)
             {
                 var report = new PrepareReport(context.Target.Display);
                 string skipped = step.SkipReason(context);
-                if (skipped == null)
+                bool ended = false;
+                try
                 {
-                    if (apply) step.Apply(context, report);
-                    else step.Plan(context, report);
+                    if (skipped == null)
+                    {
+                        if (apply) step.Apply(context, report);
+                        else step.Plan(context, report);
+                    }
+                    ended = true;
                 }
-                results.Add(new PrepareStepResult(step, skipped, report, made: apply));
+                finally
+                {
+                    var result = new PrepareStepResult(step, skipped, report, made: apply);
+                    if (ended || result.Changes) results.Add(result);
+                }
             }
             // Preset and Materials both change the importer: one import for the two.
             if (apply) context.ImportPending();

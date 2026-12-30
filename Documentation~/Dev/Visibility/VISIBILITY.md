@@ -136,8 +136,8 @@ opened anew ends it. A reload of the scripts waits up to 60 s for the file.
 
 Reading where the player walks takes seconds to minutes on a large level, so it is read once and kept in memory and,
 for saved scenes, in up to 12 files under `Library/`: by the live places, and by a run that had to read it, unless the
-scenes changed there meanwhile. Memory holds as many, and no more than 8 million vertices together; what was longest not
-asked for goes first.
+scenes changed there meanwhile. Memory holds as many, and no more than 8 million vertices together (the last one asked for
+stays also when it alone is larger); what was longest not asked for goes first.
 
 - Only an edit that touches it drops it: a collider, a NavMesh or A* component, a renderer that reaches past the
   region built over. A mesh swapped for a working copy, a light or a script does not.

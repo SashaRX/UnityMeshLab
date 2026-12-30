@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -8,6 +9,26 @@ namespace SashaRX.MeshLab.Tests
     /// <summary>A part that is not closed made closed before it is decomposed; corners joined by position alone.</summary>
     public class CollisionOpenRepairTests
     {
+        [Test]
+        public void AKeptRepairStillHonoursCancellation()
+        {
+            CollisionOpenRepair.ForgetRepairs();
+            try
+            {
+                Wall(true, out var positions, out var indices);
+                var first = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+                Assert.AreEqual(CollisionOpenRepair.Outcome.Closed, first.outcome);
+                using var cancel = new CancellationTokenSource();
+                cancel.Cancel();
+                Assert.Throws<System.OperationCanceledException>(() =>
+                    CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f, cancel: cancel.Token));
+                var next = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f);
+                CollectionAssert.AreEqual(first.positions, next.positions);
+                CollectionAssert.AreEqual(first.indices, next.indices);
+            }
+            finally { CollisionOpenRepair.ForgetRepairs(); }
+        }
+
         // A wall 4 wide, 3 high, 0.2 thick with a doorway 1 wide and 2 high from its bottom edge,
         // wound outwards; withUnderside false leaves out the two faces it stands on, as a barrier
         // modelled without its underside. Every face has its own corners, as a model splits them.
@@ -187,6 +208,23 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0, CollisionOpenRepair.Thickness(repaired.positions, repaired.indices), 1e-6f);
         }
 
+        // A part's thickness decides whether a tube keeps its section: far from the model's pivot it is the same tube.
+        [Test]
+        public void AThinTubeFarFromTheOriginIsAsThickAsAtIt()
+        {
+            var points = new List<Vector3>();
+            var indices = new List<int>();
+            CollisionTestShapes.AddTube(points, indices, new[] { Vector2.zero, Vector2.right }, .01f, 12);
+            float near = CollisionOpenRepair.Thickness(points.ToArray(), indices.ToArray());
+            Assert.That(near, Is.EqualTo(.0096f).Within(.0003f), "nearly the tube's radius");
+            foreach (var place in new[] { new Vector3(20, 0, 0), new Vector3(100, 100, 100) })
+            {
+                var moved = points.ConvertAll(p => p + place).ToArray();
+                Assert.That(CollisionOpenRepair.Thickness(moved, indices.ToArray()), Is.EqualTo(near).Within(near * .02f), $"at {place}");
+                Assert.That(CollisionOpenRepair.OpenThickness(moved, indices.ToArray()), Is.EqualTo(near).Within(near * .02f), $"open, at {place}");
+            }
+        }
+
         [Test]
         public void EachPieceTakesItsOwnBranch()
         {
@@ -216,6 +254,46 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0, repaired.pieces.capped);
             Assert.AreEqual(1, repaired.pieces.open);
             Assert.AreEqual("a flat cap would cut another piece", repaired.reason);
+        }
+
+        [Test]
+        public void OfManyPiecesOnlyTheOnesACapWouldCutStayOpen()
+        {
+            var positions = new List<Vector3>();
+            var indices = new List<int>();
+            void Add(Vector3 size, Vector3 at, bool open)
+            {
+                CollisionTestShapes.GridBox(size, 1, out var points, out var faces);
+                int start = positions.Count;
+                positions.AddRange(points.Select(p => p + at));
+                for (int t = 0; t < faces.Length; t += 3)
+                    if (!open || Enumerable.Range(0, 3).Any(k => points[faces[t + k]].y > 0))
+                        indices.AddRange(new[] { faces[t] + start, faces[t + 1] + start, faces[t + 2] + start });
+            }
+            // Twelve boxes without an underside; through the missing underside of every third stands a peg.
+            for (int i = 0; i < 12; i++) Add(Vector3.one, new Vector3(i * 1.5f, .5f, 0), true);
+            for (int i = 0; i < 12; i += 3) Add(new Vector3(.2f, .4f, .2f), new Vector3(i * 1.5f, 0, 0), false);
+            var repaired = CollisionOpenRepair.Repair(positions.ToArray(), indices.ToArray(), CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
+            Assert.AreEqual(4, repaired.pieces.closed, "The pegs.");
+            Assert.AreEqual(8, repaired.pieces.capped, repaired.reason);
+            Assert.AreEqual(4, repaired.pieces.open);
+            for (int t = 0; t < repaired.indices.Length; t += 3)
+            {
+                var corners = Enumerable.Range(0, 3).Select(k => repaired.positions[repaired.indices[t + k]]).ToArray();
+                if (corners.All(c => Mathf.Abs(c.y) < 1e-6f)) Assert.AreNotEqual(0, Mathf.RoundToInt(corners.Min(c => c.x + .5f) / 1.5f) % 3, "No cap over a peg.");
+            }
+        }
+
+        [Test]
+        public void ACancelEndsTheRepairInsteadOfAMeshLeftOpen()
+        {
+            CollisionOpenRepair.ForgetRepairs();
+            Wall(false, out var positions, out var indices);
+            using var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            foreach (var mode in new[] { CollisionMeshBuilder.OpenMeshes.CloseHoles, CollisionMeshBuilder.OpenMeshes.Remesh })
+                Assert.Throws<System.OperationCanceledException>(() => CollisionOpenRepair.Repair(positions, indices, mode, .5f, cancel: cancel.Token));
+            Assert.AreEqual(CollisionOpenRepair.Outcome.Capped, CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, .5f).outcome);
         }
 
         [Test]

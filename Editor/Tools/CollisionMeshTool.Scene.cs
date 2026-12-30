@@ -182,6 +182,8 @@ namespace SashaRX.MeshLab
 
         // ── The result as the views draw it ──
 
+        // The collision meshes as surfaces: copies, since the normals they are lit by are no part of a collider. Made when
+        // the collision alone is first on screen, which the views do not start on.
         void EnsurePreviewMeshes()
         {
             if (previewMeshes.Count == generatedMeshes.Count) return;
@@ -191,8 +193,6 @@ namespace SashaRX.MeshLab
                 copy.hideFlags = HideFlags.HideAndDontSave;
                 copy.RecalculateNormals();
                 previewMeshes.Add(copy);
-                previewVertices.Add(mesh.vertices);
-                previewEdges.Add(MeshViewport3D.EdgeIndices(mesh).ToArray());
             }
         }
 
@@ -209,7 +209,6 @@ namespace SashaRX.MeshLab
             // are of the plan before, and the window's own choice of level and group is not what the parts are made of.
             bool previewed = PreviewShown;
             if (generatedMeshes.Count == 0 && !previewed) return false;
-            EnsurePreviewMeshes();
             if (previewSource || previewed)
             {
                 // The level the hub's LOD row shows (the source LOD by default), so the row switches this view too.
@@ -221,6 +220,7 @@ namespace SashaRX.MeshLab
             }
             else
             {
+                EnsurePreviewMeshes();
                 int i = 0;
                 foreach (var result in lastResults)
                     for (int h = 0; h < result.hullCount; ++h, ++i)
@@ -269,13 +269,11 @@ namespace SashaRX.MeshLab
             if (ModelObject == null || Event.current.type != EventType.Repaint) return;
             DrawPickedElementInScene();
             if (DrawPiecesInScene()) return;
-            if (generatedMeshes.Count == 0) return;
-            EnsurePreviewMeshes();
             int i = 0;
             foreach (var result in lastResults)
-                for (int h = 0; h < result.hullCount; ++h, ++i)
+                for (int h = 0; h < result.hullCount && i < resultLines.Count; ++h, ++i)
                     using (new Handles.DrawingScope(UvCanvasView.pal[i % UvCanvasView.pal.Length], SourceMatrix(result)))
-                        Handles.DrawLines(previewVertices[i], previewEdges[i]);
+                        Handles.DrawLines(resultLines[i]);
         }
 
         // ── Toolbar ──

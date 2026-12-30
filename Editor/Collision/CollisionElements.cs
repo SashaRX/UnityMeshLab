@@ -21,12 +21,11 @@ namespace SashaRX.MeshLab
             internal int[] triangles;
             internal Vector3[] min, max;
             internal float[] area;
+            /// <summary>The triangles element by element, in their own order within one, and where each element's begin (one more than the elements).</summary>
+            internal int[] ordered, first;
 
             /// <summary>Whether the element has a surface: one of faces without area (a leftover of the modelling) can be no part.</summary>
             internal bool HasSurface(int element) => area[element] > 0f;
-
-            /// <summary>The element's size: its box's diagonal.</summary>
-            internal float Size(int element) => (max[element] - min[element]).magnitude;
         }
 
         internal static Found Find(Vector3[] positions, int[] indices)
@@ -73,6 +72,13 @@ namespace SashaRX.MeshLab
             found.min = min.ToArray();
             found.max = max.ToArray();
             found.area = area.ToArray();
+            // Taking one element apart then walks its own triangles, not all of the mesh's: a kit of thousands of
+            // loose pieces is taken apart in one pass.
+            found.first = new int[found.count + 1];
+            for (int e = 0; e < found.count; e++) found.first[e + 1] = found.first[e] + triangles[e];
+            found.ordered = new int[faces];
+            var next = (int[])found.first.Clone();
+            for (int t = 0; t < faces; t++) found.ordered[next[found.ofTriangle[t]]++] = t;
             return found;
         }
 
@@ -82,8 +88,7 @@ namespace SashaRX.MeshLab
             var remap = new Dictionary<int, int>();
             var own = new List<Vector3>();
             var list = new List<int>(found.triangles[element] * 3);
-            for (int t = 0; t < found.ofTriangle.Length; t++)
-                if (found.ofTriangle[t] == element) Add(positions, indices, t, remap, own, list);
+            for (int i = found.first[element]; i < found.first[element + 1]; i++) Add(positions, indices, found.ordered[i], remap, own, list);
             points = own.ToArray();
             faces = list.ToArray();
         }

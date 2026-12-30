@@ -501,6 +501,52 @@ namespace SashaRX.MeshLab
             }
         }
 
+        /// <summary>
+        /// The positions of a mesh and the corners of its triangles, a quad as two, one submesh after another, each read
+        /// once: all a caller needs that looks at the surface alone. With Read/Write off they come from the editor's snapshot,
+        /// with no copy of the mesh made for them (<see cref="Readable"/> takes every attribute); refused as there when
+        /// it gives none. Main thread.
+        /// </summary>
+        internal static void Triangles(Mesh mesh, out Vector3[] positions, out int[] corners)
+        {
+            if (mesh.isReadable)
+            {
+                positions = mesh.vertices;
+                corners = Joined(mesh.subMeshCount, submesh => MeshFaces.Triangles(mesh, submesh));
+                return;
+            }
+            try
+            {
+                using var snapshot = MeshUtility.AcquireReadOnlyMeshData(mesh);
+                if (snapshot.Length != 1) throw new MeshDataUnavailableException("MeshData snapshot is incomplete.");
+                var data = snapshot[0];
+                ValidateMeshData(mesh, data);
+                positions = ReadVertices(data, mesh.vertexCount);
+                corners = Joined(mesh.subMeshCount, submesh => MeshFaces.Triangles(ReadIndices(mesh, data, submesh), mesh.GetTopology(submesh)));
+            }
+            catch (Exception error) when (SnapshotUnavailable(error)) { throw Refused(mesh, error); }
+        }
+
+        static int[] Joined(int count, Func<int, int[]> submesh)
+        {
+            if (count == 1) return submesh(0);
+            var each = new int[count][];
+            int total = 0;
+            for (int s = 0; s < count; s++)
+            {
+                each[s] = submesh(s);
+                total += each[s].Length;
+            }
+            var joined = new int[total];
+            int at = 0;
+            foreach (var indices in each)
+            {
+                indices.CopyTo(joined, at);
+                at += indices.Length;
+            }
+            return joined;
+        }
+
         /// <summary>Whether the mesh is skinned or has blend shapes; Read/Write is not needed to tell.</summary>
         internal static bool IsDeformed(Mesh mesh) => mesh != null && (mesh.blendShapeCount > 0
             || mesh.HasVertexAttribute(VertexAttribute.BlendWeight) || mesh.HasVertexAttribute(VertexAttribute.BlendIndices));

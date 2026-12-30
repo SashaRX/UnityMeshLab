@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -15,12 +16,14 @@ namespace SashaRX.MeshLab
             var parts = new List<string>();
             while (node != null && node != root)
             {
+                var parent = node.parent;
+                string name = node.name;
                 int ordinal = 0;
-                if (node.parent != null)
-                    for (int i = 0; i < node.GetSiblingIndex(); i++)
-                        if (node.parent.GetChild(i).name == node.name) ordinal++;
-                parts.Add(PathPart(node.name, ordinal));
-                node = node.parent;
+                if (parent != null)
+                    for (int i = 0, index = node.GetSiblingIndex(); i < index; i++)
+                        if (parent.GetChild(i).name == name) ordinal++;
+                parts.Add(PathPart(name, ordinal));
+                node = parent;
             }
             if (node != root) return null;
             parts.Reverse();
@@ -35,17 +38,42 @@ namespace SashaRX.MeshLab
             var node = root;
             foreach (string part in path.Split('/'))
             {
+                // A bracket of the name itself is escaped: the only one opens the ordinal.
+                int mark = part.IndexOf('[');
+                if (mark < 0) return null;
+                string name = part.Substring(0, mark), ordinal = part.Substring(mark);
                 Transform next = null;
                 for (int i = 0, seen = 0; i < node.childCount && next == null; i++)
                 {
                     var child = node.GetChild(i);
-                    if (PathPart(child.name, seen) == part) next = child;
-                    else if (part.StartsWith(System.Uri.EscapeDataString(child.name) + "[", System.StringComparison.Ordinal)) seen++;
+                    if (System.Uri.EscapeDataString(child.name) != name) continue;
+                    if (ordinal == $"[{seen}]") next = child;
+                    else seen++;
                 }
                 if (next == null) return null;
                 node = next;
             }
             return node;
+        }
+
+        /// <summary>
+        /// <see cref="RelativePath"/> and <see cref="Find"/> for a look at many nodes: a hierarchy is walked once, the first
+        /// time a node of it is asked about. Of one pass and never kept past it, since the hierarchy changes after.
+        /// </summary>
+        internal sealed class Paths
+        {
+            readonly Dictionary<Transform, HierarchyPaths<Transform>> below = new Dictionary<Transform, HierarchyPaths<Transform>>();
+
+            internal string Of(Transform root, Transform node) => root != null && node != null ? Below(root).PathOf(node) : null;
+
+            internal Transform At(Transform root, string path) => root != null ? Below(root).Find(path) : null;
+
+            HierarchyPaths<Transform> Below(Transform root)
+            {
+                if (!below.TryGetValue(root, out var paths))
+                    below[root] = paths = new HierarchyPaths<Transform>(root, node => node.name, node => node.Cast<Transform>());
+                return paths;
+            }
         }
 
         internal static string PathPart(string name, int ordinal)

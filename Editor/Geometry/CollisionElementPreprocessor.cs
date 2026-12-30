@@ -18,24 +18,25 @@ namespace SashaRX.MeshLab
 
 
         internal static RemeshNative.IndexedMesh Prepare(Vector3[] positions, List<int> indices,
-            CollisionMeshBuilder.ConvexDecompSettings settings, out CollisionMeshBuilder.ElementReport report) =>
+            CollisionMeshBuilder.ConvexDecompSettings settings, out CollisionMeshBuilder.ElementReport report, CancellationToken cancel) =>
             PrepareCore(Compact(positions, indices), settings, out report,
-                input => RemeshAndDecimate(input, settings), input => Decimate(input, settings));
+                input => RemeshAndDecimate(input, settings, cancel), input => Decimate(input, settings, cancel), cancel);
 
         internal static RemeshNative.IndexedMesh PrepareCore(RemeshNative.IndexedMesh source,
             CollisionMeshBuilder.ConvexDecompSettings settings, out CollisionMeshBuilder.ElementReport report,
             Func<RemeshNative.IndexedMesh, RemeshNative.IndexedMesh> remesh,
-            Func<RemeshNative.IndexedMesh, RemeshNative.IndexedMesh> decimate)
+            Func<RemeshNative.IndexedMesh, RemeshNative.IndexedMesh> decimate, CancellationToken cancel = default)
         {
+            cancel.ThrowIfCancellationRequested();
             var points = new List<Vector3>(new HashSet<Vector3>(source.positions, ExactVector3Comparer.Instance));
             var bounds = points.Count > 0
                 ? CollisionFrame.Bounds(points, CollisionFrame.Axes(source.positions, source.indices))
                 : MeshGeometry.PrincipalBounds(points);
-            var topology = RemeshTopology.Inspect(source.positions, source.indices, CancellationToken.None);
+            var topology = RemeshTopology.Inspect(source.positions, source.indices, cancel);
             bool closed = topology.Valid && topology.boundary.Count == 0;
             var size = bounds.Size;
             double boxVolume = (double)size.x * size.y * size.z;
-            float fill = closed && boxVolume > 0 ? Mathf.Clamp01((float)(Volume(source, bounds.origin) / boxVolume)) : -1f;
+            float fill = closed && boxVolume > 0 ? Mathf.Clamp01((float)(Math.Abs(MeshGeometry.SignedVolume(source.positions, source.indices, bounds.origin)) / boxVolume)) : -1f;
             var extents = new[] { size.x, size.y, size.z };
             Array.Sort(extents);
             report = new CollisionMeshBuilder.ElementReport {
@@ -146,16 +147,16 @@ namespace SashaRX.MeshLab
             return distance;
         }
 
-        static RemeshNative.IndexedMesh RemeshAndDecimate(RemeshNative.IndexedMesh source, CollisionMeshBuilder.ConvexDecompSettings s)
+        static RemeshNative.IndexedMesh RemeshAndDecimate(RemeshNative.IndexedMesh source, CollisionMeshBuilder.ConvexDecompSettings s, CancellationToken cancel)
         {
             RemeshNative.CheckAvailable();
             var options = Options(s);
-            var voxel = RemeshNative.Voxelize(source.positions, source.indices, options, CancellationToken.None);
-            return RemeshNative.Simplify(voxel, options, CancellationToken.None, out _);
+            var voxel = RemeshNative.Voxelize(source.positions, source.indices, options, cancel);
+            return RemeshNative.Simplify(voxel, options, cancel, out _);
         }
 
-        static RemeshNative.IndexedMesh Decimate(RemeshNative.IndexedMesh source, CollisionMeshBuilder.ConvexDecompSettings s) =>
-            RemeshNative.Simplify(source, Options(s), CancellationToken.None, out _);
+        static RemeshNative.IndexedMesh Decimate(RemeshNative.IndexedMesh source, CollisionMeshBuilder.ConvexDecompSettings s, CancellationToken cancel) =>
+            RemeshNative.Simplify(source, Options(s), cancel, out _);
 
         static RemeshSettings Options(CollisionMeshBuilder.ConvexDecompSettings s) => new RemeshSettings {
             voxelResolution = s.elementRemeshResolution, solve = true, shell = false, trimToSource = false,
@@ -165,36 +166,8 @@ namespace SashaRX.MeshLab
 
         static RemeshNative.IndexedMesh Compact(Vector3[] positions, List<int> indices)
         {
-            var remap = new Dictionary<int, int>();
-            var vertices = new List<Vector3>();
-            var triangles = new int[indices.Count];
-            for (int i = 0; i < indices.Count; i++)
-            {
-                int index = indices[i];
-                if (!remap.TryGetValue(index, out int slot))
-                {
-                    slot = vertices.Count;
-                    remap.Add(index, slot);
-                    vertices.Add(positions[index]);
-                }
-                triangles[i] = slot;
-            }
-            return new RemeshNative.IndexedMesh { positions = vertices.ToArray(), indices = triangles };
-        }
-
-        static double Volume(RemeshNative.IndexedMesh mesh, Vector3 origin)
-        {
-            double volume = 0;
-            for (int i = 0; i < mesh.indices.Length; i += 3)
-            {
-                var a = mesh.positions[mesh.indices[i]] - origin;
-                var b = mesh.positions[mesh.indices[i + 1]] - origin;
-                var c = mesh.positions[mesh.indices[i + 2]] - origin;
-                volume += (double)a.x * ((double)b.y * c.z - (double)b.z * c.y) +
-                    (double)a.y * ((double)b.z * c.x - (double)b.x * c.z) +
-                    (double)a.z * ((double)b.x * c.y - (double)b.y * c.x);
-            }
-            return Math.Abs(volume) / 6;
+            MeshGeometry.Submesh(positions, indices, out var own, out var triangles);
+            return new RemeshNative.IndexedMesh { positions = own, indices = triangles };
         }
 
         internal static RemeshNative.IndexedMesh Box(MeshGeometry.OrientedBounds bounds)

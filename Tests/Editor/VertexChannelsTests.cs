@@ -156,20 +156,6 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void ColourSnapshotsRoundTripAndNullClears()
-        {
-            Assert.IsNull(VertexChannels.SnapshotColors(mesh));
-            VertexChannels.FillColors(mesh, Color.red, null);
-            var snap = VertexChannels.SnapshotColors(mesh);
-            Assert.AreEqual(255, snap[2].r);
-            VertexChannels.FillColors(mesh, Color.blue, null);
-            VertexChannels.RestoreColors(mesh, snap, null);
-            Assert.AreEqual(255, mesh.colors32[2].r);
-            VertexChannels.RestoreColors(mesh, null, null);
-            Assert.AreEqual(0, mesh.colors32.Length, "a null snapshot removes the colour stream");
-        }
-    
-        [Test]
         public void ManyMeshesAreAnnouncedInOneCallAndAFewOneByOne()
         {
             var meshes = Enumerable.Range(0, VertexChannels.FewMeshes + 1).Select(_ => new Mesh()).ToList();

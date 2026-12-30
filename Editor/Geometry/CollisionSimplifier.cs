@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -74,28 +75,57 @@ namespace SashaRX.MeshLab
             return ratio;
         }
 
-        internal static Result Simplify(Vector3[] positions, int[] indices, Settings settings)
+        const string BadSettings = "Max error must be 0-100% of the size, the shape edge angle 0-180°, the triangle ratio 0-1, the triangles 0 or more";
+
+        internal static Result Simplify(Vector3[] positions, int[] indices, Settings settings, CancellationToken cancel = default) =>
+            ValidSettings(settings)
+                ? Reduce(Prepare(positions, indices, settings, cancel), settings.maxError)
+                : new Result { sourceTriangles = indices.Length / 3, error = BadSettings };
+
+        /// <summary>
+        /// A mesh made ready to be simplified: welded, what is open closed as the settings ask, its shape edges found. None
+        /// of it hangs on the error but a remesh, so a mesh prepared without one is reduced to any error, again and again.
+        /// </summary>
+        internal sealed class Prepared
         {
-            var result = new Result { sourceTriangles = indices.Length / 3 };
-            if (!ValidSettings(settings)) { result.error = "Max error must be 0-100% of the size, the shape edge angle 0-180°, the triangle ratio 0-1, the triangles 0 or more"; return result; }
+            internal Settings settings;
+            internal int sourceTriangles;
+            internal float diagonal;
+            internal CollisionOpenRepair.Repaired repair;
+            internal CollisionSurfaceRegions regions;
+        }
+
+        /// <param name="cancel">Looked at before each piece of the mesh that is repaired.</param>
+        internal static Prepared Prepare(Vector3[] positions, int[] indices, Settings settings, CancellationToken cancel = default)
+        {
             // A collider has no use for UVs or normals: corners are joined by position alone, degenerate and
             // repeated faces dropped, and a piece that is not closed closed first, so the simplification
             // works on a solid (a cap joins its flat neighbours; a border no longer pins its vertices).
             // One error budget for both: a remesh takes at most half of it, the simplification what is left.
             float diagonal = Diagonal(positions);
-            float budget = settings.maxError * diagonal;
-            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, 0, budget * .5f);
+            var repair = CollisionOpenRepair.Repair(positions, indices, settings.openMeshes, 0, settings.maxError * diagonal * .5f, cancel);
+            return new Prepared
+            {
+                settings = settings, sourceTriangles = indices.Length / 3, diagonal = diagonal, repair = repair,
+                regions = CollisionSurfaceRegions.Build(repair.positions, repair.indices, settings.featureAngle),
+            };
+        }
+
+        /// <summary>The prepared mesh within an error, a fraction of the source's diagonal: the one it was prepared at where a remesh was asked for.</summary>
+        internal static Result Reduce(Prepared prepared, float maxError)
+        {
+            var settings = prepared.settings;
+            var repair = prepared.repair;
             var welded = repair.positions;
-            var faces = repair.indices;
-            result.repair = repair.pieces;
-            result.repairedPositions = welded;
-            result.repairedIndices = faces;
-            var regions = CollisionSurfaceRegions.Build(welded, faces, settings.featureAngle);
-            result.shapeEdges = regions.shapeEdgeCount;
-            result.regions = regions.regionCount;
+            var regions = prepared.regions;
+            var result = new Result
+            {
+                sourceTriangles = prepared.sourceTriangles, repair = repair.pieces, repairedPositions = welded, repairedIndices = repair.indices,
+                shapeEdges = regions.shapeEdgeCount, regions = regions.regionCount,
+            };
             if (regions.indices.Length == 0) { result.error = "Mesh has no faces with area"; return result; }
 
-            float error = Mathf.Max(0, budget - repair.pieces.moved);
+            float error = Mathf.Max(0, maxError * prepared.diagonal - repair.pieces.moved);
             var output = new uint[regions.indices.Length];
             int code;
             uint outCount;
@@ -169,12 +199,7 @@ namespace SashaRX.MeshLab
         static byte[] PositionBytes(Vector3[] points)
         {
             var bytes = new byte[points.Length * 12];
-            for (int v = 0; v < points.Length; v++)
-            {
-                Buffer.BlockCopy(BitConverter.GetBytes(points[v].x), 0, bytes, v * 12, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(points[v].y), 0, bytes, v * 12 + 4, 4);
-                Buffer.BlockCopy(BitConverter.GetBytes(points[v].z), 0, bytes, v * 12 + 8, 4);
-            }
+            Buffer.BlockCopy(MeshSimplifier.PackPositions(points), 0, bytes, 0, bytes.Length);
             return bytes;
         }
 

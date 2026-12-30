@@ -1,10 +1,13 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.MeshLab.Tests
@@ -105,6 +108,7 @@ namespace SashaRX.MeshLab.Tests
                 var mesh = new Mesh { name = "Block" + i + "_LOD0" };
                 mesh.SetVertices(positions);
                 mesh.SetTriangles(indices, 0);
+                UnityEditor.EditorUtility.ClearDirty(mesh);
                 owned.Add(mesh);
                 var node = new GameObject("Block" + i + "_LOD0");
                 owned.Add(node);
@@ -231,6 +235,23 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(CollisionPlan.Target.Static, fresh.plan.target);
         }
 
+        [TestCase(0)] [TestCase(1)] [TestCase(2)]
+        public void AMeshNoCollisionCanBeMadeOf_SaysWhy(int mode)
+        {
+            Model(1);
+            var mesh = Ctx.MeshEntries[0].originalMesh;
+            var vertices = mesh.vertices;
+            vertices[3].y = float.NaN;
+            mesh.vertices = vertices;
+            SetMode(mode);
+            // The data is looked at on the worker, before anything is made of it.
+            RunToEnd(tool.GenerateJob());
+            Assert.IsEmpty(Generated);
+            Assert.AreEqual(1, Report.Count);
+            Assert.AreEqual(CollisionReport.Built.Failed, Report[0].built);
+            StringAssert.Contains("non-finite", Report[0].error);
+        }
+
         // ── Parts: each part by its row ──
 
         [Test]
@@ -302,6 +323,7 @@ namespace SashaRX.MeshLab.Tests
             var mesh = new Mesh { name = "Block0_LOD1" };
             mesh.SetVertices(positions);
             mesh.SetTriangles(indices, 0);
+            UnityEditor.EditorUtility.ClearDirty(mesh);
             owned.Add(mesh);
             var node = new GameObject("Block0_LOD1");
             owned.Add(node);
@@ -318,6 +340,18 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2f, size.x, .01f);
             Assert.AreEqual(1f, size.y, .01f);
             Assert.AreEqual(1f, size.z, .01f);
+
+            PreviewToEnd();
+            int reads = tool.PreviewMeshesRead;
+            EditWithoutChangingStamp(mesh);
+            tool.OnRefresh();
+            Assert.IsFalse(tool.PreviewCurrent);
+            PreviewToEnd();
+            Assert.AreEqual(reads + 1, tool.PreviewMeshesRead, "the plan reads LOD1, not the source level's mesh");
+            Assert.IsTrue((bool)typeof(CollisionMeshTool).GetProperty("PreviewShown", Private).GetValue(tool),
+                "the old generated result must not hide the preview of the changed LOD");
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1f, Generated[0].bounds.size.x, .01f);
         }
 
         // One mesh of three boxes apart along x (2 × 1 × 1, three units from each other): three elements.
@@ -680,6 +714,41 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsEmpty(tool.ShownMethods);
         }
 
+        // Drawing finds nothing out: the edges come from the job's worker, and the copies lit as surfaces are made when the
+        // collision alone is first looked at.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheEdgesComeWithTheResult_AndTheSurfacesWhenTheyAreLookedAt(bool convex)
+        {
+            Model(2);
+            SetMode(convex);
+            RunToEnd(tool.GenerateJob());
+            Assert.IsNotEmpty(Generated);
+            var lines = Field<List<Vector3[]>>("resultLines");
+            Assert.AreEqual(Generated.Count, lines.Count);
+            for (int i = 0; i < lines.Count; i++)
+            {
+                var points = Generated[i].vertices;
+                CollectionAssert.AreEqual(MeshViewport3D.EdgeIndices(Generated[i]).ConvertAll(corner => points[corner]), lines[i]);
+            }
+
+            var surfaces = Field<List<Mesh>>("previewMeshes");
+            var items = new List<MeshViewport3D.Item>();
+            Assert.IsTrue(tool.Get3DContent(items));
+            Assert.IsEmpty(surfaces, "the view shows the model with the edges over it");
+            typeof(CollisionMeshTool).GetField("previewSource", Private).SetValue(tool, false);
+            items.Clear();
+            Assert.IsTrue(tool.Get3DContent(items));
+            Assert.AreEqual(Generated.Count, surfaces.Count);
+            Assert.AreEqual(Generated.Count, items.Count);
+
+            tool.OnDeactivate();
+            Assert.IsEmpty(surfaces, "the tab left keeps no copies");
+            Assert.AreEqual(Generated.Count, lines.Count, "and finds no edges again when it is back");
+        }
+
+        T Field<T>(string name) => (T)typeof(CollisionMeshTool).GetField(name, Private).GetValue(tool);
+
         // The preview's steps, as the editor's update runs them, until it is of the plan as it stands.
         void PreviewToEnd()
         {
@@ -718,6 +787,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(built, CollisionMeshTool.PartsBuilt, "Generate builds nothing the preview built");
             Assert.AreEqual(reused + 2, CollisionMeshTool.PartsReused, "it reads the meshes again and finds both parts as built");
             Assert.AreEqual(2, Generated.Count);
+            Assert.IsNull(tool.PreviewOn(Block(0)), "Generate retires the preview snapshot it did not trust");
+            PreviewToEnd();
             Assert.AreEqual(tool.PreviewOn(Block(0)).resultTriangles, tool.MadeOn(Block(0)).resultTriangles, "the result is what the preview showed");
 
             // A mesh edited in place, with no word to the tab: Generate reads it and builds its part of what it is now.
@@ -750,6 +821,309 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ThePreviewReadsAMeshOnce_UntilTheMeshChanges()
+        {
+            Model(2);
+            Parts(CollisionPlan.Method.Hull);
+            PreviewToEnd();
+            Assert.AreEqual(2, tool.PreviewMeshesRead);
+
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Proxy;
+            PreviewToEnd();
+            Assert.AreEqual(2, tool.PreviewMeshesRead, "a change of the plan is no change of a mesh");
+            Assert.AreEqual(CollisionReport.Built.Proxy, tool.PreviewOn(Block(1)).built);
+
+            var edited = Ctx.MeshEntries[1].originalMesh;
+            edited.vertices = Array.ConvertAll(edited.vertices, point => point * 2);
+            edited.RecalculateBounds();
+            PreviewToEnd();
+            Assert.AreEqual(3, tool.PreviewMeshesRead, "the mesh edited is read again, the other not");
+
+            tool.OnRefresh();
+            CollisionPlan.Edit(tool.plan, Block(1)).method = CollisionPlan.Method.Hull;
+            PreviewToEnd();
+            Assert.AreEqual(5, tool.PreviewMeshesRead, "the window read its model again: so are the meshes, an edit in place may leave no other sign");
+        }
+
+        // The preview's key is a number over all the meshes: whatever a mesh's stamp tells apart, the number does.
+        // Clear the editor dirty mark around the edit to exercise the unchanged-stamp case on every Unity version.
+        static void EditWithoutChangingStamp(Mesh mesh)
+        {
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            string stamp = LodSourceCache.Stamp(mesh);
+            ulong hash = LodSourceCache.StampHash(mesh, 17);
+            var bounds = mesh.bounds;
+            mesh.vertices = Array.ConvertAll(mesh.vertices, point => Vector3.Scale(point, new Vector3(.5f, 1, 1)));
+            mesh.bounds = bounds;
+            UnityEditor.EditorUtility.ClearDirty(mesh);
+            Assert.AreEqual(stamp, LodSourceCache.Stamp(mesh), "the regression needs an edit invisible to the cheap stamp");
+            Assert.AreEqual(hash, LodSourceCache.StampHash(mesh, 17));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RefreshOrReactivationRebuildsAnUnmarkedEditWithoutAPlanChange(bool reactivate)
+        {
+            CollisionMeshTool.ForgetBuiltParts();
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            PreviewToEnd();
+            int built = CollisionMeshTool.PartsBuilt;
+            var context = Ctx;
+            if (reactivate) tool.OnDeactivate();
+            EditWithoutChangingStamp(context.MeshEntries[0].originalMesh);
+            if (!reactivate) Assert.IsTrue(tool.PreviewCurrent, "the edit alone is invisible to the current preview key");
+            if (reactivate) tool.OnActivate(context, null);
+            else tool.OnRefresh();
+            Assert.IsFalse(tool.PreviewCurrent);
+            Assert.IsNull(tool.PreviewOn(Block(0)), "the old preview is no longer advertised as current");
+            PreviewToEnd();
+            Assert.AreEqual(2, tool.PreviewMeshesRead);
+            Assert.AreEqual(built + 1, CollisionMeshTool.PartsBuilt, "the part uses the new geometry, not just a new key");
+        }
+
+        [Test]
+        public void GenerateAfterAnUnmarkedEditCannotLeaveTheOldReadForTheNextPreview()
+        {
+            CollisionMeshTool.ForgetBuiltParts();
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            PreviewToEnd();
+            var mesh = Ctx.MeshEntries[0].originalMesh;
+            EditWithoutChangingStamp(mesh);
+            RunToEnd(tool.GenerateJob());
+            Assert.AreEqual(1, Generated.Count);
+            float width = mesh.vertices.Max(point => point.x) - mesh.vertices.Min(point => point.x);
+            Assert.That(Generated[0].bounds.size.x, Is.EqualTo(width).Within(.0001f));
+            Assert.IsNull(tool.PreviewOn(Block(0)));
+            int built = CollisionMeshTool.PartsBuilt;
+            PreviewToEnd();
+            Assert.AreEqual(2, tool.PreviewMeshesRead);
+            Assert.AreEqual(built, CollisionMeshTool.PartsBuilt, "the fresh read reuses the part Generate just built");
+        }
+
+        [Test]
+        public void RefreshDuringAReadDiscardsTheOldSnapshot()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            tool.PreviewQuiet = 0;
+            typeof(CollisionMeshTool).GetField("partRowsStale", Private).SetValue(tool, false);
+            tool.PreviewStep();
+            Assert.IsTrue(tool.PreviewBusy);
+            EditWithoutChangingStamp(Ctx.MeshEntries[0].originalMesh);
+            tool.OnRefresh();
+            Assert.IsFalse(tool.PreviewBusy);
+            Assert.IsNull(tool.PreviewOn(Block(0)));
+            PreviewToEnd();
+            Assert.AreEqual(1, tool.PreviewMeshesRead, "the retired reader never supplies a snapshot");
+        }
+
+        [Test]
+        public void ACompletedWorkerForAnotherPlanIsNotPublished()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            tool.PreviewQuiet = 0;
+            typeof(CollisionMeshTool).GetField("partRowsStale", Private).SetValue(tool, false);
+            var clock = Stopwatch.StartNew();
+            while (Field<System.Threading.Tasks.Task>("previewTask") == null && clock.ElapsedMilliseconds < TimeoutMs)
+                tool.PreviewStep();
+            var pending = Field<System.Threading.Tasks.Task>("previewTask");
+            Assert.IsNotNull(pending);
+            Assert.IsTrue(SpinWait.SpinUntil(() => pending.IsCompleted, TimeoutMs));
+            Assert.IsFalse(pending.IsFaulted, pending.Exception?.ToString());
+            CollisionPlan.Edit(tool.plan, Block(0)).method = CollisionPlan.Method.Proxy;
+            tool.PreviewStep();
+            Assert.IsNull(tool.PreviewOn(Block(0)), "a completed old snapshot must not flash into the rows or the view");
+            PreviewToEnd();
+            Assert.AreEqual(CollisionReport.Built.Proxy, tool.PreviewOn(Block(0)).built);
+        }
+
+        [Test]
+        public void CancelledPreviewStaysStoppedUntilRefreshOrAPlanChange()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            tool.PreviewQuiet = 0;
+            typeof(CollisionMeshTool).GetField("partRowsStale", Private).SetValue(tool, false);
+            tool.PreviewStep();
+            Assert.IsTrue(tool.PreviewBusy);
+            ((IUvToolOwnWork)tool).StopOwnWork();
+            for (int step = 0; step < 3; step++) tool.PreviewStep();
+            Assert.IsFalse(tool.PreviewBusy);
+            Assert.IsNull(tool.PreviewOn(Block(0)));
+            tool.OnRefresh();
+            PreviewToEnd();
+            Assert.IsNotNull(tool.PreviewOn(Block(0)));
+        }
+
+        [Test]
+        public void MeshUndoAndRedoRefreshThePreview()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            var mesh = Ctx.MeshEntries[0].originalMesh;
+            var before = mesh.vertices;
+            PreviewToEnd();
+            // The hub forwards a mesh Undo to OnRefresh; settings Undo has its separate TakeUndo path.
+            UnityEditor.Undo.undoRedoPerformed += tool.OnRefresh;
+            UnityEditor.Undo.IncrementCurrentGroup();
+            try
+            {
+                UnityEditor.Undo.RegisterCompleteObjectUndo(mesh, "Collision preview test edit");
+                EditWithoutChangingStamp(mesh);
+                var after = mesh.vertices;
+                tool.OnRefresh();
+                PreviewToEnd();
+                UnityEditor.Undo.FlushUndoRecordObjects();
+                UnityEditor.Undo.PerformUndo();
+                CollectionAssert.AreEqual(before, mesh.vertices);
+                Assert.IsFalse(tool.PreviewCurrent);
+                PreviewToEnd();
+                UnityEditor.Undo.PerformRedo();
+                CollectionAssert.AreEqual(after, mesh.vertices);
+                Assert.IsFalse(tool.PreviewCurrent);
+                PreviewToEnd();
+                Assert.AreEqual(4, tool.PreviewMeshesRead);
+            }
+            finally
+            {
+                UnityEditor.Undo.undoRedoPerformed -= tool.OnRefresh;
+                UnityEditor.Undo.ClearUndo(mesh);
+            }
+        }
+
+        [Test]
+        public void OnlyAnImportOfTheModelsOwnMeshesDropsThePreview()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            string path = "Assets/CollisionPreview_" + Guid.NewGuid().ToString("N") + ".asset";
+            try
+            {
+                UnityEditor.AssetDatabase.CreateAsset(Ctx.MeshEntries[0].originalMesh, path);
+                PreviewToEnd();
+                ChangeWatch.AfterImports(new[] { "Assets/Another.fbx" }, new string[0]);
+                Assert.IsTrue(tool.PreviewCurrent, "another asset's import is not this model's");
+                ChangeWatch.AfterImports(new[] { path }, new string[0]);
+                Assert.IsFalse(tool.PreviewCurrent);
+                tool.OnDeactivate();
+                int before = Field<int>("refreshCount");
+                ChangeWatch.AfterImports(new[] { path }, new string[0]);
+                Assert.AreEqual(before, Field<int>("refreshCount"), "a tab that is left hears no imports");
+            }
+            finally { UnityEditor.AssetDatabase.DeleteAsset(path); }
+        }
+
+        [UnityTest]
+        public IEnumerator AssetReimportInvalidatesThePreviewThroughTheProjectEvent()
+        {
+            Model(1);
+            Parts(CollisionPlan.Method.Hull);
+            string path = "Assets/CollisionPreview_" + Guid.NewGuid().ToString("N") + ".asset";
+            var mesh = Ctx.MeshEntries[0].originalMesh;
+            try
+            {
+                UnityEditor.AssetDatabase.CreateAsset(mesh, path);
+                // Deliver the creation's event before the preview used by this regression.
+                yield return null;
+                PreviewToEnd();
+                int before = Field<int>("refreshCount");
+                EditWithoutChangingStamp(mesh);
+                UnityEditor.EditorUtility.SetDirty(mesh);
+                UnityEditor.AssetDatabase.SaveAssetIfDirty(mesh);
+                UnityEditor.AssetDatabase.ImportAsset(path, UnityEditor.ImportAssetOptions.ForceUpdate);
+                var clock = Stopwatch.StartNew();
+                while (Field<int>("refreshCount") == before && clock.ElapsedMilliseconds < TimeoutMs) yield return null;
+                Assert.Greater(Field<int>("refreshCount"), before, "the real project event must reach the active tab");
+                Assert.IsFalse(tool.PreviewCurrent);
+                PreviewToEnd();
+                Assert.AreEqual(2, tool.PreviewMeshesRead);
+            }
+            finally { UnityEditor.AssetDatabase.DeleteAsset(path); }
+        }
+
+        [Test]
+        public void AnEditOfAnyMesh_OrItsPlace_IsAnotherModelToThePreview()
+        {
+            Model(3);
+            Parts(CollisionPlan.Method.Hull);
+            // A mesh of another level is a part's mesh too, as a LOD.
+            Ctx.MeshEntries[2].lodIndex = 1;
+            PreviewToEnd();
+            Assert.IsTrue(tool.PreviewCurrent, "nothing changed between two looks");
+
+            void Changes(string what, Action change)
+            {
+                change();
+                Assert.IsFalse(tool.PreviewCurrent, what);
+                PreviewToEnd();
+            }
+            var mesh = Ctx.MeshEntries[2].originalMesh;
+            Changes("another size", () => mesh.bounds = new Bounds(mesh.bounds.center, mesh.bounds.size * 2));
+            Changes("another place of the bounds", () => mesh.bounds = new Bounds(mesh.bounds.center + Vector3.forward, mesh.bounds.size));
+            Changes("a triangle less", () => mesh.triangles = mesh.triangles.Take(mesh.triangles.Length - 3).ToArray());
+            Changes("marked changed", () => UnityEditor.EditorUtility.SetDirty(mesh));
+            Changes("a node moved", () => Ctx.MeshEntries[1].renderer.transform.localPosition += Vector3.up * .001f);
+            Changes("two meshes that changed places", () =>
+                (Ctx.MeshEntries[0].originalMesh, Ctx.MeshEntries[1].originalMesh) = (Ctx.MeshEntries[1].originalMesh, Ctx.MeshEntries[0].originalMesh));
+        }
+
+        [Test]
+        public void AGenerationCutShort_LeavesThePartsItHadBuilt()
+        {
+            ModelWithADenseBlock();
+            GenerateUntilAPartIsBuilt();
+            Assert.AreEqual(1, CollisionMeshTool.PartsKept, "the first part is kept while the second is being built");
+
+            int reused = CollisionMeshTool.PartsReused;
+            RunToEnd(tool.GenerateJob());
+            Assert.Greater(CollisionMeshTool.PartsReused, reused, "the next one takes the part that was done");
+            Assert.AreEqual(2, Generated.Count);
+        }
+
+        // A slider moved on and on cuts every run short: what the earlier ones built goes, as after runs that ended.
+        [Test]
+        public void GenerationsCutShortInARow_DoNotKeepEveryPartOfEach()
+        {
+            ModelWithADenseBlock();
+            for (int run = 0; run < 8; run++)
+            {
+                CollisionPlan.Edit(tool.plan, Block(0)).tolerance = .01f + .005f * run;
+                GenerateUntilAPartIsBuilt();
+            }
+            // One more than the runs a part is kept for: the last run's worker may still be on its way out.
+            Assert.LessOrEqual(CollisionMeshTool.PartsKept, CollisionPartCache<object>.KeptRuns + 1);
+        }
+
+        // Two blocks, the second of far more triangles: it is still being built when the first is done.
+        void ModelWithADenseBlock()
+        {
+            CollisionMeshTool.ForgetBuiltParts();
+            Model(2);
+            CollisionTestShapes.GridBox(new Vector3(2, 1, 1), 120, out var positions, out var indices);
+            var dense = Ctx.MeshEntries[1].originalMesh;
+            dense.Clear();
+            dense.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            dense.SetVertices(positions);
+            dense.SetTriangles(indices, 0);
+            Parts(CollisionPlan.Method.Proxy);
+        }
+
+        void GenerateUntilAPartIsBuilt()
+        {
+            int built = CollisionMeshTool.PartsBuilt, kept = CollisionMeshTool.PartsKept;
+            var job = tool.GenerateJob();
+            Assert.IsTrue(job.Start(pump: false));
+            while (job.IsRunning && CollisionMeshTool.PartsKept == kept) job.Advance();
+            Assert.Greater(CollisionMeshTool.PartsBuilt, built);
+            job.Cancel();
+            Pump(job);
+            Assert.IsEmpty(Generated, "a generation cancelled leaves no result");
+        }
+
+        [Test]
         public void WithoutAPreviewForThePlan_GenerateBuildsTheParts_AndAModelLeftGivesThePreviewUp()
         {
             CollisionMeshTool.ForgetBuiltParts();
@@ -763,8 +1137,11 @@ namespace SashaRX.MeshLab.Tests
             PreviewToEnd();
             Assert.IsNotNull(tool.PreviewOn(Block(0)));
             tool.OnRefresh();
-            Assert.IsNotNull(tool.PreviewOn(Block(0)), "the same meshes read again (an Undo elsewhere, a click on the model): what was made of them stays");
+            Assert.IsNull(tool.PreviewOn(Block(0)), "a refresh can hide an in-place edit even when the cheap stamp is unchanged");
             Assert.AreEqual(2, Generated.Count);
+            int afterGenerate = CollisionMeshTool.PartsBuilt;
+            PreviewToEnd();
+            Assert.AreEqual(afterGenerate, CollisionMeshTool.PartsBuilt, "unchanged geometry still reuses the built parts");
 
             var other = Object.Instantiate(Ctx.MeshEntries[0].originalMesh);
             owned.Add(other);

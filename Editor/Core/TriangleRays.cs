@@ -121,8 +121,7 @@ namespace SashaRX.MeshLab
             if (owner == null) return bvh.Raycast(origin, direction, maxDist);
             var hit = NativeRays.Intersect(scene, origin, direction, maxDist);
             GC.KeepAlive(owner);
-            if (hit.triangle < 0) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
-            return new TriangleBvh.RayHit { triangleIndex = hit.triangle, t = hit.distance, barycentric = new Vector3(1f - hit.u - hit.v, hit.u, hit.v) };
+            return RayHitOf(hit, maxDist);
         }
 
         /// <summary>The nearest point of any triangle within maxDist (no limit: float.MaxValue); triangleIndex -1 for none.</summary>
@@ -133,12 +132,7 @@ namespace SashaRX.MeshLab
             if (!(maxDist > 0f)) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist * maxDist };
             var near = NativeRays.Nearest(scene, point, maxDist >= float.MaxValue ? 0f : maxDist);
             GC.KeepAlive(owner);
-            // None found: the bound searched, as TriangleBvh answers it.
-            if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist >= float.MaxValue ? float.MaxValue : maxDist * maxDist };
-            int f = near.triangle * 3;
-            // The point and its weights as TriangleBvh works them out, on the triangle the plugin found.
-            var closest = TriangleBvh.ClosestPointOnTriangle(point, vertices[triangles[f]], vertices[triangles[f + 1]], vertices[triangles[f + 2]], out var bary);
-            return new TriangleBvh.HitResult { triangleIndex = near.triangle, point = closest, barycentric = bary, distSq = (closest - point).sqrMagnitude };
+            return NearOf(point, near, maxDist);
         }
 
         /// <summary>
@@ -152,8 +146,7 @@ namespace SashaRX.MeshLab
             if (allowed != null && allowed.Length < TriangleCount) allowed = Padded(allowed);
             var hit = NativeRays.Intersect(scene, origin, direction, maxDist, minDist, allowed);
             GC.KeepAlive(owner);
-            if (hit.triangle < 0) return new TriangleBvh.RayHit { triangleIndex = -1, t = maxDist };
-            return new TriangleBvh.RayHit { triangleIndex = hit.triangle, t = hit.distance, barycentric = new Vector3(1f - hit.u - hit.v, hit.u, hit.v) };
+            return RayHitOf(hit, maxDist);
         }
 
         /// <summary>The nearest point within maxDist among the triangles allowed takes (as Raycast's); triangleIndex -1 for none.</summary>
@@ -164,10 +157,7 @@ namespace SashaRX.MeshLab
             if (allowed != null && allowed.Length < TriangleCount) allowed = Padded(allowed);
             var near = NativeRays.Nearest(scene, point, maxDist >= float.MaxValue ? 0f : maxDist, allowed);
             GC.KeepAlive(owner);
-            if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist >= float.MaxValue ? float.MaxValue : maxDist * maxDist };
-            int f = near.triangle * 3;
-            var closest = TriangleBvh.ClosestPointOnTriangle(point, vertices[triangles[f]], vertices[triangles[f + 1]], vertices[triangles[f + 2]], out var bary);
-            return new TriangleBvh.HitResult { triangleIndex = near.triangle, point = closest, barycentric = bary, distSq = (closest - point).sqrMagnitude };
+            return NearOf(point, near, maxDist);
         }
 
         /// <summary>
@@ -285,8 +275,10 @@ namespace SashaRX.MeshLab
 
         TriangleBvh.HitResult NearOf(Vector3 point, NativeRays.Near near, float maxDist)
         {
+            // None found: the bound searched, as TriangleBvh answers it.
             if (near.triangle < 0) return new TriangleBvh.HitResult { triangleIndex = -1, distSq = maxDist >= float.MaxValue ? float.MaxValue : maxDist * maxDist };
             int f = near.triangle * 3;
+            // The point and its weights as TriangleBvh works them out, on the triangle the plugin found.
             var closest = TriangleBvh.ClosestPointOnTriangle(point, vertices[triangles[f]], vertices[triangles[f + 1]], vertices[triangles[f + 2]], out var bary);
             return new TriangleBvh.HitResult { triangleIndex = near.triangle, point = closest, barycentric = bary, distSq = (closest - point).sqrMagnitude };
         }

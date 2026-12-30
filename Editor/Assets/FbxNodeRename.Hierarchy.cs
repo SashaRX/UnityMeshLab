@@ -10,43 +10,6 @@ namespace SashaRX.MeshLab
 {
     internal static partial class FbxNodeRename
     {
-        // Paths are a snapshot of one hierarchy state. Count same-named siblings once per parent,
-        // rather than walking every node's ancestors and preceding siblings for every lookup.
-        // The same index is used for the imported draft and for the worker-owned SDK document.
-        internal sealed class HierarchyPaths<T> where T : class
-        {
-            readonly Dictionary<string, T> byPath = new Dictionary<string, T>(StringComparer.Ordinal);
-            readonly List<(T node, string path)> entries = new List<(T, string)>();
-            internal T Root { get; }
-            internal IReadOnlyList<(T node, string path)> Entries => entries;
-
-            internal HierarchyPaths(T root, Func<T, string> nameOf, Func<T, IEnumerable<T>> childrenOf)
-                : this(root, node => childrenOf(node).Select(child => (child, nameOf(child)))) { }
-
-            /// <summary>As above, each child with the name its path takes.</summary>
-            internal HierarchyPaths(T root, Func<T, IEnumerable<(T node, string name)>> childrenOf)
-            {
-                Root = root;
-                Visit(root, ".", childrenOf);
-            }
-
-            internal T Find(string path) => path != null && byPath.TryGetValue(path, out var node) ? node : null;
-
-            void Visit(T node, string path, Func<T, IEnumerable<(T node, string name)>> childrenOf)
-            {
-                byPath.Add(path, node);
-                entries.Add((node, path));
-                var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-                foreach (var (child, name) in childrenOf(node))
-                {
-                    seen.TryGetValue(name, out int ordinal);
-                    seen[name] = ordinal + 1;
-                    string part = CollisionHierarchyAnalyzer.PathPart(name, ordinal);
-                    Visit(child, path == "." ? part : string.Join("/", path, part), childrenOf);
-                }
-            }
-        }
-
         // Simulate the draft without changing any Unity object. Every surviving node keeps its
         // original identity even when a sibling is removed, an ancestor moves, or its path changes.
         internal sealed class HierarchyNode

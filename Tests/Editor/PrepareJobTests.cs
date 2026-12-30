@@ -250,16 +250,38 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(result.Steps[0].Skipped, result.ToString());
             Assert.IsTrue(result.Steps[0].Made, result.ToString());
             StringAssert.StartsWith("not applied", result.Steps[1].Skipped);
-            Assert.AreEqual("partly applied: the run was stopped before its end; what the steps before it changed stays", result.State());
+            Assert.AreEqual("partly applied: the run was stopped before its end; what was changed by then stays", result.State());
+        }
+
+        [Test]
+        public void AStepThatFailsAfterAChange_IsToldAsMade()
+        {
+            var record = new Record();
+            var results = new List<PrepareResult>();
+            var targets = new List<(PrepareTarget, PrepareChain)> { (Target("Bench"), new PrepareChain(null, "given",
+                new IPrepareStep[] { new Fails { changesFirst = true } })) };
+
+            using (var run = PrepareJob.Targets(targets, true, results.Add, (_, __) => record.made.Add("failed")))
+                while (run.MoveNext()) { /* each step does its work */ }
+
+            CollectionAssert.AreEqual(new[] { "failed" }, record.made);
+            var result = results.Single();
+            Assert.IsTrue(result.Steps[0].Made, result.ToString());
+            Assert.AreEqual("partly applied: the run was stopped before its end; what was changed by then stays", result.State());
         }
 
         sealed class Fails : IPrepareStep
         {
+            public bool changesFirst;
             public string Name => ColliderStep.StepName;
             public string Purpose => "";
             public string SkipReason(PrepareContext context) => null;
             public void Plan(PrepareContext context, PrepareReport report) => report.Add(PrepareLevel.Changed, "'Seat'", "Collider", "added");
-            public void Apply(PrepareContext context, PrepareReport report) => throw new InvalidOperationException("no such component");
+            public void Apply(PrepareContext context, PrepareReport report)
+            {
+                if (changesFirst) report.Add(PrepareLevel.Changed, "'Seat'", "Collider", "added");
+                throw new InvalidOperationException("no such component");
+            }
         }
 
         [Test]

@@ -77,6 +77,25 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        [TestCase(false)] [TestCase(true)]
+        public void TrianglesAreEverySubmeshesCorners_WithReadWriteOffToo(bool readWriteOff)
+        {
+            var mesh = new Mesh { name = "Two submeshes" };
+            try {
+                mesh.vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward, Vector3.one, Vector3.left };
+                mesh.subMeshCount = 2;
+                mesh.SetTriangles(new[] { 0, 1, 2 }, 0);
+                mesh.SetIndices(new[] { 0, 1, 2, 2, 1, 0 }, MeshTopology.Triangles, 1, calculateBounds: false, baseVertex: 3);
+                var vertices = mesh.vertices;
+                if (readWriteOff) mesh.UploadMeshData(true);
+                MeshAccess.Triangles(mesh, out var positions, out var corners);
+                CollectionAssert.AreEqual(vertices, positions);
+                CollectionAssert.AreEqual(new[] { 0, 1, 2, 3, 4, 5, 5, 4, 3 }, corners, "each index with its submesh's base vertex");
+                Assert.AreEqual(!readWriteOff, mesh.isReadable);
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
         static Mesh QuadTopology()
         {
             var m = new Mesh { name = "Q" };

@@ -10,6 +10,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using UnityEngine;
 using UnityEditor;
 
@@ -102,8 +103,9 @@ namespace SashaRX.MeshLab
         readonly List<CollisionReport.Node> lastReport = new List<CollisionReport.Node>();
         readonly List<Mesh> generatedMeshes = new List<Mesh>(); // kept alive for the FBX save and preview
         readonly List<Mesh> previewMeshes = new List<Mesh>(); // normals for surface preview only
-        readonly List<Vector3[]> previewVertices = new List<Vector3[]>();
-        readonly List<int[]> previewEdges = new List<int[]>();
+        // Each generated mesh's edges as pairs of points, for the Scene view: found by the job's worker, gone with the result.
+        // None for a result of parts, whose pieces have their own (shownPieces).
+        readonly List<Vector3[]> resultLines = new List<Vector3[]>();
         // The 3D view shows the model with its collision over it, or the collision alone. It starts on the model: a model
         // gone from the view once Generate is over reads as a model lost.
         bool previewSource = true;
@@ -134,10 +136,13 @@ namespace SashaRX.MeshLab
             ctx = Context;
             ReadPreferences();
             WatchSettings();
+            InvalidatePreview();
             existingStale = true;
             partRowsStale = true;
             previewHierarchy++;
             EditorApplication.hierarchyChanged += MarkExistingStale;
+            EditorApplication.projectChanged += OnProjectChanged;
+            ChangeWatch.Imported += OnImported;
             SelectionChanges(PickFromScene, true);
             Updates(EstimateStep, true);
             Updates(PreviewStep, true);
@@ -174,11 +179,14 @@ namespace SashaRX.MeshLab
         void StopWatching()
         {
             EditorApplication.hierarchyChanged -= MarkExistingStale;
+            EditorApplication.projectChanged -= OnProjectChanged;
+            ChangeWatch.Imported -= OnImported;
             SelectionChanges(PickFromScene, false);
             Updates(EstimateStep, false);
             Updates(PreviewStep, false);
             Updates(ResultStep, false);
             estimate.Stop();
+            meshesRead.Clear();
         }
 
         protected override void OnClosing()
@@ -196,16 +204,38 @@ namespace SashaRX.MeshLab
         // The window read its model again: another one, or this one after an Undo, an edit in another tab or a save.
         public override void OnRefresh()
         {
+            OnProjectChanged();
+            // Behind another tab the context may still be getting read.
+            if (IsActive || resultOf == null) CheckModel();
+            else Later(CheckModel);
+        }
+
+        // An asset import invalidates snapshots, but is not a completed refresh of the window's
+        // model. In particular an unrelated asset must not discard the generated collision.
+        void OnProjectChanged()
+        {
             estimate.SetSources(null, Array.Empty<(Mesh, string, float)>());
             estimateSourceKey = null;
+            // An edit in place may leave a mesh its stamp.
+            InvalidatePreview();
             refreshCount++;
             existingStale = true;
             partRowsStale = true;
             previewHierarchy++;
-            // Behind another tab this is called as the reading begins, before there is anything to compare: looked at
-            // once it is over, or when the tab is shown again.
-            if (IsActive || resultOf == null) CheckModel();
-            else Later(CheckModel);
+            Repaint();
+        }
+
+        // A file imported again where it stands is no change of the project to Unity: its meshes, the same objects with new
+        // contents, are told by the import itself.
+        void OnImported(List<string> paths)
+        {
+            if (ctx == null) return;
+            foreach (var entry in ctx.MeshEntries)
+                if (paths.Contains(AssetDatabase.GetAssetPath(entry.originalMesh)) || paths.Contains(AssetDatabase.GetAssetPath(entry.fbxMesh)))
+                {
+                    OnProjectChanged();
+                    return;
+                }
         }
 
         // The estimate of One Surface follows the model and the settings while the tab shows it and nothing runs.
@@ -245,8 +275,6 @@ namespace SashaRX.MeshLab
             foreach (var m in previewMeshes)
                 DestroyCachedMesh(m);
             previewMeshes.Clear();
-            previewVertices.Clear();
-            previewEdges.Clear();
         }
 
         void DestroyGeneratedMeshes()
@@ -255,6 +283,7 @@ namespace SashaRX.MeshLab
             foreach (var m in generatedMeshes)
                 DestroyCachedMesh(m);
             generatedMeshes.Clear();
+            resultLines.Clear();
             lastResults.Clear();
             lastReport.Clear();
             resultVersion++;
@@ -472,7 +501,7 @@ namespace SashaRX.MeshLab
                     return $"{ModeOptions[Array.IndexOf(ModeOrder, mode)].text} and its settings are kept for the whole project, on this computer, not with the model: " +
                         "every model you pick opens this way until you press another kind of object above.";
                 if (!CollisionPlan.SetsAnything(plan)) return null;
-                if (string.IsNullOrEmpty(planModel)) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
+                if (!PlanHasFile) return "What you choose for this model is gone when the window closes: it is in no FBX file.";
                 return planHasSidecar || PostprocessorDefineManager.IsEnabled()
                     ? "What you choose for this model is written beside its FBX (_uv2data.asset) when you save its collision, for everyone in the project. Until then it is on this computer only."
                     : "What you choose for this model is remembered on this computer only.";
@@ -481,7 +510,7 @@ namespace SashaRX.MeshLab
 
         // How to keep them for the whole team, where only this computer has them: in the line's tooltip, since nobody has to
         // decide that to make a collision.
-        string KeptHow => mode != CollisionMode.ConvexDecomposition && !string.IsNullOrEmpty(planModel) && !planHasSidecar && !PostprocessorDefineManager.IsEnabled()
+        string KeptHow => mode != CollisionMode.ConvexDecomposition && PlanHasFile && !planHasSidecar && !PostprocessorDefineManager.IsEnabled()
             ? "To keep it beside the FBX for everyone in the project, turn on Sidecar UV2 Mode in Project Settings ▸ Mesh Lab."
             : null;
 
@@ -834,6 +863,8 @@ namespace SashaRX.MeshLab
             internal string error;
             internal CollisionSimplifier.Result simplified;
             internal CollisionMeshBuilder.ConvexDecompResult convex;
+            // Of One Surface and Convex Pieces: the edges of each mesh made of it, in the meshes' order; null for one that failed.
+            internal List<Vector3[]> lines;
             internal CollisionProxy.Result proxy;
             internal CollisionConvex.Result shape;
             internal CollisionWrap.Result wrap;
@@ -893,7 +924,7 @@ namespace SashaRX.MeshLab
             {
                 // A preview under way is given up: the build below takes its turn. What a preview built is not taken
                 // on trust: the meshes are read again, and a part is found as built only by what is read now.
-                StopPreview();
+                InvalidatePreview();
                 sources = PartSources(out float modelSize);
                 var target = plan.target;
                 string planned = JsonUtility.ToJson(plan);
@@ -908,7 +939,11 @@ namespace SashaRX.MeshLab
                    // A part's joins, surfaces or shell can take seconds with nothing to report between them: no stall limit.
                    .OnWorker("Building the parts", worker => budget = BuildParts(sources, plannedCopy, target, modelSize, wrap, worker), stallSeconds: 0)
                    .InSlices("Making meshes", () => MakeParts(sources, made, infos, shown))
-                   .OnWorker("Measuring the fit", worker => MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker), stallSeconds: 0);
+                   .OnWorker("Measuring the fit", worker =>
+                   {
+                       FindEdges(shown, worker);
+                       MeasureHulls(sources, CollisionMeshBuilder.OpenMeshes.CloseHoles, worker);
+                   }, stallSeconds: 0);
                 job.Then((outcome, error) =>
                 {
                     Finish(outcome, error, keptAs, made, infos, sources);
@@ -946,6 +981,8 @@ namespace SashaRX.MeshLab
             {
                 Finish(outcome, error, keptAs, made, infos, sources);
                 if (outcome != UiJobOutcome.Done) return;
+                foreach (var source in sources)
+                    if (source.lines != null) resultLines.AddRange(source.lines);
                 RememberHandMade(sources);
                 RememberOtherLevels(sources);
                 madeWay = plannedWay;
@@ -963,10 +1000,11 @@ namespace SashaRX.MeshLab
         void MakeEachItsPart(List<Source> sources)
         {
             var root = ModelObject.transform;
-            var facts = KeepsExisting ? ReadFacts(root, sources) : null;
+            var paths = new CollisionHierarchyAnalyzer.Paths();
+            var facts = KeepsExisting ? ReadFacts(root, sources, new PartLevels(ctx.MeshEntries), paths) : null;
             foreach (var source in sources)
             {
-                string row = RowPath(root, source);
+                string row = RowPath(root, source, paths);
                 source.members = new List<PartMember> { MemberOf(root, source, row, NodeOf(root, source) ?? root) };
                 if (facts != null && facts[row].handMade) source.node.built = CollisionReport.Built.Kept;
             }
@@ -998,39 +1036,49 @@ namespace SashaRX.MeshLab
             {
                 var source = sources[i];
                 if (IsKept(source)) continue;
-                Mesh readable = null;
-                bool isCopy = false;
-                try
-                {
-                    source.sourceName = source.mesh.name;
-                    readable = MeshAccess.Readable(source.mesh, out isCopy);
-                    if (!CollisionMeshBuilder.ValidateSource(readable, out source.error)) continue;
-                    CollisionMeshBuilder.ExtractMeshData(readable, out source.positions, out source.indices);
-                }
-                finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
+                if (source.mesh != null) source.sourceName = source.mesh.name;
+                source.error = CollisionMeshBuilder.ReadSource(source.mesh, out source.positions, out source.indices);
                 yield return (i + 1f) / sources.Count;
             }
         }
 
-        // Worker: plain arrays only. A source is one piece of work; cancel is looked at between them.
-        static void SimplifyAll(List<Source> sources, CollisionSimplifier.Settings settings, UiJobWorker worker)
+        // Worker: whether there is a source to work on, its data looked at here rather than as it was read.
+        static bool IsSound(Source source)
         {
-            for (int i = 0; i < sources.Count; i++)
+            if (source.positions == null) return false;
+            source.error ??= CollisionMeshBuilder.SourceError(source.positions, source.indices);
+            return source.error == null;
+        }
+
+        // Worker: the sources beside each other on the cores, each writing only what is its own, so that one comes out as
+        // it would alone; the progress is the sources done. inTurn: one after another.
+        static void EachSource(List<Source> sources, UiJobWorker worker, Action<Source> work, bool inTurn = false)
+        {
+            int done = 0;
+            CollisionShapes.EachLong(Enumerable.Range(0, sources.Count), worker.Token, i =>
             {
                 worker.ThrowIfCancelled();
-                var source = sources[i];
-                worker.Report((float)i / sources.Count, source.meshName);
-                if (source.error != null || source.positions == null) continue;
-                var result = CollisionSimplifier.Simplify(source.positions, source.indices, settings);
-                source.simplified = result;
-                source.node.requestedError = settings.maxError * CollisionSimplifier.Diagonal(source.positions);
-                ReportRepair(source.node, result.repair);
-                // Measured against what was simplified: a cap over a missing underside is surface, not error.
-                if (result.ok)
-                    source.node.fit = CollisionFit.Measure(result.repairedPositions, result.repairedIndices, result.positions, result.indices, worker.Token);
-            }
+                worker.Report((float)Volatile.Read(ref done) / sources.Count, sources[i].meshName);
+                work(sources[i]);
+                Interlocked.Increment(ref done);
+            }, inTurn);
             worker.Report(1f);
         }
+
+        // Worker: plain arrays only. A source is one piece of work; cancel is looked at between them. A piece rebuilt as a
+        // solid fills the native voxel grid, large and not known to be safe from two threads: those go in turn.
+        static void SimplifyAll(List<Source> sources, CollisionSimplifier.Settings settings, UiJobWorker worker) => EachSource(sources, worker, source =>
+        {
+            if (!IsSound(source)) return;
+            var result = CollisionSimplifier.Simplify(source.positions, source.indices, settings, worker.Token);
+            source.simplified = result;
+            source.node.requestedError = settings.maxError * CollisionSimplifier.Diagonal(source.positions);
+            ReportRepair(source.node, result.repair);
+            // Measured against what was simplified: a cap over a missing underside is surface, not error.
+            if (!result.ok) return;
+            source.node.fit = CollisionFit.Measure(result.repairedPositions, result.repairedIndices, result.positions, result.indices, worker.Token);
+            source.lines = new List<Vector3[]> { EdgesOf(result.positions, result.indices, worker.Token) };
+        }, inTurn: settings.openMeshes == CollisionMeshBuilder.OpenMeshes.Remesh);
 
         static IEnumerator<float> MakeSimplified(List<Source> sources, List<Mesh> made, List<GeneratedCollisionInfo> infos)
         {
@@ -1046,13 +1094,13 @@ namespace SashaRX.MeshLab
                 {
                     node.built = CollisionReport.Built.Failed;
                     node.error = error ?? "No result";
-                    UvtLog.Warn($"Simplified collision failed for {source.mesh.name}: {node.error}");
+                    UvtLog.Warn($"Simplified collision failed for {source.meshName}: {node.error}");
                 }
                 else
                 {
                     node.built = CollisionReport.Built.Simplified;
                     node.resultTriangles = result.indices.Length / 3;
-                    made.Add(CollisionMeshBuilder.CreateMesh(source.mesh.name + "_collision", result.positions, result.indices));
+                    made.Add(CollisionMeshBuilder.CreateMesh(source.sourceName + "_collision", result.positions, result.indices));
                     infos.Add(new GeneratedCollisionInfo
                     {
                         meshName = source.meshName,
@@ -1095,11 +1143,11 @@ namespace SashaRX.MeshLab
             maxClosedGap = convexMaxClosedGap
         };
 
-        // CoACD and V-HACD are not known to run twice at once: a decomposition left behind by a cancel holds this until it
-        // ends, and the next job's waits for it on its worker.
+        // CoACD and V-HACD are not known to run twice at once: a decomposition left behind by a cancel holds this until its
+        // native call returns, and the next job's waits for it on its worker.
         static readonly object DecomposeGate = new object();
 
-        // Worker: plain arrays only. A source is one piece of work; cancel is looked at between them.
+        // Worker: plain arrays only. A cancel is looked at between the sources and between the native runs of one.
         static void DecomposeAll(List<Source> sources, CollisionMeshBuilder.ConvexDecompSettings settings, UiJobWorker worker)
         {
             for (int i = 0; i < sources.Count; i++)
@@ -1107,16 +1155,17 @@ namespace SashaRX.MeshLab
                 worker.ThrowIfCancelled();
                 var source = sources[i];
                 worker.Report((float)i / sources.Count, source.meshName);
-                if (source.error != null || source.positions == null) continue;
+                if (!IsSound(source)) continue;
                 bool taken = false;
                 try
                 {
                     // The wait for a run left behind stops at a cancel, and a run cancelled meanwhile does not start.
                     while (!(taken = System.Threading.Monitor.TryEnter(DecomposeGate, 100))) worker.ThrowIfCancelled();
                     worker.ThrowIfCancelled();
-                    source.convex = CollisionMeshBuilder.Decompose(source.sourceName, source.positions, source.indices, settings);
+                    source.convex = CollisionMeshBuilder.Decompose(source.sourceName, source.positions, source.indices, settings, worker.Token);
                 }
                 finally { if (taken) System.Threading.Monitor.Exit(DecomposeGate); }
+                if (source.convex.ok) source.lines = source.convex.pieces.ConvertAll(piece => EdgesOf(piece.positions, piece.indices, worker.Token));
             }
             worker.Report(1f);
         }
@@ -1138,7 +1187,7 @@ namespace SashaRX.MeshLab
                 {
                     source.node.built = CollisionReport.Built.Failed;
                     source.node.error = result.error;
-                    UvtLog.Warn($"Convex decomposition failed for {source.mesh.name}: {result.error}");
+                    UvtLog.Warn($"Convex decomposition failed for {source.meshName}: {result.error}");
                 }
                 else
                 {
@@ -1201,47 +1250,31 @@ namespace SashaRX.MeshLab
                     if (shape.kind == CollisionMeshBuilder.ShapeKind.Box) node.boxes++;
                     else if (shape.kind == CollisionMeshBuilder.ShapeKind.Projected) node.profiles++;
                 }
-            var positions = new List<Vector3>();
-            var indices = new List<int>();
-            foreach (var hull in result.hulls)
-            {
-                int offset = positions.Count;
-                positions.AddRange(hull.vertices);
-                foreach (int index in hull.triangles) indices.Add(index + offset);
-            }
-            node.resultTriangles = indices.Count / 3;
-            source.madePositions = positions.ToArray();
-            source.madeIndices = indices.ToArray();
+            Join(result.hulls.Select(hull => (hull.vertices, hull.triangles)), out source.madePositions, out source.madeIndices);
+            node.resultTriangles = source.madeIndices.Length / 3;
         }
 
         // Worker: the hulls against the model they were made from.
         // Closed holes are surface, not error: the hulls are measured against the model with its flat holes
         // capped (a remeshed piece against the model itself, so the remesh's own error shows).
-        static void MeasureHulls(List<Source> sources, CollisionMeshBuilder.OpenMeshes openMeshes, UiJobWorker worker)
+        static void MeasureHulls(List<Source> sources, CollisionMeshBuilder.OpenMeshes openMeshes, UiJobWorker worker) => EachSource(sources, worker, source =>
         {
-            for (int i = 0; i < sources.Count; i++)
+            if (source.madeIndices == null || source.positions == null) return;
+            Vector3[] model = source.positions;
+            int[] faces = source.indices;
+            if (openMeshes != CollisionMeshBuilder.OpenMeshes.Leave)
             {
-                worker.ThrowIfCancelled();
-                var source = sources[i];
-                worker.Report((float)i / sources.Count, source.meshName);
-                if (source.madeIndices == null || source.positions == null) continue;
-                Vector3[] model = source.positions;
-                int[] faces = source.indices;
-                if (openMeshes != CollisionMeshBuilder.OpenMeshes.Leave)
-                {
-                    var capped = CollisionOpenRepair.Repair(model, faces, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
-                    if (capped.pieces.capped > 0) { model = capped.positions; faces = capped.indices; }
-                }
-                source.node.fit = CollisionFit.Measure(model, faces, source.madePositions, source.madeIndices, worker.Token);
+                var capped = CollisionOpenRepair.Repair(model, faces, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0, cancel: worker.Token);
+                if (capped.pieces.capped > 0) { model = capped.positions; faces = capped.indices; }
             }
-            worker.Report(1f);
-        }
+            source.node.fit = CollisionFit.Measure(model, faces, source.madePositions, source.madeIndices, worker.Token);
+        });
 
         static void LogConvex(Source source, CollisionMeshBuilder.ConvexDecompResult result)
         {
-            string name = source.path ?? source.mesh.name;
+            string name = source.path ?? source.meshName;
             if (result.elementReports != null && result.elementReports.Count > 0)
-                UvtLog.Info($"Collision pieces for {source.mesh.name}: {ElementSummary(result.elementReports)}");
+                UvtLog.Info($"Collision pieces for {source.meshName}: {ElementSummary(result.elementReports)}");
             if (result.closedOpening > 0)
                 UvtLog.Warn($"Collision for {name}: a hull closes an opening of {result.closedOpening:0.###} model units, wider than the largest closed gap; {CollisionOpeningGuard.ClosedCause(result.closedAtHullLimit)}.");
             if (result.shapeReports != null) UvtLog.Info($"Collision shapes for {name}: {ShapeSummary(result.shapeReports)}");
@@ -1537,9 +1570,10 @@ namespace SashaRX.MeshLab
             out Dictionary<Transform, string> paths)
         {
             paths = new Dictionary<Transform, string>();
+            var model = new ImportedModel(prepared.model, ctx.MeshEntries, new CollisionHierarchyAnalyzer.Paths());
             foreach (var result in results)
             {
-                if (!TryResolveSidecarPath(prepared.model, prepared.fbxPath, result.sourceTransform, result.meshName, out var path))
+                if (!TryResolveSidecarPath(model, prepared.fbxPath, result.sourceTransform, result.meshName, out var path))
                 {
                     Refuse($"the mesh '{result.meshName}' was not found at its place in {System.IO.Path.GetFileName(prepared.fbxPath)}. Was the object renamed or moved under another one?",
                         $"[Collision] Cannot identify source instance '{result.meshName}' in the imported FBX; sidecar was not changed.");
@@ -1566,9 +1600,6 @@ namespace SashaRX.MeshLab
         CollisionMeshEntry CreateCollisionEntry(GeneratedCollisionInfo result, List<Mesh> meshes, ref int meshIndex,
             string sourcePath, string documentPath)
         {
-            var srcEntry = ctx.MeshEntries.FirstOrDefault(e => e.lodIndex == ctx.SourceLodIndex && e.include &&
-                (result.sourceTransform == null || e.renderer?.transform == result.sourceTransform) &&
-                (e.fbxMesh != null ? e.fbxMesh.name : e.originalMesh?.name) == result.meshName);
             var positions = new List<Vector3>();
             var positionOffsets = new List<int>();
             var triangles = new List<int>();
@@ -1589,7 +1620,6 @@ namespace SashaRX.MeshLab
             {
                 meshGroupKey = CollisionHierarchyAnalyzer.InstanceKey(result.meshName, sourcePath),
                 mode = (int)(result.kept ?? generatedMode),
-                sourceFingerprint = srcEntry?.fbxMesh != null ? MeshFingerprint.Compute(srcEntry.fbxMesh) : null,
                 allPositions = positions.ToArray(), positionOffsets = positionOffsets.ToArray(),
                 allTriangles = triangles.ToArray(), triangleOffsets = triangleOffsets.ToArray(),
                 targetRatio = 0, targetError = simplifyMaxError,
@@ -1660,50 +1690,100 @@ namespace SashaRX.MeshLab
             data.collisionEntries.Add(entry);
         }
 
-        bool TryResolveSidecarPath(GameObject model, string fbxPath, Transform source, string meshName, out string path)
+        /// <summary>
+        /// An imported model's renderers by the mesh each draws, for one look at it: read in one walk, the first time a source
+        /// has no link to it. Never kept past that look, since the meshes the window shows change with the model; the paths
+        /// are the look's too, those below the import and those below the model shown.
+        /// </summary>
+        sealed class ImportedModel
+        {
+            readonly GameObject root;
+            readonly List<MeshEntry> entries;
+            internal readonly CollisionHierarchyAnalyzer.Paths paths;
+            Dictionary<string, List<Transform>> drawing;
+
+            internal ImportedModel(GameObject root, List<MeshEntry> entries, CollisionHierarchyAnalyzer.Paths paths)
+            {
+                this.root = root;
+                this.entries = entries;
+                this.paths = paths;
+            }
+
+            internal bool Exists => root != null;
+
+            /// <summary>Whether a renderer at that path below the root draws the mesh.</summary>
+            internal bool Draws(string meshName, string path)
+            {
+                var node = paths.At(root.transform, path);
+                return node != null && Drawing(meshName).Contains(node);
+            }
+
+            /// <summary>The nodes whose renderer draws the mesh.</summary>
+            internal List<Transform> Drawing(string meshName)
+            {
+                if (drawing == null)
+                {
+                    drawing = new Dictionary<string, List<Transform>>(StringComparer.Ordinal);
+                    var known = EntriesByRenderer(entries);
+                    foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
+                    {
+                        string name = SourceMeshName(renderer, known);
+                        if (name == null) continue;
+                        if (!drawing.TryGetValue(name, out var nodes)) drawing[name] = nodes = new List<Transform>();
+                        nodes.Add(renderer.transform);
+                    }
+                }
+                return drawing.TryGetValue(meshName, out var its) ? its : new List<Transform>();
+            }
+        }
+
+        bool TryResolveSidecarPath(ImportedModel model, string fbxPath, Transform source, string meshName, out string path)
         {
             path = null;
-            if (model == null) return false;
+            if (!model.Exists) return false;
             var original = source != null ? PrefabUtility.GetCorrespondingObjectFromOriginalSource(source) : null;
             if (original != null && AssetDatabase.GetAssetPath(original) == fbxPath)
-                path = CollisionHierarchyAnalyzer.RelativePath(original.root, original);
+                path = model.paths.Of(original.root, original);
             else if (source != null)
             {
-                var candidate = CollisionHierarchyAnalyzer.RelativePath(ModelObject.transform, source);
-                foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
-                    if (SourceMeshName(renderer) == meshName && CollisionHierarchyAnalyzer.RelativePath(model.transform, renderer.transform) == candidate)
-                    { path = candidate; break; }
+                var candidate = model.paths.Of(ModelObject.transform, source);
+                if (model.Draws(meshName, candidate)) path = candidate;
             }
             if (!string.IsNullOrEmpty(path)) return true;
             // A manually assembled scene can use a unique mesh without sharing
             // the imported model's hierarchy. It retains legacy mesh-name lookup.
-            int matches = 0;
-            foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
-                if (SourceMeshName(renderer) == meshName) matches++;
-            return matches == 1;
+            return model.Drawing(meshName).Count == 1;
         }
 
-        string SourceMeshName(Renderer renderer)
+        // Each renderer's entry, its first where it stands on several levels.
+        static Dictionary<Renderer, MeshEntry> EntriesByRenderer(List<MeshEntry> entries)
         {
-            var entry = ctx.MeshEntries.FirstOrDefault(e => e.renderer == renderer);
-            if (entry?.fbxMesh != null) return entry.fbxMesh.name;
+            var byRenderer = new Dictionary<Renderer, MeshEntry>();
+            foreach (var entry in entries)
+                if (entry.renderer != null) byRenderer.TryAdd(entry.renderer, entry);
+            return byRenderer;
+        }
+
+        static string SourceMeshName(Renderer renderer, Dictionary<Renderer, MeshEntry> entries)
+        {
+            if (entries.TryGetValue(renderer, out var entry) && entry.fbxMesh != null) return entry.fbxMesh.name;
             var mesh = renderer is SkinnedMeshRenderer skinned ? skinned.sharedMesh : renderer.GetComponent<MeshFilter>()?.sharedMesh;
             return mesh != null ? mesh.name : null;
         }
 
-        bool MatchesWholeModel(GameObject model)
+        bool MatchesWholeModel(GameObject model, Dictionary<Renderer, MeshEntry> entries, CollisionHierarchyAnalyzer.Paths paths)
         {
             if (model == null) return false;
             var sources = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var renderer in model.GetComponentsInChildren<Renderer>(true))
                 if (!MeshNaming.IsCollision(renderer.name))
-                    sources[CollisionHierarchyAnalyzer.RelativePath(model.transform, renderer.transform)] = SourceMeshName(renderer);
+                    sources[paths.Of(model.transform, renderer.transform)] = SourceMeshName(renderer, entries);
             int count = 0;
             foreach (var renderer in ModelObject.GetComponentsInChildren<Renderer>(true))
             {
                 if (MeshNaming.IsCollision(renderer.name)) continue;
-                string path = CollisionHierarchyAnalyzer.RelativePath(ModelObject.transform, renderer.transform);
-                if (!sources.TryGetValue(path, out var name) || name != SourceMeshName(renderer)) return false;
+                string path = paths.Of(ModelObject.transform, renderer.transform);
+                if (!sources.TryGetValue(path, out var name) || name != SourceMeshName(renderer, entries)) return false;
                 count++;
             }
             return count == sources.Count;
@@ -1716,8 +1796,10 @@ namespace SashaRX.MeshLab
             var obsolete = new HashSet<string>(StringComparer.Ordinal);
             bool knownRoot = importedRoot != null && AssetDatabase.GetAssetPath(importedRoot) == fbxPath;
             // A partial manual hierarchy cannot own all the asset's sidecar entries.
-            if (!knownRoot && !MatchesWholeModel(model)) return obsolete;
-            string scope = knownRoot ? CollisionHierarchyAnalyzer.RelativePath(importedRoot.root, importedRoot) : ".";
+            var entries = EntriesByRenderer(ctx.MeshEntries);
+            var paths = new CollisionHierarchyAnalyzer.Paths();
+            if (!knownRoot && !MatchesWholeModel(model, entries, paths)) return obsolete;
+            string scope = knownRoot ? paths.Of(importedRoot.root, importedRoot) : ".";
             var livePaths = new HashSet<string>(StringComparer.Ordinal);
             var liveKeys = new List<string>();
             foreach (var renderer in root.GetComponentsInChildren<Renderer>(true))
@@ -1725,11 +1807,10 @@ namespace SashaRX.MeshLab
                 if (MeshNaming.IsCollision(renderer.name)) continue;
                 var node = renderer.transform;
                 var original = PrefabUtility.GetCorrespondingObjectFromOriginalSource(node);
-                string path = original != null ? CollisionHierarchyAnalyzer.RelativePath(original.root, original)
-                    : CollisionHierarchyAnalyzer.RelativePath(root, node);
+                string path = original != null ? paths.Of(original.root, original) : paths.Of(root, node);
                 if (string.IsNullOrEmpty(path)) continue;
                 livePaths.Add(path);
-                liveKeys.Add(CollisionHierarchyAnalyzer.InstanceKey(SourceMeshName(renderer), path));
+                liveKeys.Add(CollisionHierarchyAnalyzer.InstanceKey(SourceMeshName(renderer, entries), path));
             }
             for (int i = data.collisionEntries.Count - 1; i >= 0; i--)
             {

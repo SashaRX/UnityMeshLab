@@ -8,7 +8,7 @@ generator was made; they can be measured again at any time (last section). Nothi
 
 | Part | Code |
 |---|---|
-| The generators, pure data, safe on a worker | `Editor/Collision/`: `CollisionProxy`, `CollisionWrap`, `CollisionCompound`, `CollisionConvex`; `CollisionShapes` (joins, boxes, hulls), `CollisionPiece` (a piece with its hull), `CollisionElements` (a mesh's elements) |
+| The generators, pure data, safe on a worker | `Editor/Collision/`: `CollisionProxy`, `CollisionWrap`, `CollisionCompound`, `CollisionConvex`; `CollisionShapes` (joins, boxes, hulls), `CollisionPiece` (a piece with its hull), `CollisionElements` (a mesh's elements), `CollisionFramed` (a mesh as Proxy and Compound start from it: its holes closed, its corners along its own axes) |
 | The one measure of a shape | `CollisionAir` |
 | Which method a part gets, and what is inherited | `CollisionPlan` |
 | The model's triangle limit | `CollisionBudget` |
@@ -334,18 +334,27 @@ any model fit.
 ## How the tab builds and previews
 
 - Generate and the live preview build through the same `BuildParts`, on a worker, a core left to the editor. Wraps are
-  started first; only their voxel fill, which is large and native, runs one at a time.
+  started first; only their voxel fill, which is large and native, runs one at a time. One Surface, its triangle estimate
+  and the fit take a mesh per core through the same loop, `CollisionShapes.EachLong`; the meshes of Rebuild Solid, which
+  fills the same grid, go in turn.
 - **A part is built once.** `CollisionPartKey` hashes the part's geometry by its contents, the row's settings, the body,
   the decided method and the facts Auto read. A change of one row builds one part, and a mesh edited in place is another
   part without the tab being told. A result no run asked for in the last four runs is dropped. Hashing cost 0.2 ms for
   20,000 triangles and 11 ms for 600,000.
 - **The preview** starts 0.3 s after the plan stops changing, reads the meshes for at most 4 ms a step and keeps nothing
-  for the save. It compares the model by its meshes' counts, bounds, placement and dirty count, so a mesh edited in
-  place with none of these changed is not seen by it. Generate reads the meshes itself and takes nothing from the
-  preview on trust.
+  for the save. It compares the model by its meshes' counts, submesh topology/index ranges/base vertices, bounds, placement and dirty count, so a mesh edited in
+  place with none of these changed is not seen by it. A change of the plan reads no mesh again: the preview keeps what it
+  read while those stand. A model refresh (including mesh Undo/Redo), a project change, returning to the tab and toggling
+  Live Preview discard both the read cache and the completed/in-flight preview; clearing only the arrays would leave
+  an unchanged preview key current forever. A completed worker's key is checked again before publication. Generate
+  also retires that snapshot, reads the meshes itself and takes nothing from the preview on trust. Built parts still
+  reuse their content keys. An external script that edits geometry without changing the stamp or notifying the window
+  must trigger a refresh (toggling Live Preview also rereads it); before saving, run Generate again. These cheap stamps,
+  including the generated-result save gate, are not content fingerprints. There is no periodic full-geometry scan.
 - One build at a time: a cancelled run may still be inside a native call when the next one starts, so the next waits its
   turn.
 - The preview does not measure the fit. Generate does.
+- The Unity 6000.7.1f1 regression profile is in [Collision preview validation](../Tests/COLLISION_PREVIEW_6000_7.md).
 - In the Scene view and the 3D view the colliders of the picked row keep their colour and the others fade; an object
   selected in the scene picks its row.
 - **A result can be saved while its settings, its plan and its model stand.** After a change of any of them the save

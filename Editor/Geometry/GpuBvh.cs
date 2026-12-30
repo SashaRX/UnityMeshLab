@@ -10,9 +10,9 @@ namespace SashaRX.MeshLab
 {
     /// <summary>
     /// A <see cref="TriangleBvh"/> on the GPU with the same queries: closest ray hit
-    /// (optionally only faces that face the ray, either-side faces excepted) and
-    /// nearest face within a radius (optionally only faces whose normal agrees with a
-    /// query normal). Queries run in batches, one thread each, through
+    /// (optionally only faces that face the ray, either-side faces excepted) with the
+    /// nearest face where the ray hits none, and nearest face within a radius (optionally
+    /// only faces whose normal agrees with a query normal). Queries run in batches, one thread each, through
     /// <c>Shaders/BvhQueries.compute</c>; the hit records mean exactly what the CPU
     /// ones do (face index, t / distance², barycentric weights of vertices 0, 1, 2), so a
     /// caller can resolve a batch on either side without a code change. Main thread
@@ -47,13 +47,12 @@ namespace SashaRX.MeshLab
         const double ReadbackTimeoutSec = 120.0;
 
         readonly ComputeShader shader;
-        readonly int rayKernel, nearestKernel, projectionKernel;
+        readonly int nearestKernel, projectionKernel;
         ComputeBuffer nodes, triIndices, verts, tris, faceNormals, eitherSide;
         ComputeBuffer rayOrigins, rayDirs, rayHits, points, queryNormals, nearestHits;
         int capacity;
         readonly int eitherSideCount;
         public int FaceCount { get; }
-        internal int RayBatchCount { get; private set; }
         internal int NearestBatchCount { get; private set; }
         internal int ProjectionBatchCount { get; private set; }
 
@@ -83,12 +82,11 @@ namespace SashaRX.MeshLab
             this.shader = shader;
             if (shader != null)
             {
-                rayKernel = shader.FindKernel("Raycast");
                 nearestKernel = shader.FindKernel("Nearest");
                 projectionKernel = shader.FindKernel("ProjectSurface");
                 // FindKernel can return an index even when that kernel failed to compile.
                 // Reject the backend before allocating buffers or reading invalid results.
-                if (!shader.IsSupported(rayKernel) || !shader.IsSupported(nearestKernel) || !shader.IsSupported(projectionKernel))
+                if (!shader.IsSupported(nearestKernel) || !shader.IsSupported(projectionKernel))
                     throw new InvalidOperationException("BvhQueries kernels are not supported or failed to compile");
             }
             // The traversal silently skips the children it cannot push; a deeper tree
@@ -138,62 +136,12 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
-        /// Closest hit for count rays: origins.xyz / dirs.xyz with the reach in origins.w
-        /// (≤ 0 skips the ray). facingFilter mirrors TriangleBvh.RaycastFacingFiltered
-        /// with the uploaded (oriented) face normals and either-side mask.
-        /// </summary>
-        public void Raycast(Vector4[] origins, Vector4[] dirs, int count, bool facingFilter, RayHit[] results)
-        {
-            for (int start = 0; start < count; start += MaxBatch) {
-                int n = Math.Min(MaxBatch, count - start);
-                DispatchRays(origins, dirs, start, n, facingFilter);
-                rayHits.GetData(results, start, 0, n);
-            }
-        }
-
-        /// <summary>Sequential main-thread batches; cancellation drains the current
-        /// readback before returning so the caller can safely dispose or reuse buffers.</summary>
-        public async Task RaycastAsync(Vector4[] origins, Vector4[] dirs, int count, bool facingFilter,
-            RayHit[] results, CancellationToken token)
-        {
-            for (int start = 0; start < count; start += AsyncBatch) {
-                token.ThrowIfCancellationRequested();
-                int n = Math.Min(AsyncBatch, count - start);
-                DispatchRays(origins, dirs, start, n, facingFilter);
-                await ReadAsync(rayHits, n, results, start);
-                token.ThrowIfCancellationRequested();
-            }
-        }
-
-        void DispatchRays(Vector4[] origins, Vector4[] dirs, int start, int n, bool facingFilter)
-        {
-            ++RayBatchCount;
-            Ensure(n);
-            rayOrigins.SetData(origins, start, 0, n);
-            rayDirs.SetData(dirs, start, 0, n);
-            Bind(shader, rayKernel);
-            shader.SetBuffer(rayKernel, "_RayOrigins", rayOrigins);
-            shader.SetBuffer(rayKernel, "_RayDirs", rayDirs);
-            shader.SetBuffer(rayKernel, "_RayHits", rayHits);
-            shader.SetInt("_QueryCount", n);
-            shader.SetInt("_FacingFilter", facingFilter ? 1 : 0);
-            shader.Dispatch(rayKernel, (n + 63) / 64, 1, 1);
-        }
-
-        /// <summary>
         /// Nearest face for count points: points.xyz with the radius in points.w (≤ 0
         /// skips the point). normalFilter mirrors TriangleBvh.FindNearestNormalFiltered
         /// with normals.xyz as the query normal and normals.w as the minimum dot.
+        /// Sequential main-thread batches; cancellation drains the current readback
+        /// before returning so the caller can safely dispose or reuse buffers.
         /// </summary>
-        public void Nearest(Vector4[] pts, Vector4[] normals, int count, bool normalFilter, NearestHit[] results)
-        {
-            for (int start = 0; start < count; start += MaxBatch) {
-                int n = Math.Min(MaxBatch, count - start);
-                DispatchNearest(pts, normals, start, n, normalFilter);
-                nearestHits.GetData(results, start, 0, n);
-            }
-        }
-
         public async Task NearestAsync(Vector4[] pts, Vector4[] normals, int count, bool normalFilter,
             NearestHit[] results, CancellationToken token)
         {
@@ -221,8 +169,14 @@ namespace SashaRX.MeshLab
             shader.Dispatch(nearestKernel, (n + 63) / 64, 1, 1);
         }
 
-        /// <summary>Ray projection plus the identical nearest fallback in one dispatch.
-        /// Both readbacks drain before cancellation or buffer reuse.</summary>
+        /// <summary>
+        /// Closest hit for count rays: origins.xyz / dirs.xyz with the reach in origins.w
+        /// (≤ 0 skips the ray) and in dirs.w the distance the hit is to lie closest to
+        /// (0: the first hit). facingFilter mirrors TriangleBvh.RaycastFacingFiltered with the
+        /// uploaded (oriented) face normals and either-side mask. A ray without a hit takes the
+        /// nearest face of its point as <see cref="NearestAsync"/> does, in the same dispatch.
+        /// Both readbacks drain before cancellation or buffer reuse.
+        /// </summary>
         public async Task ProjectSurfaceAsync(Vector4[] origins, Vector4[] dirs, Vector4[] pts, Vector4[] normals,
             int count, bool facingFilter, RayHit[] rays, NearestHit[] nearest, CancellationToken token)
         {

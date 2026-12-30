@@ -421,56 +421,43 @@ namespace SashaRX.MeshLab.Tests
                     points[i] = i % 2 == 0 ? new Vector4(.2f, .2f, .5f, 1) : new Vector4(8, 8, .5f, .1f);
                     normals[i] = (Vector4)Vector3.forward;
                 }
-                var rays = gpu.RaycastAsync(origins, directions, count, true, hits, CancellationToken.None);
-                Assert.IsFalse(rays.IsCompleted, "GPU results are awaited instead of synchronously read back");
-                double deadline = EditorApplication.timeSinceStartup + 10;
-                while (!rays.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
-                Assert.IsTrue(rays.IsCompleted); Assert.IsFalse(rays.IsFaulted, rays.Exception?.ToString());
                 var near = gpu.NearestAsync(points, normals, count, true, nearest, CancellationToken.None);
-                // Each wait has ten seconds of its own: on a runner with several editors at work the
-                // reads and the comparisons before it would otherwise use up the time of the last one.
-                deadline = EditorApplication.timeSinceStartup + 10;
-                while (!near.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
-                Assert.IsTrue(near.IsCompleted); Assert.IsFalse(near.IsFaulted, near.Exception?.ToString());
-                for (int i = 0; i < count; ++i) {
-                    Assert.AreEqual(i % 2 == 0 ? 0 : -1, hits[i].tri, "ray " + i);
-                    Assert.AreEqual(i % 2 == 0 ? 0 : -1, nearest[i].tri, "nearest " + i);
-                }
-                foreach (int i in new[] { 0, 16382, 16384, 16400 }) {
-                    Assert.That(hits[i].t, Is.EqualTo(1f).Within(1e-5f));
-                    Assert.That(nearest[i].distSq, Is.EqualTo(.25f).Within(1e-5f));
-                }
-                // Compare the fused kernel with independent legacy queries, including
-                // ray hits, successful nearest fallbacks and radius-zero misses.
+                Assert.IsFalse(near.IsCompleted, "GPU results are awaited instead of synchronously read back");
+                yield return RemeshProjectionSurfaceTests.Await(near);
+                for (int i = 0; i < count; ++i) Assert.AreEqual(i % 2 == 0 ? 0 : -1, nearest[i].tri, "nearest " + i);
+                foreach (int i in new[] { 0, 16382, 16384, 16400 }) Assert.That(nearest[i].distSq, Is.EqualTo(.25f).Within(1e-5f));
+                // Compare the fused kernel with independent answers, the processor's rays and the nearest kernel's
+                // faces, including ray hits, successful nearest fallbacks and radius-zero misses.
                 for (int i = 0; i < count; ++i)
                     points[i] = new Vector4(.2f, .2f, .5f, i % 3 == 0 ? 0 : 1);
-                var referenceNearest = gpu.NearestAsync(points, normals, count, true, nearest, CancellationToken.None);
-                deadline = EditorApplication.timeSinceStartup + 10;
-                while (!referenceNearest.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
-                Assert.IsTrue(referenceNearest.IsCompleted); Assert.IsFalse(referenceNearest.IsFaulted, referenceNearest.Exception?.ToString());
-                var projectedRays = new GpuBvh.RayHit[count]; var projectedNearest = new GpuBvh.NearestHit[count];
-                var projection = gpu.ProjectSurfaceAsync(origins, directions, points, normals, count, true, projectedRays, projectedNearest, CancellationToken.None);
-                deadline = EditorApplication.timeSinceStartup + 10;
-                while (!projection.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
-                Assert.IsTrue(projection.IsCompleted); Assert.IsFalse(projection.IsFaulted, projection.Exception?.ToString());
+                yield return RemeshProjectionSurfaceTests.Await(gpu.NearestAsync(points, normals, count, true, nearest, CancellationToken.None));
+                var projectedNearest = new GpuBvh.NearestHit[count];
+                yield return RemeshProjectionSurfaceTests.Await(gpu.ProjectSurfaceAsync(origins, directions, points, normals, count, true,
+                    hits, projectedNearest, CancellationToken.None));
                 Assert.That(gpu.ProjectionBatchCount, Is.EqualTo(2));
+                var cpu = new TriangleBvh.RayHit[2];
+                for (int i = 0; i < cpu.Length; ++i)
+                    cpu[i] = bvh.RaycastFacingFiltered(origins[i], directions[i], origins[i].w, new[] { Vector3.forward });
+                Assert.AreEqual(0, cpu[0].triangleIndex); Assert.AreEqual(-1, cpu[1].triangleIndex);
                 for (int i = 0; i < count; ++i) {
-                    Assert.AreEqual(hits[i], projectedRays[i], "combined ray " + i);
-                    if (hits[i].tri < 0) Assert.AreEqual(nearest[i], projectedNearest[i], "combined fallback " + i);
-                    else Assert.AreEqual(-1, projectedNearest[i].tri, "a hit must not trigger nearest traversal");
+                    var expected = cpu[i % 2];
+                    Assert.AreEqual(expected.triangleIndex, hits[i].tri, "combined ray " + i);
+                    if (hits[i].tri < 0) { Assert.AreEqual(nearest[i], projectedNearest[i], "combined fallback " + i); continue; }
+                    Assert.AreEqual(-1, projectedNearest[i].tri, "a hit must not trigger nearest traversal");
+                    Assert.AreEqual(expected.t, hits[i].t, 1e-5f, "combined ray distance " + i);
+                    Assert.AreEqual(expected.barycentric.y, hits[i].u, 1e-5f, "combined ray weight " + i);
+                    Assert.AreEqual(expected.barycentric.z, hits[i].v, 1e-5f, "combined ray weight " + i);
                 }
                 using (var cancellation = new CancellationTokenSource()) {
-                    var cancelled = gpu.ProjectSurfaceAsync(origins, directions, points, normals, count, false, projectedRays, projectedNearest, cancellation.Token);
+                    var cancelled = gpu.ProjectSurfaceAsync(origins, directions, points, normals, count, false, hits, projectedNearest, cancellation.Token);
                     cancellation.Cancel();
-                    deadline = EditorApplication.timeSinceStartup + 10;
+                    double deadline = EditorApplication.timeSinceStartup + 10;
                     while (!cancelled.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
                     Assert.IsTrue(cancelled.IsCompleted, "The cancelled projection ends once its readback has drained");
                     Assert.IsTrue(cancelled.IsCanceled, "Cancellation waits until the submitted GPU readback has drained");
                 }
-                var reused = gpu.RaycastAsync(origins, directions, 1, false, hits, CancellationToken.None);
-                deadline = EditorApplication.timeSinceStartup + 10;
-                while (!reused.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
-                Assert.IsTrue(reused.IsCompleted); Assert.IsFalse(reused.IsFaulted, reused.Exception?.ToString());
+                yield return RemeshProjectionSurfaceTests.Await(gpu.ProjectSurfaceAsync(origins, directions, points, normals, 1, false,
+                    hits, projectedNearest, CancellationToken.None));
                 Assert.AreEqual(0, hits[0].tri, "The same buffers remain usable after cancellation");
             }
         }
@@ -513,15 +500,11 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
-        [TestCase(1f, false, false)]
-        [TestCase(1f, true, false)]
-        [TestCase(1f, true, true)]
-        [TestCase(0.0001f, false, false)]
-        [TestCase(0.0001f, true, false)]
-        [TestCase(0.0001f, true, true)]
-        public void GpuBvhMatchesCpuHitsMissesAndFilters(float scale, bool filtered, bool twoSided)
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator GpuBvhMatchesCpuHitsMissesAndFilters([Values(1f, .0001f)] float scale,
+            [Values(false, true)] bool filtered, [Values(false, true)] bool twoSided)
         {
-            if (!GpuBvh.Supported) Assert.Ignore("Compute shaders unavailable on this device.");
+            if (!GpuBvh.Supported || !SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Async GPU queries unavailable on this device.");
             // Enough separated faces to exercise internal nodes and both child orders.
             var vertices = new Vector3[48]; var indices = new int[48];
             var normals = new Vector3[16]; var either = new bool[16];
@@ -545,7 +528,7 @@ namespace SashaRX.MeshLab.Tests
                 var dirs = new[] { (Vector4)Vector3.back, (Vector4)Vector3.back,
                     (Vector4)Vector3.forward, (Vector4)Vector3.back, (Vector4)Vector3.back };
                 var hits = new GpuBvh.RayHit[origins.Length];
-                gpu.Raycast(origins, dirs, hits.Length, filtered, hits);
+                yield return RemeshProjectionSurfaceTests.Await(RemeshProjectionSurfaceTests.Rays(gpu, origins, dirs, filtered, hits));
                 for (int i = 0; i < hits.Length; ++i) {
                     var o = origins[i];
                     var cpu = filtered ? bvh.RaycastFacingFiltered(o, dirs[i], o.w, normals, either)
@@ -565,7 +548,7 @@ namespace SashaRX.MeshLab.Tests
                 var queryNormals = new[] { (Vector4)Vector3.forward, (Vector4)Vector3.forward,
                     (Vector4)Vector3.back, (Vector4)Vector3.forward, (Vector4)Vector3.forward };
                 var nearest = new GpuBvh.NearestHit[points.Length];
-                gpu.Nearest(points, queryNormals, nearest.Length, filtered, nearest);
+                yield return RemeshProjectionSurfaceTests.Await(gpu.NearestAsync(points, queryNormals, nearest.Length, filtered, nearest, CancellationToken.None));
                 for (int i = 0; i < nearest.Length; ++i) {
                     var q = points[i];
                     if (q.w == 0) { Assert.AreEqual(-1, nearest[i].tri, "skipped query"); continue; }
@@ -715,8 +698,8 @@ namespace SashaRX.MeshLab.Tests
             Vector3 sum = Vector3.zero;
             foreach (var d in dirs) { Assert.That(d.magnitude, Is.EqualTo(1f).Within(1e-5f)); sum += d; }
             Assert.That(sum.magnitude, Is.LessThan(2f), "evenly spread: the directions nearly cancel");
-            Assert.That(MeshGeometry.SqDistToAabb(new Vector3(2,0,0), Vector3.zero, Vector3.one), Is.EqualTo(1f).Within(1e-6f));
-            Assert.AreEqual(0f, MeshGeometry.SqDistToAabb(new Vector3(0.5f,0.5f,0.5f), Vector3.zero, Vector3.one));
+            Assert.That(TriangleBvh.AabbDistSq(Vector3.zero, Vector3.one, new Vector3(2,0,0)), Is.EqualTo(1f).Within(1e-6f));
+            Assert.AreEqual(0f, TriangleBvh.AabbDistSq(Vector3.zero, Vector3.one, new Vector3(0.5f,0.5f,0.5f)));
             // A box carried through a 90° yaw and a translation stays axis-aligned and the right size.
             var yaw90 = new Matrix4x4(new Vector4(0, 0, -1, 0), new Vector4(0, 1, 0, 0), new Vector4(1, 0, 0, 0), new Vector4(10, 0, 0, 1));
             var yawed = MeshGeometry.TransformBounds(new Bounds(Vector3.zero, new Vector3(2, 1, 4)), yaw90);

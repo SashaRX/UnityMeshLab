@@ -74,8 +74,7 @@ namespace SashaRX.MeshLab
                     {
                         index = points[e].Count;
                         remap[e].Add(vertex, index);
-                        var p = positions[vertex];
-                        points[e].Add(new Vector3(Vector3.Dot(p, axes[0]), Vector3.Dot(p, axes[1]), Vector3.Dot(p, axes[2])));
+                        points[e].Add(CollisionShapes.Local(positions[vertex], axes));
                     }
                     faces[e].Add(index);
                 }
@@ -94,22 +93,14 @@ namespace SashaRX.MeshLab
         {
             var result = new Result();
             if (!ValidSettings(settings)) { result.error = "Tolerance must be over 0 and at most 25% of the size, Max Shapes 1 or more, corners 4-255"; return result; }
-            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
-            if (!CollisionShapes.HasArea(repaired.positions, repaired.indices)) { result.error = "The mesh has no faces with area"; return result; }
-            var axes = CollisionFrame.Axes(repaired.positions, repaired.indices);
-            var local = new Vector3[repaired.positions.Length];
-            for (int v = 0; v < local.Length; v++)
-            {
-                var p = repaired.positions[v];
-                local[v] = new Vector3(Vector3.Dot(p, axes[0]), Vector3.Dot(p, axes[1]), Vector3.Dot(p, axes[2]));
-            }
-            float diagonal = CollisionSimplifier.Diagonal(local);
-            if (!(diagonal > 0)) { result.error = "The mesh has no size"; return result; }
+            var mesh = CollisionFramed.Read(positions, indices, cancel);
+            if (mesh.error != null) { result.error = mesh.error; return result; }
+            var axes = mesh.axes;
+            var air = mesh.air;
+            float diagonal = mesh.diagonal, tolerance = settings.tolerance * diagonal;
             result.diagonal = diagonal;
-            float tolerance = settings.tolerance * diagonal;
             float detail = settings.minDetail * diagonal;
             result.tolerance = result.joinedAt = tolerance;
-            var air = new CollisionAir(local, repaired.indices, CollisionPiece.ClosedTriangles(local.Length, repaired.indices));
             // The elements are the mesh's own (CollisionElements: vertices one by exact position), the ones its
             // rows in the plan name: the repair's weld also joins what only stands a hair from its neighbour, a
             // body on its forks, and one hull of those is around both.
@@ -139,13 +130,7 @@ namespace SashaRX.MeshLab
                 cancel.ThrowIfCancellationRequested();
                 var shape = CollisionShapes.Finish(piece, air, tolerance, settings.maxVertices);
                 if (shape == null) continue;
-                for (int v = 0; v < shape.positions.Length; v++) shape.positions[v] = CollisionShapes.World(shape.positions[v], axes);
-                shape.center = CollisionShapes.World(shape.center, axes);
-                shape.axes = new[]
-                {
-                    CollisionShapes.WorldDirection(shape.axes[0], axes), CollisionShapes.WorldDirection(shape.axes[1], axes),
-                    CollisionShapes.WorldDirection(shape.axes[2], axes),
-                };
+                CollisionShapes.ToNode(shape, axes);
                 result.shapes.Add(shape);
                 if (shape.kind == CollisionShapes.Kind.Box) result.boxes++;
                 else result.hulls++;
