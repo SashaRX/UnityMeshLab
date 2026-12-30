@@ -360,21 +360,27 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < names.Length; ++i)
             {
                 AssetDatabase.CreateAsset(model.materials[i], Path.Combine(folder, names[i] + ".mat").Replace('\\', '/'));
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-                // The FBX identifier is separate from the readable .mat filename. ASCII survives Maya name conversion;
-                // the index distinguishes parts even when their authored names collide after that conversion.
-                if (!model.hierarchy || outputFbxPath != null || fbxModel) model.materials[i].name = "MeshLab_Remesh_" + i;
-#endif
                 yield return .1f * (i + 1) / names.Length;
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (!model.hierarchy || outputFbxPath != null || fbxModel)
             {
-                // From the write on, Cancel waits for the end: a replaced source with no prefab or a half-saved folder is worse than a wait.
-                using (UiJob.HoldCancel())
-                using (var fbx = ExportFbxSteps(outputFbxPath ?? Path.Combine(folder, clean + ".fbx").Replace('\\', '/'), model.root, model.materials, prefabPath,
-                           model.normalize || model.sourceOverwrite, committed, written, sliced))
-                    while (fbx.MoveNext()) yield return .1f + .9f * fbx.Current;
+                // The FBX identifier is separate from the readable .mat filename. ASCII survives Maya name conversion;
+                // the index distinguishes parts even when their authored names collide after that conversion.
+                for (int i = 0; i < names.Length; ++i) model.materials[i].name = "MeshLab_Remesh_" + i;
+                try
+                {
+                    // From the write on, Cancel waits for the end: a replaced source with no prefab or a half-saved folder is worse than a wait.
+                    using (UiJob.HoldCancel())
+                    using (var fbx = ExportFbxSteps(outputFbxPath ?? Path.Combine(folder, clean + ".fbx").Replace('\\', '/'), model.root, model.materials, prefabPath,
+                               model.normalize || model.sourceOverwrite, committed, written, sliced))
+                        while (fbx.MoveNext()) yield return .1f + .9f * fbx.Current;
+                }
+                finally
+                {
+                    // The importer keeps the identifiers. The material is saved under its file's name: Unity warns of an asset named otherwise.
+                    for (int i = 0; i < names.Length; ++i) if (model.materials[i]) model.materials[i].name = names[i];
+                }
                 yield break;
             }
 #endif

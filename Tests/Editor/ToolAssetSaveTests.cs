@@ -1390,6 +1390,7 @@ namespace SashaRX.MeshLab.Tests
                     Assert.That(which, Is.InRange(0, files.Length - 1));
                     var material = part.GetComponent<MeshRenderer>().sharedMaterial;
                     Assert.AreEqual(Folder + "/Identity_Remesh/" + files[which] + ".mat", AssetDatabase.GetAssetPath(material));
+                    Assert.AreEqual(files[which], material.name, "A material is named as its file.");
                     Assert.AreEqual(Folder + "/Identity_Remesh/" + files[which] + "_BaseColor.png", AssetDatabase.GetAssetPath(material.mainTexture));
                 }
             }
