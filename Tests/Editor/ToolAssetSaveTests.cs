@@ -1307,6 +1307,20 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(material.IsKeywordEnabled("_EMISSION"));
         }
 
+        [Test]
+        public void ASaveIntoAFolderThatIsGoneWritesNothing()
+        {
+            using var pipeline = new RemeshPipeline();
+            ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "Lost", mesh = Triangle("Result"),
+                maps = BakedMaps(new Color32(180, 100, 50, 255)) });
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Lost");
+            // Unity says that it could not make the folder, and the save that it stopped.
+            LogAssert.ignoreFailingMessages = true;
+            try { Assert.Throws<IOException>(() => RemeshExporter.Export(pipeline, new RemeshSettings(), Folder)); }
+            finally { LogAssert.ignoreFailingMessages = false; }
+            Assert.IsFalse(AssetDatabase.IsValidFolder(Folder));
+        }
+
         // The parts of a hierarchy stand in the source's order, not in the alphabet's, and the FBX changes the name with a space.
         [Test]
         public void EachPartOfASavedHierarchyHasItsOwnMaterial()

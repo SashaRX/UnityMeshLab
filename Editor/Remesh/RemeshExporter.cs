@@ -180,9 +180,11 @@ namespace SashaRX.MeshLab
         {
             var model = run.model = new SavedModel(pipeline, settings, run.sourceOverwrite);
             string guid = AssetDatabase.CreateFolder(parentFolder, Path.GetFileName(run.folder));
-            if (string.IsNullOrEmpty(guid)) throw new IOException("Could not create " + run.folder + ".");
+            // Where it fails, Unity may answer with an ID of zeros, which names no place: the files would go to the root of the drive.
+            string created = AssetDatabase.GUIDToAssetPath(guid);
+            if (string.IsNullOrEmpty(created)) throw new IOException("Could not create " + run.folder + ".");
             run.createdFolder = true;
-            run.folder = AssetDatabase.GUIDToAssetPath(guid);
+            run.folder = created;
             var names = ExportNames(pipeline.Nodes, model.hierarchy, run.sourceOverwrite, outputFbxPath);
             yield return .02f;
 
