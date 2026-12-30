@@ -95,17 +95,21 @@ namespace SashaRX.MeshLab
         {
             int faces = surface.indices.Length / 3, corners = 3 * (lids ? patchFaces.Length : faces - patchFaces.Length);
             var positions = new Vector3[corners]; var normals = new Vector3[corners]; var colors = new Color[corners]; var indices = new int[corners];
-            // The lids' faces are named in the order they come.
-            for (int face = 0, lid = 0, corner = 0; face < faces; ++face) {
-                if ((face & 65535) == 0) token.ThrowIfCancellationRequested();
-                bool isLid = lid < patchFaces.Length && patchFaces[lid] == face;
-                if (isLid) ++lid;
-                if (isLid != lids) continue;
+            int corner = 0;
+            void Take(int face)
+            {
                 for (int k = 0; k < 3; ++k, ++corner) {
                     int from = face * 3 + k;
                     positions[corner] = surface.positions[from]; normals[corner] = surface.normals[from]; colors[corner] = surface.colors[from];
                     indices[corner] = corner;
                 }
+            }
+            // The lids' faces are named in the order they come.
+            if (lids) foreach (int face in patchFaces) Take(face);
+            else for (int face = 0, lid = 0; face < faces; ++face) {
+                if ((face & 65535) == 0) token.ThrowIfCancellationRequested();
+                if (lid < patchFaces.Length && patchFaces[lid] == face) ++lid;
+                else Take(face);
             }
             return new RemeshMeshData(surface.name + (lids ? "_Patches" : "_Original"), positions, indices) { normals = normals, colors = colors };
         }

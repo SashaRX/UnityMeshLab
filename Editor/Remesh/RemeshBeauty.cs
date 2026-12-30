@@ -696,7 +696,8 @@ namespace SashaRX.MeshLab
                 if (lightmapDir != null) {
                     blit.SetFloat(LightProperty, DirectionMap);
                     map.dirPixels = ReadRegion(lightmapDir, region, blit, out map.dirWidth, out map.dirHeight);
-                    map.hasDir = map.dirPixels != null;
+                    if (map.dirPixels == null) throw new InvalidOperationException(UnreadLightmap(lightmapDir.name));
+                    map.hasDir = true;
                 }
                 return map;
             }

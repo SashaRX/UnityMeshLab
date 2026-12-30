@@ -492,6 +492,7 @@ namespace SashaRX.MeshLab.Tests
             var joins = new List<UvChartMerge.Join>();
             int all = UvChartMerge.MergeChartsLimited(PatchSheet(6, 3), settings, CancellationToken.None, new HashSet<int>(), int.MaxValue, NarrowGate, joins);
             Assert.AreEqual(all, joins.Count);
+            Assert.Greater(all, 1, "there are joins to repeat");
             int fewer = all / 2;
 
             var expected = PatchSheet(6, 3);

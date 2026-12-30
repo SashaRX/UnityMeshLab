@@ -179,6 +179,31 @@ namespace SashaRX.MeshLab.Tests.Editor
             Assert.AreEqual(1, reads.meshes.Count, "Both parts show one mesh.");
         }
 
+        [Test]
+        public void ARendererLeftOutForAMaterialAsksForNoLightmap()
+        {
+            var root = Boxes(1, 1);
+            var material = new Material(Shader.Find("Standard")); made.Add(material);
+            var lightmap = new Texture2D(4, 4, TextureFormat.RGBAFloat, false, true); made.Add(lightmap);
+            var half = Object.Instantiate(root.GetComponentInChildren<MeshFilter>().sharedMesh); made.Add(half);
+            half.subMeshCount = 2; half.SetTriangles(new[] { 0, 1, 2 }, 1);
+            var renderers = root.GetComponentsInChildren<MeshRenderer>();
+            renderers[1].GetComponent<MeshFilter>().sharedMesh = half;
+            var before = LightmapSettings.lightmaps;
+            try {
+                LightmapSettings.lightmaps = new[] { new LightmapData { lightmapColor = lightmap } };
+                for (int i = 0; i < renderers.Length; ++i) {
+                    renderers[i].sharedMaterials = i == 0 ? new[] { material } : new[] { material, null };
+                    renderers[i].lightmapIndex = 0; renderers[i].lightmapScaleOffset = new Vector4(.5f, 1, .5f * i, 0);
+                }
+                var source = RemeshSource.Capture(Matrix4x4.identity, renderers);
+                Assert.AreEqual(12, source.indices.Length / 3, "only the first box is read");
+                Assert.AreEqual(1, source.lightmapRefs.Length);
+                Assert.AreEqual(renderers[0].lightmapScaleOffset, source.lightmapRefs[0].scaleOffset);
+            }
+            finally { LightmapSettings.lightmaps = before; }
+        }
+
         [UnityTest]
         public IEnumerator AModelReadOverFramesForItsOcclusionIsTheOneReadAtOnce()
         {
@@ -390,6 +415,8 @@ namespace SashaRX.MeshLab.Tests.Editor
                 Vector4 difference = there[i] - region.pixels[i];
                 Assert.Less(difference.magnitude, .02f, "texel " + i);
             }
+            // Without asynchronous readback these few regions are there before anyone can cancel.
+            if (!SystemInfo.supportsAsyncGPUReadback) yield break;
             using var cancellation = new System.Threading.CancellationTokenSource();
             var cancelled = new RemeshSource { lightmapRefs = refs }; read = cancelled.ReadLightmapsAsync(cancellation.Token);
             cancellation.Cancel();

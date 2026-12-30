@@ -257,7 +257,7 @@ namespace SashaRX.MeshLab
                 var transform = worldToSpace * (captureRoot ? PreviewSpace.LocalToRoot(renderer.transform, captureRoot)
                     : renderer.localToWorldMatrix);
                 var part = new Part { mesh = mesh, transform = transform, normalTransform = NormalTransform(transform),
-                    layer = renderer.gameObject.layer, lightmap = LightmapOf(renderer), materials = new int[mesh.submeshes] };
+                    layer = renderer.gameObject.layer, materials = new int[mesh.submeshes] };
                 var authored = renderer.sharedMaterials;
                 for (int sub = 0; sub < mesh.submeshes; ++sub) {
                     if (mesh.triangles[sub] == null) continue;
@@ -265,6 +265,9 @@ namespace SashaRX.MeshLab
                     part.materials[sub] = SurfaceOf(renderer, sub < authored.Length ? authored[sub] : null, mesh.hasUv0);
                     yield return true;
                 }
+                if (!renderer) yield break;
+                // Last: a renderer left out for one of its materials asks for no lightmap to be read.
+                part.lightmap = LightmapOf(renderer);
                 parts.Add(part);
             }
 

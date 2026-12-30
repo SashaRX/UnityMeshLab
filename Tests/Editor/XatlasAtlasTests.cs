@@ -32,6 +32,12 @@ namespace SashaRX.MeshLab.Tests
             requestStop = stop.Set,
         };
 
+        static void NeedsTheRemeshLibrary()
+        {
+            try { RemeshNative.CheckAvailable(); }
+            catch (InvalidOperationException) { Assert.Ignore("Native library unavailable."); }
+        }
+
         static RemeshNative.Geometry TwoCharts() => new RemeshNative.Geometry
         {
             positions = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward, Vector3.one, new Vector3(0, 1, 1) },
@@ -43,6 +49,7 @@ namespace SashaRX.MeshLab.Tests
         [UnityTest]
         public IEnumerator CancelStopsTheRepackOfMergedIslandsAndFreesTheSession()
         {
+            NeedsTheRemeshLibrary();
             using var stop = new ManualResetEventSlim(); using var packing = new ManualResetEventSlim();
             using var cancellation = new CancellationTokenSource();
             using (XatlasNative.UseForTests(Stoppable(stop, packing)))
@@ -79,8 +86,7 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void AnUnwrapAfterAStoppedPackSucceeds()
         {
-            try { RemeshNative.CheckAvailable(); }
-            catch (InvalidOperationException) { Assert.Ignore("Native library unavailable."); }
+            NeedsTheRemeshLibrary();
             Assert.IsTrue(XatlasRepack.TryAcquireNativeSession());
             try { new XatlasAtlas(new CancellationToken(true)).Dispose(); }
             finally { XatlasRepack.ReleaseNativeSession(); }

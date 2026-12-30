@@ -1253,6 +1253,12 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/BakedBody_Remesh/BakedBody.prefab"));
         }
 
+        // A save makes a folder of its own in the one it is given.
+        static void MakeFolder()
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(Folder));
+        }
+
         static RemeshBaker.Maps BakedMaps(Color32 color)
         {
             const int size = 32;
@@ -1264,6 +1270,7 @@ namespace SashaRX.MeshLab.Tests
         [UnityTest]
         public IEnumerator SavedRemeshMapsAreTheBakedOnesUnderTheirOwnSettings([Values] bool sliced)
         {
+            MakeFolder();
             using var pipeline = new RemeshPipeline();
             var baked = new Color32(180, 100, 50, 255);
             ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "Baked", mesh = Triangle("Result"), maps = BakedMaps(baked) });
@@ -1286,6 +1293,7 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void AResultThatGivesNoLightIsSavedWithoutAnEmission()
         {
+            MakeFolder();
             using var pipeline = new RemeshPipeline();
             var maps = BakedMaps(new Color32(180, 100, 50, 255));
             maps.emission = Enumerable.Repeat(Color.black, maps.emission.Length).ToArray();
@@ -1303,6 +1311,7 @@ namespace SashaRX.MeshLab.Tests
         [Test]
         public void EachPartOfASavedHierarchyHasItsOwnMaterial()
         {
+            MakeFolder();
             using var pipeline = new RemeshPipeline();
             var names = new[] { "Wheel", "Body 01", "Door" };
             for (int i = 0; i < names.Length; ++i) {
