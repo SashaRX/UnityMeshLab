@@ -80,6 +80,7 @@ namespace SashaRX.MeshLab.Tests
         {
             var (first, dragged) = (Named(), Named());
             GUIUtility.hotControl = 1;
+            Assert.AreEqual(1, GUIUtility.hotControl, "a drag is under way");
             using (var undo = MeshHygieneUtility.BeginSlicedUndo("Steps", joined: true))
             {
                 Rename(first);
@@ -87,7 +88,8 @@ namespace SashaRX.MeshLab.Tests
                 Rename(dragged);
             }
             Undo.PerformUndo();
-            Assert.IsTrue(!Renamed(dragged) && Renamed(first));
+            Assert.IsFalse(Renamed(dragged));
+            Assert.IsTrue(Renamed(first), "the step keeps an undo of its own");
         }
     }
 }

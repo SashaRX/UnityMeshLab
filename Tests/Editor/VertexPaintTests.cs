@@ -553,7 +553,8 @@ namespace SashaRX.MeshLab.Tests
         {
             var gradient = new Gradient { mode = mode };
             gradient.SetKeys(new[] { new GradientColorKey(Color.black, 0.25f), new GradientColorKey(Color.red, 0.5f), new GradientColorKey(Color.white, 1f) },
-                new[] { new GradientAlphaKey(1f, 1f) });
+                // Two keys, each at a colour key's time: to a lone one Unity adds another at 0, which is a stop more.
+                new[] { new GradientAlphaKey(1f, 0.25f), new GradientAlphaKey(1f, 1f) });
             return gradient;
         }
 }

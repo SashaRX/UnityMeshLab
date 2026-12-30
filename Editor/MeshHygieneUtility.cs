@@ -64,10 +64,11 @@ namespace SashaRX.MeshLab
         internal void Pause()
         {
             if (!open) return;
+            // What RecordObject was told of is compared here, or it would land in the group after this one.
+            Undo.FlushUndoRecordObjects();
             Undo.CollapseUndoOperations(group);
             // A drag under way records into the group that is open, with no new one begun: it is never left ours.
-            if (joined && GUIUtility.hotControl == 0) Undo.FlushUndoRecordObjects();
-            else Undo.IncrementCurrentGroup();
+            if (!joined || GUIUtility.hotControl != 0) Undo.IncrementCurrentGroup();
             open = false;
         }
 
