@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Fixed
+- Remesh & Bake: saved FBX parts keep their own baked materials when import traversal order changes; ambiguous material links stop the save instead of assigning atlases by position.
+- Remesh & Bake: Cancel during source texture readback ends the wait without waiting for the GPU timeout; late callbacks keep responsibility for cleanup.
 - Collision: importing the model again, refreshing it, returning to the tab or toggling Live Preview rereads meshes even when their counts and bounds have not changed; Generate retires the old preview, and a finished preview for an older plan is not shown. Submesh topology, base vertices and index ranges now invalidate the source cache too.
 - Collision: Cancel is checked before reusing a cached repair and after a native decomposition returns, before starting a fallback.
 - LOD saves: the scene-save question is not opened in batch mode or an unattended job; unsaved scenes remain protected by the rename's existing checks.

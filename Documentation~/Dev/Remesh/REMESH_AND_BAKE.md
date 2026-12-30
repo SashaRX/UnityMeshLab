@@ -506,6 +506,11 @@ own, or the temporary ones of the remesh.
      to it. The FBX importer is set to not generate its own material, so the
      folder stays curated. The FBX links the exported maps as files; Mesh Lab
      never embeds textures in an FBX.
+     Material identifiers inside the FBX are unique ASCII `MeshLab_Remesh_N` keys;
+     the `.mat` filenames still use the parts' unique readable names. The imported
+     mesh/material links and importer remaps determine assignment, not renderer
+     order or transformed node names. Every imported part must have one submesh and
+     one distinct expected material; an ambiguous link stops prefab creation.
    - Without the FBX package the mesh is saved as a Unity `.asset` plus the same
      material, prefab and maps.
 
@@ -739,3 +744,9 @@ missed projection, cancel/tab switch, each hard-edge mode, every preview view, a
 Read/Write-disabled FBX, a non-Standard shader, and export/reimport in Built-in and URP.
 Compare actual rendered output against the source and confirm the source assets
 remain byte-for-byte unchanged.
+
+Source-texture waits in Prepare use `GpuReadback.AwaitReadbacks`, as the Baking
+readback path introduced in #1077 does. Cancel abandons only the wait; pending
+GPU callbacks still release their render textures and observe late failures.
+Unpublished captures are never reused by the next run. This does not force-release
+an unanswered GPU request or establish GPU/device-loss behavior without Unity.

@@ -1002,8 +1002,8 @@ namespace SashaRX.MeshLab
             importer.generateSecondaryUV = false;
             importer.meshCompression = ModelImporterMeshCompression.Off;
             importer.materialImportMode = ModelImporterMaterialImportMode.ImportStandard;
-            // The parts come back in the order they were written, which is the order of the materials: sorted by name, as
-            // Unity does unless told not to, one part would stand where another's material is given.
+            // Keep the authored display order. Material identity comes from the FBX links and remaps below,
+            // never from this traversal order (an import can change it).
             if (materials.Count > 1) importer.sortHierarchyByName = false;
             foreach (var material in materials)
                 importer.AddRemap(new AssetImporter.SourceAssetIdentifier(typeof(Material), material.name), material);

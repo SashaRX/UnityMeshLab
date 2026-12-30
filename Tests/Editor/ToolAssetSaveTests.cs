@@ -1348,6 +1348,100 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        [UnityTest]
+        public IEnumerator RemeshMaterialLinksSurviveReorderedImportAndCollidingNames([Values] bool reorder)
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "MeshLabToolSaveTests");
+            using var pipeline = new RemeshPipeline();
+            var names = new[] { "Wheel", "Body 01", "Body.01", "Body_01", "Part", "Part", "Крыло" };
+            var files = new[] { "Wheel", "Body 01", "Body.01", "Body_01", "Part", "Part_2", "Крыло" };
+            for (int i = 0; i < names.Length; ++i) {
+                var mesh = Triangle(names[i]);
+                mesh.vertices = mesh.vertices.Select(v => v * (i + 1)).ToArray(); mesh.RecalculateBounds();
+                ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = names[i], mesh = mesh,
+                    maps = BakedMaps(new Color32((byte)(i * 30), 0, 0, 255)) });
+            }
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Identity");
+            Set(pipeline, "hierarchy", true);
+            const string fbxPath = Folder + "/Identity_Remesh/Identity.fbx";
+            bool changed = false;
+            using (var steps = RemeshExporter.ExportSteps(pipeline, new RemeshSettings { normalizeSize = false },
+                       Folder, null, true, null, sliced: false)) {
+                while (steps.MoveNext()) {
+                    // The import is complete; change only its traversal order before ExportFbxSteps saves the prefab.
+                    if (reorder && !changed && steps.Current >= .905f - .00001f) {
+                        var importer = (ModelImporter)AssetImporter.GetAtPath(fbxPath);
+                        Assert.IsNotNull(importer);
+                        importer.sortHierarchyByName = true;
+                        importer.SaveAndReimport();
+                        changed = true;
+                    }
+                    yield return null;
+                }
+            }
+            Assert.AreEqual(reorder, changed);
+            foreach (string extension in new[] { ".fbx", ".prefab" }) {
+                var saved = AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Identity_Remesh/Identity" + extension);
+                var parts = saved.GetComponentsInChildren<MeshFilter>(true);
+                Assert.AreEqual(names.Length, parts.Length);
+                if (reorder) Assert.AreNotEqual(1f, parts[0].sharedMesh.bounds.size.x, "The fixture must change renderer order.");
+                foreach (var part in parts) {
+                    int which = Mathf.RoundToInt(part.sharedMesh.bounds.size.x) - 1;
+                    Assert.That(which, Is.InRange(0, files.Length - 1));
+                    var material = part.GetComponent<MeshRenderer>().sharedMaterial;
+                    Assert.AreEqual(Folder + "/Identity_Remesh/" + files[which] + ".mat", AssetDatabase.GetAssetPath(material));
+                    Assert.AreEqual(Folder + "/Identity_Remesh/" + files[which] + "_BaseColor.png", AssetDatabase.GetAssetPath(material.mainTexture));
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CancelBeforeFbxWriteRollsBackFolderAndKeepsBakedResult([Values] bool sliced)
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "MeshLabToolSaveTests");
+            using var pipeline = new RemeshPipeline();
+            var mesh = Triangle("Result");
+            var maps = BakedMaps(new Color32(100, 20, 30, 255));
+            ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "Cancel", mesh = mesh, maps = maps });
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Cancel");
+            bool saved = false, reached = false;
+            using (var steps = RemeshExporter.ExportSteps(pipeline, new RemeshSettings(), Folder, null, true, null,
+                       sliced, saved: _ => saved = true)) {
+                while (steps.MoveNext()) {
+                    if (steps.Current >= .35f) { reached = true; break; }
+                    yield return null;
+                }
+            }
+            Assert.IsTrue(reached);
+            Assert.IsFalse(saved);
+            Assert.IsFalse(AssetDatabase.IsValidFolder(Folder + "/Cancel_Remesh"));
+            Assert.IsFalse(File.Exists(Folder + "/Cancel_Remesh/Cancel.fbx"));
+            Assert.IsTrue(mesh);
+            Assert.AreSame(maps, pipeline.Nodes[0].maps);
+            Assert.IsTrue(pipeline.Has(RemeshPipeline.Stage.Bake));
+        }
+
+        [Test]
+        public void EqualRendererCountDoesNotAcceptMissingOrRepeatedMaterialLinks()
+        {
+            var root = new GameObject("Imported"); owned.Add(root);
+            var expected = new[] { new Material(Shader.Find("Standard")), new Material(Shader.Find("Standard")) };
+            owned.AddRange(expected);
+            var renderers = new MeshRenderer[2];
+            for (int i = 0; i < 2; ++i) {
+                var part = new GameObject("same name"); part.transform.SetParent(root.transform, false);
+                part.AddComponent<MeshFilter>().sharedMesh = Triangle("same mesh name");
+                renderers[i] = part.AddComponent<MeshRenderer>(); renderers[i].sharedMaterial = expected[1 - i];
+            }
+            Assert.DoesNotThrow(() => RemeshExporter.ValidateImportedMaterials(root, expected));
+            renderers[1].sharedMaterial = expected[1];
+            Assert.Throws<IOException>(() => RemeshExporter.ValidateImportedMaterials(root, expected));
+            renderers[1].sharedMaterial = null;
+            Assert.Throws<IOException>(() => RemeshExporter.ValidateImportedMaterials(root, expected));
+            renderers[1].sharedMaterials = new[] { expected[0], expected[1] };
+            Assert.Throws<IOException>(() => RemeshExporter.ValidateImportedMaterials(root, expected));
+        }
+
         [Test]
         public void WholeModelWriterFailureKeepsTheOriginalFbxAndGuid()
         {

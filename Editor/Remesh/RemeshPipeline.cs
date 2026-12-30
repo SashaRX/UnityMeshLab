@@ -503,10 +503,7 @@ namespace SashaRX.MeshLab
             var captures = await ReadParts(root, renderers, skipped, token);
             int droppedSmall = 0, droppedThin = 0, droppedMeshes = 0; bool limitsIgnored = false;
             Report("Reading source textures…");
-            // Drain submitted GPU reads before cancellation releases the capture.
-            // The editor keeps ticking instead of blocking in Texture2D.ReadPixels.
-            foreach (var node in captures) await node.source.TextureReadbacks;
-            token.ThrowIfCancellationRequested();
+            await AwaitSourceTextures(captures, token);
             if (hierarchy) {
                 // Retain fully removed renderers too, without reading textures twice.
                 var parts = captures.ConvertAll(node => (node.source, node.LocalToRoot));
@@ -604,6 +601,15 @@ namespace SashaRX.MeshLab
             ClosureSummary = Count(SourceMeshes - leftOut.Count, "mesh", "meshes") + " read" +
                 (DroppedWords is string dropped ? "; " + dropped + " left out" : "") + ". " + HoleWords();
             Report(ClosureSummary);
+        }
+
+        internal static Task AwaitSourceTextures(IReadOnlyList<Node> captures, CancellationToken token)
+        {
+            var readbacks = new Task[captures.Count];
+            for (int i = 0; i < captures.Count; ++i) readbacks[i] = captures[i].source.TextureReadbacks;
+            // A cancelled run drops only its wait. GPU callbacks still own their render textures and finish cleanup;
+            // late pixels belong to these unpublished captures, never to the next run.
+            return GpuReadback.AwaitReadbacks(Task.WhenAll(readbacks), token);
         }
 
         // The model as its parts: the weld, or one per renderer, each in its own TRS space relative to the root; children are

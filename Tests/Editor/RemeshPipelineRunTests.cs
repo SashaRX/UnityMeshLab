@@ -118,6 +118,74 @@ namespace SashaRX.MeshLab.Tests.Editor
         }
 
         [UnityTest]
+        public IEnumerator SourceTextureWaitCancelsBeforeLateReadbacks([Values] bool lateFailure)
+        {
+            var first = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            var second = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            var captures = new[] {
+                new RemeshPipeline.Node { source = new RemeshSource { TextureReadbacks = first.Task } },
+                new RemeshPipeline.Node { source = new RemeshSource { TextureReadbacks = second.Task } }
+            };
+            using var cancellation = new System.Threading.CancellationTokenSource();
+            var wait = RemeshPipeline.AwaitSourceTextures(captures, cancellation.Token);
+            first.SetResult(true);
+            Assert.IsFalse(wait.IsCompleted, "All parts must be ready before baking.");
+            cancellation.Cancel();
+            double deadline = UnityEditor.EditorApplication.timeSinceStartup + 3;
+            while (!wait.IsCompleted && UnityEditor.EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(wait.IsCanceled, "Cancel must not wait for the GPU timeout.");
+            Assert.IsFalse(second.Task.IsCompleted, "The pending GPU callback retains cleanup ownership.");
+            var next = RemeshPipeline.AwaitSourceTextures(new[] {
+                new RemeshPipeline.Node { source = new RemeshSource() }
+            }, default);
+            Assert.IsTrue(next.IsCompleted && !next.IsFaulted);
+            if (lateFailure) second.SetException(new InvalidOperationException("Late readback failure"));
+            else second.SetResult(true);
+            yield return null;
+            Assert.IsTrue(wait.IsCanceled);
+            Assert.IsTrue(next.IsCompleted && !next.IsFaulted, "A late result cannot replace the next capture.");
+        }
+
+        [Test]
+        public void SourceTextureWaitPropagatesFailureBeforeBaking()
+        {
+            var failure = new InvalidOperationException("Texture readback failed");
+            var captures = new[] { new RemeshPipeline.Node { source = new RemeshSource {
+                TextureReadbacks = System.Threading.Tasks.Task.FromException(failure) } } };
+            var wait = RemeshPipeline.AwaitSourceTextures(captures, default);
+            Assert.AreSame(failure, Assert.Throws<InvalidOperationException>(() => wait.GetAwaiter().GetResult()));
+        }
+
+        [UnityTest]
+        public IEnumerator SharedTextureRetainsEachPartsTintAndUvTransform()
+        {
+            if (!SystemInfo.supportsAsyncGPUReadback) Assert.Ignore("Graphics device has no async readback.");
+            var root = Boxes(1, 2);
+            var texture = new Texture2D(2, 1, TextureFormat.RGBA32, false); made.Add(texture);
+            texture.SetPixels(new[] { Color.red, Color.green }); texture.Apply();
+            for (int i = 0; i < 2; ++i) {
+                var material = new Material(Shader.Find("Standard")); made.Add(material);
+                material.mainTexture = texture;
+                material.mainTextureScale = Vector2.zero;
+                material.mainTextureOffset = new Vector2(i == 0 ? .25f : .75f, .5f);
+                material.color = i == 0 ? Color.white : new Color(.5f, .5f, .5f);
+                root.transform.GetChild(i).GetComponent<Renderer>().sharedMaterial = material;
+            }
+            var run = pipeline.Run(root, BoxSettings(), Stage.Prepare, Stage.Prepare);
+            double deadline = UnityEditor.EditorApplication.timeSinceStartup + 30;
+            while (!run.IsCompleted && UnityEditor.EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.IsTrue(run.IsCompleted, "Capture timed out.");
+            Assert.IsTrue(run.Result, pipeline.Status);
+            var a = pipeline.Nodes[0].source.materials[0]; var b = pipeline.Nodes[1].source.materials[0];
+            Assert.AreSame(a.color.image, b.color.image);
+            Assert.AreNotSame(a.color, b.color);
+            var red = a.color.Sample(Vector2.zero, Color.black) * a.tint;
+            var green = b.color.Sample(Vector2.zero, Color.black) * b.tint;
+            Assert.That(red.r, Is.EqualTo(1).Within(.01f)); Assert.That(red.g, Is.LessThan(.01f));
+            Assert.That(green.g, Is.EqualTo(Mathf.GammaToLinearSpace(.5f)).Within(.01f)); Assert.That(green.r, Is.LessThan(.01f));
+        }
+
+        [UnityTest]
         public IEnumerator OfTwoPartsPickedAtOnceTheLastIsShownAndAloneKeepsTheWholeModel()
         {
             var root = Boxes(3, 2, 1);

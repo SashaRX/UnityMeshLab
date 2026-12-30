@@ -360,6 +360,11 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < names.Length; ++i)
             {
                 AssetDatabase.CreateAsset(model.materials[i], Path.Combine(folder, names[i] + ".mat").Replace('\\', '/'));
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+                // The FBX identifier is separate from the readable .mat filename. ASCII survives Maya name conversion;
+                // the index distinguishes parts even when their authored names collide after that conversion.
+                if (!model.hierarchy || outputFbxPath != null || fbxModel) model.materials[i].name = "MeshLab_Remesh_" + i;
+#endif
                 yield return .1f * (i + 1) / names.Length;
             }
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
@@ -424,11 +429,9 @@ namespace SashaRX.MeshLab
             if (!fbxRoot) throw new IOException("FBX reimport failed.");
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(fbxRoot);
             try {
-                // By their order: the FBX exporter changes names that are not Maya's (a space, a dot).
-                var renderers = instance.GetComponentsInChildren<MeshRenderer>(true);
-                if (renderers.Length != materials.Length)
-                    throw new IOException($"The FBX was imported with {RemeshPipeline.Count(renderers.Length, "mesh", "meshes")} for {RemeshPipeline.Count(materials.Length, "part")}, so their materials cannot be told apart.");
-                for (int i = 0; i < renderers.Length; i++) renderers[i].sharedMaterial = materials[i];
+                // The FBX's own mesh/material links, remapped by identifier, survive a changed traversal order.
+                // Never guess by count or node name: a bad import must not quietly save somebody else's atlas.
+                ValidateImportedMaterials(instance, materials);
                 PrefabUtility.SaveAsPrefabAsset(instance, prefabPath, out bool success);
                 if (!success) throw new IOException("Prefab save failed.");
             }
@@ -436,6 +439,22 @@ namespace SashaRX.MeshLab
             written(fbxRoot);
         }
 #endif
+
+        internal static void ValidateImportedMaterials(GameObject root, IReadOnlyList<Material> materials)
+        {
+            var remaining = new HashSet<Material>(materials);
+            var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+            if (remaining.Count != materials.Count || renderers.Length != materials.Count)
+                throw new IOException("The FBX parts do not match the baked materials.");
+            foreach (var renderer in renderers)
+            {
+                var slots = renderer.sharedMaterials;
+                var filter = renderer.GetComponent<MeshFilter>();
+                if (!filter || !filter.sharedMesh || filter.sharedMesh.subMeshCount != 1 ||
+                    slots.Length != 1 || !slots[0] || !remaining.Remove(slots[0]))
+                    throw new IOException("The FBX material of '" + renderer.name + "' could not be matched to one baked part.");
+            }
+        }
 
         // ── pieces ──
 
