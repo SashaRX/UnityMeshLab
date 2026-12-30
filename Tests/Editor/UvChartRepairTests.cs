@@ -227,9 +227,8 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public void OptionalRepack_RejectsBusySessionWithoutChangingGeometryOrReleasingOwner(bool highPrecision)
+        [Test]
+        public void OptionalRepack_RejectsBusySessionWithoutChangingGeometryOrReleasingOwner()
         {
             var original = FoldedNeighbour();
             var conflicts = UvAtlasDiagnostics.Measure(original, CancellationToken.None, collectConflicts: true).conflicts;
@@ -238,9 +237,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(XatlasRepack.TryAcquireNativeSession());
             try {
                 var settings = new RemeshSettings { textureResolution = 128, padding = 2 };
-                bool packed = highPrecision
-                    ? UvChartMerge.RepackHighPrecision(geometry, settings, CancellationToken.None, 8)
-                    : UvChartMerge.Repack(geometry, settings, CancellationToken.None);
+                bool packed = UvChartMerge.Repack(geometry, settings, CancellationToken.None);
                 Assert.IsFalse(packed);
                 Assert.IsFalse(XatlasRepack.TryAcquireNativeSession(), "A refused optional repack must not release the owner's lease.");
                 CollectionAssert.AreEqual(beforeUv, geometry.uv);

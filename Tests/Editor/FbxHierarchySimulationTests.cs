@@ -4,7 +4,7 @@ using System.Linq;
 using NUnit.Framework;
 using UnityEngine;
 using Node = SashaRX.MeshLab.FbxNodeRename.HierarchyNode;
-using Paths = SashaRX.MeshLab.FbxNodeRename.HierarchyPaths<SashaRX.MeshLab.FbxNodeRename.HierarchyNode>;
+using Paths = SashaRX.MeshLab.HierarchyPaths<SashaRX.MeshLab.FbxNodeRename.HierarchyNode>;
 
 namespace SashaRX.MeshLab.Tests
 {

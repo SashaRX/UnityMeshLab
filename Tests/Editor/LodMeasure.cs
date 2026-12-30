@@ -62,7 +62,8 @@ namespace SashaRX.MeshLab.Tests
             // only a point farther off is measured in full, so the maximum is the same, to the bit.
             float Farther(Vector3 point, float largest)
             {
-                if (largest > 0 && tree.AnyWithin(point, largest * largest)) return largest;
+                int none = -1;
+                if (largest > 0 && tree.AnyWithin(point, largest * largest, ref none)) return largest;
                 float distance = Mathf.Sqrt(tree.FindNearest(point).distSq);
                 return distance > largest ? distance : largest;
             }

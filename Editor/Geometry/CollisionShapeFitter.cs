@@ -21,17 +21,6 @@ namespace SashaRX.MeshLab
             Finite(s.projectionThicknessRatio) && s.projectionThicknessRatio >= .01f && s.projectionThicknessRatio <= 1 &&
             CollisionOpeningGuard.Valid(s.maxClosedGap);
 
-
-        /// <summary>The fit on a mesh, its hulls as meshes (main thread).</summary>
-        internal static bool TryBuild(Mesh mesh, CollisionMeshBuilder.ConvexDecompSettings settings, int group,
-            out CollisionMeshBuilder.ConvexDecompResult result)
-        {
-            CollisionMeshBuilder.ExtractMeshData(mesh, out var points, out var indices);
-            bool fitted = TryBuild(new CollisionMeshBuilder.Piece(mesh.name, points, indices), settings, group, out result);
-            if (fitted) CollisionMeshBuilder.Materialize(ref result);
-            return fitted;
-        }
-
         /// <summary>The fit on plain data, its hulls as pieces: safe on a worker.</summary>
         internal static bool TryBuild(CollisionMeshBuilder.Piece piece, CollisionMeshBuilder.ConvexDecompSettings settings, int group,
             out CollisionMeshBuilder.ConvexDecompResult result)

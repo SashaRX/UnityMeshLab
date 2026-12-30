@@ -69,7 +69,7 @@ namespace SashaRX.MeshLab.Tests
                     ? new Vector3((float)rnd.NextDouble() * 3, (float)rnd.NextDouble() * 1.2f - .1f, (float)rnd.NextDouble() * 3)
                     : point + new Vector3((float)rnd.NextDouble() - .5f, (float)rnd.NextDouble() - .5f, (float)rnd.NextDouble() - .5f) * .02f;
                 float radius = (float)rnd.NextDouble() * .1f;
-                bool whole = tree.AnyWithin(point, radius * radius);
+                bool whole = tree.FindNearest(point, radius).triangleIndex >= 0;
                 Assert.AreEqual(whole, tree.AnyWithin(point, radius * radius, ref hint), $"point {i}");
                 if (whole) { hits++; Assert.That(hint, Is.InRange(0, triangles.Length / 3 - 1)); }
             }

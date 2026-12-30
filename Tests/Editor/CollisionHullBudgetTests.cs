@@ -123,6 +123,62 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(indices.Count, joined.Sum(p => p.indices.Count));
         }
 
+        // Faces an export or a merge leaves behind: two corners at one place, all three, three on a line aslant to the axes,
+        // away from the boxes or with an edge of the first box.
+        static readonly Vector3[][] Leftovers =
+        {
+            new[] { new Vector3(8, 1, 0), new Vector3(8, 1, 0), new Vector3(9, 3, 1) },
+            new[] { new Vector3(8, 1, 0), new Vector3(8, 1, 0), new Vector3(8, 1, 0) },
+            new[] { new Vector3(8, .1f, .3f), new Vector3(8.7f, .8f, 1.7f), new Vector3(9.4f, 1.5f, 3.1f) },
+            new[] { new Vector3(-.5f, -.5f, -.5f), new Vector3(-.5f, -.5f, -.5f), new Vector3(.5f, -.5f, -.5f) },
+        };
+
+        static void WithLeftover(int leftover, ref Vector3[] positions, ref int[] indices)
+        {
+            int start = positions.Length;
+            positions = positions.Concat(Leftovers[leftover]).ToArray();
+            indices = indices.Concat(new[] { start, start + 1, start + 2 }).ToArray();
+        }
+
+        [Test]
+        public void AFaceWithoutAreaIsNoPart([Values(0, 1, 2, 3)] int leftover)
+        {
+            FiveBoxes(out var positions, out var indices);
+            var clean = CollisionPartGrouper.Group(positions, indices, .001f, 50);
+            WithLeftover(leftover, ref positions, ref indices);
+            var parts = CollisionPartGrouper.Group(positions, indices, .001f, 50);
+            Assert.AreEqual(clean.Count, parts.Count);
+            for (int i = 0; i < clean.Count; i++)
+            {
+                CollectionAssert.AreEqual(clean[i].indices, parts[i].indices);
+                CollectionAssert.AreEqual(clean[i].points, parts[i].points);
+            }
+        }
+
+        [Test]
+        public void AFaceWithoutAreaTakesNoColliderFromTheModel([Values(0, 1, 2, 3)] int leftover, [Values(true, false)] bool simpleShapes)
+        {
+            var settings = simpleShapes ? CollisionMeshBuilder.ConvexDecompSettings.Structural : CollisionMeshBuilder.ConvexDecompSettings.CoarseParts;
+            settings.resolution = 10000;
+            FiveBoxes(out var positions, out var indices);
+            var clean = CollisionMeshBuilder.Decompose("FiveBoxes", positions, indices, settings);
+            Assert.IsTrue(clean.ok, clean.error);
+            WithLeftover(leftover, ref positions, ref indices);
+            var result = CollisionMeshBuilder.Decompose("FiveBoxes", positions, indices, settings);
+            Assert.IsTrue(result.ok, result.error);
+            Assert.AreEqual(clean.partGroupCount, result.partGroupCount);
+            Assert.AreEqual(clean.pieces.Count, result.pieces.Count);
+            for (int h = 0; h < clean.pieces.Count; h++) CollectionAssert.AreEqual(clean.pieces[h].positions, result.pieces[h].positions);
+        }
+
+        [Test]
+        public void AMeshOfFacesWithoutAreaIsSaidToHaveNone()
+        {
+            var result = CollisionMeshBuilder.Decompose("Line", Leftovers[2], new[] { 0, 1, 2 }, CollisionMeshBuilder.ConvexDecompSettings.Structural);
+            Assert.IsFalse(result.ok);
+            StringAssert.Contains("no faces with area", result.error);
+        }
+
         [Test]
         public void MaxHullsOneBuildsOneHullForTheWholeModel()
         {
@@ -200,6 +256,17 @@ namespace SashaRX.MeshLab.Tests
                 CollectionAssert.AreEqual(onMain.hulls[h].vertices, onWorker.hulls[h].vertices);
                 CollectionAssert.AreEqual(onMain.hulls[h].triangles, onWorker.hulls[h].triangles);
             }
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ACancelStopsADecompositionBeforeItsNextNativeRun(bool grouped)
+        {
+            var settings = grouped ? CollisionMeshBuilder.ConvexDecompSettings.CoarseParts : CollisionMeshBuilder.ConvexDecompSettings.Default;
+            FiveBoxes(out var positions, out var indices);
+            using var cancel = new System.Threading.CancellationTokenSource();
+            cancel.Cancel();
+            Assert.Throws<System.OperationCanceledException>(() => CollisionMeshBuilder.Decompose("FiveBoxes", positions, indices, settings, cancel.Token));
         }
     }
 }

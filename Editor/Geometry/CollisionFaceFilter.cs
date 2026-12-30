@@ -27,17 +27,10 @@ namespace SashaRX.MeshLab
 
         static int[] Native(Vector3[] positions, int[] faces, int length)
         {
-            var flat = new float[positions.Length * 3];
-            for (int v = 0; v < positions.Length; v++)
-            {
-                flat[v * 3] = positions[v].x;
-                flat[v * 3 + 1] = positions[v].y;
-                flat[v * 3 + 2] = positions[v].z;
-            }
             var indices = new uint[length];
             for (int i = 0; i < length; i++) indices[i] = (uint)faces[i];
             var output = new uint[length];
-            int kept = MeshoptNative.meshoptFilterFaces(flat, indices, output);
+            int kept = MeshoptNative.meshoptFilterFaces(MeshSimplifier.PackPositions(positions), indices, output);
             if (kept < 0) return Managed(faces, length);
             var result = new int[kept];
             for (int i = 0; i < kept; i++) result[i] = (int)output[i];

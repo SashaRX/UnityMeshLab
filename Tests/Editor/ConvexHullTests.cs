@@ -87,6 +87,24 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(triangles.Length / 3, Is.EqualTo(2 * points.Count - 4));
         }
 
+        // Every point is a corner here, so the hull grows by one point at a time to some ten thousand faces.
+        [Test]
+        public void DenseSphere_KeepsEveryPointAsACorner()
+        {
+            var random = new System.Random(3);
+            var points = new List<Vector3>();
+            for (int i = 0; i < 5000; i++)
+            {
+                double height = 2 * random.NextDouble() - 1, turn = 2 * System.Math.PI * random.NextDouble(), radius = System.Math.Sqrt(1 - height * height);
+                points.Add(new Vector3((float)(radius * System.Math.Cos(turn)), (float)height, (float)(radius * System.Math.Sin(turn))));
+            }
+            Assert.That(ConvexHull.Build(points, out var vertices, out var triangles), Is.True);
+            Assert.That(vertices.Length, Is.EqualTo(points.Count));
+            Assert.That(triangles.Length / 3, Is.EqualTo(2 * points.Count - 4));
+            Assert.That(CollisionTestShapes.Watertight(vertices, triangles, out string reason), Is.True, reason);
+            Assert.That(ConvexHull.Volume(vertices, triangles), Is.EqualTo(4 * System.Math.PI / 3).Within(.02));
+        }
+
         [Test]
         public void FlatLineAndSinglePoint_HaveNoHull()
         {

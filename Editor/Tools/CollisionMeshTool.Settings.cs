@@ -131,10 +131,20 @@ namespace SashaRX.MeshLab
             var kept = LoadPreferences<KeptPreferences>();
             if (!kept.saved || kept.settings == null) return;
             livePreview = kept.livePreview;
+            KeepFilesOnly(kept.settings);
             Take(kept.settings);
         }
 
-        void WritePreferences() => SavePreferences(new KeptPreferences { saved = true, livePreview = livePreview, settings = SettingsNow() });
+        void WritePreferences()
+        {
+            var settings = SettingsNow();
+            KeepFilesOnly(settings);
+            SavePreferences(new KeptPreferences { saved = true, livePreview = livePreview, settings = settings });
+        }
+
+        // A model in no FBX is known by its object in the scene, whose number is another object's in the next session:
+        // its Keep Existing lasts as long as the window.
+        static void KeepFilesOnly(KeptSettings settings) => settings.keepExistingOf?.RemoveAll(model => !SidecarStore.IsFbxPath(model));
 
         // ── Undo ──
 
@@ -243,7 +253,7 @@ namespace SashaRX.MeshLab
                     if (!sessionPlans.TryGetValue(pair.Key, out var held) || JsonUtility.ToJson(held) == pair.Value.json) continue;
                     took = true;
                     sessionPlans[pair.Key] = held = JsonUtility.FromJson<CollisionPlan.Model>(pair.Value.json);
-                    CollisionMeshToolPlans.Save(CollisionMeshToolPlans.PathOf(pair.Key), held, SidecarStore.CollisionPlanOf(pair.Key));
+                    WritePlan(pair.Key, held);
                     continue;
                 }
                 if (JsonUtility.ToJson(plan) == pair.Value.json) continue;
@@ -287,7 +297,13 @@ namespace SashaRX.MeshLab
         {
             if (planKeepAt <= 0) return;
             planKeepAt = 0;
-            CollisionMeshToolPlans.Save(CollisionMeshToolPlans.PathOf(planModel), plan, SidecarStore.CollisionPlanOf(planModel));
+            WritePlan(planModel, plan);
+        }
+
+        // By the model's file: a model in no FBX has none, and its plan lasts as long as the window.
+        static void WritePlan(string model, CollisionPlan.Model plan)
+        {
+            if (SidecarStore.IsFbxPath(model)) CollisionMeshToolPlans.Save(CollisionMeshToolPlans.PathOf(model), plan, SidecarStore.CollisionPlanOf(model));
         }
 
         void KeepPlanWhenDue()
@@ -298,6 +314,7 @@ namespace SashaRX.MeshLab
         // The plan of a model as it was left: chosen since its collision was saved, else the one saved with it.
         static CollisionPlan.Model KeptPlan(string model)
         {
+            if (!SidecarStore.IsFbxPath(model)) return new CollisionPlan.Model();
             var saved = SidecarStore.CollisionPlanOf(model);
             return CollisionMeshToolPlans.Load(CollisionMeshToolPlans.PathOf(model), saved) ?? saved ?? new CollisionPlan.Model();
         }

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -13,6 +14,15 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2, set.Find(0));
             CollectionAssert.AreEqual(new[] { 0, 1, 0, 0, 0 }, set.Labels(out int count));
             Assert.AreEqual(2, count);
+        }
+
+        [Test]
+        public void ASubmeshHasTheVerticesItsTrianglesUse_InTheOrderOfFirstUse()
+        {
+            var positions = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward, Vector3.one };
+            MeshGeometry.Submesh(positions, new List<int> { 4, 1, 3, 3, 1, 0 }, out var own, out var indices);
+            CollectionAssert.AreEqual(new[] { Vector3.one, Vector3.right, Vector3.forward, Vector3.zero }, own);
+            CollectionAssert.AreEqual(new[] { 0, 1, 2, 2, 1, 3 }, indices);
         }
 
         [Test]

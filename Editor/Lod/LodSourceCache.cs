@@ -65,6 +65,26 @@ namespace SashaRX.MeshLab
             return stamp.ToString();
         }
 
+        /// <summary>
+        /// As <see cref="Stamp"/>, by the same facts, folded into <paramref name="hash"/> as a number: for a key over all the
+        /// meshes of a model that is made many times a second while nothing changes, and leaves no garbage.
+        /// </summary>
+        internal static ulong StampHash(Mesh mesh, ulong hash)
+        {
+            if (mesh == null) return Fold(hash, 0);
+            hash = Fold(Fold(hash, (uint)mesh.vertexCount), (uint)mesh.subMeshCount);
+            for (int i = 0; i < mesh.subMeshCount; i++) hash = Fold(hash, mesh.GetIndexCount(i));
+            var bounds = mesh.bounds;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                hash = Fold(hash, (uint)System.BitConverter.SingleToInt32Bits(bounds.center[axis]));
+                hash = Fold(hash, (uint)System.BitConverter.SingleToInt32Bits(bounds.extents[axis]));
+            }
+            return Fold(hash, (uint)UnityEditor.EditorUtility.GetDirtyCount(mesh));
+        }
+
+        static ulong Fold(ulong hash, uint value) { unchecked { return (hash ^ value) * 1099511628211UL; } }
+
         /// <summary>Any thread: the features of a source read by <see cref="Source"/>, found again only when its settings changed.</summary>
         internal LodFeatures Features(int meshId, LodSurface surface, LodFeatures.Settings settings, CancellationToken cancel)
         {

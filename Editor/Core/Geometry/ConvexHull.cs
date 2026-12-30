@@ -95,6 +95,9 @@ namespace SashaRX.MeshLab
                 Assign(points, faces, 0, faces.Count, i, epsilon);
             }
 
+            var open = new OpenFaces(faces);
+            open.Add(0);
+
             var visible = new List<int>();
             var horizon = new List<(int a, int b)>();
             var orphans = new List<int>();
@@ -103,14 +106,7 @@ namespace SashaRX.MeshLab
             // A point joins the hull at most once: the loop ends.
             for (int guard = 0; guard <= count; guard++)
             {
-                int start = -1;
-                double far = 0;
-                for (int f = 0; f < faces.Count; f++)
-                {
-                    var face = faces[f];
-                    if (face.dead || face.outside == null || face.outside.Count == 0) continue;
-                    if (face.farthestDistance > far) { far = face.farthestDistance; start = f; }
-                }
+                int start = open.Take();
                 if (start < 0) break;
                 int eye = faces[start].farthest;
                 var e = points[eye];
@@ -165,6 +161,7 @@ namespace SashaRX.MeshLab
                 int first = faces.Count;
                 foreach (var (a, b) in horizon) AddFace(points, faces, edges, a, b, eye);
                 foreach (int p in orphans) Assign(points, faces, first, faces.Count, p, epsilon);
+                open.Add(first);
             }
 
             var remap = new Dictionary<int, int>();
@@ -184,21 +181,72 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>The volume inside closed triangles that face outwards.</summary>
-        internal static double Volume(IReadOnlyList<Vector3> vertices, IReadOnlyList<int> triangles)
+        internal static double Volume(Vector3[] vertices, int[] triangles) =>
+            vertices.Length == 0 ? 0 : MeshGeometry.SignedVolume(vertices, triangles, vertices[0]);
+
+        /// <summary>
+        /// The faces with points outside them as a heap: the one whose farthest point stands farthest first, at a tie the
+        /// one made first. Points are given only to the faces of the round that makes them, so a face put in once they are
+        /// given out keeps its place; one that died meanwhile is passed over when its turn comes.
+        /// </summary>
+        sealed class OpenFaces
         {
-            if (vertices.Count == 0) return 0;
-            var o = vertices[0];
-            double volume = 0;
-            for (int i = 0; i + 2 < triangles.Count; i += 3)
+            readonly List<Face> faces;
+            readonly List<int> heap = new List<int>();
+
+            internal OpenFaces(List<Face> faces) => this.faces = faces;
+
+            /// <summary>The faces from <paramref name="first"/> on, their points given out.</summary>
+            internal void Add(int first)
             {
-                var a = vertices[triangles[i]] - o;
-                var b = vertices[triangles[i + 1]] - o;
-                var c = vertices[triangles[i + 2]] - o;
-                volume += a.x * ((double)b.y * c.z - (double)b.z * c.y)
-                        - a.y * ((double)b.x * c.z - (double)b.z * c.x)
-                        + a.z * ((double)b.x * c.y - (double)b.y * c.x);
+                for (int f = first; f < faces.Count; f++)
+                    if (faces[f].farthestDistance > 0) Push(f);
             }
-            return volume / 6.0;
+
+            /// <summary>The next face alive, taken out; -1 when there is none.</summary>
+            internal int Take()
+            {
+                while (heap.Count > 0)
+                {
+                    int top = heap[0], last = heap.Count - 1;
+                    heap[0] = heap[last];
+                    heap.RemoveAt(last);
+                    Sink();
+                    if (!faces[top].dead) return top;
+                }
+                return -1;
+            }
+
+            bool Before(int a, int b)
+            {
+                double x = faces[a].farthestDistance, y = faces[b].farthestDistance;
+                return x > y || !(x < y) && a < b;
+            }
+
+            void Push(int face)
+            {
+                heap.Add(face);
+                for (int at = heap.Count - 1; at > 0;)
+                {
+                    int above = (at - 1) / 2;
+                    if (!Before(heap[at], heap[above])) return;
+                    (heap[at], heap[above]) = (heap[above], heap[at]);
+                    at = above;
+                }
+            }
+
+            void Sink()
+            {
+                for (int at = 0; ;)
+                {
+                    int next = 2 * at + 1;
+                    if (next >= heap.Count) return;
+                    if (next + 1 < heap.Count && Before(heap[next + 1], heap[next])) next++;
+                    if (!Before(heap[next], heap[at])) return;
+                    (heap[at], heap[next]) = (heap[next], heap[at]);
+                    at = next;
+                }
+            }
         }
 
         static int Corner(IReadOnlyList<Vector3> points, Dictionary<int, int> remap, List<Vector3> corners, int point)

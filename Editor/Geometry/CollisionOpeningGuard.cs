@@ -62,13 +62,6 @@ namespace SashaRX.MeshLab
             }
         }
 
-        /// <summary>The volume errors below <paramref name="current"/> to retry a decomposition with.</summary>
-        internal static IEnumerable<float> FinerVolumeErrors(float current)
-        {
-            foreach (float error in VolumeErrors)
-                if (error < current) yield return error;
-        }
-
         /// <summary>
         /// The largest distance from a point on the hull's surface to the model's surface:
         /// how far the hull stands in space the model leaves empty. A hull lying on the

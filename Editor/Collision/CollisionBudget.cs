@@ -172,7 +172,7 @@ namespace SashaRX.MeshLab
             }
             var read = new List<Giving>();
             foreach (var (one, _) in wanted) if (!read.Contains(one)) read.Add(one);
-            CollisionShapes.Each(read.Count, cancel, r => read[r].source = CollisionProxy.Read(read[r].part.positions, read[r].part.indices));
+            CollisionShapes.Each(read.Count, cancel, r => read[r].source = CollisionProxy.Read(read[r].part.positions, read[r].part.indices, cancel));
             var builds = wanted.FindAll(b => b.one.source.error == null);
             int done = 0;
             var gate = new object();

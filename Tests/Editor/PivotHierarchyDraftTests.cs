@@ -257,7 +257,7 @@ namespace SashaRX.MeshLab.Tests
         }
 
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-        static FbxNodeRename.HierarchyPaths<FbxNodeRename.HierarchyNode> Replay(
+        static HierarchyPaths<FbxNodeRename.HierarchyNode> Replay(
             IReadOnlyList<(string name, int parent, bool hasMesh)> original, IEnumerable<PivotHierarchyDraft.Step> steps)
         {
             var nodes = original.Select(n => new FbxNodeRename.HierarchyNode { name = n.name }).ToArray();

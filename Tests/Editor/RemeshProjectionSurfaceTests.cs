@@ -151,7 +151,12 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(actual.b, Is.EqualTo(green.b).Within(.006));
         }
 
-        static IEnumerator Await(Task task)
+        // The rays of a projection alone: a point without reach asks for no nearest face.
+        internal static Task Rays(GpuBvh gpu, Vector4[] origins, Vector4[] directions, bool filtered, GpuBvh.RayHit[] hits) =>
+            gpu.ProjectSurfaceAsync(origins, directions, new Vector4[origins.Length], new Vector4[origins.Length], origins.Length,
+                filtered, hits, new GpuBvh.NearestHit[origins.Length], CancellationToken.None);
+
+        internal static IEnumerator Await(Task task)
         {
             double deadline = EditorApplication.timeSinceStartup + 30;
             while (!task.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
@@ -181,7 +186,7 @@ namespace SashaRX.MeshLab.Tests
                         points[q] = new Vector4(.25f, .25f, depths[q] + .002f, .01f);
                         normals[q] = new Vector4(0, 0, 1, .5f);
                     }
-                    yield return Await(gpu.RaycastAsync(origins, directions, rays.Length, filtered, rays, CancellationToken.None));
+                    yield return Await(Rays(gpu, origins, directions, filtered, rays));
                     yield return Await(gpu.NearestAsync(points, normals, nearest.Length, filtered, nearest, CancellationToken.None));
                     for (int q = 0; q < rays.Length; ++q) {
                         var cpuRay = bvh.RaycastClosestToTarget(origins[q], directions[q], origins[q].w, directions[q].w,
@@ -251,7 +256,7 @@ namespace SashaRX.MeshLab.Tests
                     origins[q] = new Vector4(.25f, .25f, 1.2f, 3);
                     directions[q] = new Vector4(0, 0, -1, q % 3 == 0 ? 0 : 1.2f - depths[q % depths.Length] + .003f);
                 }
-                yield return Await(gpu.RaycastAsync(origins, directions, origins.Length, true, hits, CancellationToken.None));
+                yield return Await(Rays(gpu, origins, directions, true, hits));
                 for (int q = 0; q < hits.Length; ++q) {
                     int face = q % 3 == 0 ? depths.Length - 1 : q % depths.Length;
                     Assert.AreEqual(face, hits[q].tri, "legacy and target rays must traverse the branching tree; query=" + q);
@@ -276,6 +281,7 @@ namespace SashaRX.MeshLab.Tests
             Layers(1, new[] { 0f }, out var positions, out var indices);
             using (var gpu = GpuBvh.TryCreate(new TriangleBvh(positions, indices), new[] { Vector3.forward })) {
                 Assert.IsNotNull(gpu);
+                gpu.ProjectionBatchSize = GpuBvh.AsyncBatch;
                 int count = GpuBvh.AsyncBatch + 3;
                 var origins = new Vector4[count]; var directions = new Vector4[count]; var hits = new GpuBvh.RayHit[count];
                 var points = new Vector4[count]; var queryNormals = new Vector4[count]; var nearest = new GpuBvh.NearestHit[count];
@@ -286,9 +292,9 @@ namespace SashaRX.MeshLab.Tests
                     points[i] = new Vector4(miss ? 2 : .25f, .25f, .1f, skipped ? 0 : .2f);
                     queryNormals[i] = new Vector4(0, 0, 1, .5f);
                 }
-                yield return Await(gpu.RaycastAsync(origins, directions, count, true, hits, CancellationToken.None));
+                yield return Await(Rays(gpu, origins, directions, true, hits));
                 yield return Await(gpu.NearestAsync(points, queryNormals, count, true, nearest, CancellationToken.None));
-                Assert.AreEqual(2, gpu.RayBatchCount); Assert.AreEqual(2, gpu.NearestBatchCount);
+                Assert.AreEqual(2, gpu.ProjectionBatchCount); Assert.AreEqual(2, gpu.NearestBatchCount);
                 for (int i = 0; i < count; ++i) {
                     int face = i % 3 == 2 ? 0 : -1;
                     Assert.AreEqual(face, hits[i].tri, "ray readback slot must survive chunk boundary; query=" + i);
@@ -317,7 +323,7 @@ namespace SashaRX.MeshLab.Tests
                     };
                     var directions = new[] { new Vector4(5e-8f, 0, -1, scale), new Vector4(0, 5e-8f, -1, scale) };
                     var hits = new GpuBvh.RayHit[origins.Length];
-                    yield return Await(gpu.RaycastAsync(origins, directions, origins.Length, true, hits, CancellationToken.None));
+                    yield return Await(Rays(gpu, origins, directions, true, hits));
                     for (int query = 0; query < origins.Length; ++query) {
                         var expected = query == 0 ? new Vector3(.75f - 1e-8f, 1e-8f, .25f) : new Vector3(.75f - 1e-8f, .25f, 1e-8f);
                         var cpu = bvh.RaycastClosestToTarget(origins[query], directions[query], origins[query].w, directions[query].w);
@@ -357,7 +363,7 @@ namespace SashaRX.MeshLab.Tests
                         new Vector4(0, 0, -1, 1.2f * scale), new Vector4(0, 0, -1, scale), new Vector4(0, 0, -1, .01f * scale) };
                     foreach (bool filtered in new[] { false, true }) {
                         var hits = new GpuBvh.RayHit[origins.Length];
-                        yield return Await(gpu.RaycastAsync(origins, dirs, origins.Length, filtered, hits, CancellationToken.None));
+                        yield return Await(Rays(gpu, origins, dirs, filtered, hits));
                         for (int query = 0; query < origins.Length; ++query) {
                             var cpu = bvh.RaycastClosestToTarget(origins[query], dirs[query], origins[query].w, dirs[query].w,
                                 filtered ? normals : null, filtered ? either : null);

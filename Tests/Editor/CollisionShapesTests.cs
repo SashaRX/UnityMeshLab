@@ -1,5 +1,7 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
 
@@ -401,6 +403,40 @@ namespace SashaRX.MeshLab.Tests
                 // Over the area: ∫(x - 5.1)(10 - x) dx from 5.1 to 10 over ∫(10 - x) dx from 0 to 10 = 4.9³ / 6 / 50 ≈ 0.392.
                 Assert.That(air.Mean(face, order, .1f), Is.EqualTo(.392f).Within(.03f), "the mean is over the face's area, the far end included");
             }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LongWorkOverTheCores_DoesEveryItemOnce(bool inTurn)
+        {
+            var done = new int[50];
+            CollisionShapes.EachLong(Enumerable.Range(0, done.Length), CancellationToken.None, i => Interlocked.Increment(ref done[i]), inTurn);
+            Assert.That(done, Is.All.EqualTo(1));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LongWorkOverTheCores_EndsWithWhatItsBodyThrew(bool inTurn)
+        {
+            // The words of a missing library reach the user from here: not the loop's own exception around them.
+            var thrown = Assert.Throws<InvalidOperationException>(() => CollisionShapes.EachLong(Enumerable.Range(0, 8), CancellationToken.None,
+                i => { if (i == 3) throw new InvalidOperationException("no library"); }, inTurn));
+            Assert.AreEqual("no library", thrown.Message);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void LongWorkOverTheCores_CancelledByABody_EndsAsACancel(bool inTurn)
+        {
+            using var cancel = new CancellationTokenSource();
+            int started = 0;
+            Assert.That(() => CollisionShapes.EachLong(Enumerable.Range(0, 1000), cancel.Token, i =>
+            {
+                Interlocked.Increment(ref started);
+                cancel.Cancel();
+                cancel.Token.ThrowIfCancellationRequested();
+            }, inTurn), Throws.InstanceOf<OperationCanceledException>());
+            Assert.That(started, Is.LessThan(1000), "no item is started after the cancel");
         }
     }
 }

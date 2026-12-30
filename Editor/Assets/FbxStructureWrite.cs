@@ -2894,7 +2894,7 @@ namespace SashaRX.MeshLab
         {
             var source = new FbxMeshData.Source
             {
-                positions = Flatten(mesh.vertices),
+                positions = MeshSimplifier.PackPositions(mesh.vertices),
                 submeshTriangles = new int[mesh.subMeshCount][],
                 submeshFaceSizes = new int[mesh.subMeshCount],
             };
@@ -2905,7 +2905,7 @@ namespace SashaRX.MeshLab
                 source.submeshFaceSizes[s] = topology == MeshTopology.Quads ? 4 : 3;
             }
             var normals = mesh.normals;
-            if (normals.Length == mesh.vertexCount) source.normals = Flatten(normals);
+            if (normals.Length == mesh.vertexCount) source.normals = MeshSimplifier.PackPositions(normals);
             return source;
         }
 
@@ -2975,13 +2975,6 @@ namespace SashaRX.MeshLab
                 }
             }
             return source;
-        }
-
-        static float[] Flatten(Vector3[] vectors)
-        {
-            var result = new float[vectors.Length * 3];
-            for (int i = 0; i < vectors.Length; i++) { result[i * 3] = vectors[i].x; result[i * 3 + 1] = vectors[i].y; result[i * 3 + 2] = vectors[i].z; }
-            return result;
         }
 
         // ── Collision ──

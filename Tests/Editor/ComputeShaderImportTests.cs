@@ -25,7 +25,7 @@ namespace SashaRX.MeshLab.Tests
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
         }
 
-        [TestCase("BvhQueries", "Raycast", "Nearest")]
+        [TestCase("BvhQueries", "ProjectSurface", "Nearest")]
         [TestCase("SourceAORayTrace", "BakeAO", "FinalizeAO")]
         [TestCase("VertexAORayTrace", "BakeAO", "FinalizeAO")]
         public void PackageImportCompilesSharedBvhIncludeAndEveryKernel(string shaderName, string firstKernel, string secondKernel)

@@ -65,6 +65,15 @@ namespace SashaRX.MeshLab.Tests
 
         void Own(CollisionMeshBuilder.ConvexDecompResult result) { if (result.hulls != null) owned.AddRange(result.hulls); }
 
+        // The fit on a mesh, its hulls as meshes.
+        static bool Fit(Mesh mesh, CollisionMeshBuilder.ConvexDecompSettings settings, out CollisionMeshBuilder.ConvexDecompResult result)
+        {
+            CollisionMeshBuilder.ExtractMeshData(mesh, out var points, out var indices);
+            bool fitted = CollisionShapeFitter.TryBuild(new CollisionMeshBuilder.Piece(mesh.name, points, indices), settings, 0, out result);
+            if (fitted) CollisionMeshBuilder.Materialize(ref result);
+            return fitted;
+        }
+
         static List<Vector2> Rectangle(float x, float y) => new List<Vector2> {
             new Vector2(-x,-y), new Vector2(x,-y), new Vector2(x,y), new Vector2(-x,y) };
 
@@ -88,7 +97,7 @@ namespace SashaRX.MeshLab.Tests
             var polygon = new List<Vector2> { new Vector2(-1,0), new Vector2(-.4f,-.6f), new Vector2(.7f,-.5f), new Vector2(1,.2f), new Vector2(.3f,.7f) };
             var mesh = Mesh(CollisionShapeFitter.Extrude(polygon, -.025f, .025f), Quaternion.Euler(17,51,33), scale);
             var settings = CollisionMeshBuilder.ConvexDecompSettings.Structural; settings.shapeFitError = .001f;
-            Assert.IsTrue(CollisionShapeFitter.TryBuild(mesh, settings, 0, out var result));
+            Assert.IsTrue(Fit(mesh, settings, out var result));
             Own(result);
             Assert.AreEqual(1, result.hulls.Count);
             Assert.AreEqual(CollisionMeshBuilder.ShapeKind.Projected, result.shapeReports[0].kind);
@@ -103,7 +112,7 @@ namespace SashaRX.MeshLab.Tests
         public void FlatSurfaceGetsPositiveThicknessWithinFitTolerance()
         {
             var mesh = Mesh(new RemeshNative.IndexedMesh { positions = new[] { Vector3.zero, Vector3.right, Vector3.up }, indices = new[] {0,1,2} }, Quaternion.identity, 1);
-            Assert.IsTrue(CollisionShapeFitter.TryBuild(mesh, CollisionMeshBuilder.ConvexDecompSettings.Structural, 0, out var result));
+            Assert.IsTrue(Fit(mesh, CollisionMeshBuilder.ConvexDecompSettings.Structural, out var result));
             Own(result);
             Assert.AreEqual(6, result.hulls[0].vertexCount);
             Assert.Greater(result.hulls[0].bounds.size.z, 0);
@@ -126,9 +135,9 @@ namespace SashaRX.MeshLab.Tests
         {
             var mesh = Mesh(Frame(), Quaternion.identity, 1);
             var settings = CollisionMeshBuilder.ConvexDecompSettings.Structural; settings.maxHulls = 1;
-            Assert.IsFalse(CollisionShapeFitter.TryBuild(mesh, settings, 0, out _));
+            Assert.IsFalse(Fit(mesh, settings, out _));
             settings.maxHulls = 8;
-            Assert.IsTrue(CollisionShapeFitter.TryBuild(mesh, settings, 0, out var result)); Own(result);
+            Assert.IsTrue(Fit(mesh, settings, out var result)); Own(result);
             Assert.Greater(result.hulls.Count, 1);
             foreach (var hull in result.hulls)
                 Assert.Greater(new TriangleBvh(hull.vertices, hull.triangles).FindNearest(new Vector3(3,5,-2)).distSq, .1f);
@@ -178,7 +187,7 @@ namespace SashaRX.MeshLab.Tests
             for (int i = 0; i < 64; i++) profile.Add(new Vector2(Mathf.Cos(i * Mathf.PI / 32), Mathf.Sin(i * Mathf.PI / 32)));
             var mesh = Mesh(CollisionShapeFitter.Extrude(profile, -.025f, .025f), Quaternion.identity, 1);
             var settings = CollisionMeshBuilder.ConvexDecompSettings.Structural; settings.shapeFitError = .075f; settings.maxVertsPerHull = 32;
-            Assert.IsTrue(CollisionShapeFitter.TryBuild(mesh, settings, 0, out var result)); Own(result);
+            Assert.IsTrue(Fit(mesh, settings, out var result)); Own(result);
             Assert.AreEqual(CollisionMeshBuilder.ShapeKind.Projected, result.shapeReports[0].kind);
             Assert.Less(result.hulls[0].vertexCount, settings.maxVertsPerHull);
             Assert.LessOrEqual(result.shapeReports[0].sampledError, settings.shapeFitError);

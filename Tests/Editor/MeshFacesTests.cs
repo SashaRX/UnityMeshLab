@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
@@ -69,10 +70,10 @@ namespace SashaRX.MeshLab.Tests
             var mesh = QuadsAndTriangle();
             try
             {
-                Assert.IsTrue(CollisionMeshBuilder.ValidateSource(mesh, out string error), error);
+                Assert.IsNull(CollisionMeshBuilder.ReadSource(mesh, out _, out var indices));
+                CollectionAssert.AreEqual(QuadTriangles, indices.Take(12));
                 mesh.SetIndices(new[] { 0, 1, 1, 2 }, MeshTopology.Lines, 1);
-                Assert.IsFalse(CollisionMeshBuilder.ValidateSource(mesh, out error));
-                StringAssert.Contains("triangles or quads", error);
+                StringAssert.Contains("triangles or quads", CollisionMeshBuilder.ReadSource(mesh, out _, out _));
             }
             finally { Object.DestroyImmediate(mesh); }
         }

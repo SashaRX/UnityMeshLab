@@ -517,7 +517,8 @@ Texture snapshots and Unity mesh/asset APIs stay on the main thread.
 - `Editor/Remesh/RemeshPreview.cs` — the 3D / UV / Maps previews.
 - `Editor/Core/Geometry/MeshGeometry.cs` — the shared geometry routines every
   projecting or baking tool uses (face normals, bit-exact position welding,
-  Fibonacci sample directions, 2D barycentrics, point–box distance);
+  Fibonacci sample directions, 2D barycentrics, some triangles of a mesh on vertices
+  of their own, signed volume, the distance between boxes);
   `Editor/Core/Geometry/GpuReadback.cs` — the one GPU → CPU texture readback (blit
   through an optional material or sub-rectangle into a linear temporary, then
   ReadPixels). Spatial queries are `Editor/Core/TriangleBvh.cs` (3D: binned-SAH build,

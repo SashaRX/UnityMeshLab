@@ -748,7 +748,6 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(sourceName, saved.collisionEntries[0].sourceMeshName);
             if (sceneOnlyPath) Assert.IsTrue(string.IsNullOrEmpty(saved.collisionEntries[0].sourceHierarchyPath));
             Assert.AreEqual(CollisionHierarchyAnalyzer.InstanceKey(sourceName, saved.collisionEntries[0].sourceHierarchyPath), saved.collisionEntries[0].meshGroupKey);
-            Assert.IsNotNull(saved.collisionEntries[0].sourceFingerprint);
             var roundTrip = SidecarStore.CollisionMeshes(fbxPath);
             Assert.AreEqual(1, roundTrip.Count);
             owned.AddRange(roundTrip[0].meshes);

@@ -88,15 +88,10 @@ namespace SashaRX.MeshLab
 
         // The model as the generator reads it. Parts are put together by where their nodes stand; in the other modes a
         // mesh is made on its own, and only its contents count.
-        string ModelKey()
-        {
-            if (mode == CollisionMode.Parts) return PartsModelKey();
-            var key = new System.Text.StringBuilder(MeshesKey());
-            if (ctx.MeshEntries != null)
-                foreach (var entry in ctx.MeshEntries)
-                    key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
-            return key.ToString();
-        }
+        string ModelKey() => mode == CollisionMode.Parts ? PartsModelKey() : MeshesAsTheyStand(MeshesKey());
+
+        // The meshes of MeshesKey, on every level, with what is in them: an edit in place is another key.
+        string MeshesAsTheyStand(string meshes) => meshes + FormattableString.Invariant($"/{MeshStamps(false)}");
 
         /// <summary>Holds the result against what stands now. Never from a pass of drawing: it reads the model.</summary>
         void LookAtResult()
@@ -138,7 +133,7 @@ namespace SashaRX.MeshLab
             if (saving) return;
             string meshes = MeshesKey();
             if (Busy && jobMeshes != null && jobMeshes != meshes) CancelJob();
-            string model = ModelObject != null ? meshes + "/" + Stamps() : null;
+            string model = ModelObject != null ? MeshesAsTheyStand(meshes) : null;
             if (model != seenModel)
             {
                 seenModel = model;
@@ -154,16 +149,6 @@ namespace SashaRX.MeshLab
             }
             if (HasResult && (resultOf == null || resultOf.meshes != meshes)) DropResult();
             LookAtResult();
-        }
-
-        // Whether any mesh of the model was edited in place, on any level.
-        string Stamps()
-        {
-            var stamps = new System.Text.StringBuilder();
-            if (ctx.MeshEntries != null)
-                foreach (var entry in ctx.MeshEntries)
-                    stamps.Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh)).Append('|');
-            return stamps.ToString();
         }
 
         // The result cannot stay. When it was not saved, the place where it stood says what became of it.
@@ -289,7 +274,7 @@ namespace SashaRX.MeshLab
                 savedToNewFile = !intoModel;
                 KeepPlan();
                 // Saved with the collision, where the project keeps a sidecar: then it needs no file of its own.
-                CollisionMeshToolPlans.Save(CollisionMeshToolPlans.PathOf(planModel), plan, SidecarStore.CollisionPlanOf(planModel));
+                WritePlan(planModel, plan);
                 StandsAsSaved();
                 // The import gives the model its new nodes a moment later: they are no change of it either.
                 Later(() => { if (version == resultVersion) StandsAsSaved(); });
@@ -310,7 +295,7 @@ namespace SashaRX.MeshLab
                 resultOf.model = ModelKey();
                 if (madeKey != null) previewNow = madeKey = PreviewKey();
             }
-            seenModel = resultOf.meshes + "/" + Stamps();
+            seenModel = MeshesAsTheyStand(resultOf.meshes);
             LookAtResult();
         }
 
@@ -857,7 +842,8 @@ namespace SashaRX.MeshLab
             var data = saved != null ? UnityEngine.Object.Instantiate(saved) : ScriptableObject.CreateInstance<Uv2DataAsset>();
             data.collisionEntries.Clear();
             var removals = new CollisionRemovals();
-            foreach (var node in nodes) removals.handMade.Add(CollisionHierarchyAnalyzer.RelativePath(model.transform, node.transform));
+            var paths = new CollisionHierarchyAnalyzer.Paths();
+            foreach (var node in nodes) removals.handMade.Add(paths.Of(model.transform, node.transform));
             data.collisionRemovals = removals;
             return data;
         }

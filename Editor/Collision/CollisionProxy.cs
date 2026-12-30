@@ -82,29 +82,20 @@ namespace SashaRX.MeshLab
             internal float diagonal;
         }
 
-        internal static Source Read(Vector3[] positions, int[] indices)
+        internal static Source Read(Vector3[] positions, int[] indices, CancellationToken cancel = default)
         {
-            var source = new Source();
-            var repaired = CollisionOpenRepair.Repair(positions, indices, CollisionMeshBuilder.OpenMeshes.CloseHoles, 0);
-            if (!CollisionShapes.HasArea(repaired.positions, repaired.indices)) { source.error = "The mesh has no faces with area"; return source; }
-            source.axes = CollisionFrame.Axes(repaired.positions, repaired.indices);
-            var local = new Vector3[repaired.positions.Length];
-            for (int v = 0; v < local.Length; v++)
+            var mesh = CollisionFramed.Read(positions, indices, cancel);
+            return new Source
             {
-                var p = repaired.positions[v];
-                local[v] = new Vector3(Vector3.Dot(p, source.axes[0]), Vector3.Dot(p, source.axes[1]), Vector3.Dot(p, source.axes[2]));
-            }
-            source.diagonal = CollisionSimplifier.Diagonal(local);
-            if (!(source.diagonal > 0)) { source.error = "The mesh has no size"; return source; }
-            source.air = new CollisionAir(local, repaired.indices, CollisionPiece.ClosedTriangles(local.Length, repaired.indices));
-            source.elements = CollisionPiece.Islands(local, repaired.indices);
-            return source;
+                error = mesh.error, axes = mesh.axes, air = mesh.air, diagonal = mesh.diagonal,
+                elements = mesh.error == null ? CollisionPiece.Islands(mesh.positions, mesh.indices) : null,
+            };
         }
 
         internal static Result Build(Vector3[] positions, int[] indices, Settings settings, CancellationToken cancel = default, Action<float> progress = null)
         {
             if (!ValidSettings(settings)) return new Result { error = BadSettings };
-            return Build(Read(positions, indices), settings, cancel, progress);
+            return Build(Read(positions, indices, cancel), settings, cancel, progress);
         }
 
         internal static Result Build(Source source, Settings settings, CancellationToken cancel = default, Action<float> progress = null)

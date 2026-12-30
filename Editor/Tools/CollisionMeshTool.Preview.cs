@@ -1,7 +1,7 @@
 // CollisionMeshTool.Preview.cs — Per Part's live preview: a moment after the plan stops changing, the
 // model's parts are made again in the background and drawn on the model, each in its method's colour, with
 // what each row came to after its name. The editor's update drives it, as it drives the Simplified estimate:
-// the meshes read a few milliseconds a step, the parts built on a worker (a part whose geometry and settings
+// the meshes read a few milliseconds a step (once: a change of the plan is none of theirs, MeshesRead), the parts built on a worker (a part whose geometry and settings
 // stand as they were is taken as built before: CollisionPartCache), a run for an older plan cancelled.
 // Nothing is kept for the save before Generate, which reads the meshes again and finds the parts the preview
 // built in the same cache: a part is taken as built only while its geometry, read now, is what it was built of.
@@ -46,6 +46,54 @@ namespace SashaRX.MeshLab
             internal readonly Dictionary<string, CollisionReport.Node> byRow = new Dictionary<string, CollisionReport.Node>(StringComparer.Ordinal);
             internal int colliders, triangles, failed;
         }
+
+        /// <summary>
+        /// The meshes the preview read, for its next run: a slider moved changes the plan and none of them. Each is
+        /// known by what the preview's key knows it by, its stamp, and goes when a run asks for it no more. Generate
+        /// reads the meshes themselves. The arrays are never written to: a run given up may still work on them.
+        /// Main thread.
+        /// </summary>
+        sealed class MeshesRead
+        {
+            readonly Dictionary<Mesh, (ulong stamp, Vector3[] positions, int[] indices)> meshes = new Dictionary<Mesh, (ulong stamp, Vector3[] positions, int[] indices)>();
+            readonly HashSet<Mesh> asked = new HashSet<Mesh>();
+
+            /// <summary>How many times a mesh was read: what a test counts.</summary>
+            internal int Reads { get; private set; }
+
+            internal void BeginRun() => asked.Clear();
+
+            /// <summary>As <see cref="CollisionMeshBuilder.ReadSource"/>, of a mesh as it was read before while its stamp stands.</summary>
+            internal string Read(Mesh mesh, out Vector3[] positions, out int[] indices)
+            {
+                ulong stamp = LodSourceCache.StampHash(mesh, HashSeed);
+                if (!meshes.TryGetValue(mesh, out var read) || read.stamp != stamp)
+                {
+                    Reads++;
+                    string error = CollisionMeshBuilder.ReadSource(mesh, out positions, out indices);
+                    if (error != null) return error;
+                    meshes[mesh] = read = (stamp, positions, indices);
+                }
+                asked.Add(mesh);
+                positions = read.positions;
+                indices = read.indices;
+                return null;
+            }
+
+            /// <summary>A run has read what it is made of: the meshes it did not ask for go.</summary>
+            internal void EndRun()
+            {
+                var gone = new List<Mesh>();
+                foreach (var mesh in meshes.Keys)
+                    if (!asked.Contains(mesh)) gone.Add(mesh);
+                foreach (var mesh in gone) meshes.Remove(mesh);
+            }
+
+            internal void Clear() => meshes.Clear();
+        }
+
+        readonly MeshesRead meshesRead = new MeshesRead();
+        internal int PreviewMeshesRead => meshesRead.Reads;
 
         // The preview shown, and the run under way: its meshes being read, then its parts built on a worker.
         PartsPreview preview;
@@ -113,21 +161,24 @@ namespace SashaRX.MeshLab
         string PreviewKey() => PartsModelKey() + "|" + JsonUtility.ToJson(plan);
 
         // All of the preview's key but the plan: the model as the parts are made of it.
-        string PartsModelKey()
+        // Where each mesh stands against the model too: meshes joined into a part are put together by their placement,
+        // and a node moved is no change of the hierarchy.
+        string PartsModelKey() => SourcesKey() + FormattableString.Invariant($"/{ModelNodes()}{(WrapAvailable ? "|w|" : "|-|")}{MeshStamps(true)}");
+
+        // The contents of every level's meshes, as far as their stamps show them, as a number, and where each stands
+        // against the model when asked. Not the source level's alone: a part made as a LOD is another level's mesh.
+        // A number and no text: the open tab makes it ten times a second for as long as nothing changes.
+        ulong MeshStamps(bool placed)
         {
-            var key = new System.Text.StringBuilder(SourcesKey());
-            key.Append('/').Append(ModelNodes()).Append(WrapAvailable ? "|w" : "|-");
-            // Every level's meshes, not the source level's alone: a part made as a LOD is another level's mesh. And
-            // where each stands against the model: meshes joined into a part are put together by their placement,
-            // and a node moved is no change of the hierarchy.
+            ulong hash = HashSeed;
+            if (ctx.MeshEntries == null) return hash;
             var toModel = ModelObject.transform.worldToLocalMatrix;
-            if (ctx.MeshEntries != null)
-                foreach (var entry in ctx.MeshEntries)
-                {
-                    key.Append('|').Append(LodSourceCache.Stamp(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh));
-                    if (entry.renderer != null) key.Append('@').Append(PlacementHash(toModel * entry.renderer.transform.localToWorldMatrix));
-                }
-            return key.ToString();
+            foreach (var entry in ctx.MeshEntries)
+            {
+                hash = LodSourceCache.StampHash(entry.originalMesh != null ? entry.originalMesh : entry.fbxMesh, hash);
+                if (placed) hash = PlacementHash(entry.renderer != null ? toModel * entry.renderer.transform.localToWorldMatrix : Matrix4x4.zero, hash);
+            }
+            return hash;
         }
 
         // The model's nodes as a number: each one's name, the node it stands under, whether it is on and the mesh it
@@ -139,7 +190,7 @@ namespace SashaRX.MeshLab
         {
             int model = ModelObject.SessionId();
             if (previewNodesAt == previewHierarchy && previewNodesOf == model) return previewNodes;
-            ulong hash = 14695981039346656037UL;
+            ulong hash = HashSeed;
             unchecked
             {
                 foreach (var node in ModelObject.GetComponentsInChildren<Transform>(true))
@@ -159,10 +210,12 @@ namespace SashaRX.MeshLab
             return hash;
         }
 
-        // A placement as a number: every coefficient's bits, so a node moved by the least step is another.
-        static ulong PlacementHash(Matrix4x4 placement)
+        // What the numbers the keys are made of start from (FNV-1a).
+        const ulong HashSeed = 14695981039346656037UL;
+
+        // A placement folded into a number: every coefficient's bits, so a node moved by the least step is another.
+        static ulong PlacementHash(Matrix4x4 placement, ulong hash)
         {
-            ulong hash = 14695981039346656037UL;
             unchecked
             {
                 for (int i = 0; i < 16; i++) hash = (hash ^ (uint)placement[i].GetHashCode()) * 1099511628211UL;
@@ -185,6 +238,7 @@ namespace SashaRX.MeshLab
             if (!IsActive || !livePreview || mode != CollisionMode.Parts || ModelObject == null)
             {
                 if (PreviewBusy) StopPreview();
+                meshesRead.Clear();
                 return;
             }
             if (previewRead != null)
@@ -242,7 +296,8 @@ namespace SashaRX.MeshLab
                 // The worker reads the plan for the elements it finds: a copy, so a change made meanwhile is not half of it.
                 plan = JsonUtility.FromJson<CollisionPlan.Model>(JsonUtility.ToJson(plan)),
             };
-            previewRead = ReadParts(sources);
+            meshesRead.BeginRun();
+            previewRead = ReadParts(sources, meshesRead);
             previewRunningKey = key;
             Repaint();
         }
@@ -263,6 +318,7 @@ namespace SashaRX.MeshLab
             }
             previewRead.Dispose();
             previewRead = null;
+            meshesRead.EndRun();
             var making = previewReading;
             previewReading = null;
             previewCancel = new CancellationTokenSource();
@@ -285,7 +341,7 @@ namespace SashaRX.MeshLab
             foreach (var piece in pieces)
             {
                 worker.ThrowIfCancelled();
-                making.edges.Add((piece.part, EdgesOf(piece)));
+                making.edges.Add((piece.part, EdgesOf(piece.positions, piece.indices, worker.Token)));
             }
             return making;
         }

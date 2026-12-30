@@ -32,7 +32,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(found.ofTriangle[35], Is.EqualTo(2));
             Assert.That(found.min[2], Is.EqualTo(new Vector3(4, 0, 0)));
             Assert.That(found.max[2], Is.EqualTo(new Vector3(5, 2, 1)));
-            Assert.That(found.Size(1), Is.EqualTo(new Vector3(.1f, .1f, .1f).magnitude).Within(1e-5f));
+            Assert.That((found.max[1] - found.min[1]).magnitude, Is.EqualTo(new Vector3(.1f, .1f, .1f).magnitude).Within(1e-5f));
             Assert.That(found.area[0], Is.EqualTo(6f).Within(1e-4f));
             Assert.That(found.HasSurface(1), Is.True);
         }
@@ -77,6 +77,26 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(points.Length, Is.EqualTo(8));
             foreach (var point in points) Assert.That(point.x, Is.InRange(2f, 2.1f));
             foreach (int index in faces) Assert.That(index, Is.InRange(0, points.Length - 1));
+        }
+
+        // The triangles of the three boxes mixed: each element keeps its own, in the mesh's order and winding.
+        [Test]
+        public void AnElementsTriangles_KeepTheMeshsOrder_WhereverTheyStandInIt()
+        {
+            Boxes(out var positions, out var boxes);
+            var indices = new List<int>();
+            for (int t = 0; t < 12; t++)
+                for (int box = 2; box >= 0; box--)
+                    indices.AddRange(new[] { boxes[(box * 12 + t) * 3], boxes[(box * 12 + t) * 3 + 1], boxes[(box * 12 + t) * 3 + 2] });
+            var found = CollisionElements.Find(positions, indices.ToArray());
+            for (int element = 0; element < 3; element++)
+            {
+                CollisionElements.Take(positions, indices.ToArray(), found, element, out var points, out var faces);
+                var corners = System.Array.ConvertAll(faces, index => points[index]);
+                var own = new Vector3[36];
+                for (int i = 0; i < own.Length; i++) own[i] = positions[boxes[(2 - element) * 36 + i]];
+                Assert.That(corners, Is.EqualTo(own), $"element {element}");
+            }
         }
 
         [Test]

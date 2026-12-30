@@ -13,9 +13,7 @@
 
 using System;
 using System.Collections.Generic;
-using System.Collections.Concurrent;
 using System.Linq;
-using System.Threading.Tasks;
 using UnityEngine;
 using UnityEditor;
 
@@ -27,9 +25,12 @@ namespace SashaRX.MeshLab
 
         /// <summary>What each row of the model asks for. The model's own row is the empty path.</summary>
         internal CollisionPlan.Model plan = new CollisionPlan.Model();
-        // The model the plan is of (its FBX, empty for a model with none; null before the first read), and the
-        // plans of the other models seen since the window opened.
+        // The model the plan is of (its FBX, or for a model in no FBX its object in the scene, ScenePlan; null before
+        // the first read), and the plans of the other models seen since the window opened.
         string planModel;
+        const string ScenePlan = "scene:";
+        // Whether that model has a file its plan can be kept by.
+        bool PlanHasFile => SidecarStore.IsFbxPath(planModel);
         // Whether that model has a sidecar, which takes the plan at the save whatever Sidecar UV2 Mode says. Read with the rows.
         bool planHasSidecar;
         readonly Dictionary<string, CollisionPlan.Model> sessionPlans = new Dictionary<string, CollisionPlan.Model>(StringComparer.OrdinalIgnoreCase);
@@ -209,9 +210,11 @@ namespace SashaRX.MeshLab
             foreach (var source in sources)
                 if (sourceWithNoFile == null && FileOf(source.entry) == null) sourceWithNoFile = source.meshName;
             LoadPlan(sources);
-            planHasSidecar = planModel.Length > 0 && SidecarStore.Exists(planModel);
-            var facts = ReadFacts(root, sources);
-            ReadInTheModel(root, sources);
+            planHasSidecar = PlanHasFile && SidecarStore.Exists(planModel);
+            // One walk of the model names every node: the rows ask for hundreds of them.
+            var paths = new CollisionHierarchyAnalyzer.Paths();
+            var facts = ReadFacts(root, sources, new PartLevels(ctx.MeshEntries), paths);
+            ReadInTheModel(root, sources, paths);
             var meshNodes = new HashSet<Transform>();
             var inTree = new HashSet<Transform> { root };
             foreach (var source in sources)
@@ -224,12 +227,12 @@ namespace SashaRX.MeshLab
                 while (at != null && at != root && inTree.Add(at)) at = at.parent;
             }
             bool scene = !EditorUtility.IsPersistent(root.gameObject);
-            AddRows(root, root, 0, inTree, meshNodes, facts, scene);
+            AddRows(root, 0, inTree, meshNodes, facts, scene, node => CollisionPlan.Row(paths.Of(root, node)));
             // A source with no node under the model (unusual) is a row of its own under the model's.
             foreach (var source in sources)
                 if (NodeOf(root, source) == null)
                 {
-                    string path = RowPath(root, source);
+                    string path = RowPath(root, source, paths);
                     facts.TryGetValue(path, out var known);
                     partRows.Add(new PartRow { path = path, name = source.meshName, depth = 1, mesh = true, facts = known });
                     partRows[0].holds = true;
@@ -267,12 +270,12 @@ namespace SashaRX.MeshLab
             }
         }
 
-        void AddRows(Transform root, Transform node, int depth, HashSet<Transform> inTree, HashSet<Transform> meshNodes,
-            Dictionary<string, CollisionPlan.Facts> facts, bool scene)
+        void AddRows(Transform node, int depth, HashSet<Transform> inTree, HashSet<Transform> meshNodes,
+            Dictionary<string, CollisionPlan.Facts> facts, bool scene, Func<Transform, string> rowOf)
         {
             var row = new PartRow
             {
-                path = CollisionPlan.Row(CollisionHierarchyAnalyzer.RelativePath(root, node)), name = node.name, depth = depth,
+                path = rowOf(node), name = node.name, depth = depth,
                 mesh = meshNodes.Contains(node), shown = scene ? node.gameObject : null,
             };
             facts.TryGetValue(row.path, out row.facts);
@@ -282,7 +285,7 @@ namespace SashaRX.MeshLab
                 var child = node.GetChild(i);
                 if (!inTree.Contains(child)) continue;
                 row.holds = true;
-                AddRows(root, child, depth + 1, inTree, meshNodes, facts, scene);
+                AddRows(child, depth + 1, inTree, meshNodes, facts, scene, rowOf);
             }
         }
 
@@ -294,17 +297,17 @@ namespace SashaRX.MeshLab
         }
 
         // A source's row: its node's path below the model, or for a source with no node there a name of its own.
-        static string RowPath(Transform root, Source source)
+        static string RowPath(Transform root, Source source, CollisionHierarchyAnalyzer.Paths paths)
         {
             var node = NodeOf(root, source);
-            return node != null ? CollisionPlan.Row(CollisionHierarchyAnalyzer.RelativePath(root, node))
+            return node != null ? CollisionPlan.Row(paths.Of(root, node))
                 : "~" + Uri.EscapeDataString(source.meshName ?? "");
         }
 
         // The plan of the model shown: the one it had in this window, else the one saved with its collision, else a new one.
         void LoadPlan(List<Source> sources)
         {
-            string model = "";
+            string model = null;
             foreach (var source in sources)
             {
                 string path = source.entry.fbxMesh != null ? AssetDatabase.GetAssetPath(source.entry.fbxMesh) : null;
@@ -312,6 +315,8 @@ namespace SashaRX.MeshLab
                 model = path;
                 break;
             }
+            // In no FBX: the object itself, which stays when a tool makes its LODGroup anew.
+            model ??= ScenePlan + ModelObject.SessionId().ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (model == planModel) return;
             // The plan left behind is written down now if a change of it still waits to be.
             KeepPlan();
@@ -333,36 +338,33 @@ namespace SashaRX.MeshLab
 
         // What is known of each mesh row before anything is built: the collision mesh the model has for it, the LOD
         // levels it has a mesh on, its share of the model's size.
-        Dictionary<string, CollisionPlan.Facts> ReadFacts(Transform root, List<Source> sources)
+        Dictionary<string, CollisionPlan.Facts> ReadFacts(Transform root, List<Source> sources, PartLevels levels, CollisionHierarchyAnalyzer.Paths paths)
         {
             var hand = HandMadeUnder(root).ConvertAll(made => (made.parent, made.key));
             var own = OwnUnder(root);
+            var files = new Dictionary<string, ImportedModel>(StringComparer.OrdinalIgnoreCase);
             PlacesOf(root, sources, out var places, out var keys);
             // One named after no part is the whole model's: every part has it.
             bool whole = hand.Any(made => !keys.Contains(made.key));
 
-            var model = new Bounds();
-            bool any = false;
             var sizes = new Dictionary<string, Bounds>(StringComparer.Ordinal);
             var facts = new Dictionary<string, CollisionPlan.Facts>(StringComparer.Ordinal);
             foreach (var source in sources)
             {
-                string row = RowPath(root, source);
+                string row = RowPath(root, source, paths);
                 var node = NodeOf(root, source);
-                var bounds = InModel(source.mesh.bounds, node != null ? root.worldToLocalMatrix * node.localToWorldMatrix : Matrix4x4.identity);
+                var bounds = InModel(root, source);
                 if (sizes.TryGetValue(row, out var seen)) bounds.Encapsulate(seen);
                 sizes[row] = bounds;
-                if (any) model.Encapsulate(bounds);
-                else model = bounds;
-                any = true;
                 facts.TryGetValue(row, out var known);
                 known.handMade = whole || IsHandMade(hand, places, GroupKeyOf(source), node != null ? node.parent : null);
-                known.own = HasOwn(source.entry, own);
-                known.lods = LodLevels(source);
+                known.own = HasOwn(source.entry, own, files, paths);
+                known.lods = levels.Count(source.entry);
                 known.hullAir = -1;
                 facts[row] = known;
             }
-            float size = model.size.magnitude;
+            // The size PartSources takes a joined part's share of: what the tree says of a small part is what is built.
+            float size = ModelSize(root, sources);
             foreach (var pair in sizes)
             {
                 var known = facts[pair.Key];
@@ -425,12 +427,14 @@ namespace SashaRX.MeshLab
             CollisionHierarchyAnalyzer.InstanceMesh(node) != null || keys.Exists(key => MeshNaming.IsCollisionOf(node, key));
 
         // Whether one of the names is the collision saved for the mesh, on whatever level it is: by the key a save gives it.
-        bool HasOwn(MeshEntry entry, List<string> own)
+        // files: the imported models asked about in the same look, by their FBX.
+        bool HasOwn(MeshEntry entry, List<string> own, Dictionary<string, ImportedModel> files, CollisionHierarchyAnalyzer.Paths paths)
         {
             if (own.Count == 0 || entry.fbxMesh == null) return false;
             string fbx = AssetDatabase.GetAssetPath(entry.fbxMesh), name = entry.fbxMesh.name;
             if (!SidecarStore.IsFbxPath(fbx)) return false;
-            TryResolveSidecarPath(AssetDatabase.LoadAssetAtPath<GameObject>(fbx), fbx, entry.renderer != null ? entry.renderer.transform : null, name, out string path);
+            if (!files.TryGetValue(fbx, out var model)) files[fbx] = model = new ImportedModel(AssetDatabase.LoadAssetAtPath<GameObject>(fbx), ctx.MeshEntries, paths);
+            TryResolveSidecarPath(model, fbx, entry.renderer != null ? entry.renderer.transform : null, name, out string path);
             string key = CollisionHierarchyAnalyzer.InstanceKey(name, path);
             return own.Exists(node => MeshNaming.IsCollisionOf(node, key));
         }
@@ -463,23 +467,28 @@ namespace SashaRX.MeshLab
         internal List<string> StayingInTheFile => staying.ConvertAll(one => one.name);
         internal string PickedRow => pickedRow;
 
-        void ReadInTheModel(Transform root, List<Source> sources)
+        void ReadInTheModel(Transform root, List<Source> sources, CollisionHierarchyAnalyzer.Paths paths)
         {
             var under = HandMadeUnder(root);
             if (under.Count == 0) return;
             PlacesOf(root, sources, out var places, out var keys);
             var leftOut = LeftOutParts(root);
+            // Each source's place, read once: a model can have hundreds of parts, and a collision mesh of each.
+            var placed = sources.ConvertAll(source =>
+            {
+                var node = NodeOf(root, source);
+                return (source, key: GroupKeyOf(source), parent: node != null ? node.parent : null);
+            });
             foreach (var made in under)
             {
                 // One named after no part is the whole model's.
                 bool whole = !keys.Contains(made.key);
                 bool Its(string key, Transform parent) => whole || IsHandMadeOf((made.parent, made.key), places, key, parent);
                 var one = new InTheModel { name = made.node.name };
-                foreach (var source in sources)
+                foreach (var (source, key, parent) in placed)
                 {
-                    var node = NodeOf(root, source);
-                    if (!Its(GroupKeyOf(source), node != null ? node.parent : null)) continue;
-                    string row = RowPath(root, source);
+                    if (!Its(key, parent)) continue;
+                    string row = RowPath(root, source, paths);
                     if (!one.rows.Contains(row)) one.rows.Add(row);
                 }
                 if (one.rows.Count == 0) continue;
@@ -651,37 +660,49 @@ namespace SashaRX.MeshLab
         static string GroupKeyOf(Source source) =>
             MeshNaming.GroupKey(source.entry.renderer != null ? source.entry.renderer.name : source.meshName);
 
-        // A mesh's bounds as a box along the model's axes.
-        static Bounds InModel(Bounds bounds, Matrix4x4 toModel)
+        // A source mesh's bounds as a box along the model's axes.
+        static Bounds InModel(Transform root, Source source)
         {
-            var result = new Bounds(toModel.MultiplyPoint3x4(bounds.center), Vector3.zero);
-            for (int corner = 0; corner < 8; corner++)
+            var node = NodeOf(root, source);
+            return MeshGeometry.TransformBounds(source.mesh.bounds, node != null ? root.worldToLocalMatrix * node.localToWorldMatrix : Matrix4x4.identity);
+        }
+
+        /// <summary>
+        /// The model's meshes by the part they are of, on every LOD: neighbours of one name. Read in one walk for one
+        /// look at the model and never kept past it: other tabs take meshes in and out, and rename them.
+        /// </summary>
+        sealed class PartLevels
+        {
+            readonly Dictionary<(Transform parent, string key), List<MeshEntry>> parts = new Dictionary<(Transform parent, string key), List<MeshEntry>>();
+
+            internal PartLevels(List<MeshEntry> entries)
             {
-                var offset = new Vector3((corner & 1) == 0 ? -1 : 1, (corner & 2) == 0 ? -1 : 1, (corner & 4) == 0 ? -1 : 1);
-                result.Encapsulate(toModel.MultiplyPoint3x4(bounds.center + Vector3.Scale(bounds.extents, offset)));
+                if (entries == null) return;
+                foreach (var entry in entries)
+                {
+                    if (!entry.include || entry.renderer == null) continue;
+                    var part = PartOf(entry.renderer);
+                    if (!parts.TryGetValue(part, out var its)) parts[part] = its = new List<MeshEntry>();
+                    its.Add(entry);
+                }
             }
-            return result;
-        }
 
-        // The entries of the part a mesh is of, on every LOD: its neighbours of the same name.
-        IEnumerable<MeshEntry> LodEntries(MeshEntry of)
-        {
-            var renderer = of.renderer;
-            if (renderer == null || ctx.MeshEntries == null) yield break;
-            string key = MeshNaming.GroupKey(renderer.name);
-            foreach (var entry in ctx.MeshEntries)
-                if (entry.include && entry.renderer != null && entry.renderer.transform.parent == renderer.transform.parent &&
-                    MeshNaming.GroupKey(entry.renderer.name) == key)
-                    yield return entry;
-        }
+            static (Transform parent, string key) PartOf(Renderer renderer) => (renderer.transform.parent, MeshNaming.GroupKey(renderer.name));
 
-        // One past the last level the part has a mesh on: with LOD0 and LOD2 (LOD1 left out in Setup) LOD2 can be
-        // chosen, and LOD1 says at the read that the part has no mesh there.
-        int LodLevels(Source source)
-        {
-            int last = 0;
-            foreach (var entry in LodEntries(source.entry)) last = Mathf.Max(last, entry.lodIndex);
-            return last + 1;
+            /// <summary>The entries of the part a mesh is of, in the model's order.</summary>
+            internal IReadOnlyList<MeshEntry> Of(MeshEntry entry) =>
+                entry.renderer != null && parts.TryGetValue(PartOf(entry.renderer), out var its) ? its : (IReadOnlyList<MeshEntry>)Array.Empty<MeshEntry>();
+
+            /// <summary>
+            /// One past the last level the part has a mesh on: with LOD0 and LOD2 (LOD1 left out in Setup) LOD2 can be
+            /// chosen, and LOD1 says at the read that the part has no mesh there.
+            /// </summary>
+            internal int Count(MeshEntry entry)
+            {
+                int last = 0;
+                foreach (var its in Of(entry)) last = Mathf.Max(last, its.lodIndex);
+                return last + 1;
+            }
         }
 
         // The colliders the plan comes to, as the tree words them: the row each mesh row goes to, and how many go to each.
@@ -1320,13 +1341,15 @@ namespace SashaRX.MeshLab
         {
             var root = ModelObject.transform;
             var meshes = SourceMeshes();
-            var facts = ReadFacts(root, meshes);
+            var levels = new PartLevels(ctx.MeshEntries);
+            var paths = new CollisionHierarchyAnalyzer.Paths();
+            var facts = ReadFacts(root, meshes, levels, paths);
             modelSize = ModelSize(root, meshes);
             var byRow = new Dictionary<string, List<Source>>(StringComparer.Ordinal);
             var rows = new List<string>();
             foreach (var mesh in meshes)
             {
-                string row = RowPath(root, mesh);
+                string row = RowPath(root, mesh, paths);
                 if (!byRow.TryGetValue(row, out var list))
                 {
                     byRow[row] = list = new List<Source>();
@@ -1358,11 +1381,11 @@ namespace SashaRX.MeshLab
                         if (settings.method == CollisionPlan.Method.Lod)
                         {
                             var from = made.node != null ? made.node : frame;
-                            made.mesh = LodMesh(piece, settings.lod, ref from);
+                            made.mesh = LodMesh(levels.Of(piece.entry), settings.lod, ref from);
                             made.toPart = frame.worldToLocalMatrix * from.localToWorldMatrix;
                             made.mirrored = made.toPart.determinant < 0;
                         }
-                        var bounds = InModel(piece.mesh.bounds, made.toModel);
+                        var bounds = MeshGeometry.TransformBounds(piece.mesh.bounds, made.toModel);
                         if (source.members.Count > 0) size.Encapsulate(bounds);
                         else size = bounds;
                         source.members.Add(made);
@@ -1411,8 +1434,7 @@ namespace SashaRX.MeshLab
             bool any = false;
             foreach (var mesh in meshes)
             {
-                var node = NodeOf(root, mesh);
-                var bounds = InModel(mesh.mesh.bounds, node != null ? root.worldToLocalMatrix * node.localToWorldMatrix : Matrix4x4.identity);
+                var bounds = InModel(root, mesh);
                 if (any) model.Encapsulate(bounds);
                 else model = bounds;
                 any = true;
@@ -1436,10 +1458,10 @@ namespace SashaRX.MeshLab
             return ordinal < 0 || step.EndsWith("[0]", StringComparison.Ordinal) ? name : name + step.Substring(ordinal);
         }
 
-        // The mesh of the part a source belongs to on another LOD level, with the node it lies on, or null.
-        Mesh LodMesh(Source source, int level, ref Transform node)
+        // The mesh of a part on another LOD level, with the node it lies on, or null.
+        static Mesh LodMesh(IReadOnlyList<MeshEntry> part, int level, ref Transform node)
         {
-            foreach (var entry in LodEntries(source.entry))
+            foreach (var entry in part)
             {
                 if (entry.lodIndex != level) continue;
                 node = entry.renderer.transform;
@@ -1453,8 +1475,8 @@ namespace SashaRX.MeshLab
             part.decision.blocked == null && part.decision.method != CollisionPlan.Method.Keep && part.decision.method != CollisionPlan.Method.None;
 
         // Main thread: a mesh a step, each in its own frame. A part that is not built is read all the same where
-        // the plan may make its meshes' elements parts of their own.
-        static IEnumerator<float> ReadParts(List<Source> parts)
+        // the plan may make its meshes' elements parts of their own. kept: the preview's meshes of the runs before.
+        static IEnumerator<float> ReadParts(List<Source> parts, MeshesRead kept = null)
         {
             int total = Mathf.Max(1, parts.Sum(part => part.members.Count)), done = 0;
             foreach (var part in parts)
@@ -1462,26 +1484,29 @@ namespace SashaRX.MeshLab
                 bool built = IsBuilt(part);
                 foreach (var member in part.members)
                 {
-                    if (part.error == null && (built || member.elements)) part.error = ReadMember(member, part.row.lod);
+                    if (part.error == null && (built || member.elements)) part.error = ReadMember(member, part.row.lod, kept);
                     yield return ++done / (float)total;
                 }
             }
         }
 
         // A member's mesh into plain arrays, or why it cannot be read.
-        static string ReadMember(PartMember member, int lod)
+        static string ReadMember(PartMember member, int lod, MeshesRead kept = null)
         {
             if (member.mesh == null) return $"{member.name} has no mesh on LOD{lod}";
-            Mesh readable = null;
-            bool isCopy = false;
-            try
+            return kept != null ? kept.Read(member.mesh, out member.positions, out member.indices)
+                : CollisionMeshBuilder.ReadSource(member.mesh, out member.positions, out member.indices);
+        }
+
+        // Worker: why collision cannot be made of the meshes read for a part, or null.
+        static string MembersError(List<PartMember> members)
+        {
+            foreach (var member in members)
             {
-                readable = MeshAccess.Readable(member.mesh, out isCopy);
-                if (!CollisionMeshBuilder.ValidateSource(readable, out string error)) return error;
-                CollisionMeshBuilder.ExtractMeshData(readable, out member.positions, out member.indices);
-                return null;
+                string error = member.positions != null ? CollisionMeshBuilder.SourceError(member.positions, member.indices) : null;
+                if (error != null) return error;
             }
-            finally { if (isCopy && readable != null) UnityEngine.Object.DestroyImmediate(readable); }
+            return null;
         }
 
         // Worker: plain arrays only. First each part is put together of its meshes, the elements the plan makes
@@ -1558,9 +1583,10 @@ namespace SashaRX.MeshLab
         // limit for the model asks for the same steps, so the slider is moved without a build.
         static readonly CollisionPartCache<CollisionProxy.Result[]> LoosenedParts = new CollisionPartCache<CollisionProxy.Result[]>();
 
-        /// <summary>How many parts were built, and how many taken as built before: what a test reads.</summary>
+        /// <summary>How many parts were built, how many taken as built before, and how many are kept: what a test reads.</summary>
         internal static int PartsBuilt => BuiltParts.Misses;
         internal static int PartsReused => BuiltParts.Hits;
+        internal static int PartsKept => BuiltParts.Count;
 
         /// <summary>Every part is built anew from now on: a test that counts the builds starts with none kept.</summary>
         internal static void ForgetBuiltParts()
@@ -1578,6 +1604,7 @@ namespace SashaRX.MeshLab
             {
                 worker.ThrowIfCancelled();
                 all.Add(part);
+                part.error ??= MembersError(part.members);
                 if (part.error == null) PutTogether(part, plan, target, modelSize, wrap, numbered, all);
                 worker.Alive();
             }
@@ -1597,13 +1624,16 @@ namespace SashaRX.MeshLab
                 if (BuiltParts.TryGet(part.key, out var before)) before.GiveTo(part);
                 else toBuild.Add(i);
             }
-            BuildAll(all, toBuild, target, worker);
-            // In order again: what was built goes into the cache, then the parts that wait for it take it.
-            foreach (int i in toBuild) BuiltParts.Put(all[i].key, BuiltPart.Of(all[i]));
-            foreach (int i in waiting)
-                if (BuiltParts.TryGet(all[i].key, out var built)) built.GiveTo(all[i]);
-            var budget = plan.maxTriangles > 0 ? FitModel(all, plan.maxTriangles, worker) : null;
-            BuiltParts.EndRun();
+            CollisionBudget.Result budget;
+            try
+            {
+                BuildAll(all, toBuild, target, worker);
+                foreach (int i in waiting)
+                    if (BuiltParts.TryGet(all[i].key, out var built)) built.GiveTo(all[i]);
+                budget = plan.maxTriangles > 0 ? FitModel(all, plan.maxTriangles, worker) : null;
+            }
+            // A run cut short keeps parts too, so it counts as one: else a row of them would hold every part of each.
+            finally { BuiltParts.EndRun(); }
             FittedModels.EndRun();
             LoosenedParts.EndRun();
             parts.Clear();
@@ -1637,35 +1667,17 @@ namespace SashaRX.MeshLab
             void Build(int slot)
             {
                 worker.ThrowIfCancelled();
-                BuildPart(all[indices[slot]], target, worker, done => Progress(slot, done));
+                var part = all[indices[slot]];
+                BuildPart(part, target, worker, done => Progress(slot, done));
+                // Kept at once: a run cut short after it, by a change of the plan or by Generate, is no reason to build it again.
+                BuiltParts.Put(part.key, BuiltPart.Of(part));
                 Progress(slot, 1f);
             }
             // Every part is built beside the others, the wraps started first: theirs are the longest builds. Their
             // voxel fill, native and over a large grid, takes one wrap at a time (CollisionWrap's own gate); the rest
             // of a wrap runs beside the other parts.
-            var together = new List<int>();
-            for (int slot = 0; slot < indices.Count; slot++)
-                if (all[indices[slot]].decision.method == CollisionPlan.Method.Wrap) together.Add(slot);
-            for (int slot = 0; slot < indices.Count; slot++)
-                if (all[indices[slot]].decision.method != CollisionPlan.Method.Wrap) together.Add(slot);
-            var options = new ParallelOptions
-            {
-                CancellationToken = worker.Token,
-                MaxDegreeOfParallelism = Mathf.Max(1, Environment.ProcessorCount - 1),
-            };
-            try
-            {
-                if (together.Count == 1) Build(together[0]);
-                else if (together.Count > 1) Parallel.ForEach(Partitioner.Create(together, EnumerablePartitionerOptions.NoBuffering), options, Build);
-            }
-            catch (AggregateException failed)
-            {
-                // The first cause as it was thrown: a cancel stays a cancel, a stall a stall.
-                var inner = failed.Flatten().InnerExceptions;
-                Exception cause = null;
-                foreach (var e in inner) if (e is OperationCanceledException) { cause = e; break; }
-                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(cause ?? inner[0]).Throw();
-            }
+            var together = Enumerable.Range(0, indices.Count).OrderBy(slot => all[indices[slot]].decision.method == CollisionPlan.Method.Wrap ? 0 : 1).ToList();
+            CollisionShapes.EachLong(together, worker.Token, Build);
         }
 
         // The model's triangle limit over the parts as they were built: the proxies loosened for it are the parts' now.
@@ -1803,17 +1815,8 @@ namespace SashaRX.MeshLab
         }
 
         // A box's size (its diagonal) along the model's axes.
-        static float SizeInModel(Vector3 min, Vector3 max, Matrix4x4 toModel)
-        {
-            Vector3 low = Vector3.zero, high = Vector3.zero;
-            for (int corner = 0; corner < 8; corner++)
-            {
-                var point = toModel.MultiplyPoint3x4(new Vector3((corner & 1) != 0 ? max.x : min.x, (corner & 2) != 0 ? max.y : min.y, (corner & 4) != 0 ? max.z : min.z));
-                low = corner == 0 ? point : Vector3.Min(low, point);
-                high = corner == 0 ? point : Vector3.Max(high, point);
-            }
-            return (high - low).magnitude;
-        }
+        static float SizeInModel(Vector3 min, Vector3 max, Matrix4x4 toModel) =>
+            MeshGeometry.TransformBounds(new Bounds((min + max) * .5f, max - min), toModel).size.magnitude;
 
         static void BuildPart(Source part, CollisionPlan.Target target, UiJobWorker worker, Action<float> progress)
         {
@@ -1843,7 +1846,7 @@ namespace SashaRX.MeshLab
                 case CollisionPlan.Method.Compound:
                     part.compound = CollisionCompound.Build(part.positions, part.indices, CollisionPlan.Compound(part.row), worker.Token, progress);
                     if (!part.compound.ok) break;
-                    Together(part.compound.shapes, out part.madePositions, out part.madeIndices);
+                    Join(part.compound.shapes.Select(shape => (shape.positions, shape.indices)), out part.madePositions, out part.madeIndices);
                     break;
                 case CollisionPlan.Method.Hull:
                     part.shape = hull ?? CollisionConvex.Build(part.positions, part.indices, CollisionPlan.Shape(part.row, CollisionPlan.Method.Hull), worker.Token);
@@ -1854,8 +1857,8 @@ namespace SashaRX.MeshLab
             }
         }
 
-        // A compound's shapes as one mesh, for the fit.
-        static void Together(List<CollisionShapes.Shape> shapes, out Vector3[] positions, out int[] indices)
+        // Several shapes as one mesh, one after another.
+        static void Join(IEnumerable<(Vector3[] positions, int[] indices)> shapes, out Vector3[] positions, out int[] indices)
         {
             var points = new List<Vector3>();
             var faces = new List<int>();
@@ -1886,6 +1889,8 @@ namespace SashaRX.MeshLab
             // The row of the tree it was made on.
             internal string row;
             internal Vector3[] lines;
+            // What the edges are of, until the job's worker has worked them out (FindEdges).
+            internal Piece piece;
             // The same edges as a mesh of lines, made when the 3D view first draws the piece: the view keeps its ribbons by this mesh.
             internal Mesh wire;
         }
@@ -1895,13 +1900,25 @@ namespace SashaRX.MeshLab
         /// <summary>The method of each piece the views draw, in the order they were made.</summary>
         internal List<CollisionPlan.Method> ShownMethods => PiecesShown.ConvertAll(piece => piece.method);
 
-        // A piece's edges as pairs of points. Plain data, any thread.
-        static Vector3[] EdgesOf(Piece piece)
+        // A collider's edges as pairs of points. Plain data, any thread.
+        static Vector3[] EdgesOf(Vector3[] positions, int[] triangles, System.Threading.CancellationToken cancel)
         {
-            var edges = MeshViewport3D.EdgeIndices(new[] { piece.indices }, new[] { MeshTopology.Triangles }, System.Threading.CancellationToken.None);
+            var edges = MeshViewport3D.EdgeIndices(new[] { triangles }, new[] { MeshTopology.Triangles }, cancel);
             var lines = new Vector3[edges.Count];
-            for (int i = 0; i < lines.Length; i++) lines[i] = piece.positions[edges[i]];
+            for (int i = 0; i < lines.Length; i++) lines[i] = positions[edges[i]];
             return lines;
+        }
+
+        // Worker: the edges of the pieces made, for the views that colour a collider by its method. A part made of one of
+        // its LODs, or a fine shell, has as many as the model itself.
+        static void FindEdges(List<Shown> shown, UiJobWorker worker)
+        {
+            foreach (var one in shown)
+            {
+                worker.ThrowIfCancelled();
+                one.lines = EdgesOf(one.piece.positions, one.piece.indices, worker.Token);
+                one.piece = null;
+            }
         }
 
         // Main thread: the node a part's collider is kept on, in whose frame its pieces lie.
@@ -1926,22 +1943,20 @@ namespace SashaRX.MeshLab
         }
 
         // Main thread: each part's collider, its lines in the log and the report; then the colliders of each source
-        // mesh as the meshes the sidecar and the FBX keep.
+        // mesh as the meshes the sidecar and the FBX keep, a source a step. What the views draw is listed, its edges left
+        // to the worker (FindEdges).
         static IEnumerator<float> MakeParts(List<Source> parts, List<Mesh> made, List<GeneratedCollisionInfo> infos, List<Shown> shown)
         {
             var pieces = new List<Piece>();
             for (int i = 0; i < parts.Count; i++)
             {
                 ReportPart(parts[i], pieces, false);
-                yield return (i + 1f) / (parts.Count + 1);
+                yield return (i + 1f) / (parts.Count + 1) * .5f;
             }
-            KeepTogether(pieces, made, infos);
-            // Each piece's edges, for the views that colour a collider by its method.
             foreach (var piece in pieces)
-            {
-                shown.Add(new Shown { source = PlaceOf(piece.part), method = piece.part.decision.method, row = piece.part.host, lines = EdgesOf(piece) });
-                yield return 1f;
-            }
+                shown.Add(new Shown { source = PlaceOf(piece.part), method = piece.part.decision.method, row = piece.part.host, piece = piece });
+            using (var keeping = KeepTogether(pieces, made, infos))
+                while (keeping.MoveNext()) yield return .5f + keeping.Current * .5f;
             yield return 1f;
         }
 
@@ -1969,8 +1984,8 @@ namespace SashaRX.MeshLab
 
         // The colliders made of one source mesh (what was made of the mesh itself, and of the elements taken out of
         // it) are one result: hulls when every one is convex, else one mesh that is not, which a model that stands
-        // still collides with as well.
-        static void KeepTogether(List<Piece> pieces, List<Mesh> made, List<GeneratedCollisionInfo> infos)
+        // still collides with as well. A step a source mesh.
+        static IEnumerator<float> KeepTogether(List<Piece> pieces, List<Mesh> made, List<GeneratedCollisionInfo> infos)
         {
             var byOwner = new Dictionary<PartMember, List<Piece>>();
             var owners = new List<PartMember>();
@@ -1994,16 +2009,9 @@ namespace SashaRX.MeshLab
                     foreach (var piece in list) made.Add(CollisionMeshBuilder.CreateMesh(name, piece.positions, piece.indices));
                 else
                 {
-                    var positions = new List<Vector3>();
-                    var indices = new List<int>();
-                    foreach (var piece in list)
-                    {
-                        int offset = positions.Count;
-                        positions.AddRange(piece.positions);
-                        foreach (int index in piece.indices) indices.Add(index + offset);
-                        piece.part.node.inOneMesh = piece.convex;
-                    }
-                    made.Add(CollisionMeshBuilder.CreateMesh(name, positions.ToArray(), indices.ToArray()));
+                    foreach (var piece in list) piece.part.node.inOneMesh = piece.convex;
+                    Join(list.Select(piece => (piece.positions, piece.indices)), out var positions, out var indices);
+                    made.Add(CollisionMeshBuilder.CreateMesh(name, positions, indices));
                 }
                 infos.Add(new GeneratedCollisionInfo
                 {
@@ -2016,6 +2024,7 @@ namespace SashaRX.MeshLab
                     sourceTransform = first.entry.renderer != null ? first.entry.renderer.transform : null,
                     kept = hulls ? CollisionMode.ConvexDecomposition : CollisionMode.Simplified,
                 });
+                yield return (float)infos.Count / owners.Count;
             }
         }
 
@@ -2171,12 +2180,15 @@ namespace SashaRX.MeshLab
             if (ModelObject == null) return;
             var own = OwnUnder(ModelObject.transform);
             if (own.Count == 0) return;
+            var levels = new PartLevels(ctx.MeshEntries);
+            var files = new Dictionary<string, ImportedModel>(StringComparer.OrdinalIgnoreCase);
+            var paths = new CollisionHierarchyAnalyzer.Paths();
             foreach (var part in parts)
             {
                 if (part.element || CollisionReport.Failed(part.node) || part.node.built == CollisionReport.Built.Kept) continue;
                 foreach (var member in part.members)
-                    foreach (var entry in LodEntries(member.entry))
-                        if (entry.lodIndex != ctx.SourceLodIndex && entry.fbxMesh != null && HasOwn(entry, own))
+                    foreach (var entry in levels.Of(member.entry))
+                        if (entry.lodIndex != ctx.SourceLodIndex && entry.fbxMesh != null && HasOwn(entry, own, files, paths))
                             otherLevels.Add((entry.renderer.transform, entry.fbxMesh.name));
             }
         }
@@ -2218,10 +2230,12 @@ namespace SashaRX.MeshLab
             var leftOut = LeftOutParts(root);
             var places = new HashSet<(Transform parent, string key)>();
             var keys = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var member in members)
+            // Each mesh's place, read once: a model can have hundreds of parts, and a collision mesh of each.
+            var placed = members.ConvertAll(member => (member, key: KeyOf(member), parent: ParentOf(member)));
+            foreach (var (_, key, parent) in placed)
             {
-                keys.Add(KeyOf(member));
-                places.Add((ParentOf(member), KeyOf(member)));
+                keys.Add(key);
+                places.Add((parent, key));
             }
             foreach (var part in leftOut)
             {
@@ -2233,7 +2247,7 @@ namespace SashaRX.MeshLab
                 // One named after no part is the whole model's.
                 bool whole = !keys.Contains(hand.key);
                 bool Its(string key, Transform parent) => whole || IsHandMadeOf((hand.parent, hand.key), places, key, parent);
-                var its = members.FindAll(member => Its(KeyOf(member), ParentOf(member)));
+                var its = placed.FindAll(one => Its(one.key, one.parent)).ConvertAll(one => one.member);
                 bool Done(PartMember member) => made.Contains(member) || none.Contains(member);
                 if (!its.Exists(Done)) continue;
                 var words = new CollisionReport.HandMade { name = hand.node.name, nothingMade = !its.Exists(made.Contains) };
@@ -2322,8 +2336,9 @@ namespace SashaRX.MeshLab
             var root = ModelObject.transform;
             var meshes = SourceMeshes();
             var members = new List<PartMember>();
+            var paths = new CollisionHierarchyAnalyzer.Paths();
             foreach (var mesh in meshes)
-                if (RowPath(root, mesh) == row) members.Add(MemberOf(root, mesh, row, NodeOf(root, mesh) ?? root));
+                if (RowPath(root, mesh, paths) == row) members.Add(MemberOf(root, mesh, row, NodeOf(root, mesh) ?? root));
             if (members.Count == 0) return null;
             float modelSize = ModelSize(root, meshes);
             string error = null;
@@ -2333,6 +2348,8 @@ namespace SashaRX.MeshLab
             job.InSlices("Reading the mesh", () => ReadElements(members, failed => error = failed))
                .OnWorker("Finding the pieces", worker =>
                {
+                   error ??= MembersError(members);
+                   if (error != null) return;
                    foreach (var member in members)
                    {
                        worker.ThrowIfCancelled();
@@ -2413,10 +2430,11 @@ namespace SashaRX.MeshLab
         // The meshes made by hand that leave this file, by their place below the imported root.
         void CollectReplacedHandMade(PreparedCollisionSidecar prepared)
         {
+            var paths = new CollisionHierarchyAnalyzer.Paths();
             foreach (var (node, name, fbx) in replacedHandMade)
             {
                 if (node == null || !string.Equals(fbx, prepared.fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
-                string path = HandMadePath(prepared.model, prepared.fbxPath, node);
+                string path = HandMadePath(prepared.model, prepared.fbxPath, node, paths);
                 if (path != null) prepared.handMade.Add(path);
                 else UvtLog.Warn($"[Collision] '{name}' was not found in the imported FBX at its place in the scene; it stays in the file.");
             }
@@ -2424,24 +2442,25 @@ namespace SashaRX.MeshLab
 
         // A collision object's path below the imported root of its FBX: its own in the import, or for a model put
         // together by hand its place under the model where the import has a collision node of its name there.
-        string HandMadePath(GameObject model, string fbxPath, Transform node)
+        string HandMadePath(GameObject model, string fbxPath, Transform node, CollisionHierarchyAnalyzer.Paths paths)
         {
             var original = PrefabUtility.GetCorrespondingObjectFromOriginalSource(node);
             if (original != null && AssetDatabase.GetAssetPath(original) == fbxPath)
-                return CollisionHierarchyAnalyzer.RelativePath(original.root, original);
+                return paths.Of(original.root, original);
             if (model == null) return null;
-            string candidate = CollisionHierarchyAnalyzer.RelativePath(ModelObject.transform, node);
-            var found = CollisionHierarchyAnalyzer.Find(model.transform, candidate);
+            string candidate = paths.Of(ModelObject.transform, node);
+            var found = paths.At(model.transform, candidate);
             return found != null && found != model.transform && found.name == node.name ? candidate : null;
         }
 
         // The sources of this file whose saved collision goes, by their place in the file.
         void CollectCleared(PreparedCollisionSidecar prepared)
         {
+            var model = new ImportedModel(prepared.model, ctx.MeshEntries, new CollisionHierarchyAnalyzer.Paths());
             foreach (var (node, meshName) in clearedSources.Concat(otherLevels))
             {
                 if (!string.Equals(FbxOf(node), prepared.fbxPath, StringComparison.OrdinalIgnoreCase)) continue;
-                if (TryResolveSidecarPath(prepared.model, prepared.fbxPath, node, meshName, out string path))
+                if (TryResolveSidecarPath(model, prepared.fbxPath, node, meshName, out string path))
                     prepared.cleared.Add((path, meshName));
             }
         }

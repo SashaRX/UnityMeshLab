@@ -162,6 +162,38 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ACancelEndsTheSimplificationBeforeItsRepair()
+        {
+            CollisionTestShapes.Barrier(4, out var positions, out var indices);
+            // A face missing: a closed mesh needs no repair.
+            indices = indices[3..];
+            CollisionOpenRepair.ForgetRepairs();
+            using var cancel = new System.Threading.CancellationTokenSource();
+            cancel.Cancel();
+            Assert.Throws<System.OperationCanceledException>(() => CollisionSimplifier.Simplify(positions, indices,
+                new CollisionSimplifier.Settings { maxError = .01f, featureAngle = 30 }, cancel.Token));
+        }
+
+        // A mesh made ready once and reduced to several errors gives what each error gives by itself.
+        [Test]
+        public void AMeshPreparedOnceIsReducedToAnyError()
+        {
+            CollisionTestShapes.Barrier(4, out var positions, out var indices);
+            var settings = new CollisionSimplifier.Settings { featureAngle = 180, openMeshes = CollisionMeshBuilder.OpenMeshes.Leave };
+            var prepared = CollisionSimplifier.Prepare(positions, indices, settings);
+            foreach (float error in new[] { .05f, .001f, .02f })
+            {
+                settings.maxError = error;
+                var alone = CollisionSimplifier.Simplify(positions, indices, settings);
+                var reduced = CollisionSimplifier.Reduce(prepared, error);
+                Assert.IsTrue(alone.ok && reduced.ok, reduced.error);
+                Assert.That(reduced.positions, Is.EqualTo(alone.positions), $"error {error}");
+                Assert.That(reduced.indices, Is.EqualTo(alone.indices), $"error {error}");
+                Assert.That(reduced.resultError, Is.EqualTo(alone.resultError), $"error {error}");
+            }
+        }
+
+        [Test]
         public void AShapeEdgeBelowOneDegreeSurvivesTheFlatCleanup()
         {
             // A roof whose two sides meet at 0.6°: a shape edge at a 0.5° setting, one plane at the flat pass's 1°.

@@ -773,13 +773,6 @@ namespace SashaRX.MeshLab
             return 0;
         }
 
-        internal static bool RepackHighPrecision(RemeshNative.Geometry geometry, RemeshSettings settings, CancellationToken token,
-            int requestedOversample = 32)
-        {
-            int oversample = Math.Min(requestedOversample, HighPrecisionLimit(geometry.chartCount, settings.textureResolution));
-            return oversample > 4 && RepackWithPrecision(geometry, settings, token, oversample);
-        }
-
         internal static bool RepackForRepair(RemeshNative.Geometry geometry, RemeshSettings settings, CancellationToken token,
             int oversample = 4)
         {

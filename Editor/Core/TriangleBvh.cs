@@ -152,15 +152,12 @@ namespace SashaRX.MeshLab
             return best;
         }
 
-        /// <summary>Whether some triangle comes nearer to the point than the square root of
-        /// <paramref name="distanceSq"/>: what <see cref="FindNearest(Vector3, float)"/> finds a triangle
-        /// for, answered at the first such triangle instead of the nearest.</summary>
-        internal bool AnyWithin(Vector3 point, float distanceSq) => nodes != null && nodes.Length > 0 && AnyWithinRecursive(0, point, distanceSq);
-
         /// <summary>
-        /// <see cref="AnyWithin(Vector3, float)"/> for a walk of points one after another: the triangle the
-        /// last answer found (<paramref name="hint"/>, -1 for none) is tried first, and the one found is kept
-        /// there, so a point beside the last one is mostly answered by one triangle. Same answer.
+        /// Whether some triangle comes nearer to the point than the square root of <paramref name="distanceSq"/>: what
+        /// <see cref="FindNearest(Vector3, float)"/> finds a triangle for, answered at the first such triangle instead of
+        /// the nearest. For a walk of points one after another: the triangle the last answer found (<paramref name="hint"/>,
+        /// -1 for none) is tried first, and the one found is kept there, so a point beside the last one is mostly answered
+        /// by one triangle. The hint changes no answer.
         /// </summary>
         internal bool AnyWithin(Vector3 point, float distanceSq, ref int hint)
         {
@@ -181,6 +178,7 @@ namespace SashaRX.MeshLab
             if (AabbDistSq(node.bMin, node.bMax, point) >= distanceSq) return -1;
             if (node.left != -1)
             {
+                // The nearer box first: a triangle there ends the search soonest.
                 int near = node.left, far = node.right;
                 if (AabbDistSq(nodes[far].bMin, nodes[far].bMax, point) < AabbDistSq(nodes[near].bMin, nodes[near].bMax, point))
                     (near, far) = (far, near);
@@ -194,27 +192,6 @@ namespace SashaRX.MeshLab
                 if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return f;
             }
             return -1;
-        }
-
-        bool AnyWithinRecursive(int index, Vector3 point, float distanceSq)
-        {
-            ref Node node = ref nodes[index];
-            if (AabbDistSq(node.bMin, node.bMax, point) >= distanceSq) return false;
-            if (node.left != -1)
-            {
-                // The nearer box first: a triangle there ends the search soonest.
-                int near = node.left, far = node.right;
-                if (AabbDistSq(nodes[far].bMin, nodes[far].bMax, point) < AabbDistSq(nodes[near].bMin, nodes[near].bMax, point))
-                    (near, far) = (far, near);
-                return AnyWithinRecursive(near, point, distanceSq) || AnyWithinRecursive(far, point, distanceSq);
-            }
-            for (int i = node.triStart; i < node.triStart + node.triCount; i++)
-            {
-                int f = triIndices[i];
-                int i0 = tris[f * 3], i1 = tris[f * 3 + 1], i2 = tris[f * 3 + 2];
-                if ((ClosestPointOnTriangle(point, verts[i0], verts[i1], verts[i2], out _) - point).sqrMagnitude < distanceSq) return true;
-            }
-            return false;
         }
 
         internal HitResult FindNearestExceptTriangle(Vector3 queryPoint, int excludedTriangle)
@@ -314,7 +291,7 @@ namespace SashaRX.MeshLab
         internal bool Occluded(Vector3 origin, Vector3 direction, float maxDist)
         {
             var frame = new RayFrame(direction);
-            return OccludedRecursive(0, origin, direction, in frame, maxDist);
+            return OccludedBy(0, origin, direction, in frame, maxDist) >= 0;
         }
 
         /// <summary>
@@ -856,26 +833,6 @@ namespace SashaRX.MeshLab
             if (second >= 0) RaycastRecursive(second, origin, dir, in frame, ref best);
         }
 
-        bool OccludedRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, float maxT)
-        {
-            ref Node node = ref nodes[nodeIdx];
-            if (!RayEntersAabb(origin, dir, node.bMin, node.bMax, maxT, out _))
-                return false;
-            if (node.left == -1)
-            {
-                for (int i = node.triStart; i < node.triStart + node.triCount; i++)
-                {
-                    int f = triIndices[i];
-                    if (Blocks(in frame, origin, f, maxT))
-                        return true;
-                }
-                return false;
-            }
-            OrderChildren(node, origin, dir, maxT, out int first, out int second);
-            return first >= 0 && OccludedRecursive(first, origin, dir, in frame, maxT)
-                || second >= 0 && OccludedRecursive(second, origin, dir, in frame, maxT);
-        }
-
         void RaycastInGroupsRecursive(int nodeIdx, Vector3 origin, Vector3 dir, in RayFrame frame, float minDist, int[] groups, Func<int, bool> accept, ref RayHit best)
         {
             ref Node node = ref nodes[nodeIdx];
@@ -1013,7 +970,8 @@ namespace SashaRX.MeshLab
 
         // ─── Geometry helpers ───
 
-        static float AabbDistSq(Vector3 bMin, Vector3 bMax, Vector3 p)
+        /// <summary>Squared distance from <paramref name="p"/> to the box; 0 inside.</summary>
+        internal static float AabbDistSq(Vector3 bMin, Vector3 bMax, Vector3 p)
         {
             float dx = Mathf.Max(0, Mathf.Max(bMin.x - p.x, p.x - bMax.x));
             float dy = Mathf.Max(0, Mathf.Max(bMin.y - p.y, p.y - bMax.y));

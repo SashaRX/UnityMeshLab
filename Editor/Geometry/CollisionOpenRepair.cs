@@ -68,11 +68,13 @@ namespace SashaRX.MeshLab
 
         /// <param name="maxClosedGap">Openings this wide stay open through a remesh (model units, 0: none).</param>
         /// <param name="maxError">How far a remesh may move the surface, voxels and simplification together (model units, 0: no limit).</param>
-        internal static Repaired Repair(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError = 0)
+        /// <param name="cancel">Looked at before each piece, inside its caps and its remesh, and before each check of the caps against the other pieces.</param>
+        internal static Repaired Repair(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError = 0,
+            CancellationToken cancel = default)
         {
             // A part's mesh is repaired by each shape asked of it (Auto's hull, then the proxy; the budget's steps): the
             // same mesh and settings come to the same repair, so it is made once and handed out as a copy.
-            if (indices != null && indices.Length > 3 * MaxKeptTriangles) return RepairAnew(positions, indices, mode, maxClosedGap, maxError);
+            if (indices != null && indices.Length > 3 * MaxKeptTriangles) return RepairAnew(positions, indices, mode, maxClosedGap, maxError, cancel);
             var key = new RepairKey(positions, indices, mode, maxClosedGap, maxError);
             lock (Memo)
                 for (int m = 0; m < Memo.Count; m++)
@@ -83,7 +85,7 @@ namespace SashaRX.MeshLab
                         Memo.Add(hit);
                         return Copy(hit.repaired);
                     }
-            var repaired = RepairAnew(positions, indices, mode, maxClosedGap, maxError);
+            var repaired = RepairAnew(positions, indices, mode, maxClosedGap, maxError, cancel);
             lock (Memo)
             {
                 Memo.Add((new RepairKey(key), Copy(repaired)));
@@ -104,8 +106,7 @@ namespace SashaRX.MeshLab
         /// <summary>A mesh larger is repaired each time it is asked: its copies would weigh more than the repair takes.</summary>
         internal const int MaxKeptTriangles = 250000;
 
-        /// <summary>How many triangles the kept repairs hold together at most, the oldest forgotten first: a Wrap's
-        /// voxel shell, asked over every try of its simplification, is kept; a few of them are not kept at once.</summary>
+        /// <summary>How many triangles the kept repairs hold together at most, the oldest forgotten first.</summary>
         internal const int MaxKeptInAll = 500000;
 
         static readonly List<(RepairKey key, Repaired repaired)> Memo = new List<(RepairKey, Repaired)>();
@@ -177,7 +178,8 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static Repaired RepairAnew(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError)
+        static Repaired RepairAnew(Vector3[] positions, int[] indices, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError,
+            CancellationToken cancel)
         {
             CollisionCoacd.Weld(positions, indices, out var welded, out var faces);
             var result = new Repaired { outcome = Outcome.Open, positions = welded, indices = faces };
@@ -191,21 +193,29 @@ namespace SashaRX.MeshLab
             var originals = new List<Repaired>();
             foreach (var piece in Pieces(welded.Length, faces))
             {
-                var local = Local(welded, faces, piece, out var piecePoints);
-                originals.Add(new Repaired { positions = piecePoints, indices = local });
+                var corners = new List<int>(piece.Count * 3);
+                foreach (int t in piece)
+                {
+                    corners.Add(faces[t]);
+                    corners.Add(faces[t + 1]);
+                    corners.Add(faces[t + 2]);
+                }
+                MeshGeometry.Submesh(welded, corners, out var own, out var local);
+                originals.Add(new Repaired { positions = own, indices = local });
             }
             // Each piece on its own (pure arrays): on the pool's threads, kept in the pieces' order. A remesh goes
             // through the native plugin and stays on this thread.
             var each = new Repaired[originals.Count];
             if (mode == CollisionMeshBuilder.OpenMeshes.Remesh || each.Length < 2)
-                for (int p = 0; p < each.Length; p++) each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError);
+                for (int p = 0; p < each.Length; p++)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError, cancel);
+                }
             else
-                System.Threading.Tasks.Parallel.For(0, each.Length, p => each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError));
+                CollisionShapes.Each(each.Length, cancel, p => each[p] = Piece(originals[p].positions, originals[p].indices, mode, maxClosedGap, maxError, cancel));
             var repaired = new List<Repaired>(each);
-            // A piece's caps were checked against that piece alone: one that cuts another piece goes back to open.
-            for (int p = 0; p < repaired.Count; p++)
-                if (repaired[p].pieces.capped > 0 && CapsCutOthers(repaired, originals[p], p))
-                    repaired[p] = LeftOpen(originals[p], "a flat cap would cut another piece");
+            LeaveCapsThatCutOpen(repaired, originals, cancel);
             var points = new List<Vector3>(welded.Length);
             var tris = new List<int>(faces.Length);
             foreach (var one in repaired)
@@ -228,8 +238,24 @@ namespace SashaRX.MeshLab
             return result;
         }
 
+        // A piece's caps were checked against that piece alone: one that cuts another piece goes back to open. The pieces
+        // are gone through in turn, since one set back to open is what the later ones are held against; a piece whose box
+        // the cap does not reach is not looked into, so a model of a thousand capped bolts takes no pass over all of them per cap.
+        static void LeaveCapsThatCutOpen(List<Repaired> repaired, List<Repaired> originals, CancellationToken cancel)
+        {
+            if (!repaired.Exists(piece => piece.pieces.capped > 0)) return;
+            var boxes = repaired.ConvertAll(piece => MeshGeometry.FaceBounds(piece.positions, piece.indices));
+            for (int p = 0; p < repaired.Count; p++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (repaired[p].pieces.capped == 0 || !CapsCutOthers(repaired, boxes, originals[p], p)) continue;
+                repaired[p] = LeftOpen(originals[p], "a flat cap would cut another piece");
+                boxes[p] = MeshGeometry.FaceBounds(repaired[p].positions, repaired[p].indices);
+            }
+        }
+
         /// <summary>One piece through the chain; its counts say which branch it took.</summary>
-        static Repaired Piece(Vector3[] welded, int[] faces, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError)
+        static Repaired Piece(Vector3[] welded, int[] faces, CollisionMeshBuilder.OpenMeshes mode, float maxClosedGap, float maxError, CancellationToken cancel)
         {
             var result = new Repaired { outcome = Outcome.Open, positions = welded, indices = faces };
             if (CollisionCoacd.Closed(faces)) { result.outcome = Outcome.Closed; result.pieces.closed = 1; return result; }
@@ -237,14 +263,14 @@ namespace SashaRX.MeshLab
             if (OpenThickness(welded, faces) < SheetThickness * diagonal) return Sheet(result);
             if (mode == CollisionMeshBuilder.OpenMeshes.Leave) return LeftOpen(result, "open edges left as they are");
             var capped = result;
-            if (TryCaps(welded, faces, ref capped))
+            if (TryCaps(welded, faces, cancel, ref capped))
             {
                 capped.pieces.capped = 1;
                 return capped;
             }
             if (mode != CollisionMeshBuilder.OpenMeshes.Remesh) return LeftOpen(result, capped.reason);
             var remeshed = result;
-            if (TryRemesh(welded, faces, maxClosedGap, maxError, ref remeshed, out float cell, out float moved))
+            if (TryRemesh(welded, faces, maxClosedGap, maxError, cancel, ref remeshed, out float cell, out float moved))
             {
                 // A sheet voxelised is a shell a cell or two thick: the sheet itself is the better collider.
                 if (Thickness(remeshed.positions, remeshed.indices) < Mathf.Max(SheetThickness * diagonal, 2 * cell)) return Sheet(result);
@@ -259,7 +285,7 @@ namespace SashaRX.MeshLab
         /// Whether a face the caps of piece <paramref name="p"/> added (one whose corners are not a face of the piece as it
         /// was) meets a face of another piece: pieces share no corner once welded, so any contact is a cut.
         /// </summary>
-        static bool CapsCutOthers(List<Repaired> pieces, Repaired original, int p)
+        static bool CapsCutOthers(List<Repaired> pieces, List<(Vector3 min, Vector3 max)> boxes, Repaired original, int p)
         {
             var before = new HashSet<(Vector3, Vector3, Vector3)>();
             for (int t = 0; t + 2 < original.indices.Length; t += 3)
@@ -272,18 +298,21 @@ namespace SashaRX.MeshLab
                 var cap = new[] { RemeshCapIntersection.Point(a), RemeshCapIntersection.Point(b), RemeshCapIntersection.Point(c) };
                 Vector3 low = Vector3.Min(a, Vector3.Min(b, c)), high = Vector3.Max(a, Vector3.Max(b, c));
                 for (int q = 0; q < pieces.Count; q++)
-                    if (q != p && Cuts(cap, low, high, pieces[q])) return true;
+                    if (q != p && Meets(low, high, boxes[q].min, boxes[q].max) && Cuts(cap, low, high, pieces[q])) return true;
             }
             return false;
         }
+
+        // Whether two boxes meet, a shared side counted.
+        static bool Meets(Vector3 low, Vector3 high, Vector3 min, Vector3 max) =>
+            min.x <= high.x && low.x <= max.x && min.y <= high.y && low.y <= max.y && min.z <= high.z && low.z <= max.z;
 
         static bool Cuts(RemeshCapIntersection.Q[][] cap, Vector3 low, Vector3 high, Repaired other)
         {
             for (int t = 0; t + 2 < other.indices.Length; t += 3)
             {
                 Vector3 a = other.positions[other.indices[t]], b = other.positions[other.indices[t + 1]], c = other.positions[other.indices[t + 2]];
-                Vector3 min = Vector3.Min(a, Vector3.Min(b, c)), max = Vector3.Max(a, Vector3.Max(b, c));
-                if (min.x > high.x || low.x > max.x || min.y > high.y || low.y > max.y || min.z > high.z || low.z > max.z) continue;
+                if (!Meets(low, high, Vector3.Min(a, Vector3.Min(b, c)), Vector3.Max(a, Vector3.Max(b, c)))) continue;
                 var face = new[] { RemeshCapIntersection.Point(a), RemeshCapIntersection.Point(b), RemeshCapIntersection.Point(c) };
                 try { if (RemeshCapIntersection.Improper(cap, face)) return true; }
                 catch (ArgumentException) { /* a face without area touches nothing */ }
@@ -318,17 +347,23 @@ namespace SashaRX.MeshLab
             return piece;
         }
 
-        /// <summary>Mean thickness of a closed mesh: twice its volume over its area (a slab's thickness, whatever its size).</summary>
-        internal static float Thickness(Vector3[] positions, int[] indices)
+        /// <summary>
+        /// Mean thickness of a closed mesh: twice its volume over its area (a slab's thickness, whatever its size and
+        /// wherever it stands).
+        /// </summary>
+        internal static float Thickness(Vector3[] positions, int[] indices) =>
+            indices.Length < 3 ? 0 : Thickness(positions, indices, positions[indices[0]]);
+
+        // Twice the volume about the point over the area.
+        static float Thickness(Vector3[] positions, int[] indices, Vector3 about)
         {
-            double volume = 0, area = 0;
+            double area = 0;
             for (int t = 0; t + 2 < indices.Length; t += 3)
             {
                 Vector3 a = positions[indices[t]], b = positions[indices[t + 1]], c = positions[indices[t + 2]];
-                volume += Vector3.Dot(a, Vector3.Cross(b, c)) / 6.0;
                 area += Vector3.Cross(b - a, c - a).magnitude * .5;
             }
-            return area > 0 ? (float)(2 * Math.Abs(volume) / area) : 0;
+            return area > 0 ? (float)(2 * Math.Abs(MeshGeometry.SignedVolume(positions, indices, about)) / area) : 0;
         }
 
         /// <summary>
@@ -357,15 +392,8 @@ namespace SashaRX.MeshLab
                 corners += edge.Value;
             }
             if (corners > 0) apex /= corners;
-            double volume = 0, area = 0;
-            for (int t = 0; t + 2 < indices.Length; t += 3)
-            {
-                Vector3 a = positions[indices[t]] - apex, b = positions[indices[t + 1]] - apex, c = positions[indices[t + 2]] - apex;
-                volume += Vector3.Dot(a, Vector3.Cross(b, c)) / 6.0;
-                area += Vector3.Cross(b - a, c - a).magnitude * .5;
-            }
             // The cone's faces all meet the apex: their volume about it is nothing.
-            return area > 0 ? (float)(2 * Math.Abs(volume) / area) : 0;
+            return Thickness(positions, indices, apex);
         }
 
         /// <summary>The faces of each piece: faces joined through shared corners.</summary>
@@ -388,28 +416,12 @@ namespace SashaRX.MeshLab
             return pieces;
         }
 
-        static int[] Local(Vector3[] welded, int[] faces, List<int> piece, out Vector3[] points)
-        {
-            var remap = new Dictionary<int, int>();
-            var kept = new List<Vector3>();
-            var local = new int[piece.Count * 3];
-            for (int f = 0; f < piece.Count; f++)
-                for (int k = 0; k < 3; k++)
-                {
-                    int v = faces[piece[f] + k];
-                    if (!remap.TryGetValue(v, out int slot)) { slot = kept.Count; remap.Add(v, slot); kept.Add(welded[v]); }
-                    local[f * 3 + k] = slot;
-                }
-            points = kept.ToArray();
-            return local;
-        }
-
-        static bool TryCaps(Vector3[] welded, int[] faces, ref Repaired result)
+        static bool TryCaps(Vector3[] welded, int[] faces, CancellationToken cancel, ref Repaired result)
         {
             try
             {
                 float tolerance = CollisionSimplifier.Diagonal(welded) * CapFlatness;
-                var support = RemeshPlanarCap.Prepare(welded, faces, "all", CancellationToken.None,
+                var support = RemeshPlanarCap.Prepare(welded, faces, "all", cancel,
                     mode: RemeshClosureMode.Caps, planeTolerance: tolerance, continueOnRefusal: true);
                 CollisionCoacd.Weld(support.positions, support.indices, out var capped, out var cappedFaces);
                 if (!CollisionCoacd.Closed(cappedFaces))
@@ -452,7 +464,8 @@ namespace SashaRX.MeshLab
         }
 
         // The remesh's error budget: half to the voxels (half a cell off), half to its simplification.
-        static bool TryRemesh(Vector3[] welded, int[] faces, float maxClosedGap, float maxError, ref Repaired result, out float cell, out float moved)
+        static bool TryRemesh(Vector3[] welded, int[] faces, float maxClosedGap, float maxError, CancellationToken cancel,
+            ref Repaired result, out float cell, out float moved)
         {
             cell = 0;
             moved = 0;
@@ -471,8 +484,8 @@ namespace SashaRX.MeshLab
                 var settings = new RemeshSettings { voxelResolution = resolution };
                 // Relative to the mesh's extent, which the diagonal never undercuts.
                 if (maxError > 0 && diagonal > 0) settings.maximumError = Mathf.Min(settings.maximumError, maxError * .5f / diagonal);
-                var voxels = RemeshNative.Voxelize(welded, faces, settings, CancellationToken.None);
-                var simple = RemeshNative.Simplify(voxels, settings, CancellationToken.None, out _);
+                var voxels = RemeshNative.Voxelize(welded, faces, settings, cancel);
+                var simple = RemeshNative.Simplify(voxels, settings, cancel, out _);
                 moved = cell * .5f + settings.maximumError * diagonal;
                 CollisionCoacd.Weld(simple.positions, simple.indices, out var remeshed, out var remeshedFaces);
                 if (!CollisionCoacd.Closed(remeshedFaces)) { result.reason = "the remesh is not closed"; return false; }
