@@ -31,7 +31,8 @@ namespace SashaRX.MeshLab
         internal static void Draw(string foldKey, IEnumerable<MeshEntry> entries, Dictionary<string, bool> selection,
             ref Vector2 scroll, int visibleRows)
         {
-            Sync(entries, selection);
+            // The asset path of every mesh, thousands on a level: once a paint, and the save reads them for itself.
+            if (Event.current.type == EventType.Layout) Sync(entries, selection);
             if (selection.Count == 0)
             {
                 UiStatus.Note("None of the ticked meshes comes from an FBX file.");

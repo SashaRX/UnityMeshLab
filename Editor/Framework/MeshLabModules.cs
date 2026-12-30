@@ -75,20 +75,19 @@ namespace SashaRX.MeshLab
             => UnityEditor.TypeCache.GetTypesDerivedFrom<IUvTool>()
                 .Where(t => !t.IsAbstract && !t.IsInterface && !t.ContainsGenericParameters);
 
-        internal string LibraryUnavailableReason(string id) => Visit(id, new HashSet<string>(), null);
+        internal string LibraryUnavailableReason(string id) => Visit(id, new HashSet<string>());
 
-        string Visit(string id, HashSet<string> visiting, HashSet<string> resolved)
+        string Visit(string id, HashSet<string> visiting)
         {
             if (string.IsNullOrEmpty(id) || !libraries.TryGetValue(id, out var library)) return "Missing library: " + id;
             if (disabledLibraries.Contains(id)) return "Disabled library: " + library.Name;
             if (!visiting.Add(id)) return "Library dependency cycle: " + id;
             foreach (var required in library.Requires)
             {
-                string reason = Visit(required, visiting, resolved);
+                string reason = Visit(required, visiting);
                 if (reason != null) return library.Name + " → " + reason;
             }
             visiting.Remove(id);
-            resolved?.Add(id);
             return null;
         }
 

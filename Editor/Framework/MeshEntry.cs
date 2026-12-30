@@ -182,6 +182,7 @@ namespace SashaRX.MeshLab
         public Dictionary<int, int> faceToShell;
         public Dictionary<int, UvShell> shellById;
         internal Dictionary<int, int> colorKeys;
+        [System.Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public Bounds[] shellBounds;
         public int[] triangles;
         public Vector2[] uvs;

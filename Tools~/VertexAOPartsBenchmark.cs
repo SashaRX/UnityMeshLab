@@ -58,7 +58,7 @@ public static class VertexAOPartsBenchmark
     // ── Reflection onto the package (internal types) ──
     const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
     static Type ToolT, BatchT, CpuT, JobT, AccessT;
-    static MethodInfo mBuild, mSettingsFor, mValidate, mDispose, mRead, mBake, mCorrect, mRelease, mRaw, mFace, mStartGpu, mReadableCopy;
+    static MethodInfo mBuild, mSettingsFor, mValidate, mDispose, mRead, mBake, mCorrect, mRelease, mRaw, mFace, mStartGpu, mReadableCopy, mGroundY;
     static FieldInfo fGroundBaseY;
 
     static List<string> Resolve()
@@ -77,10 +77,11 @@ public static class VertexAOPartsBenchmark
         CpuT = Need(() => typeof(VertexAOBaker).GetNestedType("CpuBake", All), "VertexAOBaker.CpuBake");
         JobT = Need(() => typeof(VertexAOBaker).GetNestedType("GpuAOBakeJob", All), "VertexAOBaker.GpuAOBakeJob");
         fGroundBaseY = Need(() => typeof(VertexAOSettings).GetField("groundBaseY", All), "VertexAOSettings.groundBaseY");
+        mGroundY = Need(() => typeof(VertexAOSettings).GetMethod("GroundY", All), "VertexAOSettings.GroundY");
         if (ToolT != null)
         {
             BatchT = Need(() => ToolT.GetNestedType("LodBakeBatch", All), "LodBakeBatch");
-            mBuild = Need(() => ToolT.GetMethod("BuildLodBatches", All), "BuildLodBatches");
+            mBuild = Need(() => ToolT.GetMethod("LodBatchSteps", All), "LodBatchSteps");
             mSettingsFor = Need(() => ToolT.GetMethod("SettingsFor", All), "SettingsFor");
             mValidate = Need(() => ToolT.GetMethod("TryValidateBakeWorkload", All), "TryValidateBakeWorkload");
             mDispose = Need(() => ToolT.GetMethod("DisposeBatchTemporaryMeshes", All), "DisposeBatchTemporaryMeshes");
@@ -126,7 +127,9 @@ public static class VertexAOPartsBenchmark
 
     static List<Batch> Build(object tool, List<MeshEntry> entries, VertexAOSettings settings)
     {
-        var list = (IList)mBuild.Invoke(tool, new object[] { entries, settings });
+        var list = (IList)Activator.CreateInstance(typeof(List<>).MakeGenericType(BatchT));
+        var building = (IEnumerator)mBuild.Invoke(tool, new object[] { entries, settings, list });
+        while (building.MoveNext()) { /* the job's steps, run in one go */ }
         return list.Cast<object>().Select(o => new Batch(o)).ToList();
     }
 
@@ -459,7 +462,7 @@ public static class VertexAOPartsBenchmark
                 ["faceCorrected"] = Diff(runs[a].face, runs[b].face, border),
             };
         }
-        Compare("parts_vs_whole", "B_parts", "A_whole", "partition alone: same occluder set, batches split (part borders, normal offset and min hit from each part's extent)");
+        Compare("parts_vs_whole", "B_parts", "A_whole", "partition alone: same occluder set, batches split (part borders)");
         Compare("whole_vs_reference", "A_whole", "R_reference", "reach: occluders beyond a target's radius x Occluder Radius left out (same in the old code)");
         Compare("parts_vs_reference", "B_parts", "R_reference", "everything together");
         Compare("localGround_vs_parts", "B_localGround", "B_parts", "ground: each part's own ground against the LOD's one ground");
@@ -494,13 +497,13 @@ public static class VertexAOPartsBenchmark
         foreach (var p in parts)
         {
             var b = CombinedBounds(p.Targets);
-            float extent = Mathf.Max(b.extents.magnitude, 1e-4f);
+            var extents = p.Targets.Select(t => CombinedBounds(new List<(Mesh, Matrix4x4)> { t }).extents.magnitude).ToList();
             list.Add(new Dictionary<string, object>
             {
                 ["label"] = p.Label, ["targets"] = p.Targets.Count, ["renderable"] = p.Renderable, ["colliders"] = p.Colliders,
                 ["vertices"] = p.Targets.Concat(p.Occluders).Sum(t => t.mesh != null ? (long)t.mesh.vertexCount : 0),
-                ["extent"] = extent, ["normalOffset"] = .001f * extent, ["minHitDist"] = .003f * extent,
-                ["groundY"] = SettingsFor(p, settings).GroundY(b),
+                ["extent"] = b.extents.magnitude, ["smallestTargetExtent"] = extents.DefaultIfEmpty().Min(), ["largestTargetExtent"] = extents.DefaultIfEmpty().Max(),
+                ["groundY"] = mGroundY.Invoke(SettingsFor(p, settings), new object[] { b }),
             });
         }
         return new Dictionary<string, object> { ["parts"] = parts.Count, ["each"] = list };
@@ -703,16 +706,15 @@ public static class VertexAOPartsBenchmark
             {
                 var targets = new List<(Mesh, Matrix4x4)>(cluster) { (dummy, Matrix4x4.Translate(new Vector3(d, 0f, 0f))) };
                 var raw = CpuOnce(targets, s.settings);
-                var extent = CombinedBounds(targets).extents.magnitude;
                 rows.Add(new Dictionary<string, object>
                 {
-                    ["dummyAt"] = d, ["extent"] = extent, ["normalOffset"] = .001f * extent, ["minHitDist"] = .003f * extent,
+                    ["dummyAt"] = d, ["extent"] = CombinedBounds(targets).extents.magnitude,
                     ["clusterDiff"] = Diff(raw, baseline, new HashSet<Mesh>()),
                 });
             }
             return new Dictionary<string, object>
             {
-                ["about"] = "10 crates 0.3 m apart baked alone (extent ~3 m) and with a dummy target far away: the batch extent sets normal offset (0.001x) and min hit distance (0.003x), so a larger batch loses near contact shadow. Parts keep the extent near a whole object's.",
+                ["about"] = "10 crates 0.3 m apart baked alone (extent ~3 m) and with a dummy target far away: normal offset and min hit distance go by each target's own size, so the crates keep their near contact shadow however large the batch is.",
                 ["baselineExtent"] = CombinedBounds(cluster).extents.magnitude,
                 ["rows"] = rows,
             };

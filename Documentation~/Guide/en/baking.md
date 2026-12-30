@@ -218,7 +218,7 @@ The smoothing settings also stand under the Blur folds of the layers. The finer 
 | **Smooth in Space** | Smooths over everything close by, also between pieces that do not touch. 0: off. |
 | **Space Strength** | How much each of these times changes. |
 | **Space Radius** | How far around a point that smoothing reaches, in metres. |
-| **Fix Black Faces** | Lightens faces that turned black because one of their corners is buried in another mesh. |
+| **Fix Black Faces** | Lightens faces that turned black because one of their corners is buried in another mesh. Not there for a baked thickness, where black means thick. |
 | **Match LODs** | Every lower LOD takes the values LOD0 has at the same place, so nothing jumps when the levels switch. The stack of layers has the same setting. Not there in Hierarchy Mode. |
 | **Reset** | Puts every adjustment back. |
 
@@ -262,7 +262,7 @@ The tick before a layer turns it on or off. A click on its name opens it in the 
 | **R**, **G**, **B**, **A** | One channel each. Leave only one pressed to make a mask in it and keep the rest. |
 | **Fill** | What the layer lays on: Solid, Ramp, Palette, Existing or Lighting. |
 | **Colour** | The colour of a solid layer, or one of the palette. |
-| **Ramp** | The gradient: its left end is for 0, its right end for 1. |
+| **Ramp** | The gradient: its left end is for 0, its right end for 1. Its Mode Fixed gives bands with hard edges. |
 | **By** | What gets a palette colour of its own: each piece of a mesh (Piece), each submesh or each mesh. |
 | **Seed** | Another number deals the random values anew. |
 | **Add Colour** | One more colour in the palette. |

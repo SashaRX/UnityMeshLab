@@ -46,18 +46,18 @@ namespace SashaRX.MeshLab.Tests
             var type = typeof(VertexColorBakingTool);
             var batchType = type.GetNestedType("LodBakeBatch", BindingFlags.NonPublic);
             var batch = System.Activator.CreateInstance(batchType, true);
-            var tool = new VertexColorBakingTool();
-            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
-            var reach = typeof(VertexAOOccluderReach).GetMethod("Around", BindingFlags.Static | BindingFlags.NonPublic)
-                .Invoke(null, new object[] { new Bounds(root.transform.position, Vector3.one * 100), 100f });
-            int count = (int)type.GetMethod("CollectLiveCollisionOccluders", flags).Invoke(tool, new object[] { batch, root, reach });
-            Assert.AreEqual(mixed ? 2 : 1, count);
+            var reach = VertexAOOccluderReach.Around(new Bounds(root.transform.position, Vector3.one * 100), 100f);
             var proxies = (List<Mesh>)batchType.GetField("temporaryMeshesToDestroy").GetValue(batch);
+            var occluders = (List<(Mesh mesh, Matrix4x4 matrix)>)batchType.GetField("occluderMeshes").GetValue(batch);
+            var pool = new VertexAOOccluderPool(root, true, filter => filter.sharedMesh);
+            var reading = pool.Reading();
+            while (reading.MoveNext()) Assert.IsTrue(reading.Current);
+            int count = pool.TakeCollision(reach, proxies, (mesh, matrix) => occluders.Add((mesh, matrix)));
+            Assert.AreEqual(mixed ? 2 : 1, count);
             Assert.AreEqual(1, proxies.Count, "only the box needs owned temporary geometry");
             var proxy = proxies[0];
             Assert.AreEqual(8, proxy.vertexCount); Assert.AreEqual(36, proxy.triangles.Length);
             Assert.AreEqual(box.center, proxy.bounds.center); Assert.AreEqual(box.size, proxy.bounds.size);
-            var occluders = (List<(Mesh mesh, Matrix4x4 matrix)>)batchType.GetField("occluderMeshes").GetValue(batch);
             Assert.AreEqual(node.transform.localToWorldMatrix, occluders.Single(c => c.mesh == proxy).matrix);
             type.GetMethod("DisposeBatchTemporaryMeshes", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, new[] { batch });
             Assert.IsTrue(proxy == null); Assert.IsEmpty(proxies);

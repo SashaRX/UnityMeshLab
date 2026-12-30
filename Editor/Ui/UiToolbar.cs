@@ -56,7 +56,8 @@ namespace SashaRX.MeshLab
             return now;
         }
 
-        static GUIStyle barStyle;
+        static readonly int BarHash = "MeshLab.UiToolbar.Bar".GetHashCode();
+        static readonly UiStyle barStyle = new UiStyle(() => new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } });
 
         /// <summary>
         /// A bar that is dragged for a value from <paramref name="low"/> to <paramref name="high"/>, its words on it.
@@ -67,16 +68,31 @@ namespace SashaRX.MeshLab
             Rect rect = GUILayoutUtility.GetRect(width, UiTheme.ToolbarBarHeight, GUILayout.Width(width));
             rect.y += 2f;
             rect.height = UiTheme.ToolbarBarHeight - 2f;
+            int id = GUIUtility.GetControlID(BarHash, FocusType.Passive, rect);
             EditorGUI.DrawRect(rect, UiTheme.ToolbarBarTrack);
             EditorGUI.DrawRect(new Rect(rect.x, rect.y, rect.width * Mathf.InverseLerp(low, high, value), rect.height), fill);
-            barStyle ??= new GUIStyle(EditorStyles.miniLabel) { alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-            GUI.Label(rect, UiContent.Temp(label, tooltip), barStyle);
+            GUI.Label(rect, UiContent.Temp(label, tooltip), barStyle.Value);
             Named(name, tooltip, rect);
             var input = Event.current;
-            if (input.type != EventType.MouseDown && input.type != EventType.MouseDrag || !rect.Contains(input.mousePosition)) return false;
+            switch (input.GetTypeForControl(id))
+            {
+                // A drag that began elsewhere (the view moved with the middle button) passes over the bar; one that began
+                // on it stays the bar's wherever the pointer goes, so that both ends are reached.
+                case EventType.MouseDown when input.button == 0 && GUIUtility.hotControl == 0 && rect.Contains(input.mousePosition):
+                    GUIUtility.hotControl = id;
+                    UiLandmarks.Pressed(name);
+                    break;
+                case EventType.MouseDrag when GUIUtility.hotControl == id:
+                    break;
+                case EventType.MouseUp when GUIUtility.hotControl == id:
+                    GUIUtility.hotControl = 0;
+                    input.Use();
+                    return false;
+                default:
+                    return false;
+            }
             value = Mathf.Lerp(low, high, Mathf.Clamp01((input.mousePosition.x - rect.x) / rect.width));
             input.Use();
-            UiLandmarks.Pressed(name);
             return true;
         }
 

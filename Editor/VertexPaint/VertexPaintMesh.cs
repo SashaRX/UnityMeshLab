@@ -7,7 +7,9 @@
 // piece, its vertices welded by position so UV seams and hard edges do not split it), the elements'
 // centres, every triangle in one list. A model numbers the first LOD's elements; an element of any
 // other LOD takes the number of the first LOD's element nearest to its centre, so a piece keeps its
-// random value on every LOD.
+// random value on every LOD. The numbers too are worked out on first use: they need the elements of every
+// mesh, seconds for a level, and the thread that makes the model may be the editor's. So is what the blurs and the LODs'
+// match need of the geometry: kept with the mesh and the model, made once however often the colours are worked out again.
 
 using System;
 using System.Collections.Generic;
@@ -82,7 +84,9 @@ namespace SashaRX.MeshLab
         int[] vertexElement;
         Vector3[] elementCenters;
         int[] allTriangles;
-        internal int[] elementKeys;
+        // Null until a key is asked for; the model made of the mesh last gives them.
+        internal volatile int[] elementKeys;
+        internal VertexPaintModel model;
 
         /// <summary>The first submesh whose triangles use each vertex; -1 for a vertex no triangle uses.</summary>
         public int[] VertexSubmesh { get { Derive(); return vertexSubmesh; } }
@@ -97,7 +101,8 @@ namespace SashaRX.MeshLab
         public int ElementKey(int vertex)
         {
             int e = VertexElement[vertex];
-            return elementKeys != null ? elementKeys[e] : e;
+            var keys = elementKeys ?? model?.KeysOf(this);
+            return keys != null ? keys[e] : e;
         }
 
         /// <summary>Every submesh's triangles in one list.</summary>
@@ -109,6 +114,39 @@ namespace SashaRX.MeshLab
                 var list = new List<int>();
                 foreach (var tris in submeshTriangles) if (tris != null) list.AddRange(tris);
                 return allTriangles = list.ToArray();
+            }
+        }
+
+        // ── what the blurs work over ──
+
+        // The grids of the last radii: a stack seldom blurs with more, and one whose radius is dragged leaves a new one a step.
+        const int KeptGrids = 4;
+
+        readonly object blurGate = new object();
+        // By what the blur crosses: hard edges the first bit, UV seams the second.
+        readonly VertexSmoothing.EdgeLinks[] edgeLinks = new VertexSmoothing.EdgeLinks[4];
+        // The last used first.
+        readonly List<VertexSmoothing.SpaceGrid> spaceGrids = new List<VertexSmoothing.SpaceGrid>();
+
+        /// <summary>What a blur along the edges works over, made the first time it is asked for.</summary>
+        internal VertexSmoothing.EdgeLinks EdgeLinks(bool crossHardEdges, bool crossUvSeams)
+        {
+            lock (blurGate)
+                return edgeLinks[(crossHardEdges ? 1 : 0) | (crossUvSeams ? 2 : 0)] ??=
+                    new VertexSmoothing.EdgeLinks(AllTriangles, VertexCount, positions, normals, uvs[0], crossHardEdges, crossUvSeams);
+        }
+
+        /// <summary>What a blur in space within <paramref name="radius"/> works over; the last few radii are kept.</summary>
+        internal VertexSmoothing.SpaceGrid SpaceGrid(float radius)
+        {
+            lock (blurGate)
+            {
+                int at = spaceGrids.FindIndex(kept => kept.radius.CompareTo(radius) == 0);
+                var grid = at < 0 ? new VertexSmoothing.SpaceGrid(positions, radius) : spaceGrids[at];
+                if (at >= 0) spaceGrids.RemoveAt(at);
+                else if (spaceGrids.Count == KeptGrids) spaceGrids.RemoveAt(KeptGrids - 1);
+                spaceGrids.Insert(0, grid);
+                return grid;
             }
         }
 
@@ -176,29 +214,45 @@ namespace SashaRX.MeshLab
         /// <summary>The scene's light at the meshes, for a Lighting fill; null when not captured.</summary>
         public IVertexLighting lighting;
 
-        public VertexPaintModel(IReadOnlyList<VertexPaintMesh> meshes)
+        readonly object keysGate = new object();
+        readonly object lodMapGate = new object();
+        VertexLodMatch.Sample[][] lodMap;
+
+        public VertexPaintModel(IReadOnlyList<VertexPaintMesh> meshes) : this(meshes, Bounds(meshes ?? Array.Empty<VertexPaintMesh>())) { }
+
+        /// <param name="meshes">The model's meshes.</param>
+        /// <param name="frame">Their bounds, where the caller gathered them mesh by mesh as it read them (<see cref="Extent"/>).</param>
+        internal VertexPaintModel(IReadOnlyList<VertexPaintMesh> meshes, Bounds frame)
         {
             var list = new List<VertexPaintMesh>();
             if (meshes != null) foreach (var m in meshes) list.Add(m ?? new VertexPaintMesh());
             this.meshes = list;
-            frame = Bounds(list);
-            AssignElementKeys(list);
+            this.frame = frame;
+            foreach (var m in list) { m.model = this; m.elementKeys = null; }
         }
 
-        public static Bounds Bounds(IEnumerable<VertexPaintMesh> meshes)
+        /// <summary>The bounds of meshes given one after another.</summary>
+        internal struct Extent
         {
-            bool any = false;
-            var bounds = new Bounds();
-            foreach (var mesh in meshes)
+            bool any;
+            internal Bounds bounds;
+
+            internal void Add(VertexPaintMesh mesh)
             {
-                if (mesh?.positions == null) continue;
+                if (mesh?.positions == null) return;
                 foreach (var p in mesh.positions)
                 {
                     if (!any) { bounds = new Bounds(p, Vector3.zero); any = true; }
                     else bounds.Encapsulate(p);
                 }
             }
-            return bounds;
+        }
+
+        public static Bounds Bounds(IEnumerable<VertexPaintMesh> meshes)
+        {
+            var extent = new Extent();
+            foreach (var mesh in meshes) extent.Add(mesh);
+            return extent.bounds;
         }
 
         /// <summary>A point of the model's frame in the bounds' own 0..1 coordinates (½ along a flat axis).</summary>
@@ -211,9 +265,28 @@ namespace SashaRX.MeshLab
                 size.z > 1e-6f ? (p.z - min.z) / size.z : 0.5f);
         }
 
+        // The keys of one mesh's elements; those of every mesh are given together, the first time one is asked for.
+        internal int[] KeysOf(VertexPaintMesh mesh)
+        {
+            lock (keysGate)
+            {
+                if (mesh.elementKeys == null) AssignElementKeys(meshes);
+                return mesh.elementKeys;
+            }
+        }
+
+        /// <summary>
+        /// Where the vertices of the lower LODs read the first one's colours: the geometry's alone, so made once. Null when
+        /// <paramref name="cancelled"/> said so meanwhile; it is made then the next time it is asked for.
+        /// </summary>
+        internal VertexLodMatch.Sample[][] LodMap(Func<bool> cancelled = null)
+        {
+            lock (lodMapGate) return lodMap ??= VertexLodMatch.Map(meshes, cancelled);
+        }
+
         // The lowest LOD's elements, numbered mesh by mesh, are the keys; every other LOD's element takes the
-        // key of the nearest of them by centre.
-        static void AssignElementKeys(List<VertexPaintMesh> meshes)
+        // key of the nearest of them by centre. A mesh takes its keys whole: another thread reads them without the lock.
+        static void AssignElementKeys(IReadOnlyList<VertexPaintMesh> meshes)
         {
             int referenceLod = int.MaxValue;
             foreach (var m in meshes) if (m.VertexCount > 0) referenceLod = Mathf.Min(referenceLod, m.lodIndex);
@@ -223,26 +296,28 @@ namespace SashaRX.MeshLab
             {
                 if (m.lodIndex != referenceLod) continue;
                 var centers = m.ElementCenters;
-                m.elementKeys = new int[centers.Length];
+                var keys = new int[centers.Length];
                 for (int e = 0; e < centers.Length; e++)
                 {
-                    m.elementKeys[e] = refCenters.Count;
+                    keys[e] = refCenters.Count;
                     refCenters.Add(centers[e]);
                 }
+                m.elementKeys = keys;
             }
             if (refCenters.Count == 0) return;
             AssignNearest(meshes, referenceLod, refCenters);
         }
 
-        static void AssignNearest(List<VertexPaintMesh> meshes, int referenceLod, List<Vector3> refCenters)
+        static void AssignNearest(IReadOnlyList<VertexPaintMesh> meshes, int referenceLod, List<Vector3> refCenters)
         {
             var grid = new CenterGrid(refCenters);
             foreach (var m in meshes)
             {
                 if (m.lodIndex == referenceLod) continue;
                 var centers = m.ElementCenters;
-                m.elementKeys = new int[centers.Length];
-                for (int e = 0; e < centers.Length; e++) m.elementKeys[e] = grid.Nearest(centers[e]);
+                var keys = new int[centers.Length];
+                for (int e = 0; e < centers.Length; e++) keys[e] = grid.Nearest(centers[e]);
+                m.elementKeys = keys;
             }
         }
 

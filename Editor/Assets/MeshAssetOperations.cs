@@ -1087,7 +1087,8 @@ namespace SashaRX.MeshLab
         // Variant export: write painted meshes into a NEW FBX next to the
         // source (or any caller-chosen path) without mutating the source FBX
         // importer settings, scene mesh bindings, or working copies. Caller
-        // (VariantExportPipeline) owns suffix validation and conflict policy.
+        // (VariantExportPipeline) owns suffix validation and asks about a file
+        // already there.
         // Writes the vertex colours, and the UV channel uvChannelOverride
         // names (0..7) when one is given.
         public bool ExportVertexColorsToFbxAs(
@@ -1126,6 +1127,44 @@ namespace SashaRX.MeshLab
 #else
             UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
             return false;
+#endif
+        }
+
+        /// <summary>
+        /// <see cref="ExportVertexColorsToFbxAs"/>, the colours alone, in the steps of a job: the source FBX loaded and edited
+        /// on a worker, the save and its import in steps of their own. Once the file is written the steps hold Cancel; one
+        /// stopped before leaves no file. <paramref name="done"/> hears whether the variant's file is there and imported.
+        /// </summary>
+        internal IEnumerator<float> ExportVertexColorsToFbxAsSteps(string sourceFbxPath, string outputFbxPath,
+            IReadOnlyCollection<MeshEntry> entries, Action<bool> done)
+        {
+            using var previewWrite = PreservePreviewDuringWrite();
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            RestoreAllPreviews();
+            var run = new FbxChannelWrite.WriteRun();
+            Exception failure = null;
+            using (var steps = FbxChannelWrite.WriteSteps(sourceFbxPath, entries, FbxExportIntent.VertexColors, outputFbxPath,
+                null, null, null, false, null, run, sliced: true))
+                while (true)
+                {
+                    bool more;
+                    try { more = steps.MoveNext(); }
+                    catch (Exception ex) { failure = ex; break; }
+                    if (!more) break;
+                    yield return steps.Current;
+                }
+            if (failure is FbxExport.PostCommitException postCommit) AfterPostCommitFailure(outputFbxPath, postCommit, null);
+            else if (failure != null)
+            {
+                UvtLog.Error($"[FBX Export] '{sourceFbxPath}' was not written: {failure.Message}");
+                UvtLog.Verbose(failure.ToString());
+            }
+            // A file that already holds what this export would write is the variant asked for.
+            done(failure == null && (run.outcome == FbxWriteOutcome.Written || run.outcome == FbxWriteOutcome.Unchanged));
+#else
+            UvtLog.Error("[FBX Export] FBX Exporter package not installed.");
+            done(false);
+            yield break;
 #endif
         }
 

@@ -73,19 +73,7 @@ namespace SashaRX.MeshLab.Tests
             try
             {
                 string target = Path.GetFullPath(assetFolder);
-                string command = "New-Item -ItemType Junction -Path '" + alias.Replace("'", "''") +
-                    "' -Target '" + target.Replace("'", "''") + "' | Out-Null";
-                var start = new System.Diagnostics.ProcessStartInfo("powershell.exe")
-                {
-                    Arguments = "-NoProfile -NonInteractive -Command \"" + command + "\"",
-                    UseShellExecute = false,
-                    CreateNoWindow = true
-                };
-                using (var process = System.Diagnostics.Process.Start(start))
-                {
-                    Assert.IsTrue(process.WaitForExit(10000));
-                    Assert.AreEqual(0, process.ExitCode);
-                }
+                Link(alias, target);
                 string destination = Path.Combine(alias, "output.tga");
                 var method = typeof(TextureChannelPackerPanel).GetMethod("AssetPathWithComparison", BindingFlags.NonPublic | BindingFlags.Static);
                 Assert.AreEqual(assetFolder + "/output.tga", method.Invoke(null, new object[] { destination, StringComparison.OrdinalIgnoreCase }));
@@ -99,6 +87,49 @@ namespace SashaRX.MeshLab.Tests
             {
                 if (Directory.Exists(alias)) Directory.Delete(alias); // Delete the junction itself, without recursion.
                 AssetDatabase.DeleteAsset(assetFolder);
+            }
+        }
+
+        // Unity imports what a folder linked into Assets holds under the link's name: a file saved there gets the settings of
+        // its kind. The folder's name ends in ~, so that Unity leaves it out of this project meanwhile.
+        [Test]
+        public void AFolderLinkedIntoAssetsIsAnAssetByItsOwnName()
+        {
+            string name = "MeshLabLinked-" + Guid.NewGuid().ToString("N") + "~";
+            string target = Path.Combine(Path.GetTempPath(), name);
+            string link = Path.Combine(Path.GetFullPath(Application.dataPath), name);
+            Directory.CreateDirectory(target);
+            try
+            {
+                Link(link, target);
+                var method = typeof(TextureChannelPackerPanel).GetMethod("AssetPath", BindingFlags.NonPublic | BindingFlags.Static);
+                Assert.AreEqual("Assets/" + name + "/output.tga", method.Invoke(null, new object[] { Path.Combine(link, "output.tga") }));
+                Assert.IsNull(method.Invoke(null, new object[] { Path.Combine(target, "output.tga") }), "By its own place it is no asset.");
+            }
+            finally
+            {
+                // The link itself, never what it leads to: a junction is a folder, a symbolic link a file.
+                if (Path.DirectorySeparatorChar != '\\') File.Delete(link);
+                else if (Directory.Exists(link)) Directory.Delete(link);
+                Directory.Delete(target, true);
+            }
+        }
+
+        private static void Link(string link, string target)
+        {
+            bool windows = Path.DirectorySeparatorChar == '\\';
+            string junction = "New-Item -ItemType Junction -Path '" + link.Replace("'", "''") +
+                "' -Target '" + target.Replace("'", "''") + "' | Out-Null";
+            var start = new System.Diagnostics.ProcessStartInfo(windows ? "powershell.exe" : "ln")
+            {
+                Arguments = windows ? "-NoProfile -NonInteractive -Command \"" + junction + "\"" : "-s \"" + target + "\" \"" + link + "\"",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            using (var process = System.Diagnostics.Process.Start(start))
+            {
+                Assert.IsTrue(process.WaitForExit(10000));
+                Assert.AreEqual(0, process.ExitCode);
             }
         }
 

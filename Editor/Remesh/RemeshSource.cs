@@ -710,16 +710,22 @@ namespace SashaRX.MeshLab
         {
             var excluded = new HashSet<Renderer>();
             foreach (var group in root.GetComponentsInChildren<LODGroup>()) {
-                var lods = group.GetLODs();
-                var first = new HashSet<Renderer>(lods.Length > 0 ? lods[0].renderers : Array.Empty<Renderer>());
-                for (int l = 1; l < lods.Length; ++l)
-                    foreach (var r in lods[l].renderers) if (!first.Contains(r)) excluded.Add(r);
+                ExcludeLowerLods(group, excluded);
                 yield return true;
             }
             foreach (var renderer in root.GetComponentsInChildren<Renderer>()) {
                 if (Collected(renderer, excluded, lod0Only)) result.Add(renderer);
                 yield return true;
             }
+        }
+
+        // The renderers only the lower levels of a LODGroup show.
+        static void ExcludeLowerLods(LODGroup group, HashSet<Renderer> excluded)
+        {
+            var lods = group.GetLODs();
+            var first = new HashSet<Renderer>(lods.Length > 0 ? lods[0].renderers : Array.Empty<Renderer>());
+            for (int l = 1; l < lods.Length; ++l)
+                foreach (var r in lods[l].renderers) if (!first.Contains(r)) excluded.Add(r);
         }
 
         static bool Collected(Renderer renderer, HashSet<Renderer> excluded, bool lod0Only)
@@ -742,32 +748,23 @@ namespace SashaRX.MeshLab
         /// the same filters as CollectRenderers, over all scene roots. The Beauty bake
         /// casts its shadow rays against these so a neighbouring building, a canopy or
         /// a sibling keep-hierarchy node shadows the source as it does in the game.
+        /// A LODGroup or a renderer a step, into <paramref name="result"/>.
         /// </summary>
         /// <param name="includeHigherLods">Keep the renderers only a LODGroup's lower levels show (left out by
         /// default: the scene is lit as LOD0 shows it).</param>
-        internal static List<Renderer> CollectSceneShadowCasters(bool includeHigherLods = false)
+        internal static IEnumerable<bool> CollectSceneShadowCasterSteps(List<Renderer> result, bool includeHigherLods = false)
         {
             var excluded = new HashSet<Renderer>();
             var groups = includeHigherLods ? Array.Empty<LODGroup>() : Object.FindObjectsByType<LODGroup>(FindObjectsSortMode.None);
             foreach (var group in groups) {
-                var lods = group.GetLODs();
-                var first = new HashSet<Renderer>(lods.Length > 0 ? lods[0].renderers : Array.Empty<Renderer>());
-                for (int l = 1; l < lods.Length; ++l)
-                    foreach (var r in lods[l].renderers) if (!first.Contains(r)) excluded.Add(r);
+                if (group) ExcludeLowerLods(group, excluded);
+                yield return true;
             }
-            var result = new List<Renderer>();
             foreach (var renderer in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None)) {
-                if (!renderer.enabled || !renderer.gameObject.activeInHierarchy || excluded.Contains(renderer)) continue;
-                if (renderer.shadowCastingMode == UnityEngine.Rendering.ShadowCastingMode.Off) continue;
-                Mesh mesh;
-                if (renderer is SkinnedMeshRenderer skin) mesh = skin.sharedMesh;
-                else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter)) mesh = filter.sharedMesh;
-                else continue;
-                if (!mesh) continue;
-                if (MeshNaming.IsCollision(renderer.name) || MeshNaming.IsCollision(mesh.name)) continue;
-                result.Add(renderer);
+                if (renderer && renderer.gameObject.activeInHierarchy && renderer.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off &&
+                    Collected(renderer, excluded, lod0Only: false)) result.Add(renderer);
+                yield return true;
             }
-            return result;
         }
 
         internal static bool IsHigherLodName(string name) => MeshNaming.LodIndex(name) > 0;

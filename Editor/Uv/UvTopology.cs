@@ -36,13 +36,7 @@ namespace SashaRX.MeshLab
 
         // Weld only vertices agreeing in BOTH position and the displayed UV channel.
         // Normal/crease splits with continuous UVs are not UV shell boundaries.
-        internal static int[] UvBoundaryEdgePairs(Mesh mesh, int channel)
-        {
-            var uv = ReadUv(mesh, channel);
-            return UvBoundaryEdgePairs(mesh.vertices, uv, mesh.triangles);
-        }
-
-        // Array-only overload for background preview preparation. Inputs remain immutable.
+        // Arrays in, for background preview preparation; they are not changed.
         internal static int[] UvBoundaryEdgePairs(Vector3[] vertices, Vector2[] uv, int[] sourceTriangles)
         {
             if (uv == null || vertices == null || uv.Length != vertices.Length || sourceTriangles == null) return Array.Empty<int>();
@@ -225,36 +219,13 @@ namespace SashaRX.MeshLab
 
             var faceToShell = new Dictionary<int, int>(triangles.Length / 3);
             var shellById = new Dictionary<int, UvShell>(shells.Count);
-            var bounds = new Bounds[shells.Count];
-            for (int i = 0; i < shells.Count; i++)
+            foreach (var shell in shells)
             {
-                var shell = shells[i];
                 shellById[shell.shellId] = shell;
-                bounds[i] = ShellBounds(shell, uv, triangles, faceToShell);
+                foreach (int face in shell.faceIndices) faceToShell[face] = shell.shellId;
             }
-            return new PreviewShellData { shells = shells, faceToShell = faceToShell, shellById = shellById, shellBounds = bounds, triangles = triangles, uvs = uv,
+            return new PreviewShellData { shells = shells, faceToShell = faceToShell, shellById = shellById, triangles = triangles, uvs = uv,
                 uvBvh = buildPicking ? BuildUvBvh(uv, triangles) : null };
-        }
-
-        static Bounds ShellBounds(UvShell shell, Vector2[] uv, int[] triangles, Dictionary<int, int> faceToShell)
-        {
-            bool hasPoint = false;
-            var bounds = new Bounds(Vector3.zero, Vector3.zero);
-            foreach (int fi in shell.faceIndices)
-            {
-                faceToShell[fi] = shell.shellId;
-                int t0 = fi * 3;
-                if (t0 + 2 >= triangles.Length) continue;
-                for (int k = 0; k < 3; k++)
-                {
-                    int vi = triangles[t0 + k];
-                    if (vi < 0 || vi >= uv.Length) continue;
-                    Vector3 point = uv[vi];
-                    if (!hasPoint) { bounds = new Bounds(point, Vector3.zero); hasPoint = true; }
-                    else bounds.Encapsulate(point);
-                }
-            }
-            return bounds;
         }
 
         internal static TriangleBvh2D BuildUvBvh(Vector2[] uv, int[] triangles)

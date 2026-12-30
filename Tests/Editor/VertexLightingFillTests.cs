@@ -75,5 +75,32 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(stack.NeedsLighting);
             Assert.IsFalse(VertexColorStack.Solid(Color.red).NeedsLighting);
         }
+
+        // What the scene is read for: the lightmaps are not read back for a stack that adds none up.
+        [Test]
+        public void TheLightPartsAreThoseOfTheEnabledLightingLayers()
+        {
+            var stack = LightingStack(VertexLightParts.Direct, 1f);
+            stack.layers.Add(new VertexColorLayer { source = VertexColorSourceKind.Lighting, lightParts = VertexLightParts.Ambient });
+            stack.layers.Add(new VertexColorLayer { source = VertexColorSourceKind.Solid, lightParts = VertexLightParts.Probes });
+            stack.layers.Add(new VertexColorLayer { source = VertexColorSourceKind.Lighting, lightParts = VertexLightParts.Lightmap, enabled = false });
+            Assert.AreEqual(VertexLightParts.Direct | VertexLightParts.Ambient, stack.LightParts);
+            stack.layers[3].enabled = true;
+            Assert.AreEqual(VertexLightParts.Direct | VertexLightParts.Ambient | VertexLightParts.Lightmap, stack.LightParts);
+            Assert.AreEqual(VertexLightParts.None, VertexColorStack.Solid(Color.red).LightParts);
+        }
+
+        // The first variant that needs the light reads it for the whole batch.
+        [Test]
+        public void ABatchOfVariantsReadsThePartsOfAllOfThem()
+        {
+            var batch = new VariantExportPipeline.BatchLighting(new[]
+            {
+                new VariantExportPipeline.Variant { suffix = "_A", stack = LightingStack(VertexLightParts.Direct, 1f) },
+                new VariantExportPipeline.Variant { suffix = "_B", color = Color.red },
+                new VariantExportPipeline.Variant { suffix = "_C", stack = LightingStack(VertexLightParts.Lightmap, 1f) },
+            });
+            Assert.AreEqual(VertexLightParts.Direct | VertexLightParts.Lightmap, batch.parts);
+        }
     }
 }

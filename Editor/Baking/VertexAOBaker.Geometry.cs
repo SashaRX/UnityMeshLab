@@ -21,6 +21,8 @@ namespace SashaRX.MeshLab
                 public Matrix4x4 xform;
                 public Vector3[] verts, norms, worldPos, worldNorm;
                 public int[] tris;
+                /// <summary>The mesh's bounds in world space, as it was when it was read.</summary>
+                public Bounds box;
             }
 
             readonly List<Target> targets = new List<Target>();
@@ -37,6 +39,23 @@ namespace SashaRX.MeshLab
             internal int[] AllTris { get; private set; }
 
             bool released;
+
+            // Far from the origin a position is a coarse float: there the rays start at least 2e-6 of the largest coordinate
+            // off their surface, a thousandth of this.
+            const float ExtentOfCoordinate = 0.002f;
+
+            /// <summary>
+            /// The size the rays of a target go by, half the diagonal of its own box: they start 0.001 of it off the surface and
+            /// go on past a hit nearer than 0.003 of it. Not of all the targets together: a mug baked with its room keeps the
+            /// shadow where it stands. Never more than that of them all.
+            /// </summary>
+            internal float RayExtent(Target target, VertexAOSettings settings)
+            {
+                Vector3 min = target.box.min, max = target.box.max;
+                float coordinate = Mathf.Max(Mathf.Abs(min.x), Mathf.Abs(min.y), Mathf.Abs(min.z), Mathf.Abs(max.x), Mathf.Abs(max.y), Mathf.Abs(max.z));
+                float own = Mathf.Max(target.box.extents.magnitude, ExtentOfCoordinate * coordinate);
+                return Mathf.Max(Mathf.Min(own, settings.BoxOf(Bounds).extents.magnitude), 0.0001f);
+            }
 
             internal bool Empty => AllVerts == null || AllTris == null || AllVerts.Length == 0 || AllTris.Length == 0;
 
@@ -70,15 +89,15 @@ namespace SashaRX.MeshLab
                 var readable = MeshAccess.Readable(mesh, out bool isCopy);
                 try
                 {
-                    var around = MeshGeometry.TransformBounds(mesh.bounds, xform);
+                    var box = MeshGeometry.TransformBounds(mesh.bounds, xform);
+                    var all = box;
                     if (targets.Count > 0)
                     {
-                        var before = Bounds;
-                        before.Encapsulate(around);
-                        around = before;
+                        all = Bounds;
+                        all.Encapsulate(box);
                     }
-                    Bounds = around;
-                    var target = new Target { mesh = mesh, xform = xform, verts = readable.vertices, tris = readable.triangles, norms = readable.normals };
+                    Bounds = all;
+                    var target = new Target { mesh = mesh, xform = xform, verts = readable.vertices, tris = readable.triangles, norms = readable.normals, box = box };
                     if (target.norms == null || target.norms.Length != target.verts.Length) target.norms = NormalsOf(readable);
                     targets.Add(target);
                     VertexCount += target.verts.Length;
@@ -130,20 +149,22 @@ namespace SashaRX.MeshLab
                     if (stop()) return false;
                     target.worldPos = new Vector3[target.verts.Length];
                     target.worldNorm = new Vector3[target.verts.Length];
+                    // Normals go by the inverse transpose: the matrix itself tilts them on an object scaled unevenly.
+                    var normals = Mathf.Abs(target.xform.determinant) > 1e-12f ? target.xform.inverse.transpose : target.xform;
                     for (int v = 0; v < target.verts.Length; v++)
                     {
                         target.worldPos[v] = target.xform.MultiplyPoint3x4(target.verts[v]);
-                        target.worldNorm[v] = target.xform.MultiplyVector(target.norms[v]).normalized;
+                        target.worldNorm[v] = MeshGeometry.UnitDirection(normals.MultiplyVector(target.norms[v]));
                     }
                     Array.Copy(target.worldPos, 0, allVerts, vertex, target.worldPos.Length);
-                    AddTriangles(target.tris, vertex, allTris, ref index);
+                    AddTriangles(target.tris, vertex, target.xform.determinant < 0f, allTris, ref index);
                     vertex += target.verts.Length;
                 }
                 foreach (var (verts, tris, xform) in occluders)
                 {
                     if (stop()) return false;
                     for (int v = 0; v < verts.Length; v++) allVerts[vertex + v] = xform.MultiplyPoint3x4(verts[v]);
-                    AddTriangles(tris, vertex, allTris, ref index);
+                    AddTriangles(tris, vertex, xform.determinant < 0f, allTris, ref index);
                     vertex += verts.Length;
                 }
                 occluders.Clear();
@@ -152,28 +173,44 @@ namespace SashaRX.MeshLab
                 return true;
             }
 
-            static void AddTriangles(int[] tris, int firstVertex, int[] into, ref int index)
+            // A mirroring matrix turns every triangle over: its corners go the other way round, so that it still faces out.
+            static void AddTriangles(int[] tris, int firstVertex, bool mirrored, int[] into, ref int index)
             {
-                foreach (int corner in tris) into[index++] = corner + firstVertex;
+                int second = mirrored ? 2 : 1;
+                for (int t = 0; t < tris.Length; t += 3)
+                {
+                    into[index++] = tris[t] + firstVertex;
+                    into[index++] = tris[t + second] + firstVertex;
+                    into[index++] = tris[t + 3 - second] + firstVertex;
+                }
+            }
+
+            /// <summary>Whether <see cref="Correct"/> casts a ray for any target: without one it needs no tree.</summary>
+            internal bool AnyFaceToCorrect(Dictionary<Target, float[]> raw, VertexAOSettings settings)
+            {
+                if (settings.bakeType == AOBakeType.Thickness) return false;
+                foreach (var target in targets)
+                    if (raw.TryGetValue(target, out var ao) && VertexAOBaker.HasFaceToCorrect(ao, target.verts, target.tris, target.xform)) return true;
+                return false;
             }
 
             /// <summary>
             /// The face-area correction of every target with a baked answer in <paramref name="raw"/>, into
-            /// <paramref name="corrected"/>, through <paramref name="rays"/> over the whole geometry. Safe on a worker. False
-            /// when <paramref name="stop"/> stopped it.
+            /// <paramref name="corrected"/>, through <paramref name="rays"/> over the whole geometry; without rays, for answers
+            /// with no <see cref="AnyFaceToCorrect"/>, each target gets a copy of its own. Safe on a worker. False when
+            /// <paramref name="stop"/> stopped it.
             /// </summary>
             internal bool Correct(Dictionary<Target, float[]> raw, Dictionary<Target, float[]> corrected, TriangleRays rays,
                 Vector3[] directions, VertexAOSettings settings, Func<bool> stop, Action<int, int> report = null)
             {
-                float extent = Mathf.Max(Bounds.extents.magnitude, 0.0001f);
-                float normalOffset = 0.001f * extent;
                 float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
                 float groundY = settings.GroundY(Bounds);
                 for (int i = 0; i < targets.Count; i++)
                 {
                     var target = targets[i];
                     if (!raw.TryGetValue(target, out var ao)) continue;
-                    corrected[target] = FaceAreaCorrection(ao, target.verts, target.tris, target.xform, rays,
+                    float normalOffset = 0.001f * RayExtent(target, settings);
+                    corrected[target] = rays == null ? (float[])ao.Clone() : FaceAreaCorrection(ao, target.verts, target.tris, target.xform, rays,
                         directions, maxDist, normalOffset, settings, groundY, stop);
                     report?.Invoke(i + 1, targets.Count);
                     if (stop()) return false;

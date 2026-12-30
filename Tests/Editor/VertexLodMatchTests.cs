@@ -109,5 +109,17 @@ namespace SashaRX.MeshLab.Tests
             var matched = VertexColorStackEval.Evaluate(stack, new VertexPaintModel(new[] { lod0, lod1 }));
             for (int v = 0; v < 4; v++) Assert.AreEqual(matched[0][v], matched[1][v], "vertex " + v);
         }
+
+        [Test]
+        public void AModelWorksOutItsMapOnce()
+        {
+            var model = new VertexPaintModel(new[] { Quad(0), Quad(1, 0.01f) });
+            Assert.IsNull(model.LodMap(() => true), "Cancelled: nothing to keep.");
+            var map = model.LodMap();
+            Assert.IsNotNull(map[1]);
+            var stack = new VertexColorStack { baseColor = Color.black, matchLods = true };
+            Assert.IsNotNull(VertexColorStackEval.Evaluate(stack, model));
+            Assert.AreSame(map, model.LodMap());
+        }
     }
 }

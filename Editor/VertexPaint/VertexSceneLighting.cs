@@ -1,7 +1,8 @@
 // VertexSceneLighting.cs — the scene's light at a model's vertices, for a Lighting fill of the vertex colour
-// stack. Captured on the main thread (RemeshBeauty: the realtime and mixed lights, the ambient, the scene's
-// shadow casters around the model; each renderer's lightmap region and light probe), read on a worker: the
-// direct light is shadowed by the model's own LOD (never by another LOD lying over it) and by the scene.
+// stack. Captured on the main thread, a renderer a step (RemeshBeauty: the realtime and mixed lights, the ambient, the
+// scene's shadow casters around the model; each renderer's light probe, and its lightmap region where a layer fills with
+// it), read on a worker: the direct light is shadowed by the model's own LOD (never by another LOD lying over it) and by
+// the scene.
 // The model's shadow geometry is read from its renderers as the scene shows them, painted or not: a renderer's
 // LOD is the one its LODGroup lists it under (a renderer in no LODGroup is shown with every LOD), and each
 // face keeps its renderer's layer for the lights' culling masks.
@@ -17,91 +18,95 @@ namespace SashaRX.MeshLab
 {
     internal sealed class VertexSceneLighting : IVertexLighting
     {
-        readonly RemeshBeauty beauty;
-        readonly Matrix4x4 modelToWorld;
-        readonly float diagonal;
-        // By the model's mesh index: the renderer's layer, its lightmap region (null: none), its probe's grid.
-        readonly int[] layers;
-        readonly RemeshBeauty.Lightmap[] lightmaps;
-        readonly Color[][] probeGrids;
+        // What was read from the scene: one for every reading of the model (For).
+        sealed class Scene
+        {
+            internal RemeshBeauty beauty;
+            internal Matrix4x4 modelToWorld;
+            internal float diagonal;
+            // By the model's mesh index: the renderer's layer, its probe's grid, the LOD it is shown with (-1: in no LODGroup).
+            internal int[] layers, meshLods;
+            internal Color[][] probeGrids;
+            // And its lightmap region (null: it has none); null while no part of the light asked for them.
+            internal RemeshBeauty.Lightmap[] lightmaps;
+            // By LOD (-1: renderers in no LODGroup, shown with LOD0): the model's casters shown with it, in its frame.
+            internal Dictionary<int, List<RemeshShadowCaster>> casters;
+            internal string summary;
+            // By LOD: the capture with that LOD's casters bound, made with its first shadow ray.
+            internal readonly Dictionary<int, RemeshBeauty> byLod = new Dictionary<int, RemeshBeauty>();
+        }
+
+        readonly Scene scene;
         readonly IReadOnlyList<VertexPaintMesh> meshes;
-        // By the model's mesh index: the LOD its renderer is shown with (-1: in no LODGroup).
-        readonly int[] meshLods;
-        // By LOD (-1: renderers in no LODGroup, shown with LOD0): the model's casters shown with it, in its frame.
-        readonly Dictionary<int, RemeshSource> casters;
 
         readonly object gate = new object();
-        readonly Dictionary<int, RemeshBeauty> byLod = new Dictionary<int, RemeshBeauty>();
-        readonly Dictionary<(VertexPaintMesh, VertexLightParts), Color[]> kept = new Dictionary<(VertexPaintMesh, VertexLightParts), Color[]>();
+        readonly Dictionary<(VertexPaintMesh mesh, VertexLightParts parts), Color[]> kept = new Dictionary<(VertexPaintMesh mesh, VertexLightParts parts), Color[]>();
 
         /// <summary>What the capture read, for the tab to show.</summary>
-        public string Summary { get; }
+        public string Summary => scene.summary;
 
-        VertexSceneLighting(RemeshBeauty beauty, Matrix4x4 modelToWorld, float diagonal, int[] layers,
-            RemeshBeauty.Lightmap[] lightmaps, Color[][] probeGrids, IReadOnlyList<VertexPaintMesh> meshes,
-            int[] meshLods, Dictionary<int, RemeshSource> casters, string summary)
+        /// <summary>The renderers' lightmaps are read: the Lightmap part can be asked for.</summary>
+        internal bool HasLightmaps => scene.lightmaps != null;
+
+        VertexSceneLighting(Scene scene, IReadOnlyList<VertexPaintMesh> meshes)
         {
-            this.beauty = beauty;
-            this.modelToWorld = modelToWorld;
-            this.diagonal = diagonal;
-            this.layers = layers;
-            this.lightmaps = lightmaps;
-            this.probeGrids = probeGrids;
+            this.scene = scene;
             this.meshes = meshes;
-            this.meshLods = meshLods;
-            this.casters = casters;
-            Summary = summary;
         }
 
         /// <summary>
         /// Reads the scene's light for a model (main thread): <paramref name="renderers"/>[i] shows
-        /// <paramref name="model"/>.meshes[i], whose positions are in <paramref name="root"/>'s frame. Null without a
-        /// root. A lightmap that cannot be read is left out, with a warning.
-        /// </summary>
-        public static VertexSceneLighting Capture(Transform root, IReadOnlyList<Renderer> renderers, VertexPaintModel model)
-            => root == null ? null : Capture(root, root.localToWorldMatrix, renderers, model);
-
-        /// <summary>
-        /// As <see cref="Capture(Transform, IReadOnlyList{Renderer}, VertexPaintModel)"/>, with the model's positions
-        /// in the frame <paramref name="modelToWorld"/> maps to the world (the identity for a model read in world
-        /// space); <paramref name="root"/> is the object whose renderers are the model's own.
+        /// <paramref name="model"/>.meshes[i], whose positions are in the frame <paramref name="modelToWorld"/> maps to the
+        /// world (the identity for a model read in world space); <paramref name="root"/> is the object whose renderers are
+        /// the model's own. Null without a root. The lightmaps are read only where <paramref name="parts"/> hold Lightmap;
+        /// one that cannot be read is left out, with a warning.
         /// </summary>
         public static VertexSceneLighting Capture(Transform root, Matrix4x4 modelToWorld, IReadOnlyList<Renderer> renderers,
-            VertexPaintModel model)
+            VertexPaintModel model, VertexLightParts parts)
         {
-            if (root == null || model == null || renderers == null) return null;
+            VertexSceneLighting captured = null;
+            using (var steps = CaptureSteps(root, modelToWorld, renderers, model, parts, read => captured = read))
+                while (steps.MoveNext()) { /* every step at once */ }
+            return captured;
+        }
+
+        /// <summary>
+        /// <see cref="Capture"/> in the steps of a job or of a preview's ticks: a renderer of the scene or one of the model's
+        /// at a time. <paramref name="take"/> gets the light with the last step; never without a root.
+        /// </summary>
+        internal static IEnumerator<bool> CaptureSteps(Transform root, Matrix4x4 modelToWorld, IReadOnlyList<Renderer> renderers,
+            VertexPaintModel model, VertexLightParts parts, Action<VertexSceneLighting> take)
+        {
+            if (root == null || model == null || renderers == null) yield break;
             float diagonal = Mathf.Max(model.frame.size.magnitude, 1e-3f);
-            var beauty = new RemeshBeauty(root.gameObject, diagonal, reflections: false, rootCasts: false);
+            var beauty = new RemeshBeauty(root.gameObject, diagonal, reflections: false, rootCasts: false, sceneCasts: false);
+            yield return true;
+            using (var around = beauty.SceneCasterSteps(root.gameObject, rootCasts: false))
+                while (around.MoveNext()) yield return true;
+
             int count = model.meshes.Count;
             var layers = new int[count];
-            var lightmaps = new RemeshBeauty.Lightmap[count];
             var grids = new Color[count][];
-            var lodOf = LodsUnder(root);
+            var lodOf = new Dictionary<Renderer, List<int>>();
+            foreach (var group in root.GetComponentsInChildren<LODGroup>(true))
+            {
+                AddLods(group, lodOf);
+                yield return true;
+            }
             var meshLods = new int[count];
             for (int i = 0; i < count; i++) meshLods[i] = -1;
             int lightmapped = 0, probed = 0;
+            var maps = LightmapSettings.lightmaps;
             var probeSet = LightmapSettings.lightProbes;
             bool hasProbes = probeSet != null && probeSet.count > 0;
             for (int i = 0; i < count && i < renderers.Count; i++)
             {
+                yield return true;
                 var renderer = renderers[i];
                 if (renderer == null) continue;
                 layers[i] = renderer.gameObject.layer;
                 meshLods[i] = lodOf.TryGetValue(renderer, out var lods) ? lods[0] : -1;
-                int index = renderer.lightmapIndex;
-                if (index >= 0 && index < LightmapSettings.lightmaps.Length && LightmapSettings.lightmaps[index].lightmapColor != null)
-                {
-                    var data = LightmapSettings.lightmaps[index];
-                    try
-                    {
-                        lightmaps[i] = RemeshBeauty.ReadLightmap(data.lightmapColor, data.lightmapDir, renderer.lightmapScaleOffset);
-                        lightmapped++;
-                    }
-                    catch (Exception ex)
-                    {
-                        UvtLog.Warn($"[Vertex Colors] The lightmap of '{renderer.name}' could not be read: {ex.Message}");
-                    }
-                }
+                if (IsLightmapped(renderer, maps)) lightmapped++;
                 if (hasProbes)
                 {
                     LightProbes.GetInterpolatedProbe(renderer.bounds.center, renderer, out SphericalHarmonicsL2 sh);
@@ -111,57 +116,101 @@ namespace SashaRX.MeshLab
             }
             string summary = $"{lightmapped} of {count} mesh(es) lightmapped, {probed} with a light probe" +
                              (string.IsNullOrEmpty(beauty.occluderSummary) ? "" : "; " + beauty.occluderSummary);
-            var casters = CaptureOwnCasters(root, modelToWorld.inverse, lodOf, meshLods);
-            return new VertexSceneLighting(beauty, modelToWorld, diagonal, layers, lightmaps, grids, model.meshes,
-                meshLods, casters, summary);
-        }
 
-        // Each renderer under the root with every LOD its LODGroup lists it under, lowest first (a renderer
-        // shared by LOD0 and LOD1 shows with both).
-        static Dictionary<Renderer, List<int>> LodsUnder(Transform root)
-        {
-            var lodOf = new Dictionary<Renderer, List<int>>();
-            foreach (var group in root.GetComponentsInChildren<LODGroup>(true))
+            var own = new List<(RemeshShadowCaster caster, List<int> lods)>();
+            using (var steps = OwnCasterSteps(root, modelToWorld.inverse, lodOf, own))
+                while (steps.MoveNext()) yield return true;
+            var captured = new VertexSceneLighting(new Scene
             {
-                var lods = group.GetLODs();
-                for (int k = 0; k < lods.Length; k++)
-                    foreach (var r in lods[k].renderers)
-                    {
-                        if (r == null) continue;
-                        if (!lodOf.TryGetValue(r, out var list)) lodOf[r] = list = new List<int>();
-                        if (!list.Contains(k)) list.Add(k);
-                    }
-            }
-            return lodOf;
+                beauty = beauty, modelToWorld = modelToWorld, diagonal = diagonal, layers = layers, meshLods = meshLods,
+                probeGrids = grids, casters = ByLod(own, meshLods), summary = summary,
+            }, model.meshes);
+            if ((parts & VertexLightParts.Lightmap) != 0)
+                using (var steps = captured.LightmapSteps(renderers))
+                    while (steps.MoveNext()) yield return true;
+            take(captured);
         }
 
-        // The model's own shadow casters (main thread): the renderers under the root that the scene's capture
-        // leaves out (rootCasts off), grouped by the LOD they are shown with, in the model's frame.
-        static Dictionary<int, RemeshSource> CaptureOwnCasters(Transform root, Matrix4x4 worldToModel,
-            Dictionary<Renderer, List<int>> lodOf, int[] meshLods)
+        /// <summary>
+        /// Reads the lightmaps for a capture made without them (main thread, while no worker asks it for light), a renderer
+        /// a step: the rest of the scene stays as it was captured.
+        /// </summary>
+        internal IEnumerator<bool> LightmapSteps(IReadOnlyList<Renderer> renderers)
         {
-            var own = new List<Renderer>();
-            foreach (var r in RemeshSource.CollectSceneShadowCasters(includeHigherLods: true))
-                if (r.transform.IsChildOf(root)) own.Add(r);
+            var read = new RemeshBeauty.Lightmap[meshes.Count];
+            var maps = LightmapSettings.lightmaps;
+            for (int i = 0; i < read.Length && i < renderers.Count; i++)
+            {
+                yield return true;
+                if (renderers[i] != null) read[i] = LightmapOf(renderers[i], maps);
+            }
+            scene.lightmaps = read;
+        }
+
+        static bool IsLightmapped(Renderer renderer, LightmapData[] maps)
+            => renderer.lightmapIndex >= 0 && renderer.lightmapIndex < maps.Length && maps[renderer.lightmapIndex].lightmapColor != null;
+
+        // The part of its lightmap a renderer lies on; null where it has none or it cannot be read.
+        static RemeshBeauty.Lightmap LightmapOf(Renderer renderer, LightmapData[] maps)
+        {
+            if (!IsLightmapped(renderer, maps)) return null;
+            var map = maps[renderer.lightmapIndex];
+            try { return RemeshBeauty.ReadLightmap(map.lightmapColor, map.lightmapDir, renderer.lightmapScaleOffset); }
+            catch (Exception ex)
+            {
+                UvtLog.Warn($"[Vertex Colors] The lightmap of '{renderer.name}' could not be read: {ex.Message}");
+                return null;
+            }
+        }
+
+        // Each renderer of a LODGroup with every LOD it lists it under, lowest first (a renderer shared by LOD0 and LOD1 shows
+        // with both).
+        static void AddLods(LODGroup group, Dictionary<Renderer, List<int>> lodOf)
+        {
+            if (group == null) return;
+            var lods = group.GetLODs();
+            for (int k = 0; k < lods.Length; k++)
+                foreach (var r in lods[k].renderers)
+                {
+                    if (r == null) continue;
+                    if (!lodOf.TryGetValue(r, out var list)) lodOf[r] = list = new List<int>();
+                    if (!list.Contains(k)) list.Add(k);
+                }
+        }
+
+        // The model's own shadow casters (main thread), a renderer a step, in the model's frame: the renderers under the root
+        // that the scene's capture leaves out (rootCasts off), each read once with the LODs it is shown with (null: in no
+        // LODGroup).
+        static IEnumerator<bool> OwnCasterSteps(Transform root, Matrix4x4 worldToModel, Dictionary<Renderer, List<int>> lodOf,
+            List<(RemeshShadowCaster caster, List<int> lods)> own)
+        {
+            var casting = new List<Renderer>();
+            foreach (bool step in RemeshSource.CollectSceneShadowCasterSteps(casting, includeHigherLods: true)) yield return step;
+            var shown = new Dictionary<Mesh, RemeshShadowCaster>();
+            foreach (var renderer in casting)
+            {
+                yield return true;
+                if (renderer == null || !renderer.transform.IsChildOf(root)) continue;
+                var caster = RemeshShadowCaster.Read(renderer, worldToModel, shown);
+                if (caster != null) own.Add((caster, lodOf.TryGetValue(renderer, out var lods) ? lods : null));
+            }
+        }
+
+        // The casters shown with each LOD of the meshes and of the casters. A LOD shows with the renderers in no LODGroup (-1);
+        // those show with LOD0.
+        static Dictionary<int, List<RemeshShadowCaster>> ByLod(List<(RemeshShadowCaster caster, List<int> lods)> own, int[] meshLods)
+        {
             var keys = new HashSet<int>(meshLods);
-            foreach (var r in own)
-            {
-                if (lodOf.TryGetValue(r, out var lods)) keys.UnionWith(lods);
+            foreach (var (_, lods) in own)
+                if (lods != null) keys.UnionWith(lods);
                 else keys.Add(-1);
-            }
-            var result = new Dictionary<int, RemeshSource>();
+            var result = new Dictionary<int, List<RemeshShadowCaster>>();
             foreach (int key in keys)
             {
-                // A LOD shows with the renderers in no LODGroup; those show with LOD0.
-                int with = key < 0 ? 0 : -1;
-                var chosen = own.FindAll(r =>
-                {
-                    if (!lodOf.TryGetValue(r, out var lods)) return true; // in no LODGroup: shown with every LOD
-                    return lods.Contains(key) || lods.Contains(with);
-                });
-                if (chosen.Count == 0) continue;
-                try { result[key] = RemeshSource.Capture(worldToModel, chosen, required: false, geometryOnly: true); }
-                catch (InvalidOperationException) { /* nothing capturable: that LOD casts no shadow of its own */ }
+                var with = new List<RemeshShadowCaster>();
+                foreach (var (caster, lods) in own)
+                    if (lods == null || lods.Contains(Mathf.Max(0, key))) with.Add(caster);
+                if (with.Count > 0) result[key] = with;
             }
             return result;
         }
@@ -169,14 +218,39 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// The same capture for another reading of the same model (its meshes in the same order, as each variant of
         /// an export batch reads its own copies): the scene is read once for the batch, so a light changed while the
-        /// batch runs does not reach the variants still to come. Null when the model has a different mesh count.
+        /// batch runs does not reach the variants still to come, the shadow trees are built once, and a mesh whose vertices
+        /// stand as they stood keeps the light worked out for it. Null when the model has a different mesh count.
         /// </summary>
         public VertexSceneLighting For(VertexPaintModel model)
         {
-            if (model == null || model.meshes.Count != meshes.Count) return null;
-            return new VertexSceneLighting(beauty, modelToWorld, diagonal, layers, lightmaps, probeGrids, model.meshes,
-                meshLods, casters, Summary);
+            if (!Fits(model)) return null;
+            var next = new VertexSceneLighting(scene, model.meshes);
+            lock (gate)
+                foreach (var done in kept)
+                {
+                    int i = IndexOf(done.Key.mesh);
+                    if (i >= 0 && IsLitAlike(meshes[i], model.meshes[i])) next.kept[(model.meshes[i], done.Key.parts)] = done.Value;
+                }
+            return next;
         }
+
+        /// <summary>Whether <see cref="For"/> answers for this reading: it has as many meshes.</summary>
+        internal bool Fits(VertexPaintModel model) => model != null && model.meshes.Count == meshes.Count;
+
+        // The light at a vertex hangs on its place, its normal and its lightmap UV; the rest of it is the renderer's.
+        static bool IsLitAlike(VertexPaintMesh a, VertexPaintMesh b)
+            => Same(a.positions, b.positions) && Same(a.normals, b.normals) && Same(LightmapUv(a), LightmapUv(b));
+
+        static bool Same<T>(T[] a, T[] b) where T : struct, IEquatable<T>
+        {
+            if (ReferenceEquals(a, b)) return true;
+            if (a == null || b == null || a.Length != b.Length) return false;
+            for (int i = 0; i < a.Length; i++)
+                if (!a[i].Equals(b[i])) return false;
+            return true;
+        }
+
+        static Vector2[] LightmapUv(VertexPaintMesh mesh) => mesh.uvs != null && mesh.uvs.Length > 1 ? mesh.uvs[1] : null;
 
         // Vertices below this are lit on the calling thread: spreading them costs more than it saves.
         const int ParallelFrom = 2048;
@@ -192,12 +266,12 @@ namespace SashaRX.MeshLab
             int index = IndexOf(mesh);
             // Always the capture bound to the model's frame (its normals turn through it for every part);
             // the shadow geometry it carries is used by Direct alone.
-            var lit = ShadowedFor(index >= 0 ? meshLods[index] : mesh.lodIndex);
-            var lightmap = index >= 0 ? lightmaps[index] : null;
-            var grid = index >= 0 ? probeGrids[index] : null;
-            int layer = index >= 0 ? layers[index] : 0;
+            var lit = ShadowedFor(index >= 0 ? scene.meshLods[index] : mesh.lodIndex);
+            var lightmap = index >= 0 ? scene.lightmaps?[index] : null;
+            var grid = index >= 0 ? scene.probeGrids[index] : null;
+            int layer = index >= 0 ? scene.layers[index] : 0;
             bool useLightmap = (parts & VertexLightParts.Lightmap) != 0 && lightmap != null;
-            var lightmapUv = mesh.uvs != null && mesh.uvs.Length > 1 ? mesh.uvs[1] : null;
+            var lightmapUv = LightmapUv(mesh);
             bool hasNormals = mesh.normals != null && mesh.normals.Length == mesh.VertexCount;
 
             var result = new Color[mesh.VertexCount];
@@ -233,13 +307,12 @@ namespace SashaRX.MeshLab
         // itself, never by another LOD standing in the same place.
         RemeshBeauty ShadowedFor(int lod)
         {
-            lock (gate)
+            lock (scene.byLod)
             {
-                if (byLod.TryGetValue(lod, out var bound)) return bound;
-                bound = beauty.ForSpace(modelToWorld, diagonal);
-                if (casters.TryGetValue(lod, out var source) && source != null && source.indices.Length > 0)
-                    bound.BindShadows(new TriangleBvh(source.positions, source.indices), source);
-                byLod[lod] = bound;
+                if (scene.byLod.TryGetValue(lod, out var bound)) return bound;
+                bound = scene.beauty.ForSpace(scene.modelToWorld, scene.diagonal);
+                if (scene.casters.TryGetValue(lod, out var own)) bound.BindShadows(new RemeshBeauty.SceneShadows(own));
+                scene.byLod[lod] = bound;
                 return bound;
             }
         }

@@ -1063,7 +1063,8 @@ namespace SashaRX.MeshLab
                 if (!output.split) Source(output.rgb);
                 for (int i = output.split ? 0 : 3; i < 4; i++)
                     if (output != normal) Source(output.slots[i]);
-                string assetPath = AssetPathWithComparison(path, comparison);
+                // Asked of the folder as the user has it: one linked into Assets from elsewhere is an asset by that name alone.
+                string assetPath = AssetPathWithComparison(Path.Combine(outputFolder, FileName(output)), comparison);
                 ValidateImportablePath(assetPath);
                 var existing = new FileInfo(path);
                 requests.Add(new SaveRequest { path = path, assetPath = assetPath, build = PrepareBuild(output, Sizes[widthIndex], Sizes[heightIndex]),
@@ -1323,10 +1324,18 @@ namespace SashaRX.MeshLab
             return AssetPathWithComparison(path, TexturePackingFiles.ComparisonForDirectory(Path.GetDirectoryName(Path.GetFullPath(path))));
         }
 
+        // A file's place in the project, by the name it is given or by the folder that name leads to; null outside the project.
         private static string AssetPathWithComparison(string path, StringComparison comparison)
         {
-            path = Path.Combine(TexturePackingFiles.ResolveDirectory(Path.GetDirectoryName(Path.GetFullPath(path))), Path.GetFileName(path));
-            string assets = TexturePackingFiles.ResolveDirectory(Application.dataPath).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            path = Path.GetFullPath(path);
+            return PathInAssets(path, Path.GetFullPath(Application.dataPath), comparison) ??
+                PathInAssets(Path.Combine(TexturePackingFiles.ResolveDirectory(Path.GetDirectoryName(path)), Path.GetFileName(path)),
+                    TexturePackingFiles.ResolveDirectory(Application.dataPath), comparison);
+        }
+
+        private static string PathInAssets(string path, string assets, StringComparison comparison)
+        {
+            assets = assets.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
             return path.StartsWith(assets, comparison) ?
                 "Assets/" + path.Substring(assets.Length).Replace('\\', '/') : null;
         }

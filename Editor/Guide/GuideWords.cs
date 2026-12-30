@@ -11,7 +11,6 @@ namespace SashaRX.MeshLab
         {
             ["Contents"] = "Содержание",
             ["Every page and lesson of the guide."] = "Все страницы и уроки руководства.",
-            ["Close"] = "Закрыть",
             ["Close the guide. The Guide button in the row of tabs opens it again."] = "Закрыть руководство. Снова открыть: кнопка Guide в строке вкладок.",
             ["This tab"] = "Эта вкладка",
             ["The page about the tab shown."] = "Страница об открытой вкладке.",
@@ -46,7 +45,6 @@ namespace SashaRX.MeshLab
             ["Nothing is written about it yet."] = "Описания пока нет.",
             ["The guide has no page about this tab yet. Below is the page about the window."] =
                 "Страницы об этой вкладке пока нет. Ниже страница об окне.",
-            ["Links"] = "Ссылки",
             ["Reading the guide…"] = "Читаю руководство…",
             ["This copy of the package came without the guide. It is on the package's page on GitHub."] =
                 "В этой копии пакета нет руководства. Оно есть на странице пакета на GitHub.",

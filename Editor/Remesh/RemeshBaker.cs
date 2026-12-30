@@ -63,16 +63,21 @@ namespace SashaRX.MeshLab
         public static Maps Bake(RemeshSource source, RemeshNative.Geometry target, Vector4[] tangents,
             RemeshSettings settings, CancellationToken token, RemeshBeauty beauty = null, RemeshPlanarCap.Support support = null)
         {
-            var ctx = Prepare(source, target, tangents, settings, token, beauty, support);
-            try {
-                var band = new Band(ctx);
-                for (int pixel = 0; pixel < ctx.owners.Length; pixel = band.nextPixel) {
-                    BuildRequests(ctx, band, pixel, token);
-                    ResolveCpu(ctx, band, token);
-                    EvaluateBand(ctx, band, token);
-                }
+            using var trees = new RemeshSourceTrees(source, settings);
+            return BakeOver(trees, target, tangents, settings, token, beauty, support);
+        }
+
+        /// <summary>As <see cref="Bake"/>, over a source baked into several meshes: its trees are built for the first of them.</summary>
+        public static Maps BakeOver(RemeshSourceTrees trees, RemeshNative.Geometry target, Vector4[] tangents,
+            RemeshSettings settings, CancellationToken token, RemeshBeauty beauty = null, RemeshPlanarCap.Support support = null)
+        {
+            var ctx = Prepare(trees, target, tangents, settings, token, beauty, support);
+            var band = new Band(ctx);
+            for (int pixel = 0; pixel < ctx.owners.Length; pixel = band.nextPixel) {
+                BuildRequests(ctx, band, pixel, token);
+                ResolveCpu(ctx, band, token);
+                EvaluateBand(ctx, band, token);
             }
-            finally { ctx.ReleaseRays(); }
             return Finish(ctx, token);
         }
 
@@ -86,15 +91,29 @@ namespace SashaRX.MeshLab
             RemeshSettings settings, CancellationToken token, RemeshBeauty beauty, Func<Context, GpuBvh> createGpu, bool gpuSourceAO = false,
             RemeshPlanarCap.Support support = null)
         {
+            using var trees = new RemeshSourceTrees(source, settings);
+            return await BakePrepared(() => Prepare(trees, target, tangents, settings, token, beauty, support), createGpu, gpuSourceAO, token);
+        }
+
+        /// <summary>
+        /// As <see cref="BakeAsync"/>, over a source baked into several meshes: its trees are built for the first of them, the
+        /// one on the GPU too (what it counts runs on over them all).
+        /// </summary>
+        public static Task<Maps> BakeOverAsync(RemeshSourceTrees trees, RemeshNative.Geometry target, Vector4[] tangents,
+            RemeshSettings settings, CancellationToken token, RemeshBeauty beauty, bool gpuSourceAO)
+            => BakePrepared(() => Prepare(trees, target, tangents, settings, token, beauty, null), CreateGpu, gpuSourceAO, token);
+
+        static async Task<Maps> BakePrepared(Func<Context> prepare, Func<Context, GpuBvh> createGpu, bool gpuSourceAO, CancellationToken token)
+        {
             var timer = Stopwatch.StartNew();
-            var ctx = await Task.Run(() => Prepare(source, target, tangents, settings, token, beauty, support), token);
+            var ctx = await Task.Run(prepare, token);
             ctx.result.gpuPrepareMs = timer.Elapsed.TotalMilliseconds;
             GpuBvh gpu = null;
             SourceAoBaker.Gpu aoGpu = null;
             try {
                 token.ThrowIfCancellationRequested();
                 timer.Restart();
-                gpu = SystemInfo.supportsAsyncGPUReadback ? createGpu(ctx) : null;
+                gpu = SystemInfo.supportsAsyncGPUReadback ? ctx.trees.Gpu(() => createGpu(ctx)) : null;
                 if (gpu != null) {
                     ctx.queryBudget = Math.Clamp(gpu.ProjectionBatchSize, 1, GpuBvh.MaxBatch);
                     ctx.result.gpuQueryBatchSize = ctx.queryBudget;
@@ -146,7 +165,7 @@ namespace SashaRX.MeshLab
                 result.gpuFinishMs = timer.Elapsed.TotalMilliseconds;
                 return result;
             }
-            finally { aoGpu?.Dispose(); gpu?.Dispose(); ctx.ReleaseRays(); }
+            finally { aoGpu?.Dispose(); }
         }
 
         // Two bounded query bands, one CPU producer and one GPU query at a time.
@@ -238,33 +257,7 @@ namespace SashaRX.MeshLab
             public bool[] twoSided;         // source faces whose back counts (null = none)
             public bool facingFilter;
             public bool[] emptyTexels;
-            // The CPU resolver's rays in the meshlab-rays plugin, made on the first CPU band and freed by the bake that made them;
-            // null where the plugin is missing or off: the resolver walks bvh. Answers agree with bvh's up to ties.
-            TriangleRays rays; TriangleRays.Facing facing; bool raysTried;
-            readonly object raysLock = new object();
-
-            internal TriangleRays NativeRays(out TriangleRays.Facing facingOut)
-            {
-                lock (raysLock) {
-                    if (!raysTried) {
-                        raysTried = true;
-                        if (TriangleRays.UseNative && TriangleRays.NativeAvailable) {
-                            var built = TriangleRays.Build(source.positions, source.indices);
-                            if (built.Native) {
-                                rays = built;
-                                facing = facingFilter ? new TriangleRays.Facing(faceNormals, twoSided) : null;
-                            }
-                        }
-                    }
-                    facingOut = facing;
-                    return rays;
-                }
-            }
-
-            internal void ReleaseRays()
-            {
-                lock (raysLock) { rays?.Dispose(); rays = null; facing?.Dispose(); facing = null; }
-            }
+            internal RemeshSourceTrees trees;   // the source's own; bvh, faceNormals, twoSided and facingFilter are from it
             internal bool[] capFaces;
             public int misses, rayFallbacks, empties, partialMisses, gutterMisses, surfaceSamples, boundarySamples;
             public double missedSampleArea;
@@ -355,7 +348,7 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static Context Prepare(RemeshSource source, RemeshNative.Geometry target, Vector4[] tangents,
+        static Context Prepare(RemeshSourceTrees trees, RemeshNative.Geometry target, Vector4[] tangents,
             RemeshSettings settings, CancellationToken token, RemeshBeauty beauty, RemeshPlanarCap.Support support)
         {
             if (target.draftUv) throw new InvalidOperationException("Bake requires an unwrapped atlas; UV0 is still draft.");
@@ -376,7 +369,8 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < neighbors.Length; ++i) if (neighbors[i] > i) ++result.surfaceEdges;
             var footprint = new RemeshTexelFootprint(target, neighbors, size);
             var targetFaceNormals = TargetFaceNormals(target, token);
-            var bvh = new TriangleBvh(source.positions, source.indices);
+            trees.Build(token);
+            var source = trees.Source; var bvh = trees.Bvh;
             token.ThrowIfCancellationRequested();
             result.beauty = beauty != null;
             if (beauty != null) beauty.BindShadows(bvh, source);
@@ -411,13 +405,10 @@ namespace SashaRX.MeshLab
             // as before. Two-sided source faces (Cull Off / double-sided materials, or the
             // setting) are surface from behind too: they pass the filter from either side
             // and cast no vote in the probe.
-            var twoSided = source.TwoSidedFaces(settings.sourceBackfaces);
+            var twoSided = trees.TwoSided;
             if (twoSided != null) foreach (bool two in twoSided) if (two) ++result.twoSidedFaces;
-            var faceNormals = MeshGeometry.FaceNormals(source.positions, source.indices);
-            int winding = ProbeWinding(bvh, source.positions, faceNormals, twoSided);
-            bool facingFilter = winding != 0;
-            if (winding < 0)
-                for (int f = 0; f < faceNormals.Length; ++f) faceNormals[f] = -faceNormals[f];
+            var faceNormals = trees.FaceNormals;
+            bool facingFilter = trees.FacingFilter;
             result.facingFilter = facingFilter;
             var cage = BuildCageWithFacing(target, distance, settings.cageSmoothing, settings.cageFit && !proxy ? bvh : null,
                 facingFilter ? faceNormals : null, facingFilter ? twoSided : null, result, token);
@@ -425,7 +416,7 @@ namespace SashaRX.MeshLab
             var aoBaker = settings.bakeSourceAO ? new SourceAoBaker(source, bvh, faceNormals, twoSided, settings.sourceAO) : null;
             // Bands sized so one band's samples fit a query batch (and a modest amount of memory).
             int bandRows = Mathf.Clamp(QueryBudget / Math.Max(1, size * offsets.Length), 1, size);
-            return new Context { source = source, target = target, tangents = tangents, settings = settings, beauty = beauty,
+            return new Context { trees = trees, source = source, target = target, tangents = tangents, settings = settings, beauty = beauty,
                 result = result, aoBaker = aoBaker, size = size, bandRows = bandRows, offsets = offsets, owners = owners,
                 capFaces = ClassifyCapFaces(target, support, token),
                 receivers = receivers, footprint = footprint, bvh = bvh, cage = cage,
@@ -510,7 +501,7 @@ namespace SashaRX.MeshLab
         // the TriangleBvh, in parallel.
         static void ResolveCpu(Context ctx, Band band, CancellationToken token)
         {
-            var rays = ctx.NativeRays(out var nativeFacing);
+            var rays = ctx.trees.NativeRays(out var nativeFacing);
             if (rays != null) { ResolveNative(ctx, band, rays, nativeFacing, token); return; }
             var bvh = ctx.bvh; var facing = ctx.facingFilter ? ctx.faceNormals : null; var either = ctx.facingFilter ? ctx.twoSided : null;
             Parallel.For(0, band.count, new ParallelOptions { CancellationToken = token,

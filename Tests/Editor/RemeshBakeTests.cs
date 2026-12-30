@@ -382,7 +382,8 @@ namespace SashaRX.MeshLab.Tests
             var padding = RemeshBaker.Bake(source, target, source.tangents, settings, CancellationToken.None);
             Assert.AreEqual(default(Color32), padding.ao[11 + 8 * 64]);
             settings.dilationRadius = 3;
-            var cpu = TextureAoBakePanel.BakeMaps(source, target, settings, CancellationToken.None);
+            using var trees = new RemeshSourceTrees(source, settings);
+            var cpu = TextureAoBakePanel.BakeMaps(trees, target, settings, CancellationToken.None);
             double deadline = EditorApplication.timeSinceStartup + 10;
             while (!cpu.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
             Assert.IsTrue(cpu.IsCompleted);
@@ -391,7 +392,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(padding.covered, cpu.Result.covered); Assert.AreEqual(padding.misses, cpu.Result.misses);
             if (!SourceAoBaker.GpuSupported) yield break;
             settings.gpuProjection = true;
-            var gpu = TextureAoBakePanel.BakeMaps(source, target, settings, CancellationToken.None);
+            var gpu = TextureAoBakePanel.BakeMaps(trees, target, settings, CancellationToken.None);
             deadline = EditorApplication.timeSinceStartup + 10; // its own: a slow CPU bake left it none on a busy runner
             while (!gpu.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
             Assert.IsTrue(gpu.IsCompleted);
@@ -1832,16 +1833,17 @@ namespace SashaRX.MeshLab.Tests
             using (var gpu = sampler.TryCreateGpu(tree))
             using (var cts = new CancellationTokenSource()) {
                 Assert.IsNotNull(gpu);
-                var points = new SourceAoBaker.SurfacePoint[SourceAoBaker.Gpu.PointBatch + 1];
+                var points = new SourceAoBaker.SurfacePoint[SourceAoBaker.Gpu.DispatchPoints + 1];
                 var values = new float[points.Length];
                 for (int i = 0; i < points.Length; ++i) points[i] = sampler.SamplePoint(0, new Vector3(.25f, .25f, .5f), i);
                 var task = gpu.SampleAsync(points, points.Length, values, cts.Token);
                 cts.Cancel();
                 yield return AwaitBakeTask(task);
                 Assert.IsTrue(task.IsCanceled, "cancel after a queued dispatch, drain readback before cleanup");
-                task = gpu.SampleAsync(points, 1, values, CancellationToken.None);
+                task = gpu.SampleAsync(points, points.Length, values, CancellationToken.None);
                 yield return AwaitBakeTask(task);
-                Assert.That(values[0], Is.EqualTo(sampler.Sample(0, new Vector3(.25f, .25f, .5f), 0, CancellationToken.None)).Within(1e-4f));
+                foreach (int i in new[] { 0, points.Length - 2, points.Length - 1 }) // the last one in a dispatch of its own
+                    Assert.That(values[i], Is.EqualTo(sampler.Sample(0, new Vector3(.25f, .25f, .5f), i, CancellationToken.None)).Within(1e-4f), $"point {i}");
             }
         }
 
@@ -1853,12 +1855,13 @@ namespace SashaRX.MeshLab.Tests
                 uv = source.uv, indices = source.indices, tangents = source.tangents };
             var options = new RemeshSettings { textureResolution = 64, padding = 1, bakeSourceAO = true,
                 gpuProjection = false, sourceAO = new SourceAoSettings { samples = 16 } };
-            var cpuTask = TextureAoBakePanel.BakeMaps(source, target, options, CancellationToken.None);
+            using var trees = new RemeshSourceTrees(source, options);
+            var cpuTask = TextureAoBakePanel.BakeMaps(trees, target, options, CancellationToken.None);
             yield return AwaitBakeTask(cpuTask);
             Assert.IsFalse(cpuTask.Result.gpu); Assert.IsFalse(cpuTask.Result.gpuAO);
             Assert.AreEqual("CPU", TextureAoBakePanel.BackendLabel(cpuTask.Result));
             options.gpuProjection = true;
-            var gpuTask = TextureAoBakePanel.BakeMaps(source, target, options, CancellationToken.None);
+            var gpuTask = TextureAoBakePanel.BakeMaps(trees, target, options, CancellationToken.None);
             yield return AwaitBakeTask(gpuTask);
             Assert.AreEqual(SourceAoBaker.GpuSupported, gpuTask.Result.gpuAO);
             Assert.AreEqual(SourceAoBaker.GpuSupported, gpuTask.Result.gpu);
@@ -2173,6 +2176,21 @@ namespace SashaRX.MeshLab.Tests
                 yield return null;
                 Assert.IsTrue(wait.IsCanceled);
             }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator ReadbackNeverAnsweredFailsItsTaskAndAnAnsweredOneDoesNot()
+        {
+            var lost = new System.Threading.Tasks.TaskCompletionSource<float[]>();
+            var answered = new System.Threading.Tasks.TaskCompletionSource<float[]>();
+            GpuReadback.FailUnanswered(lost, "test", seconds: .05);
+            GpuReadback.FailUnanswered(answered, "test", seconds: .05);
+            answered.SetResult(new float[1]);
+            var deadline = EditorApplication.timeSinceStartup + 5;
+            while (!lost.Task.IsCompleted && EditorApplication.timeSinceStartup < deadline) yield return null;
+            Assert.IsInstanceOf<TimeoutException>(lost.Task.Exception?.InnerException, "A bake waiting for a lost device must end");
+            Assert.IsFalse(lost.TrySetResult(new float[1]), "A late answer finds the task over");
+            Assert.AreEqual(1, answered.Task.Result.Length);
         }
 
         [Test]

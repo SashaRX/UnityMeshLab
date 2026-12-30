@@ -71,13 +71,14 @@ namespace SashaRX.MeshLab
             return Foldout(GUILayoutUtility.GetRect(least, least, line, line, style, GUILayout.ExpandWidth(true)), open, header, style);
         }
 
-        static GUIStyle boxTitleStyle, headerStyle;
+        static readonly UiStyle boxTitleStyle = new UiStyle(() => new GUIStyle(EditorStyles.foldout) { fontStyle = FontStyle.Bold, clipping = TextClipping.Clip });
 
         /// <summary>A box's title: bold as a section's title, with the fold's arrow before it.</summary>
-        static GUIStyle BoxTitleStyle => boxTitleStyle ??= new GUIStyle(EditorStyles.foldout) { fontStyle = FontStyle.Bold, clipping = TextClipping.Clip };
+        static GUIStyle BoxTitleStyle => boxTitleStyle.Value;
 
         // A header longer than its place ends there: over the Defaults beside it, or past the pane, neither is read.
-        static GUIStyle HeaderStyle => headerStyle ??= new GUIStyle(EditorStyles.foldoutHeader) { clipping = TextClipping.Clip };
+        static readonly UiStyle headerStyle = new UiStyle(() => new GUIStyle(EditorStyles.foldoutHeader) { clipping = TextClipping.Clip });
+        static GUIStyle HeaderStyle => headerStyle.Value;
 
         // Closed, the header may be cut in a narrow pane: the tooltip has the whole of it.
         static GUIContent Header(string title, string summary, bool open)

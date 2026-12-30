@@ -90,6 +90,29 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ObjectsShowingOneMeshSaveOneCopyOfItAndAFileLeftOutGetsNone()
+        {
+            var context = new UvToolContext(); Mesh shared = Triangle("Crate"), other = Triangle("Barrel");
+            for (int i = 0; i < 3; i++) context.MeshEntries.Add(new MeshEntry { originalMesh = shared, fbxMesh = shared, lodIndex = i });
+            var leftOut = new MeshEntry { originalMesh = other, fbxMesh = other };
+            context.MeshEntries.Add(leftOut);
+            var tool = new VertexColorBakingTool(); Set(tool, "ctx", context);
+            Set(tool, "channelType", 0); Set(tool, "channelComp", 0);
+            var values = new[] { .25f, .5f, .75f };
+            Set(tool, "bakedFinalAO", new Dictionary<Mesh, float[]> { [shared] = values, [other] = values });
+            var clones = new List<Mesh>();
+            try
+            {
+                var saved = tool.SaveEntries(clones, entry => entry != leftOut);
+                Assert.AreEqual(1, clones.Count, "a copy per object, or one for a file that is not saved");
+                CollectionAssert.AreEqual(new[] { 0, 1, 2 }, saved.Select(entry => entry.lodIndex));
+                Assert.IsTrue(saved.All(entry => entry.originalMesh == clones[0]), "each object keeps an entry of its own");
+                Assert.That(clones[0].colors32[0].r, Is.EqualTo(64).Within(1));
+            }
+            finally { foreach (var clone in clones) Object.DestroyImmediate(clone); }
+        }
+
+        [Test]
         public void CollisionExportRequiresGeneratedResultsAndCannotFallBackAfterClear()
         {
             var context = new UvToolContext();
@@ -782,6 +805,7 @@ namespace SashaRX.MeshLab.Tests
                 Set(tool, "layerColors", VertexColorStackEval.Evaluate(stack, model));
                 Set(tool, "layerDirty", false);
                 tool.GetType().GetMethod("ApplyLayers", Fields).Invoke(tool, null);
+                while (UiJob.Current != null) UiJob.Current.Advance();
             }
             try
             {

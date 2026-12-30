@@ -10,7 +10,8 @@ and without losing a file. The panel, its texts and its settings are in `Editor/
 - **One load per file, two decoders at most** (`TexturePackingLoad`). Slots with the same file share its load. A slot that is
   cleared or replaced cancels a load nobody else uses, so an old result cannot come back into it.
 - **TGA, PSD and TIFF** are decoded on a worker from a stream (`TexturePackingImage`, `TexturePackingPsd`,
-  `TexturePackingTiff`). Sizes in the header are checked before a buffer is made. PSD and TIFF stop at 64 megapixels.
+  `TexturePackingTiff`; what the last two read alike is in `TexturePackingInput`). Sizes in the header are checked before a
+  buffer is made. PSD and TIFF stop at 64 megapixels.
 - **PNG and JPEG** go through `UnityWebRequestTexture` with a `file://` address: Unity decodes them off the main thread, without
   mipmaps. The pixels are copied 4 MiB a step where the texture is RGBA32, and in steps of 2 ms where it is not.
 - **A file that changes while it is read is refused.** On Windows the file is held open for reading and its identity is
@@ -72,7 +73,9 @@ Non-Power of 2 set to None.
 - On FAT and exFAT a file's index can change with a rename. Across our own renames such a file is held only to its volume.
 - Whether two names are one file depends on the folder, not on the system: macOS volumes and single Windows folders can go either
   way. `ComparisonForDirectory` tries it with a file.
-- Symbolic links and junctions are resolved before an output is compared with the sources and with `Assets`.
+- Symbolic links and junctions are resolved before an output is compared with the sources and with `Assets`. A folder linked into
+  `Assets` from elsewhere is asked for by the link's own name first: Unity imports it under that name, with the settings of
+  each file's kind.
 - A replaced hard link is cut off from its other names; those keep the old contents.
 - Unity ignores folders such as `Textures~`. They are refused before the export and not found out by a missing importer.
 

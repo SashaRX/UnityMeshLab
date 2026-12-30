@@ -35,7 +35,7 @@ namespace SashaRX.MeshLab.Tests
             var open = CubeFaces.Skip(6).ToArray();
             var indices = open.Concat(open.Select(i => i + 8)).Concat(new[] { 0,0,1 }).ToArray();
             var data = ViewportTopology.Build(positions, indices, CancellationToken.None);
-            Assert.AreEqual(2, data.rims.Length); Assert.AreEqual(1, data.degenerateFaces);
+            Assert.AreEqual(2, data.rims.Length);
             Assert.IsTrue(data.rims.All(r => r.closed && r.edges.Length == 4));
         }
 
@@ -60,7 +60,6 @@ namespace SashaRX.MeshLab.Tests
             // The second half is flat: the first one ends at the diagonal.
             positions[3] = new Vector3(.5f, .5f);
             var flat = ViewportTopology.Build(positions, new[] { 0,1,2, 0,2,3 }, CancellationToken.None, halves.Take(2).ToArray());
-            Assert.AreEqual(1, flat.degenerateFaces);
             Assert.AreEqual(3, flat.edges.Count(e => e.uses == 1 && !e.diagonal), "all three can be picked");
         }
 
@@ -117,6 +116,35 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsNull(preview.Data(mesh), "Switching models must release the old hole overlay.");
             }
             finally { UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        [UnityTest]
+        public IEnumerator HoleLabelsAreMadeOnceUntilTheSearchOrAMeshChanges()
+        {
+            var open = new Mesh { name = "Open", vertices = Cube, triangles = CubeFaces.Skip(6).ToArray() };
+            var closed = new Mesh { name = "Closed", vertices = Cube, triangles = CubeFaces };
+            using var preview = new MeshTopologyPreview { ShowHoles = true };
+            var search = typeof(MeshTopologyPreview).GetField("search", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            try {
+                // The open mesh stands twice: a boundary of each instance is a row of its own.
+                var items = new[] { open, closed, open }.Select(mesh => new MeshViewport3D.Item(mesh, Matrix4x4.identity)).ToArray();
+                Assert.AreEqual(1, preview.HoleLabels(items).Length, "nothing is found yet");
+                preview.Prepare(items);
+                double deadline = UnityEditor.EditorApplication.timeSinceStartup + 10;
+                while ((preview.Data(open) == null || preview.Data(closed) == null) && UnityEditor.EditorApplication.timeSinceStartup < deadline) yield return null;
+
+                var labels = preview.HoleLabels(items);
+                CollectionAssert.AreEqual(new[] { "All 2 boundaries", "Open / #0 · 4 edges · loop", "Open / #0 · 4 edges · loop" }, labels.Select(l => l.text));
+                Assert.AreSame(labels, preview.HoleLabels(items), "the row is drawn on every event");
+                search.SetValue(preview, "branched");
+                CollectionAssert.AreEqual(new[] { "All 0 boundaries" }, preview.HoleLabels(items).Select(l => l.text));
+                search.SetValue(preview, "OPEN /");
+                Assert.AreEqual(3, preview.HoleLabels(items).Length);
+                Assert.AreEqual(2, preview.HoleLabels(items.Take(2).ToArray()).Length, "another set of objects is another list");
+                VertexChannels.RaiseChanged(open);
+                Assert.AreEqual(1, preview.HoleLabels(items).Length, "an edited mesh is searched again before its holes are listed");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(open); UnityEngine.Object.DestroyImmediate(closed); }
         }
 
         [Test]

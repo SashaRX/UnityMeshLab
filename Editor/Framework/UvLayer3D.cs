@@ -17,14 +17,17 @@ namespace SashaRX.MeshLab
         readonly struct LayerState : IEquatable<LayerState>
         {
             readonly (object data, int colors, int buffers, int fill, bool hidden, float alpha, int mode, bool checker,
-                bool colorChecker, bool r, bool g, float exposure, int channel, int mask, int selected, int size) state;
-            internal LayerState(UvCanvasView canvas, UvToolContext ctx, Mesh mesh, MeshEntry entry, int size)
+                bool colorChecker, bool r, bool g, float exposure, int channel, int mask, int selected, int size, int background, uint backgroundVersion) state;
+            internal LayerState(UvCanvasView canvas, UvToolContext ctx, Mesh mesh, MeshEntry entry, int size, LightmapData[] lightmaps)
             {
+                // Another texture given to the material, or the same one imported again, is seen on the UV canvas at once.
+                var background = canvas.LayerBackground(ctx, mesh, entry, lightmaps);
                 state = (UvCanvasView.PreparedShells(ctx, mesh, ctx.PreviewUvChannel), canvas.ShellColorRevision(entry, ctx.PreviewUvChannel), canvas.DrawBufferRevision,
                     canvas.ActiveFillModeIndex, canvas.FillHidden, canvas.FillAlpha, (int)canvas.CurrentPreviewMode,
                     canvas.CheckerEnabled, canvas.CheckerColorMode, canvas.CheckerShowR, canvas.CheckerShowG, canvas.LmExposure,
                     ctx.PreviewUvChannel, (int)canvas.ValidationFilterMask,
-                    canvas.HasSelectedShell && canvas.SelectedShell.meshEntry == entry ? canvas.SelectedShell.shellId : -1, size);
+                    canvas.HasSelectedShell && canvas.SelectedShell.meshEntry == entry ? canvas.SelectedShell.shellId : -1, size,
+                    background ? background.SessionId() : 0, background ? background.updateCount : 0);
             }
             public bool Equals(LayerState other) => state.Equals(other.state);
         }
@@ -195,7 +198,7 @@ namespace SashaRX.MeshLab
         void DrawTextureLayer(MeshViewport3D view, UvCanvasView canvas, UvToolContext ctx, MeshViewport3D.Item item, MeshEntry entry, int size)
         {
             var id = (item.mesh.SessionId(), entry);
-            var key = new LayerState(canvas, ctx, item.mesh, entry, size);
+            var key = new LayerState(canvas, ctx, item.mesh, entry, size, view.SceneLightmaps);
             if (!layers.TryGetValue(id, out var layer)) layers[id] = layer = new Layer();
             if (!layer.key.Equals(key) || layer.texture == null)
             {
@@ -302,13 +305,7 @@ namespace SashaRX.MeshLab
             if (mesh) view.DrawHighlightMesh(mesh, item.matrix, color);
         }
 
-        internal static Mesh BuildBoundaryMesh(Mesh source, int channel)
-        {
-            if (!SubmeshTopology.OnlyFaces(source)) return null;
-            return BuildBoundaryMesh(source, UvTopology.UvBoundaryEdgePairs(source, channel));
-        }
-
-        static Mesh BuildBoundaryMesh(Mesh source, int[] pairs)
+        internal static Mesh BuildBoundaryMesh(Mesh source, int[] pairs)
         {
             if (pairs.Length == 0) return null;
             var mesh = new Mesh { name = source.name + "_UvBoundary", hideFlags = HideFlags.HideAndDontSave,
@@ -350,6 +347,9 @@ namespace SashaRX.MeshLab
             return data;
         }
 
+        /// <summary>The last <see cref="Pick"/> found nothing because a mesh the ray meets is still being read.</summary>
+        internal bool PickWaits { get; private set; }
+
         /// <summary>The face under a GUI point: the nearest triangle of any context item
         /// along the viewport's camera ray, with its shell for the preview UV channel.</summary>
         public bool Pick(MeshViewport3D view, UvCanvasView canvas, UvToolContext ctx, Vector2 guiPoint,
@@ -357,9 +357,11 @@ namespace SashaRX.MeshLab
             out ShellUvHit hit, out UvCanvasView.ShellDebugHit debug, out Vector3 world)
         {
             hit = default; debug = null; world = Vector3.zero;
+            PickWaits = false;
             if (!view.TryScreenRay(guiPoint, out var origin, out var direction)) return false;
             float bestDistance = float.MaxValue; int bestItem = -1, bestFace = -1; Vector3 bestBary = Vector3.zero;
-            bool pending = false;
+            // Where the ray enters the first mesh that is not read yet.
+            float waitsFrom = float.MaxValue;
             for (int i = 0; i < items.Count && i < entries.Count; i++)
             {
                 var item = items[i];
@@ -369,12 +371,15 @@ namespace SashaRX.MeshLab
                 Vector3 localDir = toLocal.MultiplyVector(direction);
                 float scale = localDir.magnitude;
                 if (scale < 1e-12f) continue;
+                // Only a mesh the ray meets before the hit so far is read: a level holds thousands, and none off the pointer
+                // keeps the pick waiting.
+                if (!MeshInspection.Enters(item.mesh.bounds, localOrigin, localDir, out float enter) || enter > bestDistance) continue;
                 localDir /= scale;
                 var bvh = canvas.GetPreviewBvh(ctx, item.mesh, ctx.PreviewUvChannel);
                 if (bvh == null || canvas.GetPreviewShellCache(ctx, item.mesh, ctx.PreviewUvChannel) == null) {
                     long previewKey = ((long)item.mesh.SessionId() << 8) ^ (uint)ctx.PreviewUvChannel;
                     // A cached null is a completed, unusable result, not a pending worker.
-                    if (!ctx.PreviewShellDataCache.ContainsKey(previewKey)) pending = true;
+                    if (!ctx.PreviewShellDataCache.ContainsKey(previewKey)) waitsFrom = Mathf.Min(waitsFrom, enter);
                     continue;
                 }
                 var ray = bvh.Raycast(localOrigin, localDir, float.MaxValue);
@@ -383,8 +388,9 @@ namespace SashaRX.MeshLab
                 float distance = (hitWorld - origin).magnitude;
                 if (distance < bestDistance) { bestDistance = distance; bestItem = i; bestFace = ray.triangleIndex; bestBary = ray.barycentric; world = hitWorld; }
             }
-            // A pending foreground mesh must not let a click lock an occluded rear mesh.
-            if (pending || bestItem < 0) return false;
+            // A pending foreground mesh must not let a click lock an occluded rear mesh; one behind the hit is not waited for.
+            PickWaits = waitsFrom < bestDistance;
+            if (PickWaits || bestItem < 0) return false;
             var mesh = items[bestItem].mesh; var entry = entries[bestItem];
             var uvs = canvas.RdUvCached(mesh, ctx.PreviewUvChannel);
             var tris = canvas.GetTrianglesCached(mesh);

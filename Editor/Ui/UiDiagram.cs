@@ -23,7 +23,6 @@ namespace SashaRX.MeshLab
         // The setting under the pointer or held, the group it stands in, and the one a move of the pointer has found.
         static string hot, hotGroup, found;
         static float startPointer, startValue;
-        static GUIStyle textStyle;
 
         float scale = 1f;
 
@@ -128,14 +127,14 @@ namespace SashaRX.MeshLab
         static void Rounded(Rect rect, Color colour, float line, float radius) =>
             GUI.DrawTexture(rect, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, colour, line, radius);
 
-        static GUIStyle TextStyle() => textStyle ??= new GUIStyle(EditorStyles.label)
-            { fontSize = UiTheme.DiagramFontSize, padding = new RectOffset(), clipping = TextClipping.Overflow };
+        static readonly UiStyle textStyle = new UiStyle(() => new GUIStyle(EditorStyles.label)
+            { fontSize = UiTheme.DiagramFontSize, padding = new RectOffset(), clipping = TextClipping.Overflow });
 
         /// <summary>Small words at a point: to its right, its left or around it, as the anchor says; on a plate where they stand over dots.</summary>
         internal void Text(Vector2 at, string words, TextAnchor anchor = TextAnchor.MiddleLeft, bool lit = false, bool plate = false)
         {
             if (!Painting) return;
-            GUIStyle style = TextStyle();
+            GUIStyle style = textStyle.Value;
             style.alignment = anchor;
             style.normal.textColor = lit ? UiTheme.DiagramMeasure : UiTheme.DiagramText;
             Vector2 size = style.CalcSize(UiContent.Temp(words));

@@ -114,9 +114,11 @@ namespace SashaRX.MeshLab.Tests
                     if (deleted) Object.DestroyImmediate(root);
                     else mf.sharedMesh = replacement;
                     teardown(); teardown();
+                    UiDestroyLater.DestroyAll();
                     Assert.IsTrue(clone == null); Assert.IsTrue(material == null);
                     Assert.IsTrue(source != null); Assert.IsTrue(replacement != null); Assert.IsTrue(originalMaterial != null);
-                    if (!deleted) Assert.AreSame(source, mf.sharedMesh);
+                    // The occlusion's preview leaves a mesh assigned over it.
+                    if (!deleted) Assert.AreSame(vertexBake ? replacement : source, mf.sharedMesh);
                 }
                 finally { teardown(); }
             }
@@ -161,6 +163,8 @@ namespace SashaRX.MeshLab.Tests
                 mesh.vertices = vertices;
                 Assert.IsFalse(inspection.Pick(items, new Vector3(.1f, .2f, -1), Vector3.forward, out _));
                 mesh.triangles = new[] { 0, 2, 3 };
+                // A mesh is met, as it is drawn, only within its bounds, and writing vertices leaves those as they were.
+                mesh.RecalculateBounds();
                 Assert.IsTrue(inspection.Pick(items, new Vector3(10.1f, .2f, -1), Vector3.forward, out _));
             }
         }
@@ -508,6 +512,7 @@ namespace SashaRX.MeshLab.Tests
             var job = VertexAOBaker.StartGPUBake(new List<(Mesh, Matrix4x4)> { (mesh, Matrix4x4.identity) },
                 new VertexAOSettings { sampleCount = 1024 }, _ => completions++, _ => errors++);
             Assert.IsNotNull(job);
+            job.VerticesPerTick = 1;
             try {
                 if (cancel) {
                     // While its rays are traced a cancel waits for the GPU: there the watchdog can meet it.

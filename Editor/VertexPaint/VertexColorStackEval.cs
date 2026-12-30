@@ -45,7 +45,7 @@ namespace SashaRX.MeshLab
                     VertexSmoothing.Apply(results[m], meshes[m], stack.finalBlur);
             if (stack.matchLods)
             {
-                var map = VertexLodMatch.Map(meshes, cancelled);
+                var map = model.LodMap(cancelled);
                 if (map == null) return null;
                 VertexLodMatch.Apply(map, results);
             }

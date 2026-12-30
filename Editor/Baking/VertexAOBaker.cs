@@ -60,7 +60,22 @@ namespace SashaRX.MeshLab
         /// <summary>The ground plane's height under <paramref name="targets"/>; minus infinity without a ground plane.</summary>
         internal float GroundY(Bounds targets) => !groundPlane
             ? float.NegativeInfinity
-            : (float.IsNaN(groundBaseY) ? targets.min.y : groundBaseY) - groundOffset;
+            : (float.IsNaN(groundBaseY) ? BoxOf(targets).min.y : groundBaseY) - groundOffset;
+
+        // The box of the meshes baked together when some of them only darken the others: a mesh several objects show is
+        // baked for one of them. The ground stands by this box, and no target's rays start by a larger one. Null: the targets given.
+        [NonSerialized] internal Bounds? targetBox;
+
+        /// <summary>The box a bake of <paramref name="targets"/> is measured by.</summary>
+        internal Bounds BoxOf(Bounds targets) => targetBox ?? targets;
+
+        /// <summary>A copy of these settings for targets whose bake is measured by <paramref name="box"/>.</summary>
+        internal VertexAOSettings Within(Bounds box)
+        {
+            var copy = (VertexAOSettings)MemberwiseClone();
+            copy.targetBox = box;
+            return copy;
+        }
 
         /// <summary>A copy of these settings standing on the ground at <paramref name="baseY"/>.</summary>
         internal VertexAOSettings OnGround(float baseY)
@@ -123,40 +138,29 @@ namespace SashaRX.MeshLab
             if (rawAO == null || rawAO.Count == 0)
                 return rawAO;
 
-            // Build combined BVH
-            var allVerts = new List<Vector3>();
-            var allTris = new List<int>();
-            var copies = new List<Mesh>();
-            try {
-            AppendGeometryBuffers(targets, allVerts, allTris, copies);
-            AppendGeometryBuffers(occluders, allVerts, allTris, copies);
-            if (allVerts.Count == 0 || allTris.Count == 0)
-                return rawAO;
-
-            // The meshlab-rays plugin when it loads, else TriangleBvh.
-            using var bvh = TriangleRays.Build(allVerts.ToArray(), allTris.ToArray());
-            var directions = MeshGeometry.SphereDirections(settings.sampleCount);
-
-            Bounds combinedBounds = ComputeCombinedBounds(targets);
-            float extent = Mathf.Max(combinedBounds.extents.magnitude, 0.0001f);
-            float normalOffset = 0.001f * extent;
-            float maxDist = settings.maxRadius > 0 ? settings.maxRadius : float.MaxValue;
-            float groundY = settings.GroundY(combinedBounds);
-
-            var result = new Dictionary<Mesh, float[]>();
-            foreach (var (mesh, xform) in targets)
+            var geometry = new BakeGeometry();
+            try
             {
-                if (!rawAO.ContainsKey(mesh))
-                    continue;
-                result[mesh] = FaceAreaCorrection(rawAO[mesh], mesh.vertices, mesh.triangles, xform, bvh,
-                    directions, maxDist, normalOffset, settings, groundY, () => UvProgress.CancelRequested);
+                using (var reading = geometry.Reading(targets, occluders))
+                    while (reading.MoveNext()) { /* every mesh in this call */ }
+                geometry.Assemble(() => false);
+                if (geometry.Empty)
+                    return rawAO;
+
+                var raw = new Dictionary<BakeGeometry.Target, float[]>();
+                foreach (var target in geometry.Targets)
+                    if (rawAO.TryGetValue(target.mesh, out var ao)) raw[target] = ao;
+                // The meshlab-rays plugin when it loads, else TriangleBvh.
+                using var rays = TriangleRays.Build(geometry.AllVerts, geometry.AllTris);
+                var corrected = new Dictionary<BakeGeometry.Target, float[]>();
+                geometry.Correct(raw, corrected, rays, MeshGeometry.SphereDirections(settings.sampleCount), settings,
+                    () => UvProgress.CancelRequested);
+                // A cancel leaves the targets after it as they were baked.
+                foreach (var left in raw)
+                    if (!corrected.ContainsKey(left.Key)) corrected[left.Key] = (float[])left.Value.Clone();
+                return geometry.ByMesh(corrected);
             }
-            return result;
-            }
-            finally {
-                foreach (var copy in copies)
-                    if (copy != null) UnityEngine.Object.DestroyImmediate(copy);
-            }
+            finally { geometry.Release(); }
         }
 
         /// <summary>
@@ -173,6 +177,32 @@ namespace SashaRX.MeshLab
 
         // ── Face-area AO correction ──
 
+        // A face is measured when it is this many times the median area and its corners average no more than this AO: a
+        // brighter one is an ordinary gradient.
+        const float LargeFace = 4f, DarkFace = 0.15f;
+
+        static bool IsDark(float[] ao, int[] tris, int t) => (ao[tris[t]] + ao[tris[t + 1]] + ao[tris[t + 2]]) / 3f <= DarkFace;
+
+        static bool HasDarkFace(float[] ao, int[] tris)
+        {
+            for (int t = 0; t < tris.Length; t += 3)
+                if (IsDark(ao, tris, t)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Whether the correction has a face to measure in these answers: a dark one that is large. The dark ones are looked
+        /// for first, since a model with light on it often has none and its areas need no sorting then.
+        /// </summary>
+        internal static bool HasFaceToCorrect(float[] ao, Vector3[] verts, int[] tris, Matrix4x4 xform)
+        {
+            if (!HasDarkFace(ao, tris)) return false;
+            float large = LargeFace * ComputeMedianTriArea(verts, tris, xform);
+            for (int t = 0; t < tris.Length; t += 3)
+                if (IsDark(ao, tris, t) && TriArea(verts, tris, t, xform) >= large) return true;
+            return false;
+        }
+
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public static float[] FaceAreaCorrection(
             float[] ao, Mesh mesh, Matrix4x4 xform,
@@ -183,13 +213,16 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// The correction over the mesh's arrays: no Unity object is read, so it runs on a worker. <paramref name="stop"/> is
-        /// asked between faces; once it answers true the pass is dropped and the input comes back unchanged.
+        /// asked between faces; once it answers true the pass is dropped and the input comes back unchanged. Rays are cast from
+        /// the dark large faces alone (<see cref="HasFaceToCorrect"/>). Thickness has none to correct.
         /// </summary>
         internal static float[] FaceAreaCorrection(
             float[] ao, Vector3[] verts, int[] tris, Matrix4x4 xform,
             TriangleRays bvh, Vector3[] directions, float maxDist,
             float normalOffset, VertexAOSettings settings, float groundY, Func<bool> stop)
         {
+            // Black is a thick place in a Thickness bake, no fault of a buried corner.
+            if (settings.bakeType == AOBakeType.Thickness || !HasDarkFace(ao, tris)) return (float[])ao.Clone();
             int vertCount = verts.Length;
             // The bake's minHitDist: a sample on an edge starts on the plane of the face beside it, which is no occluder.
             float skip = 3f * normalOffset;
@@ -205,7 +238,7 @@ namespace SashaRX.MeshLab
             if (medianArea <= 0f || float.IsNaN(medianArea) || float.IsInfinity(medianArea))
                 return (float[])ao.Clone();
 
-            float largeThreshold = medianArea * 4f;
+            float largeThreshold = medianArea * LargeFace;
 
             int triCount = tris.Length / 3;
             // Parallel.For's loopState.Stop() only prevents new iterations; the ones
@@ -213,11 +246,14 @@ namespace SashaRX.MeshLab
             // that partial accumulation would brighten an essentially random subset
             // of vertices, so record the cancellation and discard the whole pass.
             bool cancelled = false;
+            // The mesh's own corner order, which a mirroring matrix turns over: the face still looks out.
+            float outwards = xform.determinant < 0f ? -1f : 1f;
             Parallel.For(0, triCount, (ti, loopState) =>
             {
                 if (stop()) { cancelled = true; loopState.Stop(); return; }
 
                 int t = ti * 3;
+                if (!IsDark(ao, tris, t)) return;
                 int i0 = tris[t], i1 = tris[t + 1], i2 = tris[t + 2];
                 Vector3 p0 = xform.MultiplyPoint3x4(verts[i0]);
                 Vector3 p1 = xform.MultiplyPoint3x4(verts[i1]);
@@ -226,7 +262,7 @@ namespace SashaRX.MeshLab
                 float area = Vector3.Cross(p1 - p0, p2 - p0).magnitude * 0.5f;
                 if (area < largeThreshold) return;
 
-                Vector3 faceNorm = Vector3.Cross(p1 - p0, p2 - p0).normalized;
+                Vector3 faceNorm = Vector3.Cross(p1 - p0, p2 - p0).normalized * outwards;
                 if (faceNorm.sqrMagnitude < 0.001f) return;
 
                 // Sample points inside triangle: centroid + 3 edge midpoints
@@ -279,10 +315,6 @@ namespace SashaRX.MeshLab
                 surfaceAO = Mathf.Pow(Mathf.Clamp01(surfaceAO), settings.intensity);
 
                 float vertexAvgAO = (ao[i0] + ao[i1] + ao[i2]) / 3f;
-
-                // Only fix anomalies: skip if average vertex AO is reasonable (normal gradient)
-                if (vertexAvgAO > 0.15f) return;
-
                 // Surface must be significantly brighter than the dark vertices
                 if (surfaceAO <= vertexAvgAO + 0.1f) return;
 
@@ -341,6 +373,15 @@ namespace SashaRX.MeshLab
                    BitConverter.DoubleToInt64Bits(Interlocked.CompareExchange(ref location, computed, initial)));
         }
 
+        // In world space, of the triangle whose corners start at t.
+        static float TriArea(Vector3[] verts, int[] tris, int t, Matrix4x4 xform)
+        {
+            Vector3 p0 = xform.MultiplyPoint3x4(verts[tris[t]]);
+            Vector3 p1 = xform.MultiplyPoint3x4(verts[tris[t + 1]]);
+            Vector3 p2 = xform.MultiplyPoint3x4(verts[tris[t + 2]]);
+            return Vector3.Cross(p1 - p0, p2 - p0).magnitude * 0.5f;
+        }
+
         static float ComputeMedianTriArea(Vector3[] verts, int[] tris, Matrix4x4 xform)
         {
             int triCount = tris.Length / 3;
@@ -348,10 +389,7 @@ namespace SashaRX.MeshLab
             var areas = new List<float>(triCount);
             for (int t = 0; t < triCount; t++)
             {
-                Vector3 p0 = xform.MultiplyPoint3x4(verts[tris[t * 3]]);
-                Vector3 p1 = xform.MultiplyPoint3x4(verts[tris[t * 3 + 1]]);
-                Vector3 p2 = xform.MultiplyPoint3x4(verts[tris[t * 3 + 2]]);
-                float area = Vector3.Cross(p1 - p0, p2 - p0).magnitude * 0.5f;
+                float area = TriArea(verts, tris, t * 3, xform);
                 // Degenerate / non-finite faces carry no scale information.
                 if (area > 0f && !float.IsNaN(area) && !float.IsInfinity(area))
                     areas.Add(area);
@@ -360,42 +398,5 @@ namespace SashaRX.MeshLab
             areas.Sort();
             return areas[areas.Count / 2];
         }
-
-        // ── Shared Helpers ──
-
-        /// <summary>
-        /// Returns a readable copy of the mesh if needed.
-        /// Caller must DestroyImmediate the copy when done (if copy != original).
-        /// </summary>
-        static Mesh EnsureReadable(Mesh mesh) => MeshAccess.Readable(mesh, out _);
-
-        static Bounds ComputeCombinedBounds(List<(Mesh mesh, Matrix4x4 transform)> meshes) => MeshTransform.CombinedBounds(meshes);
-
-        static void AppendGeometryBuffers(
-            List<(Mesh mesh, Matrix4x4 transform)> meshes,
-            List<Vector3> allVerts,
-            List<int> allTris,
-            List<Mesh> readableCopies)
-        {
-            if (meshes == null) return;
-
-            foreach (var (mesh, xform) in meshes)
-            {
-                if (mesh == null) continue;
-                var readable = EnsureReadable(mesh);
-                if (readable != mesh && !readableCopies.Contains(readable))
-                    readableCopies.Add(readable);
-
-                int baseVert = allVerts.Count;
-                var verts = readable.vertices;
-                for (int i = 0; i < verts.Length; i++)
-                    allVerts.Add(xform.MultiplyPoint3x4(verts[i]));
-
-                var tris = readable.triangles;
-                for (int i = 0; i < tris.Length; i++)
-                    allTris.Add(tris[i] + baseVert);
-            }
-        }
-
     }
 }

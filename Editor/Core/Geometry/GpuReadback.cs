@@ -111,7 +111,7 @@ namespace SashaRX.MeshLab
                     catch (Exception exception) { completion.TrySetException(exception); }
                     finally { RenderTexture.ReleaseTemporary(rt); }
                 });
-                FailUnanswered(completion, $"{width}×{height} {pixelFormat}");
+                FailUnanswered(completion, $"{width}×{height} {pixelFormat} texture");
             }
             catch {
                 RenderTexture.ReleaseTemporary(rt);
@@ -121,9 +121,12 @@ namespace SashaRX.MeshLab
             return completion.Task;
         }
 
-        // Fails the readback's task once it has gone unanswered for ReadbackSeconds of editor time. The render texture
-        // stays with the request: a late answer still releases it, and the GPU may still be reading it meanwhile.
-        static void FailUnanswered<T>(TaskCompletionSource<T> completion, string what)
+        /// <summary>
+        /// Fails a readback's task once it has gone unanswered for <paramref name="seconds"/> of editor time, called on the
+        /// main thread right after the request. The buffer or the render texture stays with the request: a late answer may
+        /// still release it, and the GPU may still be reading it meanwhile.
+        /// </summary>
+        internal static void FailUnanswered<T>(TaskCompletionSource<T> completion, string what, double seconds = ReadbackSeconds)
         {
             double waited = 0, last = EditorApplication.timeSinceStartup;
             EditorApplication.CallbackFunction watch = null;
@@ -135,11 +138,11 @@ namespace SashaRX.MeshLab
                     EditorApplication.update -= watch;
                     return;
                 }
-                if (waited < ReadbackSeconds) return;
+                if (waited < seconds) return;
                 EditorApplication.update -= watch;
                 if (completion.TrySetException(new TimeoutException(
-                        $"The GPU did not answer a {what} texture readback within {ReadbackSeconds:0} s.")))
-                    UvtLog.Warn($"[GPU readback] A {what} readback went unanswered for {ReadbackSeconds:0} s; the operation waiting for it is told it failed.");
+                        $"The GPU did not answer a {what} readback within {seconds:0} s.")))
+                    UvtLog.Warn($"[GPU readback] A {what} readback went unanswered for {seconds:0} s; the operation waiting for it is told it failed.");
             };
             EditorApplication.update += watch;
         }

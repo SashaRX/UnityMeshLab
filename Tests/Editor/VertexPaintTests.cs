@@ -205,6 +205,40 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(1, lod1.ElementKey(0));
         }
 
+        // A model is made on the editor's thread, where finding every mesh's elements would hold it.
+        [Test]
+        public void Element_IsFoundWhenALayerFirstAsksForIt()
+        {
+            var lod0 = Quads(3, lod: 0);
+            var lod1 = Quads(3, shift: 0.05f, lod: 1);
+            var model = Model(lod0, lod1);
+            VertexColorStackEval.Evaluate(Stack(new VertexColorLayer { source = VertexColorSourceKind.Solid, color = Color.red }), model);
+            Assert.IsNull(lod0.elementKeys, "Neither the model nor a layer of one colour needs them");
+            Assert.IsNull(lod1.elementKeys);
+
+            // The other LOD first: its keys come from the first LOD's all the same.
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, new[] { lod1.ElementKey(0), lod1.ElementKey(4), lod1.ElementKey(8) });
+            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, lod0.elementKeys);
+
+            // A model of the second LOD alone numbers its pieces itself.
+            Model(lod1);
+            Assert.AreEqual(2, lod1.ElementKey(8));
+        }
+
+        [Test]
+        public void TheFrame_GatheredMeshByMesh_IsTheModelsOwn()
+        {
+            var a = Strip(3);
+            var b = Quads(4, shift: 0.3f);
+            var extent = new VertexPaintModel.Extent();
+            extent.Add(null);
+            extent.Add(a);
+            extent.Add(new VertexPaintMesh());
+            extent.Add(b);
+            Assert.AreEqual(Model(a, b).frame, extent.bounds);
+            Assert.AreEqual(new Bounds(), new VertexPaintModel(null).frame);
+        }
+
         [Test]
         public void Submesh_IsTheIndexOverTheLast()
         {
@@ -279,6 +313,57 @@ namespace SashaRX.MeshLab.Tests
             Assert.Greater(colors[1].r, 0f);
             Assert.AreEqual(1f, colors[0].g, Eps);
             Assert.AreEqual(0f, colors[1].g, Eps);
+        }
+
+        [Test]
+        public void Smoothing_ColoursBlurAsEachComponentDoesAlone([Values(false, true)] bool crossHardEdges, [Values(false, true)] bool crossUvSeams)
+        {
+            // The two triangles of a quad meet along a diagonal of doubled vertices; every other one is a hard edge or a UV seam.
+            var mesh = Quads(6, splitSeam: true);
+            mesh.normals = new Vector3[mesh.VertexCount];
+            mesh.uvs[0] = new Vector2[mesh.VertexCount];
+            for (int i = 0; i < mesh.VertexCount; i++)
+            {
+                bool second = i % 7 >= 4;
+                mesh.normals[i] = second && i % 2 == 0 ? Vector3.up : Vector3.back;
+                mesh.uvs[0][i] = second && i % 3 == 0 ? Vector2.one : Vector2.zero;
+            }
+            var random = new System.Random(3);
+            var blur = new VertexColorBlur
+            {
+                edgePasses = 3, edgeStrength = 0.4f, crossHardEdges = crossHardEdges, crossUvSeams = crossUvSeams,
+                spacePasses = 2, spaceStrength = 0.7f, spaceRadius = 0.8f,
+            };
+            // The second time over what the first left with the mesh.
+            for (int time = 0; time < 2; time++)
+            {
+                var colors = new Color[mesh.VertexCount];
+                for (int i = 0; i < colors.Length; i++)
+                    colors[i] = new Color((float)random.NextDouble(), (float)random.NextDouble(), (float)random.NextDouble(), (float)random.NextDouble());
+                var alone = new float[4][];
+                for (int c = 0; c < 4; c++)
+                {
+                    var edges = VertexSmoothing.Edges(System.Array.ConvertAll(colors, color => color[c]), mesh.AllTriangles, mesh.VertexCount,
+                        blur.edgePasses, blur.edgeStrength, mesh.positions, mesh.normals, mesh.uvs[0], crossHardEdges, crossUvSeams);
+                    alone[c] = VertexSmoothing.Space(edges, mesh.positions, blur.spacePasses, blur.spaceStrength, blur.spaceRadius);
+                }
+                VertexSmoothing.Apply(colors, mesh, blur);
+                for (int c = 0; c < 4; c++) CollectionAssert.AreEqual(alone[c], System.Array.ConvertAll(colors, color => color[c]));
+            }
+        }
+
+        [Test]
+        public void Smoothing_AMeshKeepsWhatItsBlursWorkOver()
+        {
+            var mesh = Quads(3);
+            var links = mesh.EdgeLinks(true, false);
+            Assert.AreNotSame(links, mesh.EdgeLinks(false, true));
+            Assert.AreSame(links, mesh.EdgeLinks(true, false));
+            var grid = mesh.SpaceGrid(0.5f);
+            for (int step = 1; step < 4; step++) mesh.SpaceGrid(0.5f + step);
+            Assert.AreSame(grid, mesh.SpaceGrid(0.5f), "A few radii are kept.");
+            for (int step = 1; step < 5; step++) mesh.SpaceGrid(10f + step);
+            Assert.AreNotSame(grid, mesh.SpaceGrid(0.5f), "Not every radius a dragged setting went through.");
         }
 
         // ── the stack ──
@@ -430,6 +515,47 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.That(ramp.stops.Count, Is.LessThanOrEqualTo(VertexColorRamp.MaxStops));
             Assert.That(VertexColorRamp.FromGradient(ramp.ToGradient()).stops.Count, Is.EqualTo(ramp.stops.Count));
+        }
+
+        [Test]
+        public void Ramp_FixedHasBandsInsteadOfABlend()
+        {
+            var ramp = VertexColorRamp.Of(new VertexColorRampStop(1, Color.white), new VertexColorRampStop(0.25f, Color.black), new VertexColorRampStop(0.5f, Color.red));
+            ramp.mode = GradientMode.Fixed;
+            AssertColor(Color.black, ramp.Evaluate(0f));
+            AssertColor(Color.black, ramp.Evaluate(0.25f));
+            AssertColor(Color.red, ramp.Evaluate(0.26f));
+            AssertColor(Color.red, ramp.Evaluate(0.5f));
+            AssertColor(Color.white, ramp.Evaluate(0.51f));
+            AssertColor(Color.white, ramp.Clone().Evaluate(0.51f));
+            ramp.stops.RemoveAt(0);
+            AssertColor(Color.red, ramp.Evaluate(0.9f));
+        }
+
+        [Test]
+        public void Ramp_KeepsTheModeOfTheGradientItIsMadeFrom([Values(GradientMode.Blend, GradientMode.Fixed)] GradientMode mode)
+        {
+            var ramp = VertexColorRamp.FromGradient(Bands(mode));
+            Assert.AreEqual(mode, ramp.mode);
+            Assert.AreEqual(mode, ramp.ToGradient().mode);
+        }
+
+        [Test]
+        public void Ramp_TakesEachKeysOwnColour([Values(GradientMode.Blend, GradientMode.Fixed)] GradientMode mode)
+        {
+            var stops = VertexColorRamp.FromGradient(Bands(mode)).stops;
+            AssertColor(Color.black, stops[0].color);
+            AssertColor(Color.red, stops[1].color);
+            AssertColor(Color.white, stops[2].color);
+        }
+
+        static Gradient Bands(GradientMode mode)
+        {
+            var gradient = new Gradient { mode = mode };
+            gradient.SetKeys(new[] { new GradientColorKey(Color.black, 0.25f), new GradientColorKey(Color.red, 0.5f), new GradientColorKey(Color.white, 1f) },
+                // Two keys, each at a colour key's time: to a lone one Unity adds another at 0, which is a stop more.
+                new[] { new GradientAlphaKey(1f, 0.25f), new GradientAlphaKey(1f, 1f) });
+            return gradient;
         }
 }
 }

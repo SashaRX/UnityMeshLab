@@ -132,13 +132,18 @@ namespace SashaRX.MeshLab
             height += line;
         }
 
-        static GUIStyle body, term, heading, mono, linkStyle, title;
+        static readonly UiStyle body = new UiStyle(() => new GUIStyle(EditorStyles.label) { wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft });
+        static readonly UiStyle term = new UiStyle(() => new GUIStyle(Body) { fontStyle = FontStyle.Bold });
+        static readonly UiStyle heading = new UiStyle(() => new GUIStyle(Term) { fontSize = UiTheme.GuideHeadingFontSize + 1 });
+        static readonly UiStyle title = new UiStyle(() => new GUIStyle(Term) { fontSize = UiTheme.GuideTitleFontSize });
+        static readonly UiStyle mono = new UiStyle(() => new GUIStyle(EditorStyles.miniLabel) { wordWrap = true, richText = false });
+        static readonly UiStyle linkStyle = new UiStyle(() => new GUIStyle(EditorStyles.linkLabel) { clipping = TextClipping.Clip });
 
-        internal static GUIStyle Body => body ??= new GUIStyle(EditorStyles.label) { wordWrap = true, richText = true, alignment = TextAnchor.UpperLeft };
-        internal static GUIStyle Term => term ??= new GUIStyle(Body) { fontStyle = FontStyle.Bold };
-        static GUIStyle Heading => heading ??= new GUIStyle(Term) { fontSize = UiTheme.GuideHeadingFontSize + 1 };
-        internal static GUIStyle Title => title ??= new GUIStyle(Term) { fontSize = UiTheme.GuideTitleFontSize };
-        static GUIStyle Mono => mono ??= new GUIStyle(EditorStyles.miniLabel) { wordWrap = true, richText = false };
-        static GUIStyle LinkStyle => linkStyle ??= new GUIStyle(EditorStyles.linkLabel) { clipping = TextClipping.Clip };
+        internal static GUIStyle Body => body.Value;
+        internal static GUIStyle Term => term.Value;
+        static GUIStyle Heading => heading.Value;
+        internal static GUIStyle Title => title.Value;
+        static GUIStyle Mono => mono.Value;
+        static GUIStyle LinkStyle => linkStyle.Value;
     }
 }

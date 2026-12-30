@@ -8,45 +8,23 @@ namespace SashaRX.MeshLab
 {
     internal static class UiStatus
     {
-        static GUIStyle iconStyle, lineStyle, iconLineStyle;
+        static readonly UiStyle iconStyle = new UiStyle(() => new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter });
+        static GUIStyle IconStyle => iconStyle.Value;
 
-        static GUIStyle IconStyle
-        {
-            get
-            {
-                if (iconStyle == null)
-                    iconStyle = new GUIStyle(EditorStyles.boldLabel) { alignment = TextAnchor.MiddleCenter };
-                return iconStyle;
-            }
-        }
-
-        static GUIStyle LineStyle
-        {
-            get
-            {
-                if (lineStyle == null)
-                    lineStyle = new GUIStyle(EditorStyles.miniLabel) { wordWrap = true };
-                return lineStyle;
-            }
-        }
+        static readonly UiStyle lineStyle = new UiStyle(() => new GUIStyle(EditorStyles.miniLabel) { wordWrap = true });
+        static GUIStyle LineStyle => lineStyle.Value;
 
         // Small text after an icon: lowered to the middle of the icon's cell, which is as tall as a row's button, so the
         // words stand on one line with the icon before them and with a switch beside them.
-        static GUIStyle IconLineStyle
+        static readonly UiStyle iconLineStyle = new UiStyle(() =>
         {
-            get
+            RectOffset padding = LineStyle.padding;
+            return new GUIStyle(LineStyle)
             {
-                if (iconLineStyle == null)
-                {
-                    RectOffset padding = LineStyle.padding;
-                    iconLineStyle = new GUIStyle(LineStyle)
-                    {
-                        padding = new RectOffset(padding.left, padding.right, padding.top + UiTheme.SmallTextDrop, padding.bottom),
-                    };
-                }
-                return iconLineStyle;
-            }
-        }
+                padding = new RectOffset(padding.left, padding.right, padding.top + UiTheme.SmallTextDrop, padding.bottom),
+            };
+        });
+        static GUIStyle IconLineStyle => iconLineStyle.Value;
 
         /// <summary>The state's icon in a fixed-width cell, so rows of a list line up.</summary>
         internal static void Icon(UiState state, string tooltip = null)

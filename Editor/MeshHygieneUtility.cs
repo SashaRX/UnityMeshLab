@@ -32,6 +32,61 @@ namespace SashaRX.MeshLab
         }
     }
 
+    /// <summary>
+    /// The undo of an operation that runs in steps across frames (a <c>UiJob.InSlices</c> stage): each step is its own undo
+    /// group of the label, closed before the editor gets its frame (<see cref="Pause"/>) and a new one opened after
+    /// (<see cref="Resume"/>), so an edit the user makes between two steps keeps its own undo and is never collapsed into ours.
+    /// A joined one stays one group for as long as nothing else was done between its steps: one Undo then takes all of it back.
+    /// </summary>
+    internal sealed class SlicedUndo : IDisposable
+    {
+        readonly string label;
+        readonly bool joined;
+        int group;
+        bool open;
+
+        internal SlicedUndo(string label, bool joined = false)
+        {
+            this.label = label;
+            this.joined = joined;
+            Open();
+        }
+
+        void Open()
+        {
+            Undo.IncrementCurrentGroup();
+            group = Undo.GetCurrentGroup();
+            if (!string.IsNullOrEmpty(label)) Undo.SetCurrentGroupName(label);
+            open = true;
+        }
+
+        /// <summary>The step's changes become one undo group; called before the step yields.</summary>
+        internal void Pause()
+        {
+            if (!open) return;
+            // What RecordObject was told of is compared here, or it would land in the group after this one.
+            Undo.FlushUndoRecordObjects();
+            Undo.CollapseUndoOperations(group);
+            // A drag under way records into the group that is open, with no new one begun: it is never left ours.
+            if (!joined || GUIUtility.hotControl != 0) Undo.IncrementCurrentGroup();
+            open = false;
+        }
+
+        /// <summary>A new group for the next step, or a joined one's own again; called when the step resumes.</summary>
+        internal void Resume()
+        {
+            if (open) return;
+            if (joined && Undo.GetCurrentGroup() == group) open = true;
+            else Open();
+        }
+
+        public void Dispose()
+        {
+            Pause();
+            if (joined && Undo.GetCurrentGroup() == group) Undo.IncrementCurrentGroup();
+        }
+    }
+
     internal static class MeshHygieneUtility
     {
         // ── Compiled regexes (shared, thread-safe) ──
@@ -192,6 +247,9 @@ namespace SashaRX.MeshLab
         // ── Undo group scope factory ──
 
         public static UndoGroupScope BeginUndoGroup(string label) => new UndoGroupScope(label);
+
+        /// <summary>The undo of a fix that runs a mesh a step (<see cref="SlicedUndo"/>).</summary>
+        internal static SlicedUndo BeginSlicedUndo(string label, bool joined = false) => new SlicedUndo(label, joined);
 
         /// <summary>
         /// Runs <paramref name="write"/> as one Undo step of its own named <paramref name="label"/>: for the last step of a job,

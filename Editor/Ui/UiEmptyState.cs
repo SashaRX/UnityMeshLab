@@ -7,17 +7,8 @@ namespace SashaRX.MeshLab
 {
     internal static class UiEmptyState
     {
-        static GUIStyle hintStyle;
-
-        static GUIStyle HintStyle
-        {
-            get
-            {
-                if (hintStyle == null)
-                    hintStyle = new GUIStyle(EditorStyles.wordWrappedLabel) { richText = false };
-                return hintStyle;
-            }
-        }
+        static readonly UiStyle hintStyle = new UiStyle(() => new GUIStyle(EditorStyles.wordWrappedLabel) { richText = false });
+        static GUIStyle HintStyle => hintStyle.Value;
 
         /// <summary>
         /// <paramref name="title"/> names what is missing ("No LODGroup selected"),

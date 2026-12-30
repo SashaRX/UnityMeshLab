@@ -220,9 +220,8 @@ What is left open of the December 2026 audit of the code, checked again on 23 De
   `UvToolHub`. `CheckerTexturePreview`, `UvTransferWorkflow` (`UvTransferWorkflow.MeshParts.cs`) and
   `TransferDiagnosticCommands` look for its open window by type.
 - **Small copies.** About 14 private 2-D cross products and several triangle areas differ in precision or sign: each caller
-  must keep its own meaning when they are joined. `ShellFillSeams` welds positions by value, `MeshGeometry.WeldPositions`
-  by bits, which tells -0 from +0. `VisibilityCellHashes` has its own `Finite`. `"_LOD" + n` is put together by hand in a
-  few places beside `MeshNaming.LodName`.
+  must keep its own meaning when they are joined. `VisibilityCellHashes` has its own `Finite`. `"_LOD" + n` is put together
+  by hand in a few places beside `MeshNaming.LodName`.
 - **Drawing.** `UvToolHub.cs` still has colours of its own for the strip at the bottom, the dividers and the switches in the
   canvas.
 

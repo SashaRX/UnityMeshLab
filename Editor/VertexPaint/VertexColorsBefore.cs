@@ -67,6 +67,14 @@ namespace SashaRX.MeshLab
 
         internal bool IsEmpty => passes.Count == 0;
 
+        /// <summary>The record as it is now, for a worker to write. A write kept once never changes: the colours are not copied.</summary>
+        internal VertexColorsBefore Copy()
+        {
+            var copy = new VertexColorsBefore();
+            foreach (var (key, kept) in passes) copy.passes[key] = new List<Pass>(kept);
+            return copy;
+        }
+
         static bool Same(float a, float b) => Mathf.Abs(Mathf.Clamp01(a) - Mathf.Clamp01(b)) <= Step;
 
         /// <summary>

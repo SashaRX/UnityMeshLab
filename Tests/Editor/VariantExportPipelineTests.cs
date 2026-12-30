@@ -153,6 +153,75 @@ namespace SashaRX.MeshLab.Tests
                 "White times one half: the stack is not laid a second time over its own result.");
         }
 
+        // A step a frame, so that a test can act between any two.
+        static UiJob StepByStep(System.Func<IEnumerator<float>> steps)
+        {
+            var job = new UiJob("Variant export test").InSlices("Steps", steps, sliceSeconds: 1e-9);
+            Assert.IsTrue(job.Start(pump: false), UiJob.BusyReason);
+            return job;
+        }
+
+        static void RunToItsEnd(UiJob job)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (job.IsRunning && clock.Elapsed.TotalSeconds < 30) job.Advance();
+            Assert.IsFalse(job.IsRunning, "The job ended.");
+        }
+
+        [Test]
+        public void PaintedCopies_InAJobsSteps_AreThoseMadeAtOnce()
+        {
+            var low = Entry("Low", Quad("Low", Color.blue));
+            var high = Entry("High", Quad("High", Color.green));
+            high.renderer.transform.position = new Vector3(2, 10, 0);
+            var stack = new VertexColorStack { startFromExisting = true };
+            stack.layers.Add(new VertexColorLayer
+            {
+                source = VertexColorSourceKind.Ramp, opacity = .6f,
+                field = new VertexColorField { kind = VertexColorFieldKind.Linear, direction = Vector3.up },
+                ramp = VertexColorRamp.Of(new VertexColorRampStop(0, Color.black), new VertexColorRampStop(1, Color.white)),
+            });
+            var variant = new VariantExportPipeline.Variant { suffix = "Height", stack = stack };
+            var meshes = new List<Mesh>();
+            var expected = VariantExportPipeline.PaintedCopies(new[] { low, high }, variant, null, null, meshes);
+            var copies = new List<MeshEntry>();
+            var batch = new VariantExportPipeline.Batch { entries = new[] { low, high }, sliced = true };
+
+            var job = StepByStep(() => VariantExportPipeline.PaintedCopySteps(batch, variant, meshes, copies));
+            var outcome = UiJobOutcome.Failed;
+            job.Then((ended, _) => outcome = ended);
+            try { RunToItsEnd(job); }
+            finally { owned.AddRange(meshes); }
+
+            Assert.AreEqual(UiJobOutcome.Done, outcome);
+            Assert.AreEqual(expected.Count, copies.Count);
+            for (int i = 0; i < copies.Count; i++)
+                CollectionAssert.AreEqual(expected[i].originalMesh.colors, copies[i].originalMesh.colors, copies[i].originalMesh.name);
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public void ExportVariantSteps_AModelChangedMeanwhileFailsTheVariant(bool deleted)
+        {
+            var low = Entry("Low", Quad("LowOfTheModel", Color.blue));
+            var high = Entry("High", Quad("HighOfTheModel", Color.blue));
+            var results = new List<VariantExportPipeline.Result>();
+            var variant = new VariantExportPipeline.Variant { suffix = "Red", stack = VertexColorStack.Solid(Color.red) };
+            var job = StepByStep(() => VariantExportPipeline.ExportVariantSteps(new UvToolContext().Assets, "Assets/None/Model.fbx", null,
+                new[] { low, high }, new[] { variant }, results, sliced: true));
+            job.Advance();
+            Assert.IsTrue(job.IsRunning, "The first mesh is copied, the second is not.");
+            Assert.IsEmpty(results);
+
+            if (deleted) Object.DestroyImmediate(high.renderer.gameObject);
+            else high.renderer.transform.position = Vector3.up;
+            RunToItsEnd(job);
+
+            Assert.IsFalse(results.Single().ok);
+            StringAssert.Contains(deleted ? "removed" : "'High' was moved", results[0].error);
+            Assert.IsEmpty(Resources.FindObjectsOfTypeAll<Mesh>().Where(m => m.name == "LowOfTheModel" && m != low.originalMesh), "The copies are destroyed.");
+        }
+
         // A prefab placed inside another (a bus stop in a street prefab), as the user selects it in a scene.
         sealed class NestedPrefabs : System.IDisposable
         {

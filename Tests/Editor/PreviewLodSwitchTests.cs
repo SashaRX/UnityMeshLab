@@ -967,6 +967,19 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // A mesh whose read fails. It has a lightmap UV: a mesh without one is left out before it is read.
+        Mesh WithoutPositions(string name)
+        {
+            var mesh = new Mesh { name = name };
+            owned.Add(mesh);
+            mesh.SetVertexBufferParams(3, new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Normal),
+                new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.TexCoord1, dimension: 2));
+            return mesh;
+        }
+
+        // The lightmap preview of one mesh, laid over whatever stands on it.
+        static void ShowLightmap(UvToolHub window, MeshEntry entry) => Call(window, "ApplyLightmapPreviewTo", new List<MeshEntry> { entry });
+
         [Test]
         public void DuplicateLightmapPreviewRestoresAuthoredSlotsAndMeshes([Values(false, true)] bool editAfterApply)
         {
@@ -984,7 +997,7 @@ namespace SashaRX.MeshLab.Tests
                 Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Lightmap);
                 var firstMesh = filter.sharedMesh;
                 var firstMaterial = renderer.sharedMaterial;
-                Call(hub, "ApplyLightmapPreviewEntry", entry);
+                ShowLightmap(hub, entry);
                 var secondMesh = filter.sharedMesh;
                 var secondMaterial = renderer.sharedMaterial;
                 Assert.AreNotSame(originalMesh, firstMesh);
@@ -1038,9 +1051,9 @@ namespace SashaRX.MeshLab.Tests
             var previousLightmaps = LightmapSettings.lightmaps;
             try {
                 AssignLightmap(renderer);
-                Call(hub, "ApplyLightmapPreviewEntry", entry);
+                ShowLightmap(hub, entry);
                 var firstPreview = renderer.sharedMaterial;
-                Call(second, "ApplyLightmapPreviewEntry", secondEntry);
+                ShowLightmap(second, secondEntry);
                 var secondPreview = renderer.sharedMaterial;
                 var shown = renderer.sharedMaterials;
                 Assert.AreNotSame(firstPreview, secondPreview);
@@ -1072,13 +1085,13 @@ namespace SashaRX.MeshLab.Tests
             var previousLightmaps = LightmapSettings.lightmaps;
             try {
                 AssignLightmap(renderer);
-                if (lightmapFirst) Call(hub, "ApplyLightmapPreviewEntry", entry);
+                if (lightmapFirst) ShowLightmap(hub, entry);
                 if (shells)
                     ShellColorModelPreview.Apply(new List<(Renderer, Mesh, int[])> { (renderer, mesh, new[] { 0, 0 }) },
                         new[] { new Color32(255, 0, 0, 255) });
                 else
                     CheckerTexturePreview.Apply(new List<(Renderer, Mesh)> { (renderer, mesh) });
-                if (!lightmapFirst) Call(hub, "ApplyLightmapPreviewEntry", entry);
+                if (!lightmapFirst) ShowLightmap(hub, entry);
                 var shown = renderer.sharedMaterials;
                 var shownMesh = renderer.GetComponent<MeshFilter>().sharedMesh;
 
@@ -1118,8 +1131,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers);
             try {
                 AssignLightmap(first, second);
-                Call(hub, "ApplyLightmapPreviewEntry", ctx.MeshEntries.Find(value => value.renderer == first));
-                Call(otherHub, "ApplyLightmapPreviewEntry", otherCtx.MeshEntries.Find(value => value.renderer == second));
+                ShowLightmap(hub, ctx.MeshEntries.Find(value => value.renderer == first));
+                ShowLightmap(otherHub, otherCtx.MeshEntries.Find(value => value.renderer == second));
                 Assert.IsTrue(PreviewSafetyGuard.HasLightmapPreviewLayers);
 
                 Call(hub, "RestoreLightmapPreview");
@@ -1135,7 +1148,7 @@ namespace SashaRX.MeshLab.Tests
                 Call(otherHub, "RestoreLightmapPreview");
                 Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers);
 
-                Call(hub, "ApplyLightmapPreviewEntry", ctx.MeshEntries.Find(value => value.renderer == first));
+                ShowLightmap(hub, ctx.MeshEntries.Find(value => value.renderer == first));
                 Assert.IsTrue(PreviewSafetyGuard.HasLightmapPreviewLayers, "A new preview is discoverable after the count returned to zero.");
             }
             finally {
@@ -1145,6 +1158,8 @@ namespace SashaRX.MeshLab.Tests
                 Object.DestroyImmediate(otherHub);
             }
             Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers);
+            CollectionAssert.Contains(UvToolHub.OpenWindows, hub);
+            CollectionAssert.DoesNotContain(UvToolHub.OpenWindows, otherHub, "a closed window has nothing on the model");
         }
 
         [Test]
@@ -1159,7 +1174,7 @@ namespace SashaRX.MeshLab.Tests
             try {
                 AssignLightmap(renderer);
                 if (!missingUv2) renderer.lightmapIndex = -1;
-                Call(hub, "ApplyLightmapPreviewEntry", ctx.MeshEntries.Find(value => value.renderer == renderer));
+                ShowLightmap(hub, ctx.MeshEntries.Find(value => value.renderer == renderer));
 
                 Assert.IsFalse(PreviewSafetyGuard.HasLightmapPreviewLayers);
                 CollectionAssert.AreEqual(authored, renderer.sharedMaterials);
@@ -1232,9 +1247,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(UvCanvasView.PreviewMode.Lightmap, canvas.CurrentPreviewMode);
 
                 // Only the working input for the second renderer is invalid. Its authored mesh stays on the filter.
-                var bad = new Mesh { name = "Broken lightmap input" };
-                owned.Add(bad);
-                bad.SetVertexBufferParams(3, new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Normal));
+                var bad = WithoutPositions("Broken lightmap input");
                 ctx.MeshEntries.Find(e => e.renderer == second).repackedMesh = bad;
                 var liveMeshes = Resources.FindObjectsOfTypeAll<Mesh>();
 
@@ -1282,9 +1295,7 @@ namespace SashaRX.MeshLab.Tests
             var authoredMesh = filter.sharedMesh;
             var authoredMaterial = renderer.sharedMaterial;
             var entry = ctx.MeshEntries.Single(e => e.renderer == renderer);
-            var broken = new Mesh { name = "Missing positions" };
-            owned.Add(broken);
-            broken.SetVertexBufferParams(3, new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Normal));
+            var broken = WithoutPositions("Missing positions");
 
             var previousLightmaps = LightmapSettings.lightmaps;
             try {
@@ -1910,6 +1921,92 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreSame(missingMaterial, missing.sharedMaterial);
             Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Off);
             Assert.AreSame(original, lod0.GetComponent<MeshFilter>().sharedMesh);
+        }
+
+        // A model of more than one call should colour: a square of its own beside a sheet of 91 by 91 vertices.
+        MeshFilter[] OpenDenseModel()
+        {
+            var group = Group(lod1HasUv1: true, out var lod0, out var lod1);
+            const int side = 91;
+            var vertices = new Vector3[side * side]; var uv = new Vector2[side * side]; var triangles = new List<int>();
+            for (int i = 0; i < vertices.Length; ++i) {
+                int x = i % side, y = i / side;
+                uv[i] = new Vector2(x, y) / (side - 1f); vertices[i] = uv[i];
+                if (x + 1 < side && y + 1 < side) triangles.AddRange(new[] { i, i + 1, i + side + 1, i, i + side + 1, i + side });
+            }
+            var sheet = new Mesh { name = "Sheet_LOD0", vertices = vertices, uv = uv, uv2 = uv, triangles = triangles.ToArray() };
+            owned.Add(sheet);
+            var dense = Lod(group.transform, "Sheet_LOD0", sheet);
+            group.SetLODs(new[] { new LOD(.5f, new Renderer[] { lod0, dense }), new LOD(.1f, new Renderer[] { lod1 }) });
+            Open(group);
+            return new[] { lod0.GetComponent<MeshFilter>(), dense.GetComponent<MeshFilter>() };
+        }
+
+        static bool IsPreviewCopy(Mesh mesh) => mesh.name.EndsWith("_ShellColorPreview") || mesh.name.EndsWith("_LmPreview");
+        static bool Previewed(MeshFilter filter) => IsPreviewCopy(filter.sharedMesh);
+        static int PreviewCopiesAlive() => Resources.FindObjectsOfTypeAll<Mesh>().Count(IsPreviewCopy);
+
+        [UnityTest]
+        public IEnumerator ADenseModelTakesItsPreviewInTheUpdatesAndIsShownWhole(
+            [Values(UvCanvasView.PreviewMode.Shells3D, UvCanvasView.PreviewMode.Lightmap)] UvCanvasView.PreviewMode mode)
+        {
+            var filters = OpenDenseModel();
+            var originals = filters.Select(filter => filter.sharedMesh).ToArray();
+            var previousLightmaps = LightmapSettings.lightmaps;
+            try {
+                AssignLightmap(filters.Select(filter => filter.GetComponent<MeshRenderer>()).ToArray());
+                Call(hub, "ApplyPreviewMode", mode);
+                Assert.IsFalse(filters.Any(Previewed), "the click does not wait for the sheet");
+                double deadline = EditorApplication.timeSinceStartup + 20;
+                while (!filters.Any(Previewed) && EditorApplication.timeSinceStartup < deadline) yield return null;
+                Assert.IsTrue(filters.All(Previewed), "the meshes take the preview together");
+                Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Off);
+                CollectionAssert.AreEqual(originals, filters.Select(filter => filter.sharedMesh));
+            }
+            finally { LightmapSettings.lightmaps = previousLightmaps; }
+        }
+
+        [UnityTest]
+        public IEnumerator TurningThePreviewOffDropsTheCopiesStillBeingMade(
+            [Values(UvCanvasView.PreviewMode.Shells3D, UvCanvasView.PreviewMode.Lightmap)] UvCanvasView.PreviewMode mode)
+        {
+            var filters = OpenDenseModel();
+            int copies = PreviewCopiesAlive();
+            var previousLightmaps = LightmapSettings.lightmaps;
+            try {
+                AssignLightmap(filters.Select(filter => filter.GetComponent<MeshRenderer>()).ToArray());
+                Call(hub, "ApplyPreviewMode", mode);
+                var awaited = Get<System.Collections.ICollection>(hub, "awaitedShells");
+                double deadline = EditorApplication.timeSinceStartup + 20;
+                while (awaited.Count > 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
+                Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Off);
+                for (int i = 0; i < 20; ++i) yield return null;
+                Assert.IsFalse(filters.Any(Previewed));
+                Assert.AreEqual(copies, PreviewCopiesAlive(), "no copy is left behind");
+            }
+            finally { LightmapSettings.lightmaps = previousLightmaps; }
+        }
+
+        [UnityTest]
+        public IEnumerator ASceneSaveDropsTheCopiesStillBeingMade(
+            [Values(UvCanvasView.PreviewMode.Shells3D, UvCanvasView.PreviewMode.Lightmap)] UvCanvasView.PreviewMode mode,
+            [Values(false, true)] bool islandsRead)
+        {
+            var filters = OpenDenseModel();
+            int copies = PreviewCopiesAlive();
+            var previousLightmaps = LightmapSettings.lightmaps;
+            try {
+                AssignLightmap(filters.Select(filter => filter.GetComponent<MeshRenderer>()).ToArray());
+                Call(hub, "ApplyPreviewMode", mode);
+                var awaited = Get<System.Collections.ICollection>(hub, "awaitedShells");
+                double deadline = EditorApplication.timeSinceStartup + 20;
+                while (islandsRead && awaited.Count > 0 && EditorApplication.timeSinceStartup < deadline) yield return null;
+                PreviewSafetyGuard.RestoreAll();
+                for (int i = 0; i < 20; ++i) yield return null;
+                Assert.IsFalse(filters.Any(Previewed), "nothing is put on the model after it was given back for the save");
+                Assert.AreEqual(copies, PreviewCopiesAlive(), "no copy is left behind");
+            }
+            finally { LightmapSettings.lightmaps = previousLightmaps; }
         }
 
         [Test]
@@ -3559,6 +3656,40 @@ namespace SashaRX.MeshLab.Tests
             finally { LightmapSettings.lightmaps = previousLightmaps; }
         }
 
+        // A tab whose save goes on as a job after the click, as Baking's does.
+        sealed class JobSavingTab : MeshLabTab, IUvToolFbxExport
+        {
+            public override string ToolName => "Saves as a job";
+            public override string ToolId => "job_saving_test";
+            public override int ToolOrder => 0;
+            public System.IDisposable Save { get; private set; }
+            public bool CanExportFbx => true;
+            public void ExportFbx(bool overwriteSource) => Save = Context.Assets.PreservePreviewDuringWrite();
+        }
+
+        [Test]
+        public void ATabsSaveThatRunsAsAJobKeepsThePreviewOffAndDropsWhatTheViewsReadAtItsEnd()
+        {
+            Open(Group(true, out var renderer, out _)); var material = renderer.sharedMaterial;
+            var tools = Get<List<IUvTool>>(hub, "tools"); var tab = new JobSavingTab(); tools.Add(tab);
+            Call(hub, "SwitchTool", tools.Count - 1);
+            Call(hub, "ApplyPreviewMode", UvCanvasView.PreviewMode.Checker);
+            Assert.IsTrue(ShowsChecker(renderer));
+
+            Call(hub, "ExportSidebarFbx", true);
+            Call(hub, "CollectCanvasEntries");
+            Assert.AreSame(material, renderer.sharedMaterial, "Its files are still being written.");
+            // A frame drawn meanwhile reads the mesh the import then changes in place.
+            var mesh = renderer.GetComponent<MeshFilter>().sharedMesh; var inspection = Get<MeshInspection>(hub, "inspection");
+            StringAssert.DoesNotContain("UV3", inspection.Report(mesh));
+            mesh.uv4 = new Vector2[mesh.vertexCount];
+
+            tab.Save.Dispose();
+            StringAssert.Contains("UV3", inspection.Report(mesh), "What was read during the save is of the old file.");
+            Call(hub, "CollectCanvasEntries");
+            Assert.IsTrue(ShowsChecker(renderer));
+        }
+
         [Test]
         public void SurfaceAreaDisplayUpdatesWhenGeometryChangesInPlace()
         {
@@ -3789,7 +3920,6 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.IsTrue(canvas.HoverHitValid, "the mouse need not move for the hit to come");
             Assert.That(Vector2.Distance(expected, canvas.UvSpot), Is.LessThan(1e-3f));
-            Assert.That(Vector3.Distance(point, canvas.HoverWorldPos), Is.LessThan(1e-4f));
             Assert.GreaterOrEqual(canvas.HoveredShellId, 0);
             CallWorkflow("RefreshSceneSpotHit", new Ray(point - place.forward * 4 + place.right * side * 9, place.forward));
             Assert.IsFalse(canvas.HoverHitValid, "beside the mesh there is nothing");

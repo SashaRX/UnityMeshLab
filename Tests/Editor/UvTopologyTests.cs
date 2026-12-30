@@ -126,10 +126,7 @@ namespace SashaRX.MeshLab.Tests
             var data = UvTopology.BuildShellData(Uv, Tri);
             Assert.AreEqual(2, data.shells.Count);
             Assert.AreEqual(faceToShell[2], data.faceToShell[2]);
-            int rightIsland = data.shells.FindIndex(s => s.faceIndices.Contains(2));
-            var b = data.shellBounds[rightIsland];
-            Assert.AreEqual(new Vector3(.6f, .6f, 0), b.min);
-            Assert.AreEqual(new Vector3(1f, 1f, 0), b.max);
+            CollectionAssert.Contains(data.shellById[faceToShell[2]].faceIndices, 2);
             Assert.IsNull(UvTopology.BuildShellData(Uv, new int[0]));
         }
 
@@ -191,7 +188,8 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsNotNull(data);
                 Assert.AreEqual(1, data.shells.Count);
                 Assert.AreEqual(6, canvas.GetPreviewBoundary(ctx, mesh, 0).Length);
-                Assert.AreEqual(1, canvas.GetUv0ShellMap(ctx, mesh).descs.Length);
+                var map = canvas.GetUv0ShellMap(ctx, mesh);
+                CollectionAssert.AreEqual(new[] { 0, 0, 0 }, map.vertToShell); Assert.AreEqual(1, map.descs.Length);
             }
             finally { canvas.Cleanup(); Object.DestroyImmediate(mesh); }
         }
@@ -401,10 +399,10 @@ namespace SashaRX.MeshLab.Tests
                 canvas.GetPreviewShellCache(ctx, mesh, 1);
                 yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(key));
                 var entry = new MeshEntry { originalMesh = mesh }; var shell = ctx.PreviewShellDataCache[key].shells[0];
-                int before = canvas.GetShellColorKey(ctx, shell, entry);
-                canvas.GetUv0ShellMap(ctx, mesh);
-                yield return Drain(canvas, () => ctx.Uv0ShellMapCache.ContainsKey(mesh.SessionId()));
-                int after = canvas.GetShellColorKey(ctx, shell, entry);
+                int before = canvas.ShellColorKeys(ctx, mesh, ctx.PreviewShellDataCache[key], entry, out _)[shell.shellId];
+                canvas.GetPreviewShellCache(ctx, mesh, 0);
+                yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey((long)mesh.SessionId() << 8));
+                int after = canvas.ShellColorKeys(ctx, mesh, ctx.PreviewShellDataCache[key], entry, out _)[shell.shellId];
                 Assert.AreEqual(before, after, "UV0 completion must preserve the displayed UV1 shell color");
             }
             finally { canvas.Cleanup(); UnityEngine.Object.DestroyImmediate(mesh); }
@@ -419,13 +417,56 @@ namespace SashaRX.MeshLab.Tests
                 canvas.GetPreviewShellCache(ctx, mesh, 1);
                 yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(key));
                 Assert.IsNotNull(canvas.GetPreviewBvh(ctx, mesh, 1));
-                canvas.GetUv0ShellMap(ctx, mesh);
-                yield return Drain(canvas, () => ctx.Uv0ShellMapCache.ContainsKey(mesh.SessionId()));
+                canvas.GetPreviewShellCache(ctx, mesh, 0);
+                yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey((long)mesh.SessionId() << 8));
                 Assert.IsNotNull(canvas.GetPreviewBvh(ctx, mesh, 1), "UV0 without shells must not destroy the usable geometry BVH");
                 Assert.IsNotNull(canvas.GetPreviewShellCache(ctx, mesh, 1));
             }
             finally { canvas.Cleanup(); UnityEngine.Object.DestroyImmediate(mesh); }
         }
+        // A level holds thousands of meshes and one is read an editor update: only what may stand before the hit is waited for.
+        [UnityTest]
+        public IEnumerator SpotIn3DWaitsOnlyForAMeshThatMayHideTheHit()
+        {
+            var ready = AuditTriangle(); var unread = AuditTriangle(); var canvas = new UvCanvasView(); var ctx = new UvToolContext { PreviewUvChannel = 0 };
+            using (var viewport = new MeshViewport3D { ViewProjection = MeshViewport3D.Projection.XY })
+            using (var layer = new UvLayer3D())
+            try {
+                long readyKey = (long)ready.SessionId() << 8, unreadKey = (long)unread.SessionId() << 8;
+                canvas.GetPreviewShellCache(ctx, ready, 0);
+                yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(readyKey));
+                viewport.Frame(new Bounds(new Vector3(.5f, .5f, 0), new Vector3(1, 1, .1f)));
+                typeof(MeshViewport3D).GetField("currentRect", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(viewport, new Rect(0, 0, 100, 100));
+                var there = new MeshEntry { originalMesh = ready }; var other = new MeshEntry { originalMesh = unread };
+                bool Pick(Vector3 at, bool unreadFirst, out ShellUvHit hit) {
+                    var items = new List<MeshViewport3D.Item> { new MeshViewport3D.Item(ready, Matrix4x4.identity), new MeshViewport3D.Item(unread, Matrix4x4.Translate(at)) };
+                    var entries = new List<MeshEntry> { there, other };
+                    if (unreadFirst) { items.Reverse(); entries.Reverse(); }
+                    return layer.Pick(viewport, canvas, ctx, new Vector2(45, 55), items, entries, out hit, out _, out _);
+                }
+
+                foreach (bool unreadFirst in new[] { false, true }) {
+                    Assert.IsTrue(Pick(Vector3.right * 100, unreadFirst, out var beside), "a mesh the pointer is not on");
+                    Assert.AreSame(there, beside.meshEntry);
+                    Assert.IsFalse(layer.PickWaits);
+                }
+                canvas.PollPreviewJobs();
+                Assert.IsNull(typeof(UvCanvasView).GetField("previewTask", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(canvas),
+                    "and it is not read for the pick");
+                foreach (bool unreadFirst in new[] { false, true }) {
+                    Assert.IsTrue(Pick(Vector3.forward, unreadFirst, out var before), "a mesh behind the hit");
+                    Assert.AreSame(there, before.meshEntry);
+                    Assert.IsFalse(Pick(Vector3.back, unreadFirst, out _), "a mesh before it may hide it");
+                    Assert.IsTrue(layer.PickWaits);
+                }
+                yield return Drain(canvas, () => ctx.PreviewShellDataCache.ContainsKey(unreadKey));
+                Assert.IsTrue(Pick(Vector3.back, false, out var front));
+                Assert.AreSame(other, front.meshEntry);
+                Assert.IsFalse(layer.PickWaits);
+            }
+            finally { canvas.Cleanup(); Object.DestroyImmediate(ready); Object.DestroyImmediate(unread); }
+        }
+
         [UnityTest]
         public IEnumerator CachedNullOnAnUnrelatedMeshDoesNotBlock3DPicking()
         {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
+using static SashaRX.MeshLab.FiniteValues;
 
 namespace SashaRX.MeshLab
 {
@@ -18,7 +19,6 @@ namespace SashaRX.MeshLab
         {
             internal int[] edges;
             internal bool closed;
-            internal Bounds bounds;
             internal float length;
             internal string Reason => closed ? "Closed boundary loop. It may be an intentional opening." : "Open or branched boundary; not a simple hole loop.";
         }
@@ -29,7 +29,8 @@ namespace SashaRX.MeshLab
         internal Edge[] edges;
         internal Rim[] rims;
         internal TriangleBvh bvh;
-        internal int degenerateFaces, nonmanifoldEdges;
+        internal Bounds bounds;
+        internal int nonmanifoldEdges;
 
         /// <summary>The first triangle of the face a triangle is of: its own, or the first half of its quad.</summary>
         internal int FaceOf(int triangle) => triangle > 0 && firstHalves != null && firstHalves[triangle - 1] ? triangle - 1 : triangle;
@@ -58,9 +59,7 @@ namespace SashaRX.MeshLab
                     throw new ArgumentException("Invalid mesh index in viewport topology.");
                 used.Add(weld[a]); used.Add(weld[b]); used.Add(weld[c]);
                 if (weld[a] == weld[b] || weld[b] == weld[c] || weld[c] == weld[a] ||
-                    Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).sqrMagnitude == 0) {
-                    ++result.degenerateFaces; continue;
-                }
+                    Vector3.Cross(positions[b] - positions[a], positions[c] - positions[a]).sqrMagnitude == 0) continue;
                 // The diagonal is from corner 0 to corner 2: the last side of the first half, the first of the second.
                 Add(a, b, firstHalves != null && f > 0 && firstHalves[f / 3 - 1]); Add(b, c); Add(c, a, firstHalves != null && firstHalves[f / 3]);
             }
@@ -92,18 +91,17 @@ namespace SashaRX.MeshLab
             for (int seed = 0; seed < edges.Count; ++seed) {
                 if (edges[seed].uses != 1 || !seen.Add(seed)) continue;
                 var group = new List<int>(); var queue = new Queue<int>(); queue.Enqueue(seed);
-                var bounds = new Bounds(positions[edges[seed].a], Vector3.zero);
                 bool closed = true; float length = 0;
                 while (queue.Count > 0) {
                     token.ThrowIfCancellationRequested();
                     int index = queue.Dequeue(); group.Add(index); var edge = edges[index];
                     length += Vector3.Distance(positions[edge.a], positions[edge.b]);
                     foreach (int v in new[] { edge.a, edge.b }) {
-                        bounds.Encapsulate(positions[v]); closed &= incident[v].Count == 2;
+                        closed &= incident[v].Count == 2;
                         foreach (int other in incident[v]) if (seen.Add(other)) queue.Enqueue(other);
                     }
                 }
-                group.Sort(); rims.Add(new Rim { edges = group.ToArray(), closed = closed, bounds = bounds, length = length });
+                group.Sort(); rims.Add(new Rim { edges = group.ToArray(), closed = closed, length = length });
             }
             result.edges = edges.ToArray(); result.rims = rims.ToArray();
             result.edgeToRim = new int[result.edges.Length];
@@ -113,9 +111,22 @@ namespace SashaRX.MeshLab
             var visibleVertices = new List<int>();
             for (int i = 0; i < representatives.Length; ++i) if (triangles.Length == 0 || used.Contains(i)) visibleVertices.Add(representatives[i]);
             result.vertexRepresentatives = visibleVertices.ToArray();
+            result.bounds = BoundsOf(positions, result.vertexRepresentatives);
             token.ThrowIfCancellationRequested();
             if (triangles.Length > 0) result.bvh = new TriangleBvh(positions, triangles);
             return result;
+        }
+
+        // A vertex with no place, which a broken import leaves, would make bounds that hold nothing.
+        static Bounds BoundsOf(Vector3[] positions, int[] vertices)
+        {
+            Vector3 low = Vector3.positiveInfinity, high = Vector3.negativeInfinity;
+            foreach (int vertex in vertices) {
+                var at = positions[vertex];
+                if (!Finite(at)) continue;
+                low = Vector3.Min(low, at); high = Vector3.Max(high, at);
+            }
+            return low.x > high.x ? default : new Bounds((low + high) * .5f, high - low);
         }
     }
 }

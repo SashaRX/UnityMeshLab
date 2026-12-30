@@ -108,7 +108,7 @@ namespace SashaRX.MeshLab
                 {
                     var before = new FileInfo(Destination);
                     if (before.Length != length || before.LastWriteTimeUtc != modified ||
-                        !HashesEqual(contentHash, ContentHash(stream, cancellation)))
+                        !SameContent(contentHash, ContentHash(stream, cancellation)))
                         throw new IOException("Output changed during export; save again to confirm overwrite: " + Destination);
                     var after = new FileInfo(Destination);
                     if (after.Length != length || after.LastWriteTimeUtc != modified || after.CreationTimeUtc != before.CreationTimeUtc)
@@ -118,13 +118,6 @@ namespace SashaRX.MeshLab
                     verifiedSource = stream; // Retain the read lease until installation; Windows denies in-place writers.
                 }
                 catch { stream.Dispose(); throw; }
-            }
-
-            private static bool HashesEqual(byte[] left, byte[] right)
-            {
-                if (left == null || right == null || left.Length != right.Length) return false;
-                for (int i = 0; i < left.Length; i++) if (left[i] != right[i]) return false;
-                return true;
             }
 
             public void Dispose()
@@ -189,7 +182,7 @@ namespace SashaRX.MeshLab
                     using (var installed = new FileStream(Destination, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                     {
                         if (!SameIdentity(GetIdentity(installed), installedIdentity) || installed.Length != stagedLength ||
-                            !HashesEqual(stagedHash, ContentHash(installed, CancellationToken.None)))
+                            !SameContent(stagedHash, ContentHash(installed, CancellationToken.None)))
                             throw new IOException("Installed output changed during installation; batch will be restored: " + Destination);
                     }
                 }
@@ -207,7 +200,7 @@ namespace SashaRX.MeshLab
                         if (!SameAcrossRename(identity, verifiedIdentity))
                             return false;
                     }
-                    return original.Length == length && HashesEqual(contentHash, ContentHash(original, CancellationToken.None));
+                    return original.Length == length && SameContent(contentHash, ContentHash(original, CancellationToken.None));
                 }
             }
 
@@ -239,7 +232,7 @@ namespace SashaRX.MeshLab
                     var before = new FileInfo(Destination);
                     if (before.LastWriteTimeUtc != installedModified || before.CreationTimeUtc != installedCreated)
                         throw new IOException("Installed output metadata was edited; rollback will preserve it: " + Destination);
-                    if (source.Length != stagedLength || !HashesEqual(stagedHash, ContentHash(source, CancellationToken.None)))
+                    if (source.Length != stagedLength || !SameContent(stagedHash, ContentHash(source, CancellationToken.None)))
                         throw new IOException("Installed output was edited; rollback will preserve it: " + Destination);
                     var after = new FileInfo(Destination);
                     if (before.Length != after.Length || before.LastWriteTimeUtc != after.LastWriteTimeUtc ||

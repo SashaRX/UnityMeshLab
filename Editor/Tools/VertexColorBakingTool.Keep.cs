@@ -118,7 +118,7 @@ namespace SashaRX.MeshLab
             if (gone.Count == 0) return;
             int all = bakedRawAO.Count;
             bool unsaved = gone.Any(aoUnsaved.Contains);
-            RestoreAoPreview();
+            aoPreview.Restore();
             if (gone.Count == all) ClearResults();
             else
             {
@@ -130,8 +130,11 @@ namespace SashaRX.MeshLab
                     bakedPrints.Remove(mesh);
                 }
                 aoUnsaved.ExceptWith(gone);
-                aoLodMapFor = null;
                 CountBakedVertices();
+                // It is over the meshes let go of too: what it was still at is asked for again, for the ones left.
+                bool adjusting = !AdjustSettled;
+                DropAdjustment();
+                if (adjusting) AdjustResult();
             }
             if (!unsaved) return;
             bakeOutcome = (UiState.Warning, gone.Count == all

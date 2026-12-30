@@ -29,8 +29,19 @@ namespace SashaRX.MeshLab
             public Rect row, band, eye, fold, icon, label;
         }
 
-        static readonly Dictionary<string, Texture> icons = new Dictionary<string, Texture>();
-        static GUIStyle name, nameBold, picked, pickedBold, note;
+        static readonly Dictionary<(string name, bool proSkin), Texture> icons = new Dictionary<(string, bool), Texture>();
+        static readonly UiStyle name = new UiStyle(() => new GUIStyle(EditorStyles.label) { padding = new RectOffset(0, 0, 0, 0) });
+        static readonly UiStyle nameBold = new UiStyle(() => new GUIStyle(name.Value) { fontStyle = FontStyle.Bold });
+        static readonly UiStyle picked = new UiStyle(() => NameIn(UiTheme.TreePickedText));
+        static readonly UiStyle pickedBold = new UiStyle(() => new GUIStyle(picked.Value) { fontStyle = FontStyle.Bold });
+        static readonly UiStyle note = new UiStyle(() => NameIn(UiTheme.TreeNote));
+
+        static GUIStyle NameIn(Color text)
+        {
+            var style = new GUIStyle(name.Value);
+            style.normal.textColor = style.hover.textColor = text;
+            return style;
+        }
 
         /// <summary>The row cut into its places: the eye's gutter first, then the indent of its depth.</summary>
         internal static Parts Layout(Rect row, int depth)
@@ -67,8 +78,7 @@ namespace SashaRX.MeshLab
         internal static void Label(Parts parts, Texture icon, GUIContent content, string noteText, bool isPicked, bool focused, bool bold)
         {
             if (icon != null && Event.current.type == EventType.Repaint) GUI.DrawTexture(parts.icon, icon, ScaleMode.ScaleToFit);
-            Styles();
-            var style = isPicked && focused ? bold ? pickedBold : picked : bold ? nameBold : name;
+            var style = (isPicked && focused ? bold ? pickedBold : picked : bold ? nameBold : name).Value;
             var rect = parts.label;
             if (string.IsNullOrEmpty(noteText))
             {
@@ -78,7 +88,7 @@ namespace SashaRX.MeshLab
             float width = Mathf.Min(style.CalcSize(content).x, rect.width);
             GUI.Label(new Rect(rect.x, rect.y, width, rect.height), content, style);
             var rest = new Rect(rect.x + width, rect.y, Mathf.Max(0f, rect.width - width), rect.height);
-            GUI.Label(rest, new GUIContent(noteText, content.tooltip), isPicked && focused ? picked : note);
+            GUI.Label(rest, new GUIContent(noteText, content.tooltip), (isPicked && focused ? picked : note).Value);
         }
 
         /// <summary>
@@ -129,26 +139,15 @@ namespace SashaRX.MeshLab
             else scene.Hide(go, !alone);
         }
 
-        /// <summary>A built-in editor icon by name (one the editor has: the Hierarchy's own), read once.</summary>
+        /// <summary>A built-in editor icon by name (one the editor has: the Hierarchy's own), read once for each theme.</summary>
         internal static Texture Icon(string iconName)
         {
-            if (icons.TryGetValue(iconName, out var found)) return found;
+            var key = (iconName, EditorGUIUtility.isProSkin);
+            if (icons.TryGetValue(key, out var found)) return found;
             // IconContent picks the skin's and the screen's version itself (d_, @2x).
             var texture = EditorGUIUtility.IconContent(iconName).image;
-            icons[iconName] = texture;
+            icons[key] = texture;
             return texture;
-        }
-
-        static void Styles()
-        {
-            if (name != null) return;
-            name = new GUIStyle(EditorStyles.label) { padding = new RectOffset(0, 0, 0, 0) };
-            nameBold = new GUIStyle(name) { fontStyle = FontStyle.Bold };
-            picked = new GUIStyle(name);
-            picked.normal.textColor = picked.hover.textColor = UiTheme.TreePickedText;
-            pickedBold = new GUIStyle(picked) { fontStyle = FontStyle.Bold };
-            note = new GUIStyle(name);
-            note.normal.textColor = note.hover.textColor = UiTheme.TreeNote;
         }
     }
 }
