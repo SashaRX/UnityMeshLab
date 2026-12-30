@@ -175,6 +175,16 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void OnlyAnEmissionThatGivesLightIsPreparedForThePreview()
+        {
+            var dark = new[] { new Color(0, 0, 0, 1), new Color(0, 0, 0, 1) };
+            Assert.IsNull(RemeshPreview.EmissionHalves(dark, System.Threading.CancellationToken.None), "The alpha is 1 all over and gives no light");
+            dark[1].b = 2.5f;
+            var halves = RemeshPreview.EmissionHalves(dark, System.Threading.CancellationToken.None);
+            CollectionAssert.AreEqual(new[] { 0f, 0, 0, 1, 0, 0, 2.5f, 1 }, System.Array.ConvertAll(halves, Mathf.HalfToFloat));
+        }
+
+        [Test]
         public void NormalToggleChangesTheRenderedSurfaceAndRestoresTheCachedMap()
         {
             RequireGraphics();

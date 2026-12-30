@@ -32,27 +32,14 @@ namespace SashaRX.MeshLab
                     usable = false; continue;
                 }
                 ++counts[chart];
-                Vector3 e1 = geometry.positions[b] - geometry.positions[a], e2 = geometry.positions[c] - geometry.positions[a];
+                if (!TryFaceStretch(geometry, a, b, c, out double stretch, out double twiceArea)) continue;
                 Vector2 u1 = geometry.uv[b] - geometry.uv[a], u2 = geometry.uv[c] - geometry.uv[a];
-                double length = e1.magnitude, twiceArea = Vector3.Cross(e1, e2).magnitude;
-                if (length <= 0 || twiceArea <= 0) continue;
                 double det = (double)u1.x * u2.y - (double)u1.y * u2.x;
                 int sign = 0;
                 if (det > 0) sign = 1;
                 else if (det < 0) sign = -1;
                 if (sign == 0 || winding[chart] != 0 && winding[chart] != sign) usable = false;
                 winding[chart] = sign;
-                // Express the 3D triangle in its own orthonormal 2D frame. The
-                // singular-value ratio of its UV Jacobian ignores uniform scale.
-                double tx = Vector3.Dot(e1, e2) / length, ty = twiceArea / length;
-                double j00 = u1.x / length, j10 = u1.y / length;
-                double j01 = (u2.x - j00 * tx) / ty, j11 = (u2.y - j10 * tx) / ty;
-                double trace = j00 * j00 + j10 * j10 + j01 * j01 + j11 * j11;
-                double determinant = j00 * j11 - j10 * j01;
-                double largest = (trace + Math.Sqrt(Math.Max(0, trace * trace - 4 * determinant * determinant))) * .5;
-                // sigmaMax / sigmaMin = sigmaMax² / |det J|. This form avoids
-                // subtracting nearly equal eigenvalues on very thin triangles.
-                double stretch = determinant == 0 ? double.PositiveInfinity : largest / Math.Abs(determinant);
                 if (double.IsNaN(stretch) || double.IsInfinity(stretch)) usable = false;
                 weightedStretch += stretch * twiceArea; area += twiceArea;
                 worst = Math.Max(worst, stretch);
@@ -60,6 +47,29 @@ namespace SashaRX.MeshLab
             int small = 0;
             foreach (int count in counts) if (count > 0 && count <= 8) ++small;
             return new UvChartQuality(geometry.chartCount, small, area > 0 ? weightedStretch / area : 0, worst, usable && area > 0);
+        }
+
+        /// <summary>The conformal stretch (sigmaMax / sigmaMin) of one face's UVs; infinite for a face without UV area. The merge
+        /// judges its joins by it and the gate after it the whole atlas. False for a face without an edge or an area to measure.</summary>
+        internal static bool TryFaceStretch(RemeshNative.Geometry geometry, int a, int b, int c, out double stretch, out double twiceArea)
+        {
+            Vector3 e1 = geometry.positions[b] - geometry.positions[a], e2 = geometry.positions[c] - geometry.positions[a];
+            Vector2 u1 = geometry.uv[b] - geometry.uv[a], u2 = geometry.uv[c] - geometry.uv[a];
+            double length = e1.magnitude;
+            twiceArea = Vector3.Cross(e1, e2).magnitude; stretch = 0;
+            if (length <= 0 || twiceArea <= 0) return false;
+            // Express the 3D triangle in its own orthonormal 2D frame. The
+            // singular-value ratio of its UV Jacobian ignores uniform scale.
+            double tx = Vector3.Dot(e1, e2) / length, ty = twiceArea / length;
+            double j00 = u1.x / length, j10 = u1.y / length;
+            double j01 = (u2.x - j00 * tx) / ty, j11 = (u2.y - j10 * tx) / ty;
+            double trace = j00 * j00 + j10 * j10 + j01 * j01 + j11 * j11;
+            double determinant = j00 * j11 - j10 * j01;
+            double largest = (trace + Math.Sqrt(Math.Max(0, trace * trace - 4 * determinant * determinant))) * .5;
+            // sigmaMax / sigmaMin = sigmaMax² / |det J|. This form avoids
+            // subtracting nearly equal eigenvalues on very thin triangles.
+            stretch = determinant == 0 ? double.PositiveInfinity : largest / Math.Abs(determinant);
+            return true;
         }
 
         internal bool Improves(UvChartQuality current, UvChartQuality original)

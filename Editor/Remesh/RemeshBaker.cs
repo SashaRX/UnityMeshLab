@@ -131,25 +131,7 @@ namespace SashaRX.MeshLab
                 }, token);
                 ctx.result.gpuSetupMs = timer.Elapsed.TotalMilliseconds;
                 if (gpu != null) await RunGpuPipeline(ctx, band, gpu, aoGpu, token);
-                else for (int pixel = 0; pixel < ctx.owners.Length; pixel = band.nextPixel) {
-                    int firstPixel = pixel;
-                    timer.Restart();
-                    await Task.Run(() => BuildRequests(ctx, band, firstPixel, token), token);
-                    ctx.result.gpuBuildRequestsMs += timer.Elapsed.TotalMilliseconds;
-                    ++ctx.result.gpuBands; ctx.result.gpuQueries += band.count;
-                    timer.Restart();
-                    await Task.Run(() => ResolveCpu(ctx, band, token), token);
-                    ctx.result.gpuResolveMs += timer.Elapsed.TotalMilliseconds;
-                    if (aoGpu != null) {
-                        timer.Restart();
-                        await Task.Run(() => PrepareAoPoints(ctx, band, token), token);
-                        await aoGpu.SampleAsync(band.aoPoints, band.count, band.aoValues, token);
-                        ctx.result.gpuAoMs += timer.Elapsed.TotalMilliseconds;
-                    }
-                    timer.Restart();
-                    await Task.Run(() => EvaluateBand(ctx, band, token), token);
-                    ctx.result.gpuEvaluateMs += timer.Elapsed.TotalMilliseconds;
-                }
+                else await Task.Run(() => ResolveOnCpu(ctx, band, token), token);
                 ctx.result.gpu = gpu != null;
                 ctx.result.gpuAO = aoGpu != null;
                 if (gpu != null) {
@@ -223,6 +205,20 @@ namespace SashaRX.MeshLab
             finally {
                 await Task.WhenAll(queries, worker);
                 ctx.result.gpuPipelineMs = wall.Elapsed.TotalMilliseconds;
+            }
+        }
+
+        // The GPU cannot take this bake: every band in one go on the worker, since each wait for the main thread is a frame
+        // of the editor and an atlas has thousands of bands.
+        static void ResolveOnCpu(Context ctx, Band band, CancellationToken token)
+        {
+            for (int pixel = 0; pixel < ctx.owners.Length; pixel = band.nextPixel) {
+                BuildTimed(ctx, band, pixel, token);
+                ++ctx.result.gpuBands; ctx.result.gpuQueries += band.count;
+                var timer = Stopwatch.StartNew();
+                ResolveCpu(ctx, band, token);
+                ctx.result.gpuResolveMs += timer.Elapsed.TotalMilliseconds;
+                EvaluateTimed(ctx, band, token);
             }
         }
 
@@ -359,7 +355,7 @@ namespace SashaRX.MeshLab
                 metal = new Color32[count], ao = new Color32[count], emission = new Color[count] };
             int grid = Mathf.RoundToInt(Mathf.Sqrt(settings.bakeSamples));
             var offsets = SampleOffsets(grid);
-            var owners = Rasterize(target, size, offsets, token);
+            var owners = Rasterize(target, size, offsets, Math.Min(size, 4 * Environment.ProcessorCount), token);
             for (int i = 0; i < count; ++i) if (owners[i] >= 0) ++result.covered;
             token.ThrowIfCancellationRequested();
             if (result.covered == 0) throw new InvalidOperationException("UV atlas covers no texels. Increase texture resolution.");
@@ -588,8 +584,8 @@ namespace SashaRX.MeshLab
                             if (ctx.settings.multiplySourceAO) computedAO *= sa.g;
                             sa = new Color(computedAO, computedAO, computedAO, 1);
                         }
-                        if (ctx.beauty != null) sc = BeautyLight(ctx.beauty, source, sourceFace, sw, sc, sm, se).gamma;
-                        color += sc.linear * area; metal += sm * area; ao += sa * area; emission += se * area;
+                        if (ctx.beauty != null) sc = BeautyLight(ctx.beauty, source, sourceFace, sw, sc, sm, se);
+                        color += sc * area; metal += sm * area; ao += sa * area; emission += se * area;
                         normal += sn * area;
                         hitArea += area;
                     }
@@ -763,20 +759,32 @@ namespace SashaRX.MeshLab
 
         // Prefer centre/sample ownership, then exact triangle/texel intersection.
         // Coverage cannot depend on whether a thin chart contains a sample centre.
-        static int[] Rasterize(RemeshNative.Geometry target, int size, Vector2[] offsets, CancellationToken token)
+        // The atlas is cut into bands of rows that share nothing: each walks the faces in their
+        // order, which decides the owner of a texel, so the answer does not hang on the cut.
+        internal static int[] Rasterize(RemeshNative.Geometry target, int size, Vector2[] offsets, int bands, CancellationToken token)
         {
             var owners = new int[size * size];
             var centred = new bool[owners.Length];
-            for (int i = 0; i < owners.Length; ++i) owners[i] = -1;
+            Array.Fill(owners, -1);
+            Parallel.For(0, bands, new ParallelOptions { CancellationToken = token,
+                MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, band =>
+                RasterizeRows(target, size, offsets, ((int)((long)size * band / bands), (int)((long)size * (band + 1) / bands)), owners, centred, token));
+            return owners;
+        }
+
+        static void RasterizeRows(RemeshNative.Geometry target, int size, Vector2[] offsets, (int first, int end) rows,
+            int[] owners, bool[] centred, CancellationToken token)
+        {
+            var polygon = new Vector2[8]; var scratch = new Vector2[8];
             for (int face = 0; face < target.indices.Length / 3; ++face) {
-                token.ThrowIfCancellationRequested();
-                var polygon = new Vector2[8]; var scratch = new Vector2[8];
+                if ((face & 255) == 0) token.ThrowIfCancellationRequested();
                 int a = target.indices[face * 3], b = target.indices[face * 3 + 1], c = target.indices[face * 3 + 2];
                 Vector2 ua = target.uv[a], ub = target.uv[b], uc = target.uv[c];
+                int y0 = Math.Max(rows.first, Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(ua.y, Mathf.Min(ub.y, uc.y)) * size), 0, size - 1));
+                int y1 = Math.Min(rows.end - 1, Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(ua.y, Mathf.Max(ub.y, uc.y)) * size), 0, size - 1));
+                if (y0 > y1) continue;
                 int x0 = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(ua.x, Mathf.Min(ub.x, uc.x)) * size), 0, size - 1);
                 int x1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(ua.x, Mathf.Max(ub.x, uc.x)) * size), 0, size - 1);
-                int y0 = Mathf.Clamp(Mathf.FloorToInt(Mathf.Min(ua.y, Mathf.Min(ub.y, uc.y)) * size), 0, size - 1);
-                int y1 = Mathf.Clamp(Mathf.CeilToInt(Mathf.Max(ua.y, Mathf.Max(ub.y, uc.y)) * size), 0, size - 1);
                 for (int y = y0; y <= y1; ++y)
                     for (int x = x0; x <= x1; ++x) {
                         int pixel = y * size + x;
@@ -792,7 +800,6 @@ namespace SashaRX.MeshLab
                         }
                     }
             }
-            return owners;
         }
 
         static bool Inside(RemeshNative.Geometry target, int face, Vector2 uv, out Vector3 w)
@@ -857,12 +864,11 @@ namespace SashaRX.MeshLab
         // bump-perturbed normal drives the directional-lightmap half-Lambert, the
         // realtime N·L terms, the ambient probe and the specular view dot.
         static Color BeautyLight(RemeshBeauty beauty, RemeshSource source, int face, Vector3 w,
-            Color albedo, Color metal, Color emission)
+            Color albedoLinear, Color metal, Color emission)
         {
             int a = source.indices[face * 3], b = source.indices[face * 3 + 1], c = source.indices[face * 3 + 2];
             Vector3 p = source.positions[a] * w.x + source.positions[b] * w.y + source.positions[c] * w.z;
             Vector3 n = SourceNormal(source, face, w, true);
-            Color albedoLinear = albedo.linear;
             int lightmapId = source.faceLightmaps != null && face < source.faceLightmaps.Length ? source.faceLightmaps[face] : -1;
             // The face's renderer layer gates lights by their culling mask.
             int layer = source.vertexRenderer != null && source.rendererLayer != null ? source.rendererLayer[source.vertexRenderer[a]] : 0;
@@ -875,7 +881,8 @@ namespace SashaRX.MeshLab
                 lit = albedoLinear * (beauty.Direct(p, n, layer) + beauty.Ambient(n)) + emission;
             }
             lit += beauty.Specular(p, n, albedoLinear, metal.r, metal.a);
-            return lit;
+            // A normal turned from a directional lightmap's light can take it below nothing.
+            return new Color(Mathf.Max(0, lit.r), Mathf.Max(0, lit.g), Mathf.Max(0, lit.b), 1);
         }
 
         /// <summary>
@@ -1138,12 +1145,14 @@ namespace SashaRX.MeshLab
         {
             EvaluateProjected(source, face, w, Quaternion.identity, vertexTint,
                 out color, out var direction, out metal, out ao, out emission);
+            color = color.gamma;
             var frame = new RemeshNormalFrame.Frame((Vector3)targetTangent,
                 Vector3.Cross(targetNormal, targetTangent) * targetTangent.w, targetNormal);
             if (!frame.TryEncode(direction, out var encoded)) encoded = Vector3.forward;
             normal = new Color(encoded.x * .5f + .5f, encoded.y * .5f + .5f, encoded.z * .5f + .5f, 1);
         }
 
+        // The colour is linear: the samples of a texel are averaged so, and turned to sRGB once.
         static void EvaluateProjected(RemeshSource source, int face, Vector3 w,
             Quaternion transport, bool vertexTint, out Color color, out Vector3 direction, out Color metal, out Color ao, out Color emission)
         {
@@ -1156,7 +1165,7 @@ namespace SashaRX.MeshLab
                 Color vc = source.colors[a] * w.x + source.colors[b] * w.y + source.colors[c] * w.z;
                 linear = new Color(linear.r * vc.r, linear.g * vc.g, linear.b * vc.b, linear.a);
             }
-            color = linear.gamma; color.a = 1;
+            color = linear; color.a = 1;
             direction = transport * SourceNormal(source, face, w, true);
             var mr = surface.metal.Sample(uv, Color.white);
             float smooth = surface.smoothness * (surface.smoothnessFromAlbedo ? albedo.a : mr.a);
@@ -1229,15 +1238,37 @@ namespace SashaRX.MeshLab
             return outward >= inward ? 1 : -1;
         }
 
-        // Proxy "empty" texels take the maps of their nearest hit texel (jump flooding
-        // over the whole atlas, O(n log n), so holes hundreds of texels wide fill
-        // without seams) and keep alpha 0 in the base color as the coverage mask.
+        /// <summary>As <see cref="ProbeWinding(TriangleBvh, Vector3[], Vector3[], bool[])"/>, of a whole snapshot.</summary>
+        internal static int ProbeWinding(RemeshSource source, RemeshBackfaces backfaces) =>
+            ProbeWinding(new TriangleBvh(source.positions, source.indices), source.positions,
+                MeshGeometry.FaceNormals(source.positions, source.indices), source.TwoSidedFaces(backfaces));
+
+        /// <summary>
+        /// How far from the target's surface a bake can meet the source, in the target's units; infinite where it asks about all
+        /// of it: the nearest vertex colour is looked for at any distance, the light is shadowed by the whole model, and the
+        /// ground of the occlusion stands under its lowest point.
+        /// </summary>
+        internal static float SourceReach(float diagonal, RemeshSettings settings, bool lit)
+        {
+            if (lit || settings.transferVertexColor || settings.transferVertexAlpha || (settings.bakeSourceAO && settings.sourceAO.groundPlane))
+                return float.PositiveInfinity;
+            float distance = diagonal * settings.projectionDistance;
+            float reach = settings.sourceShape != RemeshShape.LOD0 ? Mathf.Max(diagonal * settings.proxyDepth, diagonal * 1e-4f) :
+                settings.cageFit ? distance * Cage.FitRange : distance;
+            // The occlusion is measured from the point of the source that was met.
+            if (settings.bakeSourceAO) reach += diagonal * (settings.sourceAO.radius + settings.sourceAO.bias);
+            // A hundredth more: a ray starts a little off the surface, and its ends are rounded.
+            return reach * 1.01f;
+        }
+
+        // Proxy "empty" texels take the maps of their nearest hit texel, however wide the
+        // hole, and keep alpha 0 in the base color as the coverage mask.
         static void FillEmpty(Maps maps, int[] owners, bool[] empty, CancellationToken token)
         {
-            int size = maps.size, count = owners.Length;
-            var seed = new bool[count];
-            for (int i = 0; i < count; ++i) seed[i] = owners[i] >= 0 && !empty[i];
-            var nearest = NearestSeeds(seed, size, token);
+            int count = owners.Length;
+            var hit = new int[count];
+            for (int i = 0; i < count; ++i) hit[i] = owners[i] >= 0 && !empty[i] ? i : -1;
+            var nearest = TextureDilation.NearestFilled(hit, maps.size, token);
             for (int i = 0; i < count; ++i) {
                 if (!empty[i]) continue;
                 int from = nearest[i];
@@ -1250,44 +1281,12 @@ namespace SashaRX.MeshLab
             }
         }
 
-        // Jump flooding: for every texel, the index of the nearest seed texel (-1 when
-        // there is none).
-        internal static int[] NearestSeeds(bool[] seed, int size, CancellationToken token)
-        {
-            int count = size * size;
-            var nearest = new int[count]; var next = new int[count];
-            for (int i = 0; i < count; ++i) nearest[i] = seed[i] ? i : -1;
-            long DistSq(int from, int to) { long dx = from % size - to % size, dy = from / size - to / size; return dx * dx + dy * dy; }
-            for (int step = Math.Max(1, size / 2); step >= 1; step /= 2) {
-                token.ThrowIfCancellationRequested();
-                Array.Copy(nearest, next, count);
-                for (int y = 0; y < size; ++y)
-                    for (int x = 0; x < size; ++x) {
-                        int i = y * size + x;
-                        int best = next[i];
-                        long bestD = best >= 0 ? DistSq(i, best) : long.MaxValue;
-                        for (int dy = -step; dy <= step; dy += step)
-                            for (int dx = -step; dx <= step; dx += step) {
-                                int xx = x + dx, yy = y + dy;
-                                if (xx < 0 || yy < 0 || xx >= size || yy >= size) continue;
-                                int candidate = nearest[yy * size + xx];
-                                if (candidate < 0) continue;
-                                long d = DistSq(i, candidate);
-                                if (d < bestD) { bestD = d; best = candidate; }
-                            }
-                        next[i] = best;
-                    }
-                var swap = nearest; nearest = next; next = swap;
-            }
-            return nearest;
-        }
-
         // Keep the atlas padding + additional circular dilation mask, but select
         // the receiving shell from the nearest ORIGINAL covered texel. Values at
         // these pixels are generated through the surface, not copied from a seed.
         internal static int[] BuildReceivers(int[] owners, int size, int padding, int dilationRadius, CancellationToken token)
         {
-            var padded = PaddingSeeds(owners, size, padding, token);
+            var padded = PaddingMask(owners, size, padding, token);
             var receivers = TextureDilation.NearestFilled((int[])owners.Clone(), size, token);
             var paddedNearest = dilationRadius > 0 ? TextureDilation.NearestFilled(padded, size, token) : null;
             long limit = (long)dilationRadius * dilationRadius;
@@ -1308,26 +1307,6 @@ namespace SashaRX.MeshLab
             return receivers;
         }
 
-        // Geometry-free utility retained for callers that only have pixels.
-        internal static void PadAndDilate(Maps maps, int[] owners, int padding, int dilationRadius, CancellationToken token)
-        {
-            var padded = Pad(maps, owners, padding, token);
-            if (dilationRadius == 0) return;
-            // Consume the padding mask as scratch. Its seeds include the padding
-            // pixels, so the requested radius is additional to the atlas padding.
-            var nearest = TextureDilation.NearestFilled(padded, maps.size, token);
-            long limit = (long)dilationRadius * dilationRadius;
-            for (int y = 0; y < maps.size; ++y) {
-                token.ThrowIfCancellationRequested();
-                for (int x = 0; x < maps.size; ++x) {
-                    int i = y * maps.size + x, from = nearest[i];
-                    if (from < 0 || from == i) continue;
-                    long dx = x - from % maps.size, dy = y - from / maps.size;
-                    if (dx * dx + dy * dy <= limit) CopyTexel(maps, from, i);
-                }
-            }
-        }
-
         static void CopyTexel(Maps maps, int from, int to)
         {
             // Copy, never average: keep packed channels, tangent-space directions,
@@ -1336,42 +1315,39 @@ namespace SashaRX.MeshLab
             maps.metal[to] = maps.metal[from]; maps.ao[to] = maps.ao[from]; maps.emission[to] = maps.emission[from];
         }
 
-        static int[] Pad(Maps maps, int[] owners, int padding, CancellationToken token)
+        // The covered texels and those within the padding of one, each as its own index; -1 elsewhere. The padding is a square
+        // around a texel: its share of the row first, then of the column, so the time does not hang on its width.
+        internal static int[] PaddingMask(int[] owners, int size, int padding, CancellationToken token)
         {
-            var nearest = PaddingSeeds(owners, maps.size, padding, token);
-            for (int i = 0; i < owners.Length; ++i) {
-                int from = nearest[i];
-                if (owners[i] >= 0 || from < 0) continue;
-                CopyTexel(maps, from, i);
-            }
-            return nearest;
-        }
-
-        static int[] PaddingSeeds(int[] owners, int size, int padding, CancellationToken token)
-        {
-            int count = owners.Length;
-            var nearest = new int[count]; var next = new int[count];
-            for (int i = 0; i < count; ++i) nearest[i] = owners[i] < 0 ? -1 : i;
-            for (int iteration = 0; iteration < padding; ++iteration) {
+            int none = size + padding; // texels since the last covered one, before any was met
+            var inRow = new bool[owners.Length];
+            for (int y = 0; y < size; ++y) {
                 token.ThrowIfCancellationRequested();
-                Array.Copy(nearest, next, count);
-                for (int y = 0; y < size; ++y) {
-                    token.ThrowIfCancellationRequested();
-                    for (int x = 0; x < size; ++x) {
-                        int i = y * size + x;
-                        if (nearest[i] >= 0) continue;
-                        for (int dy = -1; dy <= 1 && next[i] < 0; ++dy)
-                            for (int dx = -1; dx <= 1; ++dx) {
-                                int xx = x + dx, yy = y + dy;
-                                if (xx >= 0 && yy >= 0 && xx < size && yy < size && nearest[yy * size + xx] >= 0) {
-                                    next[i] = nearest[yy * size + xx]; break;
-                                }
-                            }
-                    }
+                int row = y * size, since = none;
+                for (int x = 0; x < size; ++x) {
+                    since = owners[row + x] >= 0 ? 0 : since + 1;
+                    inRow[row + x] = since <= padding;
                 }
-                var swap = nearest; nearest = next; next = swap;
+                since = none;
+                for (int x = size - 1; x >= 0; --x) {
+                    since = owners[row + x] >= 0 ? 0 : since + 1;
+                    if (since <= padding) inRow[row + x] = true;
+                }
             }
-            return nearest;
+            var mask = new int[owners.Length]; Array.Fill(mask, -1);
+            var above = new int[size]; var below = new int[size];
+            Array.Fill(above, none); Array.Fill(below, none);
+            for (int y = 0; y < size; ++y) {
+                token.ThrowIfCancellationRequested();
+                int down = y * size, up = (size - 1 - y) * size;
+                for (int x = 0; x < size; ++x) {
+                    above[x] = inRow[down + x] ? 0 : above[x] + 1;
+                    if (above[x] <= padding) mask[down + x] = down + x;
+                    below[x] = inRow[up + x] ? 0 : below[x] + 1;
+                    if (below[x] <= padding) mask[up + x] = up + x;
+                }
+            }
+            return mask;
         }
     }
 }

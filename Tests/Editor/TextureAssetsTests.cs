@@ -64,6 +64,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.Greater(bytes.Length, 16);
             // OpenEXR magic number
             Assert.AreEqual(new byte[] { 0x76, 0x2f, 0x31, 0x01 }, new[] { bytes[0], bytes[1], bytes[2], bytes[3] });
+            // Four half floats a texel would be 32 KB.
+            Assert.Less(TextureAssets.EncodeExr(new Color[64 * 64], 64, 64).Length, 16 * 1024, "An even map is compressed");
         }
 
         // Read back through Unity's importer: the values above 1 are in the file, and the first row of the buffer is the bottom one.

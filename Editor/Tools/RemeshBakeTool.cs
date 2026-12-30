@@ -30,7 +30,6 @@ namespace SashaRX.MeshLab
         readonly RemeshCaptureHighlight highlight = new RemeshCaptureHighlight();
         // Show left-out parts: the original painted by what the size limits keep, in the Scene view and the canvas alike.
         internal bool highlightFilterPreview;
-        bool highlightQueued;
         readonly RemeshPreview previews = new RemeshPreview();
         readonly RemeshPreview.Data previewData = new RemeshPreview.Data();
         UvToolContext ctx;
@@ -59,6 +58,8 @@ namespace SashaRX.MeshLab
             public float maximumClosureArea;
         }
 
+        readonly RemeshSourceWatch sourceWatch;
+
         public RemeshBakeTool()
         {
             string json = EditorPrefs.GetString(SettingsKey, "");
@@ -72,6 +73,8 @@ namespace SashaRX.MeshLab
             previews.RestoreWindowSettings();
             previews.PickPart = LookAtPart;
             pipeline.Changed = () => Repaint();
+            sourceWatch = new RemeshSourceWatch(() => Repaint());
+            highlight.Changed = () => { Repaint(); SceneView.RepaintAll(); };
         }
 
         void IUvToolWindowPreferences.SaveWindowPreferences() => SaveSettings();
@@ -89,8 +92,9 @@ namespace SashaRX.MeshLab
             ctx = Context;
             FollowSelection();
             FollowSelectionChanges(FollowSelection, true);
-            EditorApplication.hierarchyChanged -= InvalidateSourcePreview;
-            EditorApplication.hierarchyChanged += InvalidateSourcePreview;
+            EditorApplication.hierarchyChanged -= LookAtSourceAgain;
+            EditorApplication.hierarchyChanged += LookAtSourceAgain;
+            WatchObjectChanges(ObjectsChanged, true);
             previews.RequestRepaint = () => Repaint();
             // Result/preview objects carry HideAndDontSave, so they survive scene loads but
             // would leak across a domain reload once this instance is discarded.
@@ -105,9 +109,9 @@ namespace SashaRX.MeshLab
             SaveSettings();
             syntheticPickWork.Dispose(); syntheticPickInput = null;
             highlight.Dispose();
-            QueueHighlight(RebuildHighlight, false);
-            highlightQueued = false;
-            EditorApplication.hierarchyChanged -= InvalidateSourcePreview;
+            EditorApplication.hierarchyChanged -= LookAtSourceAgain;
+            WatchObjectChanges(ObjectsChanged, false);
+            sourceWatch.Clear();
             ClearSourcePreview();
         }
 
@@ -146,9 +150,9 @@ namespace SashaRX.MeshLab
             pipeline.Dispose();
             syntheticPickWork.Dispose(); syntheticPickInput = null;
             highlight.Dispose();
-            QueueHighlight(RebuildHighlight, false);
-            highlightQueued = false;
-            EditorApplication.hierarchyChanged -= InvalidateSourcePreview;
+            EditorApplication.hierarchyChanged -= LookAtSourceAgain;
+            WatchObjectChanges(ObjectsChanged, false);
+            sourceWatch.Clear();
             ClearSourcePreview();
         }
 
@@ -198,7 +202,19 @@ namespace SashaRX.MeshLab
             InvalidateSourcePreview();
         }
 
-        void InvalidateSourcePreview() { sourcePreviewDirty = true; InvalidateHighlight(); Repaint(); }
+        void InvalidateSourcePreview() { sourcePreviewDirty = true; InvalidateHighlight(); sourceWatch.LookAgain(); Repaint(); }
+
+        // Any object of the open scenes was made, moved or renamed: mostly one that is no part of the source.
+        void LookAtSourceAgain() { sourcePreviewDirty = true; highlight.LookAgain(); sourceWatch.LookAgain(); Repaint(); }
+
+        // A child moved, a mesh or a material exchanged: the hierarchy event says nothing of these.
+        void ObjectsChanged(ref ObjectChangeEventStream stream) => sourceWatch.LookAgain();
+
+        static void WatchObjectChanges(ObjectChangeEvents.ObjectChangeEventsHandler handler, bool on)
+        {
+            ObjectChangeEvents.changesPublished -= handler;
+            if (on) ObjectChangeEvents.changesPublished += handler;
+        }
 
         internal void ClearSourcePreview()
         {
@@ -462,38 +478,15 @@ namespace SashaRX.MeshLab
 
         void DrawLeftOutKey()
         {
-            // The paint follows the sliders: a changed key repaints the Scene view, which has it built again.
-            if (highlight.Key != RemeshCaptureHighlight.KeyFor(source ? source : pipeline.CapturedSource, settings)) SceneView.RepaintAll();
             UiStatus.Note(LeftOutKey);
             if (highlight.Error != null) UiStatus.Message(UiState.Warning, highlight.Error);
-            else UiStatus.Note(highlightQueued ? "Reading the parts…" : highlight.Summary);
+            else UiStatus.Note(highlight.IsReading && highlight.Summary.Length == 0 ? "Reading the parts…" : highlight.Summary);
         }
 
         void InvalidateHighlight() { highlight.Clear(); SceneView.RepaintAll(); }
 
-        void EnsureHighlight()
-        {
-            var root = source ? source : pipeline.CapturedSource;
-            if (!root || highlightQueued || highlight.Key == RemeshCaptureHighlight.KeyFor(root, settings)) return;
-            // Capture once after a selection/settings change, outside IMGUI drawing.
-            highlight.Clear();
-            highlightQueued = true;
-            QueueHighlight(RebuildHighlight, true);
-        }
-
-        static void QueueHighlight(EditorApplication.CallbackFunction rebuild, bool queued)
-        {
-            if (queued) UiLater.RunOnce(rebuild);
-            else UiLater.Cancel(rebuild);
-        }
-
-        void RebuildHighlight()
-        {
-            highlightQueued = false;
-            if (!highlightFilterPreview) return;
-            highlight.Build(source ? source : pipeline.CapturedSource, settings);
-            Repaint(); SceneView.RepaintAll();
-        }
+        // The paint follows the source and the sliders: read and coloured outside the drawing that asks for it.
+        void EnsureHighlight() => highlight.Request(source ? source : pipeline.CapturedSource, settings);
 
         public override void OnDrawCanvasOverlay(UvCanvasView canvas, float cx, float cy, float sz) => CanvasShows(uv: true);
 
@@ -601,7 +594,7 @@ namespace SashaRX.MeshLab
             previewData.meshes[(int)RemeshPreview.Stage.Result] = pipeline.ResultMesh;
             previewData.meshes[(int)RemeshPreview.Stage.Closure] = pipeline.ClosureMesh;
             previewData.closureRims = pipeline.ClosureRims;
-            previewData.closurePatchFaces = pipeline.ClosurePatchFaces;
+            previewData.closure = pipeline.Closure;
             previewData.closureContourNames = pipeline.ClosureContourNames;
             previewData.closureContourEdges = pipeline.ClosureContourEdges;
             previewData.closureContourColors = pipeline.ClosureContourColors;
@@ -616,6 +609,7 @@ namespace SashaRX.MeshLab
             previewData.trimMask = pipeline.TrimMaskMesh;
             previewData.syntheticMask = pipeline.SyntheticMaskMesh;
             previewData.syntheticLabels = pipeline.Primary?.syntheticFaces;
+            previewData.syntheticPaint = pipeline.SyntheticPaint;
             previewData.spaceToWorld = pipeline.PreviewSpaceToWorld;
             previewData.closureSpace = pipeline.ClosureSpaceToWorld;
             // Live from the current settings so the cage preview reflects projection
@@ -625,7 +619,7 @@ namespace SashaRX.MeshLab
             previewData.cageSmoothing = settings.cageSmoothing;
             previewData.cageFit = settings.cageFit && settings.sourceShape == RemeshShape.LOD0;
             previewData.sourceBackfaces = settings.sourceBackfaces;
-            previewData.source = pipeline.Primary != null ? pipeline.ProjectionSource(pipeline.Primary, settings.bakeFilteredParts) : null;
+            previewData.source = pipeline.PreviewSource(settings.bakeFilteredParts);
             previewData.twoSided = pipeline.Primary?.twoSided ?? false;
             previewData.remeshReady = pipeline.Has(RemeshPipeline.Stage.Remesh);
             previewData.simplifyReady = pipeline.Has(RemeshPipeline.Stage.Simplify);
@@ -698,26 +692,33 @@ namespace SashaRX.MeshLab
                         foreach (int f in regions.faces[r]) node.selectedSyntheticFaces[f] = true;
                     }
                 }
-                pipeline.RebuildSyntheticPreview();
+                pipeline.PaintPickedLids();
             }
             if (UiActions.Button("Pick All Lids", "Picks every face that is wholly lid.", blockedBy: blocked)) {
                 for (int f = 0; f < node.syntheticFaces.Length; ++f) node.selectedSyntheticFaces[f] = node.syntheticFaces[f] > 0;
-                pipeline.RebuildSyntheticPreview();
+                pipeline.PaintPickedLids();
             }
             string nonePicked = blocked ?? (selected == 0 ? "Pick a lid first: Shift-click it in the canvas." : null);
             if (UiActions.Button("Clear Pick", "Picks nothing.", blockedBy: nonePicked)) {
                 Array.Clear(node.selectedSyntheticFaces, 0, node.selectedSyntheticFaces.Length);
-                pipeline.RebuildSyntheticPreview();
+                pipeline.PaintPickedLids();
             }
             if (UiActions.Button("Remove Picked Lids", "Opens the picked holes again in the new mesh, to save the triangles nobody sees. The UVs and textures are then made again.", blockedBy: nonePicked))
-                WhenResultMayGo(() => {
-                    ForgetSave(); previews.Invalidate();
-                    try { pipeline.RemoveSelectedSyntheticFaces(); }
-                    catch (InvalidOperationException ex) { UvtLog.Warn("[Remesh] " + ex.Message); }
-                });
+                WhenResultMayGo(() => _ = EditLids(pipeline.RemoveSelectedSyntheticFaces));
             if (UiActions.Button("Put Lids Back", "Brings the removed lids back. The UVs and textures are then made again.",
                     blockedBy: blocked ?? (ReferenceEquals(node.simplified, node.completeSimplified) ? "No lid was removed." : null)))
-                WhenResultMayGo(() => { ForgetSave(); previews.Invalidate(); pipeline.RestoreSyntheticFaces(); });
+                WhenResultMayGo(() => _ = EditLids(pipeline.RestoreSyntheticFaces));
+        }
+
+        // The pipeline changes the lids on a worker; what was made after them, and saved of it, goes with the change.
+        async Task EditLids(Func<Task<bool>> edit)
+        {
+            try {
+                if (await edit()) { ForgetSave(); previews.Invalidate(); }
+            }
+            catch (InvalidOperationException ex) { UvtLog.Warn("[Remesh] " + ex.Message); }
+            catch (Exception ex) { UvtLog.Error("[Remesh] Lids: " + ex); }
+            Repaint();
         }
 
         void EnsureSyntheticPicking(RemeshPipeline.Node node)
@@ -743,7 +744,7 @@ namespace SashaRX.MeshLab
             int region = node.syntheticRegions.faceRegion[hit.triangleIndex];
             bool select = !node.selectedSyntheticFaces[hit.triangleIndex];
             foreach (int face in node.syntheticRegions.faces[region]) node.selectedSyntheticFaces[face] = select;
-            pipeline.RebuildSyntheticPreview(); input.Use(); Repaint();
+            pipeline.PaintPickedLids(); input.Use(); Repaint();
         }
     }
 }

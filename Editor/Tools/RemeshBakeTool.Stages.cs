@@ -48,15 +48,22 @@ namespace SashaRX.MeshLab
         static readonly RemeshPipeline.Stage[] AllStages =
             { RemeshPipeline.Stage.Prepare, RemeshPipeline.Stage.Remesh, RemeshPipeline.Stage.Simplify, RemeshPipeline.Stage.Unwrap, RemeshPipeline.Stage.Bake };
 
-        // Per stage, from Prepare: made with other settings or of another model. Read once a layout pass: the key of the
-        // capture walks every renderer of the original.
+        // Per stage, from Prepare: made with other settings or of another model. Read once a layout pass, which never walks
+        // the original's renderers: the watch reads their state between repaints.
         readonly bool[] stale = new bool[5];
         // The left column read it in this pass: the right one, drawn after it, need not.
         bool staleIsRead;
 
         void ReadStale()
         {
-            foreach (var stage in AllStages) stale[(int)stage + 1] = pipeline.IsStale(stage, settings, source);
+            if (Event.current == null)
+            {
+                foreach (var stage in AllStages) stale[(int)stage + 1] = pipeline.IsStale(stage, settings, source);
+                return;
+            }
+            // Another model is out of date whatever its state.
+            string state = AnotherModel ? null : sourceWatch.StateOf(source ? source : pipeline.CapturedSource, settings.lod0Only, pipeline.PreparedState);
+            foreach (var stage in AllStages) stale[(int)stage + 1] = pipeline.IsStaleBy(state, stage, settings, source);
         }
 
         bool OwnStale(RemeshPipeline.Stage stage) => stale[(int)stage + 1];
@@ -659,11 +666,10 @@ namespace SashaRX.MeshLab
         void Begin(RemeshPipeline.Stage target, bool all)
         {
             if (pipeline.IsRunning) return;
-            var from = all ? RemeshPipeline.Stage.Prepare : pipeline.FirstStale(target, settings, source);
             // Preview caches key on mesh instances the run is about to destroy.
             previews.Invalidate();
             ForgetSave();
-            _ = ShowWhenDone(pipeline.Run(source, settings, from, target), target);
+            _ = ShowWhenDone(all ? pipeline.Run(source, settings, RemeshPipeline.Stage.Prepare, target) : pipeline.RunUpTo(source, settings, target), target);
             // Run() has already changed the sidebar (cleared results); end this event before
             // IMGUI asks for controls the layout pass never registered. Kept synchronous:
             // ExitGUI must unwind this GUI event's stack.
@@ -684,6 +690,8 @@ namespace SashaRX.MeshLab
             else
             {
                 OwnWorkCutShort();
+                // The stopped stage's meshes are gone, also those made during the run.
+                previews.Invalidate();
                 if (pipeline.Has(RemeshPipeline.Stage.Prepare) && !pipeline.Has(RemeshPipeline.Stage.Remesh))
                     previews.Show(RemeshPreview.Stage.Closure);
             }

@@ -421,6 +421,90 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // A bumpy sheet cut into square patches, each laid out on its own: turned, scaled, some mirrored and some bent, so that
+        // some seams fit at once, some only after a neighbour was joined and some never.
+        static RemeshNative.Geometry PatchSheet(int side, int cells)
+        {
+            var random = new System.Random(11);
+            var positions = new List<Vector3>(); var uv = new List<Vector2>();
+            var indices = new List<int>(); var charts = new List<int>();
+            for (int chart = 0; chart < side * side; ++chart)
+            {
+                int first = positions.Count;
+                float angle = (float)random.NextDouble() * 360f, scale = .8f + .4f * (float)random.NextDouble();
+                float bend = random.Next(3) == 0 ? 1.2f * (float)random.NextDouble() : 0f;
+                bool mirror = random.Next(4) == 0;
+                var corner = new Vector2(chart % side, chart / side);
+                for (int y = 0; y <= cells; ++y)
+                    for (int x = 0; x <= cells; ++x)
+                    {
+                        var inside = new Vector2(x, y) / cells;
+                        var at = corner + inside;
+                        positions.Add(new Vector3(at.x, .05f * Mathf.Sin(at.x * 2.3f) * Mathf.Cos(at.y * 1.7f), at.y));
+                        charts.Add(chart);
+                        var laid = Rotate(at + new Vector2(inside.y * inside.y, inside.x * inside.x) * bend, angle) * (Density * scale);
+                        uv.Add(mirror ? new Vector2(-laid.x, laid.y) : laid);
+                    }
+                for (int y = 0; y < cells; ++y)
+                    for (int x = 0; x < cells; ++x)
+                    {
+                        int a = first + y * (cells + 1) + x, b = a + cells + 1;
+                        indices.AddRange(new[] { a, b, a + 1, a + 1, b, b + 1 });
+                    }
+            }
+            return new RemeshNative.Geometry { positions = positions.ToArray(), uv = uv.ToArray(), indices = indices.ToArray(),
+                charts = charts.ToArray(), chartCount = side * side };
+        }
+
+        static UvChartMerge.SeamGate NarrowGate => new UvChartMerge.SeamGate(UvChartMerge.MaxSeamResidual, UvChartMerge.MaxWorstStretch);
+
+        static void AssertSameLayout(RemeshNative.Geometry expected, RemeshNative.Geometry actual)
+        {
+            Assert.AreEqual(expected.chartCount, actual.chartCount);
+            Assert.AreEqual(expected.smallChartCount, actual.smallChartCount);
+            CollectionAssert.AreEqual(expected.charts, actual.charts);
+            for (int i = 0; i < expected.uv.Length; ++i)
+            {
+                Assert.AreEqual(BitConverter.SingleToInt32Bits(expected.uv[i].x), BitConverter.SingleToInt32Bits(actual.uv[i].x), "u of vertex " + i);
+                Assert.AreEqual(BitConverter.SingleToInt32Bits(expected.uv[i].y), BitConverter.SingleToInt32Bits(actual.uv[i].y), "v of vertex " + i);
+            }
+        }
+
+        [Test]
+        public void GoingOnFromAJoinGivesWhatASearchFromTheStartGives([Values(0f, 5f)] float maxChartArea)
+        {
+            // Joined one at a time, every step reads the borders, seams and measures of all charts anew.
+            var settings = new RemeshSettings { maxChartArea = maxChartArea };
+            var expected = PatchSheet(6, 3);
+            int steps = 0;
+            while (UvChartMerge.MergeChartsLimited(expected, settings, CancellationToken.None, new HashSet<int>(), 1, NarrowGate) > 0) ++steps;
+
+            var geometry = PatchSheet(6, 3);
+            Assert.AreEqual(steps, UvChartMerge.MergeCharts(geometry, settings, CancellationToken.None, new HashSet<int>()));
+            Assert.That(steps, Is.InRange(5, 34), "the sheet has seams that are joined and seams that are refused");
+            AssertSameLayout(expected, geometry);
+        }
+
+        [Test]
+        public void ARetryWithFewerJoinsRepeatsTheFirstOnesFound()
+        {
+            var settings = new RemeshSettings();
+            var joins = new List<UvChartMerge.Join>();
+            int all = UvChartMerge.MergeChartsLimited(PatchSheet(6, 3), settings, CancellationToken.None, new HashSet<int>(), int.MaxValue, NarrowGate, joins);
+            Assert.AreEqual(all, joins.Count);
+            int fewer = all / 2;
+
+            var expected = PatchSheet(6, 3);
+            var expectedIds = new HashSet<int>();
+            Assert.AreEqual(fewer, UvChartMerge.MergeChartsLimited(expected, settings, CancellationToken.None, expectedIds, fewer, NarrowGate));
+            var geometry = PatchSheet(6, 3);
+            var ids = new HashSet<int>();
+            Assert.AreEqual(fewer, UvChartMerge.MergeChartsLimited(geometry, settings, CancellationToken.None, ids, fewer, NarrowGate, joins));
+            Assert.AreEqual(all, joins.Count, "what was found once is not searched again");
+            CollectionAssert.AreEquivalent(expectedIds, ids);
+            AssertSameLayout(expected, geometry);
+        }
+
         // ── tangent rebuild ─────────────────────────────────────────────────
 
         [TestCase(1f)]

@@ -223,7 +223,8 @@ namespace SashaRX.MeshLab
         static float PointToTriangleEdges(Vector2 point, Vector2 a, Vector2 b, Vector2 c)
             => Math.Min(PointToSegment(point, a, b), Math.Min(PointToSegment(point, b, c), PointToSegment(point, c, a)));
 
-        static float PointToSegment(Vector2 p, Vector2 a, Vector2 b)
+        /// <summary>The squared distance from a point to a segment.</summary>
+        internal static float PointToSegment(Vector2 p, Vector2 a, Vector2 b)
         {
             Vector2 ab = b - a;
             float lengthSq = Vector2.Dot(ab, ab);

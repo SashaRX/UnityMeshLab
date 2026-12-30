@@ -85,6 +85,22 @@ namespace SashaRX.MeshLab.Tests
             CollectionAssert.AreEqual(a.uv, b.uv);
         }
 
+        [Test]
+        public void CutSelection_TakesTheMostConflictedFaceFirstAndTheLowestOfEquals()
+        {
+            // Faces 1 and 4 conflict with three others each: 1 goes first, which leaves 4 with two, as many as 5 has.
+            var conflicts = new System.Collections.Generic.List<(int a, int b)> { (4, 1), (1, 0), (2, 1), (4, 5), (3, 4), (6, 5) };
+            const int faces = 8;
+            var g = new RemeshNative.Geometry { positions = new Vector3[faces * 3], uv = new Vector2[faces * 3],
+                indices = new int[faces * 3], charts = new int[faces * 3], chartCount = 1, originalChartCount = 1 };
+            for (int i = 0; i < g.indices.Length; ++i) g.indices[i] = i;
+            var cut = UvChartRepair.SplitConflicts(g, conflicts, CancellationToken.None);
+            var charts = new int[faces];
+            for (int f = 0; f < faces; ++f) charts[f] = cut.charts[cut.indices[f * 3]];
+            CollectionAssert.AreEqual(new[] { 0, 1, 0, 0, 2, 3, 0, 0 }, charts, "1, 4 and 5 are cut; the rest stay together.");
+            Assert.AreEqual(4, cut.chartCount);
+        }
+
         static void CheckNativeAvailable()
         {
             try { RemeshNative.CheckAvailable(); }

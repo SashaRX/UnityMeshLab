@@ -138,7 +138,10 @@ own, or the temporary ones of the remesh.
    as a small part, red = dropped as a rod, grey = renderer the capture skips
    (LOD1+, collision, disabled). It is a geometry-only capture (no material or
    texture reads) drawn over the originals with a depth offset; the sidebar
-   shows the triangle counts per class.
+   shows the triangle counts per class. The model is read a few meshes an editor
+   tick and its parts are measured on a worker, once: a moved slider holds the
+   same measures against the new limits and colours the same mesh again, and a
+   change in the Hierarchy reads the model again only where the model changed.
    SkinnedMeshRenderers are baked at their
    current pose (skinning re-evaluated first — in edit mode it can be stale
    and bake every part at its authored origin) and then captured like static
@@ -319,7 +322,11 @@ own, or the temporary ones of the remesh.
    cables can contribute materials, normals, vertex colours and lighting to
    the retained shape even though they were removed from Remesh. In *Keep
    hierarchy*, this includes fully filtered renderers under the source root;
-   donors are rebased into each target node's space. The captured texture
+   donors are rebased into each target node's space, without the faces no ray of
+   that node can reach, so that a part costs its surroundings and not the model
+   (`RemeshBaker.SourceReach`; a bake that asks about the whole model keeps it all:
+   lit, with vertex colours, or with the ground of the occlusion). Which way the
+   faces look is probed once on the whole model. The captured texture
    readbacks are reused. Changing this option requires only another Bake,
    and the cage preview uses the selected donor. Projection reach and backface
    rules still apply; the option does not restore removed geometry to the shape.
@@ -403,8 +410,8 @@ own, or the temporary ones of the remesh.
    vertex colors; turn it off for shaders that ignore the vertex color.
    **Bake mode** selects what lands in the maps: *Materials* transfers the source
    maps; *Lit look* (Beauty in the code) bakes the object as the player sees it — realtime/mixed light
-   with hard ray shadows, the renderer's lightmaps (sampled at its UV2, RGBM/HDR
-   decoded), ambient (flat, trilight or the ambient probe) and reflection probes
+   with hard ray shadows, the renderer's lightmaps (sampled at its UV2, decoded
+   as below), ambient (flat, trilight or the ambient probe) and reflection probes
    (equirectangular readbacks, roughness-lerped) all folded into one lit
    **BaseColor** texture. Baked-only lights are skipped for lightmapped faces, so
    nothing is counted twice; unlightmapped faces get albedo × (direct + ambient) +
@@ -421,23 +428,37 @@ own, or the temporary ones of the remesh.
    canopy or a sibling keep-hierarchy node shadows the source as in the game;
    the Console lists what the snapshot held. Lights honour their culling mask
    per captured renderer layer: a light that does not reach the object's layer
-   neither lights nor shadows it. Reflection probes are blended the way the
+   neither lights nor shadows it. A light's colour temperature and the space its
+   intensity is counted in follow the project's settings, as in the lightmapper
+   (`RemeshBeauty.LightColor`). Reflection probes are blended the way the
    runtime does — weight 1 inside a probe's box, falling to 0 across its blend
    distance, the two highest-importance probes sharing the sample and the
    environment reflection (the custom cubemap, or the reflection Unity
-   generated from the skybox) taking the rest.
+   generated from the skybox) taking the rest; a probe whose box and blend band
+   end short of the model is not read. Each is decoded by its own HDR decode
+   values, which carry its intensity and, on platforms that encode reflections
+   (RGBM, dLDR), undo the encoding.
    Lightmaps are read only for a Beauty bake, right before it runs, and only
    the region each renderer occupies (its lightmap scale/offset rect, one texel
-   of padding); a region above 2048² texels is downsampled to fit, and the
+   of padding); a region above 2048² texels is downsampled to fit. The regions
+   are asked of the GPU together, up to 2048² texels at a time, and awaited
+   without holding the editor. The
    float readbacks are released when the bake ends — the capture itself keeps
    just the texture references, so Materials bakes never touch the lightmaps.
+   In *Keep hierarchy* each part reads its own regions and drops them after its
+   bake, which bounds the memory; with *Bake left-out parts* every part projects
+   from the whole model, so its regions are read once and shared by all parts.
    The saved material becomes the pipeline's unlit shader (**Unlit/Texture** in
    Built-in, **Universal Render Pipeline/Unlit** in URP) with that one map (the other maps
    still export alongside); the 3D preview renders beauty results unlit, exactly
    like the saved material.
-   Bakery setups work through the same path: its HDR colour map decodes directly
-   (8-bit plain output is auto-detected by its pinned alpha and skips Unity's RGBM
-   decode), the separate direction texture is not needed (the colour already is
+   A lightmap is decoded by the active target's Lightmap Encoding, as the game's
+   shaders decode it (`Shaders/RemeshLightmapReadback`): a texture imported as a
+   Lightmap holds it (RGBM, dLDR, or none at High Quality), any other is light as
+   it stands. In a Gamma project the light is turned linear, as the bake counts.
+   Bakery setups work through the same path: a map of it that is imported as a
+   Lightmap is decoded like Unity's, any other (its plain 8-bit output) is taken
+   as it is; the separate direction texture is not needed (the colour already is
    that surface's irradiance), and shadowmask lights contribute through their
    realtime component with the bake's own ray shadows standing in for the mask.
    In directional mode the bake reproduces the game's exact lightmap response —
@@ -464,7 +485,7 @@ own, or the temporary ones of the remesh.
    scene-only sources fall back to a folder picker. A unique output folder
    inside it contains the model, material, prefab and
    BaseColor/Normal/MetallicSmoothness/Occlusion PNGs plus a linear
-   floating-point Emission EXR. After it the tab offers to show the prefab, to place it
+   half-float Emission EXR, left out where nothing of the part emits. After it the tab offers to show the prefab, to place it
    where the original stands in the scene (a replaced source's result takes the
    original's rotation and scale, which its FBX does not hold) and to open LOD Gen, UV2 Transfer or Collision on it.
    **Replace Source FBX…** (**Overwrite FBX** under the column) writes the result over the
@@ -489,7 +510,12 @@ own, or the temporary ones of the remesh.
      material, prefab and maps.
 
 Native work (remesh, simplify, unwrap) and CPU projection run off the main thread.
-Texture snapshots and Unity mesh/asset APIs stay on the main thread.
+Texture snapshots and Unity mesh/asset APIs stay on the main thread, a few ms a
+frame (`RemeshFrameSlice`): the model is read a mesh and a submesh at a time, the
+lightmaps a region at a time, the light around the model a probe's level and a shadow
+caster at a time (`RemeshBeauty.CaptureAsync`). What is worked out of the arrays, the capture itself
+and the arrays of every preview mesh (`RemeshMeshData`), is made on a worker, and the
+main thread only sets them on a `Mesh`.
 
 ## Code layout
 
@@ -500,18 +526,27 @@ Texture snapshots and Unity mesh/asset APIs stay on the main thread.
   (capture → voxel → simplified → unwrapped → baked); the weld is one node in
   root space, keep-hierarchy one node per renderer, and every stage runs the same
   loop. Owns every mesh and preview texture it creates; `ClearFrom(stage)` drops
-  a stage and everything after it; `Key`/`IsStale` drive the "(settings
-  changed)" markers.
+  a stage and everything after it, and a stage that was cancelled or failed is
+  dropped the same way; `Key`/`IsStale` drive the "(settings changed)" markers. A run
+  with an emptied Source field works on the model that was read, and one that has no
+  model to read is refused before anything is dropped.
+- `Editor/Remesh/RemeshSourceWatch.cs` — whether the model still is as it was read, for the
+  tab, which asks at every repaint: the state is read in short steps after a change of the
+  scene and every two seconds while the tab is drawn (`IsStaleBy`). A run does not go by it:
+  `RunUpTo` reads the state itself before it says which stage comes first.
 - `Editor/Remesh/RemeshSource.cs` — `CollectRenderers` (the one filter for both lanes),
-  `Capture` (geometry, materials, textures and lightmap references in a given
-  space; `ReadLightmaps`/`ReleaseLightmaps` around a Beauty bake).
+  `Capture` (`RemeshSource.Capture.cs`: geometry, materials, textures and lightmap
+  references in a given space; `CaptureAsync` is the same read in short steps; what
+  the parts of one read share, a mesh or a texture, is read once through
+  `SharedReads`; `ReadLightmaps`/`ReleaseLightmaps` around a Beauty bake).
 - `Editor/Remesh/RemeshNative.cs` — the P/Invoke bridge and the post-unwrap normal /
   tangent regeneration.
 - `Editor/Remesh/FoilUnwrap.cs` — the foil alternative of the Unwrap stage: turns foil's
   per-corner UVs into the same split-vertex geometry the xatlas path returns;
   `Editor/FoilNative.cs` — the P/Invoke bridge to `meshlab_foil` (`Native~/foil`).
 - `Editor/Remesh/RemeshBaker.cs` — the CPU projection; `Editor/Remesh/RemeshBeauty.cs` — the
-  scene lighting snapshot for Beauty bakes.
+  scene lighting snapshot for Beauty bakes; `Editor/Remesh/RemeshShadowCaster.cs` — a
+  renderer around the model as its shadow rays need it.
 - `Editor/Remesh/RemeshExporter.cs` — the save: maps, materials, meshes, prefab or FBX,
   one path for the weld and for hierarchy nodes.
 - `Editor/Remesh/RemeshPreview.cs` — the 3D / UV / Maps previews.
@@ -578,6 +613,8 @@ worker, with cancellation available while waiting. This leaves the Editor free
 to finish an interactive owner. A waiting cancellation never releases or destroys
 that owner's atlas. Optional merge and public repack calls retain their immediate
 busy rejection. The existing overlap, stretch, padding and cost gates still apply.
+Cancel also ends a pack that is running: its atlas is an `XatlasAtlas`, which asks the
+library to stop and clears the request before the session goes to the next pack.
 
 v1.3 removed the non-functional Thicken flag and renumbered `meshopt_RemeshShell`
 and `meshopt_RemeshSolve`. The bridge keeps its own flag bits (1 = fit source
@@ -618,8 +655,9 @@ scheduling and asynchronous readback waits. GPU performance depends on query cou
 and Editor scheduling; it must be measured against CPU with identical bake inputs.
 
 Material textures are read at their imported dimensions, without the web demo's
-1K rescaling. The readback cache has a 512 MiB limit (HDR emission costs 16 bytes
-per pixel). Source color maps retain sRGB byte precision and are interpolated in
+1K rescaling. The textures of one capture, the weld or one part of a hierarchy, have
+a 512 MiB limit (HDR emission costs 16 bytes per pixel); parts that show the same
+texture share its pixels. Source color maps retain sRGB byte precision and are interpolated in
 linear space; normal/data maps use linear bytes. Emission readback/export uses
 floating point. This does not recover detail already lost to source import
 compression or max-size settings.
@@ -644,13 +682,14 @@ compression or max-size settings.
   occlusion, emission and scalar metallic/smoothness from common property names;
   every such downgrade is logged as a warning. Result materials target Built-in
   and URP; HDRP export is not implemented.
-- Source snapshot and readback run on the main thread.
+- Unity's meshes and textures are read on the main thread, in steps of a few ms; one
+  very large mesh or lightmap region is a step of its own.
 - Cancellation is observed after the current native remesh/unwrap completes,
   and throughout CPU projection. Assembly reload is deferred while the job owns
   native resources. A run goes on behind another tab; its Cancel stands in the strip at
   the bottom of the window. Closing the window or a script reload stops it.
 - UV0 is newly generated; this feature does not generate/transfer lightmap UV2.
-- Output color/normal/material maps use 8-bit PNG; emission is float EXR.
+- Output color/normal/material maps use 8-bit PNG; emission is half-float EXR.
 - A save as a new model creates assets, not a scene replacement. Asset export is not scene Undo;
   use the generated folder as the unit of deletion. A failed export rolls it back.
 - Unity visual QA remains required before release: native and static checks alone

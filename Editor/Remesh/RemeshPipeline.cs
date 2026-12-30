@@ -44,6 +44,7 @@ namespace SashaRX.MeshLab
             public RemeshNative.IndexedMesh voxel, simplified;
             internal RemeshNative.IndexedMesh completeSimplified;
             internal int[] completeSyntheticFaces;
+            internal RemeshSyntheticFaces.Regions completeSyntheticRegions;
             internal TriangleBvh syntheticPickBvh;
             internal int[] syntheticFaces;
             internal bool[] selectedSyntheticFaces;
@@ -66,7 +67,7 @@ namespace SashaRX.MeshLab
 
         readonly List<Node> nodes = new List<Node>();
         readonly string[] keys = new string[4];
-        string preparationKey;
+        string preparationKey, preparedState;   // the settings and the model Prepare read; the model alone
         CancellationTokenSource cancellation;
         int running;
         bool hierarchy;
@@ -114,7 +115,11 @@ namespace SashaRX.MeshLab
         // The previews of one part: the weld itself, or the part of a hierarchy that is looked at (the largest until
         // another is picked, ShowPart). The shapes of the other parts stand on their nodes.
         Mesh sourceMesh, closureMesh, closureRims, trimMaskMesh, syntheticMaskMesh;
+        Node sourceMeshOf, closureMeshAround;   // the part sourceMesh shows, and the one in whose space closureMesh stands
+        Color[] syntheticColors;                // of syntheticMaskMesh's corners
+        RemeshClosurePreview closure;
         Matrix4x4 closureSpace = Matrix4x4.identity;
+        int showRequest;
         Texture2D baseColorPreview;
 
         public IReadOnlyList<Node> Nodes => nodes;
@@ -153,20 +158,22 @@ namespace SashaRX.MeshLab
         public Mesh SourceMesh => sourceMesh;
         internal Mesh ClosureMesh => closureMesh;
         internal Mesh ClosureRims => closureRims;
-        internal int[] ClosurePatchFaces { get; private set; }
-        internal string[] ClosureContourNames { get; private set; }
-        internal Vector3[][] ClosureContourEdges { get; private set; }
-        internal Color[] ClosureContourColors { get; private set; }
-        internal string[] ClosureContourReasons { get; private set; }
+        internal RemeshClosurePreview Closure => closure;
+        internal string[] ClosureContourNames => closure?.contourNames;
+        internal Vector3[][] ClosureContourEdges => closure?.contourEdges;
+        internal Color[] ClosureContourColors => closure?.contourColors;
+        internal string[] ClosureContourReasons => closure?.contourReasons;
         internal string ClosureSummary { get; private set; }
-        internal string ClosureSelectionWarning { get; private set; }
-        internal string ClosureLoopRanges { get; private set; }
-        internal string[] ClosureContourInfo { get; private set; }
+        internal string ClosureSelectionWarning => closure?.selectionWarning;
+        internal string ClosureLoopRanges => closure?.loopRanges;
+        internal string[] ClosureContourInfo => closure?.contourInfo;
         public Mesh VoxelMesh => Primary?.voxelMesh;
         /// <summary>The untrimmed remesh of the primary node with one colour per trim
         /// class (green kept, red back of a sheet, orange rim); null when nothing was trimmed.</summary>
         public Mesh TrimMaskMesh => trimMaskMesh;
         internal Mesh SyntheticMaskMesh => syntheticMaskMesh;
+        /// <summary>Goes up when the lids are painted anew on the same mesh.</summary>
+        internal int SyntheticPaint { get; private set; }
         /// <summary>Any node's capture renders both sides (two-sided materials or the setting).</summary>
         public bool ResultTwoSided => nodes.Exists(n => n.twoSided);
         public Mesh SimplifiedMesh => Primary?.simplifiedMesh;
@@ -176,6 +183,9 @@ namespace SashaRX.MeshLab
         public Texture2D BaseColorPreview => baseColorPreview;
         public float SourceDiagonal => Primary?.source != null ? Primary.source.diagonal : 0f;
         public RemeshSource Source => Primary?.source;
+        /// <summary>The source as the previews project from it. Only looked up, since the tab asks while it draws: the stages and
+        /// <see cref="ShowPart"/> bring the whole model into the space of the part looked at.</summary>
+        internal RemeshSource PreviewSource(bool includeFiltered) => (includeFiltered ? Primary?.unfilteredSource : null) ?? Primary?.source;
         internal RemeshSource ProjectionSource(Node node, bool includeFiltered)
         {
             if (!includeFiltered) return node.source;
@@ -247,9 +257,7 @@ namespace SashaRX.MeshLab
         public static string Key(Stage stage, RemeshSettings s, GameObject source)
         {
             switch (stage) {
-                case Stage.Prepare: return $"{(source ? source.SessionId() : 0)}|{s.lod0Only}|{s.keepHierarchy}|{s.sourceShape}|{s.shell}|" +
-                    $"{s.minPartSize:R}|{s.minRodVoxels:R}|{s.voxelResolution}|{s.hullResolution}|{s.sourceBackfaces}|" +
-                    $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}|{PreparationSourceKey(source, s.lod0Only)}";
+                case Stage.Prepare: return PrepareKey(s, source, SourceState(source, s.lod0Only));
                 case Stage.Remesh: return $"voxel{RemeshNative.VoxelRevision}|{(source ? source.SessionId() : 0)}|{s.voxelResolution}|{s.solve}|{s.shell}|{s.lod0Only}|{s.keepHierarchy}|" +
                     $"{s.sourceShape}|{s.hullResolution}|{s.hullTriangles}|{s.minPartSize:R}|{s.minRodVoxels:R}|{s.voxelResolution}|{s.trimToSource}|{s.sourceBackfaces}|" +
                     $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}";
@@ -262,18 +270,45 @@ namespace SashaRX.MeshLab
             }
         }
 
-        // The root reference alone cannot identify the snapshot: child placement,
-        // mesh assignments and LOD membership can change while that reference stays
-        // the same. Hash capture inputs without reading vertex buffers on every GUI
-        // repaint; dirty mesh assets and their layout/bounds also invalidate capture.
-        static string PreparationSourceKey(GameObject root, bool lod0Only)
+        static string PrepareKey(RemeshSettings s, GameObject source, string sourceState) =>
+            $"{(source ? source.SessionId() : 0)}|{s.lod0Only}|{s.keepHierarchy}|{s.sourceShape}|{s.shell}|" +
+            $"{s.minPartSize:R}|{s.minRodVoxels:R}|{s.voxelResolution}|{s.hullResolution}|{s.sourceBackfaces}|" +
+            $"cap{RemeshPlanarCap.Revision}|{s.planarCap}|{s.planarCapLoops}|{s.planarCapLocalPlanes}|{s.closureMode}|{s.capPlaneTolerance:R}|{s.bridgeCapFallback}|{sourceState}";
+
+        static string SourceState(GameObject root, bool lod0Only)
+        {
+            string state = null;
+            foreach (bool _ in SourceStateSteps(root, lod0Only, found => state = found)) { /* every step at once */ }
+            return state;
+        }
+
+        static async Task<string> ReadSourceState(GameObject root, bool lod0Only, CancellationToken token)
+        {
+            string state = null;
+            var frame = new RemeshFrameSlice();
+            foreach (bool _ in SourceStateSteps(root, lod0Only, found => state = found)) await frame.Rest(token);
+            return state;
+        }
+
+        /// <summary>
+        /// The state of a model as a capture would read it, a LODGroup or a renderer a step, told to <paramref name="done"/>
+        /// at the end. The root reference alone cannot identify the snapshot: child placement, mesh assignments and LOD
+        /// membership can change while that reference stays the same. Vertex buffers are not read: dirty mesh assets and
+        /// their layout/bounds also change the state.
+        /// </summary>
+        internal static IEnumerable<bool> SourceStateSteps(GameObject root, bool lod0Only, Action<string> done)
         {
             var hash = new Hash128();
-            if (!root) return hash.ToString();
+            if (!root) { done(hash.ToString()); yield break; }
             hash.Append(root.name);
             var rootPose = root.transform.localToWorldMatrix;
             hash.Append(ref rootPose);
-            foreach (var renderer in RemeshSource.CollectRenderers(root, lod0Only)) {
+            var renderers = new List<Renderer>();
+            foreach (bool step in RemeshSource.CollectRendererSteps(root, lod0Only, renderers)) yield return step;
+            foreach (var renderer in renderers) {
+                // Gone, or without its mesh, since it was collected: another state than any captured one.
+                var mesh = renderer ? RemeshSource.MeshOf(renderer) : null;
+                if (!mesh) { hash.Append(0); continue; }
                 hash.Append(renderer.SessionId());
                 hash.Append(renderer.name);
                 hash.Append(renderer.gameObject.layer);
@@ -282,13 +317,13 @@ namespace SashaRX.MeshLab
                 var pose = renderer.localToWorldMatrix;
                 hash.Append(ref pose);
                 var skin = renderer as SkinnedMeshRenderer;
-                var mesh = skin ? skin.sharedMesh : renderer.GetComponent<MeshFilter>().sharedMesh;
                 AppendPreparationMesh(ref hash, mesh);
                 if (skin) AppendPreparationPose(ref hash, skin);
                 foreach (var material in renderer.sharedMaterials)
                     AppendPreparationAsset(ref hash, material);
+                yield return true;
             }
-            return hash.ToString();
+            done(hash.ToString());
         }
 
         static void AppendPreparationAsset(ref Hash128 hash, Object asset)
@@ -297,7 +332,7 @@ namespace SashaRX.MeshLab
             hash.Append(asset ? EditorUtility.GetDirtyCount(asset) : 0);
         }
 
-        static void AppendPreparationMesh(ref Hash128 hash, Mesh mesh)
+        internal static void AppendPreparationMesh(ref Hash128 hash, Mesh mesh)
         {
             AppendPreparationAsset(ref hash, mesh);
             hash.Append(mesh.vertexCount);
@@ -313,7 +348,7 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static void AppendPreparationPose(ref Hash128 hash, SkinnedMeshRenderer skin)
+        internal static void AppendPreparationPose(ref Hash128 hash, SkinnedMeshRenderer skin)
         {
             foreach (var bone in skin.bones) {
                 hash.Append(bone ? bone.SessionId() : 0);
@@ -328,6 +363,17 @@ namespace SashaRX.MeshLab
         public bool IsStale(Stage stage, RemeshSettings settings, GameObject source)
             => StageKey(stage) != null && StageKey(stage) != Key(stage, settings, source ? source : CapturedSource);
 
+        /// <summary><see cref="IsStale"/> by a state of the model read before, without going through the model; with null,
+        /// none was read yet, the model counts as unchanged.</summary>
+        internal bool IsStaleBy(string sourceState, Stage stage, RemeshSettings settings, GameObject source)
+            => StageKey(stage) != null && StageKey(stage) != KeyBy(sourceState ?? preparedState, stage, settings, source ? source : CapturedSource);
+
+        static string KeyBy(string sourceState, Stage stage, RemeshSettings settings, GameObject root)
+            => stage == Stage.Prepare ? PrepareKey(settings, root, sourceState) : Key(stage, settings, root);
+
+        /// <summary>The state of the model Prepare read (<see cref="SourceStateSteps"/>); null before it ran.</summary>
+        internal string PreparedState => preparedState;
+
         string StageKey(Stage stage) => stage == Stage.Prepare ? preparationKey : keys[(int)stage];
 
         /// <summary>The first stage that must run so `target` is up to date: a missing
@@ -335,8 +381,17 @@ namespace SashaRX.MeshLab
         /// remesh already captured.</summary>
         public Stage FirstStale(Stage target, RemeshSettings settings, GameObject source)
         {
+            var root = source ? source : CapturedSource;
+            return FirstStaleBy(NeedsState(target) ? SourceState(root, settings.lod0Only) : null, target, settings, root);
+        }
+
+        // The state of the model tells something only where one was captured, for a stage made from it.
+        bool NeedsState(Stage target) => target > Stage.Prepare && preparationKey != null;
+
+        Stage FirstStaleBy(string sourceState, Stage target, RemeshSettings settings, GameObject root)
+        {
             for (var s = Stage.Prepare; s < target; ++s)
-                if (StageKey(s) == null || StageKey(s) != Key(s, settings, source ? source : CapturedSource)) return s;
+                if (StageKey(s) == null || StageKey(s) != KeyBy(sourceState, s, settings, root)) return s;
             return target;
         }
 
@@ -348,50 +403,82 @@ namespace SashaRX.MeshLab
 
         /// <summary>Runs stages from..to on a copy of the settings. Returns false when a
         /// run is already in progress. Errors land in Status and the log.</summary>
-        public async Task<bool> Run(GameObject source, RemeshSettings live, Stage from, Stage to)
+        public Task<bool> Run(GameObject source, RemeshSettings live, Stage from, Stage to) => RunFrom(source, live, from, to);
+
+        /// <summary>Runs `to`, and before it every stage from the first that is missing or out of date
+        /// (<see cref="FirstStale"/>), as <see cref="Run"/> does.</summary>
+        internal Task<bool> RunUpTo(GameObject source, RemeshSettings live, Stage to) => RunFrom(source, live, null, to);
+
+        async Task<bool> RunFrom(GameObject source, RemeshSettings live, Stage? asked, Stage to)
         {
             if (Interlocked.CompareExchange(ref running, 1, 0) != 0) return false;
+            ++showRequest;   // a part still being brought up for a look is of the outputs before this run
             cancellation = new CancellationTokenSource();
             var token = cancellation.Token;
             bool locked = false;
+            var from = asked ?? to;
             FailedStage = null; Failure = null;
             try {
                 live.Validate();
                 if (to >= Stage.Remesh) RemeshNative.CheckAvailable();
                 if (to >= Stage.Unwrap && live.unwrapper == RemeshUnwrapper.Foil) FoilNative.CheckAvailable();
                 var options = JsonUtility.FromJson<RemeshSettings>(JsonUtility.ToJson(live));
-                if (from == Stage.Remesh && (!Has(Stage.Prepare) || IsStale(Stage.Prepare, options, source))) from = Stage.Prepare;
-                ClearFrom(from);
+                // An emptied Source field stands for the model that was read, as long as that one is in the scene.
+                var root = source ? source : CapturedSource;
                 EditorApplication.LockReloadAssemblies(); locked = true;
+                // The results stand while the model is looked over: they go once it is known from which stage on.
+                from = await FirstToRun(asked, to, options, root, token);
+                // Said before anything is dropped: a run that cannot start leaves what the last one made.
+                if (from == Stage.Prepare && !root) throw new InvalidOperationException("Select a model in the Hierarchy first.");
+                ClearFrom(from);
                 for (var stage = from; stage <= to; ++stage) {
                     RunningStage = stage; Changed?.Invoke();
-                    string key = Key(stage, options, source ? source : CapturedSource);
+                    string state = stage == Stage.Prepare ? await ReadSourceState(root, options.lod0Only, token) : null;
+                    string key = KeyBy(state, stage, options, root);
                     switch (stage) {
-                        case Stage.Prepare: await RunPreparation(source, options, token); break;
+                        case Stage.Prepare: await RunPreparation(root, options, token); break;
                         case Stage.Remesh: await RunRemesh(options, token); break;
                         case Stage.Simplify: await RunSimplify(options, token); break;
                         case Stage.Unwrap: await RunUnwrap(options, token); break;
-                        default: await RunBake(source, options, token); break;
+                        default: await RunBake(root, options, token); break;
                     }
-                    if (stage == Stage.Prepare) preparationKey = key; else keys[(int)stage] = key;
+                    if (stage == Stage.Prepare) { preparationKey = key; preparedState = state; } else keys[(int)stage] = key;
                     if (stage == Stage.Bake) Unsaved = true;
                 }
                 return true;
             }
-            catch (OperationCanceledException) { Status = "Cancelled. The original model is as it was."; return false; }
+            catch (OperationCanceledException) { DropStoppedStage(); Status = "Cancelled. The original model is as it was."; return false; }
             catch (Exception e) {
                 FailedStage = RunningStage ?? from; Failure = Status = e.Message;
+                DropStoppedStage();
                 UvtLog.Error(LogPrefix + e); return false;
             }
-            finally {
-                cancellation.Dispose(); cancellation = null;
-                if (locked) EditorApplication.UnlockReloadAssemblies();
-                // A Dispose() that arrived mid-run waited for this point: the stage code
-                // above never sees a cleared node list or a destroyed mesh.
-                if (disposeRequested) { disposeRequested = false; ClearFrom(Stage.Prepare); }
-                RunningStage = null;
-                Interlocked.Exchange(ref running, 0); Changed?.Invoke();
-            }
+            finally { EndRun(locked); }
+        }
+
+        // The stage a run begins with. A remesh is never made from a capture that is missing or out of date.
+        async Task<Stage> FirstToRun(Stage? asked, Stage to, RemeshSettings options, GameObject root, CancellationToken token)
+        {
+            if (asked is Stage named && named != Stage.Remesh) return named;
+            if (!NeedsState(to) || !Has(Stage.Prepare)) return Stage.Prepare;
+            string state = await ReadSourceState(root, options.lod0Only, token);
+            if (asked == null) return FirstStaleBy(state, to, options, root);
+            return IsStaleBy(state, Stage.Prepare, options, root) ? Stage.Prepare : Stage.Remesh;
+        }
+
+        // A stage cancelled or failed halfway has made some of its parts, or half of one: they go, and the stages before it
+        // stay. A run stopped before its first stage has dropped nothing yet, and drops nothing here.
+        void DropStoppedStage() { if (RunningStage is Stage stopped) ClearFrom(stopped); }
+
+        void EndRun(bool locked)
+        {
+            cancellation.Dispose(); cancellation = null;
+            if (locked) EditorApplication.UnlockReloadAssemblies();
+            // A Dispose() that arrived mid-run waited for this point: the stage code
+            // never sees a cleared node list or a destroyed mesh.
+            if (disposeRequested) { disposeRequested = false; ClearFrom(Stage.Prepare); }
+            RunningStage = null;
+            Interlocked.Exchange(ref running, 0); Changed?.Invoke();
         }
 
         void Report(string message) { Status = message; Changed?.Invoke(); }
@@ -403,45 +490,17 @@ namespace SashaRX.MeshLab
             if (!root) throw new InvalidOperationException("Select a model in the Hierarchy first.");
             Report("Reading source geometry and textures…");
             await Task.Yield(); token.ThrowIfCancellationRequested();
-            var renderers = RemeshSource.CollectRenderers(root, options.lod0Only);
+            var renderers = new List<Renderer>();
+            var frame = new RemeshFrameSlice();
+            foreach (bool _ in RemeshSource.CollectRendererSteps(root, options.lod0Only, renderers)) await frame.Rest(token);
+            if (!root) throw new InvalidOperationException("The model was deleted while it was read.");
             if (renderers.Count == 0) throw new InvalidOperationException("The model has no mesh to remesh: every one is switched off, a lower LOD or a collision mesh.");
             hierarchy = options.keepHierarchy;
             ResultName = root.name;
             RootScale = root.transform.lossyScale;
             RootRotation = root.transform.rotation;
-            var rootToWorld = root.transform.localToWorldMatrix;
-            var captures = new List<Node>(); var skipped = new List<RemeshSource.LeftOutMesh>();
-            if (!hierarchy) {
-                captures.Add(new Node { name = root.name, spaceToWorld = rootToWorld,
-                    source = RemeshSource.Capture(Matrix4x4.identity, renderers, asyncTextures: true, captureRoot: root.transform,
-                        leftOut: skipped) });
-            }
-            else {
-                // One node per renderer, each in its own TRS space relative to the root;
-                // children are their own nodes, so nothing is captured twice.
-                for (int i = 0; i < renderers.Count; ++i) {
-                    await Task.Yield();
-                    var renderer = renderers[i];
-                    token.ThrowIfCancellationRequested();
-                    Report($"Reading {renderer.name} ({i + 1}/{renderers.Count})…");
-                    // Build the authored relative placement directly. Cancelling
-                    // world matrices leaks roundoff into an otherwise identity root.
-                    var toRoot = PreviewSpace.LocalToRoot(renderer.transform, root.transform);
-                    var node = new Node { name = renderer.name, localPosition = toRoot.GetColumn(3),
-                        localRotation = toRoot.rotation, localScale = toRoot.lossyScale };
-                    var nodeToRoot = node.LocalToRoot;
-                    node.spaceToWorld = rootToWorld * nodeToRoot;
-                    node.source = RemeshSource.Capture(nodeToRoot.inverse, new[] { renderer }, required: false, asyncTextures: true, captureRoot: root.transform,
-                        leftOut: skipped);
-                    if (node.source == null) {
-                        if (skipped.Count == 0 || skipped[skipped.Count - 1].renderer != renderer) skipped.Add(new RemeshSource.LeftOutMesh(renderer, "no triangles"));
-                        UvtLog.Warn(LogPrefix + renderer.name + ": left out: " + skipped[skipped.Count - 1].reason + ".");
-                        continue;
-                    }
-                    captures.Add(node);
-                }
-                if (captures.Count == 0) throw new InvalidOperationException("Nothing to remesh. " + RemeshSource.LeftOutWords(skipped, renderers.Count));
-            }
+            var skipped = new List<RemeshSource.LeftOutMesh>();
+            var captures = await ReadParts(root, renderers, skipped, token);
             int droppedSmall = 0, droppedThin = 0, droppedMeshes = 0; bool limitsIgnored = false;
             Report("Reading source textures…");
             // Drain submitted GPU reads before cancellation releases the capture.
@@ -524,6 +583,16 @@ namespace SashaRX.MeshLab
                 }, token);
             }
             token.ThrowIfCancellationRequested();
+            Node shown = null;
+            foreach (var node in captures)
+                if (shown == null || node.source.indices.Length > shown.source.indices.Length) shown = node;
+            string name = ResultName; var whole = unfilteredRoot;
+            var view = await Task.Run(() => PartView.Of(name, shown, whole, true, token), token);
+            var holes = await Task.Run(() => RemeshClosurePreview.Of(name, captures, shown, token), token);
+            token.ThrowIfCancellationRequested();
+            ShowClosure(holes, shown);
+            // The largest meshes go to the graphics card a frame each.
+            await Task.Yield(); token.ThrowIfCancellationRequested();
             nodes.AddRange(captures); CapturedSource = root;
             leftOut.AddRange(skipped); SourceMeshes = renderers.Count;
             DroppedSmall = droppedSmall; DroppedThin = droppedThin; DroppedMeshes = droppedMeshes; LimitsIgnored = limitsIgnored;
@@ -531,12 +600,46 @@ namespace SashaRX.MeshLab
             materialNotes = hierarchy ? 0 : -skipped.Count;
             foreach (var node in nodes) materialNotes += node.source.warnings.Length;
             CapturedFbxPath = MeshAssetOperations.ResolveModelFbx(root);
-            foreach (var node in nodes)
-                if (previewNode == null || node.source.indices.Length > previewNode.source.indices.Length) previewNode = node;
-            BuildSourcePreview(); BuildClosurePreview();
+            Show(shown, view);
             ClosureSummary = Count(SourceMeshes - leftOut.Count, "mesh", "meshes") + " read" +
                 (DroppedWords is string dropped ? "; " + dropped + " left out" : "") + ". " + HoleWords();
             Report(ClosureSummary);
+        }
+
+        // The model as its parts: the weld, or one per renderer, each in its own TRS space relative to the root; children are
+        // their own nodes, so nothing is captured twice. What several parts show, a mesh or a texture, is read once.
+        async Task<List<Node>> ReadParts(GameObject root, List<Renderer> renderers, List<RemeshSource.LeftOutMesh> skipped, CancellationToken token)
+        {
+            var captures = new List<Node>();
+            var rootToWorld = root.transform.localToWorldMatrix;
+            using var reads = new RemeshSource.SharedReads();
+            if (!hierarchy) {
+                captures.Add(new Node { name = root.name, spaceToWorld = rootToWorld,
+                    source = await RemeshSource.CaptureAsync(Matrix4x4.identity, renderers, true, root.transform, skipped, reads, token) });
+                return captures;
+            }
+            for (int i = 0; i < renderers.Count; ++i) {
+                await reads.frame.Rest(token);
+                var renderer = renderers[i];
+                if (!renderer) continue;   // deleted while the parts before it were read
+                Report($"Reading {renderer.name} ({i + 1}/{renderers.Count})…");
+                // Build the authored relative placement directly. Cancelling
+                // world matrices leaks roundoff into an otherwise identity root.
+                var toRoot = PreviewSpace.LocalToRoot(renderer.transform, root.transform);
+                var node = new Node { name = renderer.name, localPosition = toRoot.GetColumn(3),
+                    localRotation = toRoot.rotation, localScale = toRoot.lossyScale };
+                var nodeToRoot = node.LocalToRoot;
+                node.spaceToWorld = rootToWorld * nodeToRoot;
+                node.source = await RemeshSource.CaptureAsync(nodeToRoot.inverse, new[] { renderer }, false, root.transform, skipped, reads, token);
+                if (node.source == null) {
+                    if (skipped.Count == 0 || skipped[skipped.Count - 1].renderer != renderer) skipped.Add(new RemeshSource.LeftOutMesh(renderer, RemeshSource.NothingReason));
+                    UvtLog.Warn(LogPrefix + node.name + ": left out: " + skipped[skipped.Count - 1].reason + ".");
+                    continue;
+                }
+                captures.Add(node);
+            }
+            if (captures.Count == 0) throw new InvalidOperationException("Nothing to remesh. " + RemeshSource.LeftOutWords(skipped, renderers.Count));
+            return captures;
         }
 
         async Task RunRemesh(RemeshSettings options, CancellationToken token)
@@ -588,7 +691,7 @@ namespace SashaRX.MeshLab
                     var voxel = RemeshNative.VoxelizeCaptured(supportPositions, supportIndices, options, token, node.name,
                         captured.positions, captured.indices, node.support, ResolutionField(options));
                     if (!options.trimToSource || voxel == null) {
-                        if (voxel != null) RemeshGeometryDiagnostics.Capture(captured, voxel, voxel, options);
+                        if (voxel != null) RemeshGeometryDiagnostics.Capture(captured, voxel, voxel, options, token);
                         return voxel;
                     }
                     // The remesh surface sits within a cell of the source; two cells of reach
@@ -599,7 +702,7 @@ namespace SashaRX.MeshLab
                     float cell = Mathf.Max(extent.x, Mathf.Max(extent.y, extent.z)) / Mathf.Max(1, options.voxelResolution);
                     trim = RemeshTrim.Trim(voxel, supportPositions, supportIndices, cell * 2f, token);
                     node.voxelRaw = voxel; node.trimClasses = trim.classes;
-                    RemeshGeometryDiagnostics.Capture(captured, voxel, trim.mesh, options);
+                    RemeshGeometryDiagnostics.Capture(captured, voxel, trim.mesh, options, token);
                     return trim.mesh;
                 }, token);
                 if (node.voxel == null || node.voxel.TriangleCount == 0) throw new InvalidOperationException($"The remesh came out empty. Raise {ResolutionField(options)}, or lower the size limits in Remesh.");
@@ -619,21 +722,24 @@ namespace SashaRX.MeshLab
                 }
                 sourceTriangles += captured.indices.Length / 3;
                 resultTriangles += node.voxel.TriangleCount;
-                node.voxelMesh = BuildMesh(node.name + "_Voxel", node.voxel.positions, node.voxel.indices, node.voxel.normals, uv: node.voxel.uv, draftUv: node.voxel.draftUv);
+                var preview = await Task.Run(() => RemeshMeshData.Of(node.name + "_Voxel", node.voxel, token), token);
+                node.voxelMesh = preview.ToMesh();
             }
             token.ThrowIfCancellationRequested();
-            if (hierarchy) {
-                var largestCapture = captures[0];
-                foreach (var node in captures)
-                    if (node.voxel.TriangleCount > largestCapture.voxel.TriangleCount) largestCapture = node;
-                var toPreview = largestCapture.LocalToRoot.inverse;
-                largestCapture.unfilteredSource = await Task.Run(() => unfilteredRoot.InSpace(toPreview, largestCapture.source.diagonal), token);
+            Node shown = null;
+            foreach (var node in captures)
+                if (shown == null || node.voxel.TriangleCount > shown.voxel.TriangleCount) shown = node;
+            string name = ResultName; var whole = unfilteredRoot; bool another = shown != sourceMeshOf;
+            var view = await Task.Run(() => PartView.Of(name, shown, whole, another, token), token);
+            // The holes stand in the space of the part they were laid out around; a remesh changes nothing else about them.
+            if (shown != closureMeshAround) {
+                var holes = await Task.Run(() => RemeshClosurePreview.Of(name, captures, shown, token), token);
                 token.ThrowIfCancellationRequested();
+                ShowClosure(holes, shown);
+                await Task.Yield();
             }
-            this.previewNode = null;
-            this.previewNode = Primary;
-            BuildSourcePreview(); BuildClosurePreview();
-            BuildTrimPreview();
+            token.ThrowIfCancellationRequested();
+            Show(shown, view);
             Status = $"Remesh: {PartWords()}{UiNumber.Count(sourceTriangles)} → {UiNumber.Count(resultTriangles)} triangles" +
                 (shape == RemeshShape.BoundingBox ? " (" + Count(resultTriangles / 12, "box", "boxes") + ")" : shape == RemeshShape.Hull ? " (rough hull)" : "") +
                 (trimmedFaces > 0 ? $"; {UiNumber.Count(trimmedFaces)} with no original surface behind them removed" : "") +
@@ -646,47 +752,96 @@ namespace SashaRX.MeshLab
 
         string NoteWords() => materialNotes > 0 ? " " + Count(materialNotes, "note") + " on meshes and materials: see the Console." : "";
 
-        void BuildTrimPreview()
+        // The previews of the part looked at, worked out on a worker; Show makes its meshes of them.
+        sealed class PartView
         {
+            internal RemeshSource whole;                       // the whole source in the part's space, of a hierarchy
+            internal RemeshMeshData source, trimMask, lids;    // null for one that stays, or that the part has none of
+
+            internal static PartView Of(string name, Node node, RemeshSource unfilteredRoot, bool withSource, CancellationToken token)
+            {
+                var view = new PartView { whole = node.unfilteredSource };
+                if (view.whole == null && unfilteredRoot != null)
+                    view.whole = unfilteredRoot.InSpace(node.LocalToRoot.inverse, node.source.diagonal);
+                token.ThrowIfCancellationRequested();
+                if (withSource)
+                    view.source = new RemeshMeshData(name + "_Source", node.source.positions, node.source.indices) {
+                        normals = node.source.normals, tangents = node.source.tangents, uv = node.source.uv,
+                        colors = node.source.hasColors ? node.source.colors : null }.Complete(token);
+                if (node.trimClasses != null) view.trimMask = TrimMask(name + "_TrimMask", node.voxelRaw, node.trimClasses).Complete(token);
+                if (node.syntheticFaces != null) view.lids = LidsOf(name, node.simplified, node.syntheticFaces, node.selectedSyntheticFaces, token);
+                return view;
+            }
+
+            // The untrimmed remesh with one flat colour per face class, so the 3D view can
+            // show what the trim removed and why before the simplifier touches it.
+            static RemeshMeshData TrimMask(string name, RemeshNative.IndexedMesh raw, byte[] classes)
+            {
+                int faces = classes.Length;
+                var positions = new Vector3[faces * 3]; var colors = new Color[faces * 3]; var indices = new int[faces * 3];
+                var kept = new Color(0.45f, 0.8f, 0.45f); var back = new Color(0.9f, 0.25f, 0.25f); var rim = new Color(1f, 0.6f, 0.15f);
+                for (int f = 0; f < faces; ++f) {
+                    var color = classes[f] == RemeshTrim.Kept ? kept : classes[f] == RemeshTrim.Back ? back : rim;
+                    for (int k = 0; k < 3; ++k) {
+                        positions[f * 3 + k] = raw.positions[raw.indices[f * 3 + k]];
+                        colors[f * 3 + k] = color; indices[f * 3 + k] = f * 3 + k;
+                    }
+                }
+                return new RemeshMeshData(name, positions, indices) { colors = colors };
+            }
+        }
+
+        static RemeshMeshData LidsOf(string name, RemeshNative.IndexedMesh mesh, int[] faces, bool[] picked, CancellationToken token) =>
+            RemeshSyntheticFaces.Preview(name + "_SyntheticFaces", mesh, faces, picked).Complete(token);
+
+        void Show(Node node, PartView view)
+        {
+            // Only the part looked at keeps the whole source in its space: one for each would multiply it by the parts.
+            foreach (var other in nodes) if (other != node) other.unfilteredSource = null;
+            node.unfilteredSource = view.whole;
+            previewNode = node;
+            if (view.source != null) {
+                if (sourceMesh) Object.DestroyImmediate(sourceMesh);
+                sourceMesh = view.source.ToMesh(); sourceMeshOf = node;
+            }
             if (trimMaskMesh) Object.DestroyImmediate(trimMaskMesh);
-            var primary = Primary;
-            trimMaskMesh = primary?.trimClasses != null ? BuildTrimMask(ResultName + "_TrimMask", primary.voxelRaw, primary.trimClasses) : null;
+            trimMaskMesh = view.trimMask?.ToMesh();
+            ShowLids(view.lids);
+        }
+
+        void ShowLids(RemeshMeshData lids)
+        {
+            if (syntheticMaskMesh) Object.DestroyImmediate(syntheticMaskMesh);
+            syntheticMaskMesh = lids?.ToMesh(); syntheticColors = lids?.colors;
         }
 
         /// <summary>
         /// Looks at another part of a hierarchy: its maps, its UVs, what trimming and closing holes did to it. The shapes
-        /// of all the parts are shown whichever is picked.
+        /// of all the parts are shown whichever is picked. Of several asked for at once the last one is shown.
         /// </summary>
         internal async Task ShowPart(Node node)
         {
-            var previous = Primary;
-            if (IsRunning || !hierarchy || node == null || node == previous || !nodes.Contains(node)) return;
-            if (unfilteredRoot != null && node.unfilteredSource == null) {
-                var whole = unfilteredRoot; var toNode = node.LocalToRoot.inverse; float size = node.source.diagonal;
-                var donor = await Task.Run(() => whole.InSpace(toNode, size), CancellationToken.None);
-                // A run started or the capture was dropped meanwhile: the part is no longer there to look at.
-                if (IsRunning || !nodes.Contains(node)) return;
-                node.unfilteredSource = donor;
-            }
-            // Only the part looked at keeps the whole source in its space: one for each would multiply it by the parts.
-            if (previous != null) previous.unfilteredSource = null;
-            previewNode = node;
-            BuildSourcePreview(); BuildTrimPreview();
+            int request = ++showRequest;
+            if (IsRunning || !hierarchy || node == null || node == Primary || !nodes.Contains(node)) return;
+            string name = ResultName; var whole = unfilteredRoot;
+            var view = await Task.Run(() => PartView.Of(name, node, whole, true, CancellationToken.None), CancellationToken.None);
+            // Another part was asked for, a run started or the capture was dropped meanwhile: this one is no longer to be looked at.
+            if (request != showRequest || IsRunning || !nodes.Contains(node)) return;
+            Show(node, view);
             if (baseColorPreview) Object.DestroyImmediate(baseColorPreview);
             baseColorPreview = BaseColorOf(node);
-            RebuildSyntheticPreview();
+            Changed?.Invoke();
         }
 
         static Texture2D BaseColorOf(Node node) =>
             node?.maps == null ? null : TextureAssets.FromPixels(node.maps.color, node.maps.size, node.maps.size, linear: false);
 
-        void BuildSourcePreview()
+        void ShowClosure(RemeshClosurePreview holes, Node around)
         {
-            if (sourceMesh) Object.DestroyImmediate(sourceMesh);
-            var primary = Primary;
-            sourceMesh = BuildMesh(ResultName + "_Source", primary.source.positions, primary.source.indices,
-                primary.source.normals, primary.source.hasColors ? primary.source.colors : null, primary.source.uv);
-            sourceMesh.tangents = primary.source.tangents;
+            if (closureMesh) Object.DestroyImmediate(closureMesh);
+            if (closureRims) Object.DestroyImmediate(closureRims);
+            closureMesh = holes.surface.ToMesh(); closureRims = holes.RimsToMesh();
+            closure = holes; closureMeshAround = around; closureSpace = PlaceOf(around);
         }
 
         // What became of the holes: "5 holes: 4 closed, 1 still open (see the Holes view)." Never a count of open edges
@@ -708,95 +863,11 @@ namespace SashaRX.MeshLab
             return Count(holes, "hole") + ": " + (closed == holes ? "all closed." : $"{UiNumber.Count(closed)} closed, {UiNumber.Count(holes - closed)} still open (see the Holes view).");
         }
 
-        void BuildClosurePreview()
-        {
-            if (closureMesh) Object.DestroyImmediate(closureMesh);
-            if (closureRims) Object.DestroyImmediate(closureRims);
-            var positions = new List<Vector3>(); var colors = new List<Color>(); var indices = new List<int>();
-            var patchFaces = new List<int>();
-            var rims = new List<Vector3>(); var rimIndices = new List<int>();
-            var rimColors = new List<Color>();
-            var contourNames = new List<string> { "All holes" };
-            var contourEdges = new List<Vector3[]>();
-            var contourColors = new List<Color>(); var contourReasons = new List<string>();
-            var contourInfo = new List<string>();
-            var selectionWarnings = new List<string>(); var loopRanges = new List<string>();
-            var toPrimary = Primary.LocalToRoot.inverse;
-            closureSpace = PlaceOf(Primary);
-            foreach (var node in nodes) {
-                var support = node.support;
-                if (support != null) {
-                    loopRanges.Add(node.name + (support.loops == 0 ? ": no holes" : $": 0..{support.loops - 1}"));
-                    if (support.selectionWarning != null) selectionWarnings.Add(node.name + ": " + support.selectionWarning);
-                }
-                var p = support?.positions ?? node.source.positions;
-                var ix = support?.indices ?? node.source.indices;
-                var matrix = toPrimary * node.LocalToRoot;
-                for (int f = 0; f < ix.Length / 3; ++f) {
-                    int patch = support?.facePatches == null ? 0 : support.facePatches[f];
-                    if (patch != 0) patchFaces.Add(indices.Count / 3);
-                    var color = patch == 0 ? new Color(.35f, .4f, .45f) :
-                        patch % 2 == 1 ? ViewportHighlight.Cap : ViewportHighlight.Closure;
-                    for (int k = 0; k < 3; ++k) {
-                        indices.Add(positions.Count); positions.Add(matrix.MultiplyPoint3x4(p[ix[f * 3 + k]])); colors.Add(color);
-                    }
-                }
-                if (support?.boundaryLoops == null) continue;
-                for (int loopId = 0; loopId < support.boundaryLoops.Length; ++loopId) {
-                    var loop = support.boundaryLoops[loopId]; var pairs = new Vector3[loop.Length * 2];
-                    bool refused = support.loopFailures.TryGetValue(loopId, out string reason);
-                    bool bridged = support.bridgePartners.TryGetValue(loopId,out int partner);
-                    bool fallback = support.bridgeCapFallbacks.TryGetValue(loopId, out string bridgeFailure);
-                    contourInfo.Add(bridged ? $"Holes {loopId} and {partner} joined: " + support.bridgeSearch[loopId] :
-                        fallback ? "Given a lid of its own, since joining failed: " + bridgeFailure : null);
-                    var rimColor = refused ? ViewportHighlight.Refused : ViewportHighlight.Hole;
-                    for (int k = 0; k < loop.Length; ++k) {
-                        pairs[k * 2] = matrix.MultiplyPoint3x4(p[loop[k]]);
-                        pairs[k * 2 + 1] = matrix.MultiplyPoint3x4(p[loop[(k + 1) % loop.Length]]);
-                        rimIndices.Add(rims.Count); rims.Add(pairs[k * 2]);
-                        rimIndices.Add(rims.Count); rims.Add(pairs[k * 2 + 1]);
-                        rimColors.Add(rimColor); rimColors.Add(rimColor);
-                    }
-                    string state = refused ? ", not closed" : bridged ? $", joined to hole {partner}" : fallback ? ", lid of its own" : "";
-                    contourNames.Add($"{node.name} / hole {loopId} ({loop.Length} edges){state}"); contourEdges.Add(pairs);
-                    contourColors.Add(rimColor); contourReasons.Add(reason);
-                }
-            }
-            closureMesh = BuildMesh(ResultName + "_Closure", positions.ToArray(), indices.ToArray(), null, colors.ToArray());
-            ClosurePatchFaces = patchFaces.ToArray();
-            closureRims = new Mesh { name = ResultName + "_ClosureRims", hideFlags = HideFlags.HideAndDontSave,
-                indexFormat = rims.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
-            closureRims.SetVertices(rims); closureRims.SetIndices(rimIndices, MeshTopology.Lines, 0); closureRims.RecalculateBounds();
-            closureRims.SetColors(rimColors);
-            ClosureContourNames = contourNames.ToArray(); ClosureContourEdges = contourEdges.ToArray();
-            ClosureContourColors = contourColors.ToArray(); ClosureContourReasons = contourReasons.ToArray();
-            ClosureContourInfo = contourInfo.ToArray();
-            ClosureSelectionWarning = selectionWarnings.Count == 0 ? null : string.Join("\n", selectionWarnings);
-            ClosureLoopRanges = loopRanges.Count == 0 ? null : string.Join("; ", loopRanges);
-        }
-
         static int CountTrue(bool[] mask)
         {
             int n = 0;
             foreach (bool b in mask) { if (b) ++n; }
             return n;
-        }
-
-        // The untrimmed remesh with one flat colour per face class, so the 3D view can
-        // show what the trim removed and why before the simplifier touches it.
-        static Mesh BuildTrimMask(string name, RemeshNative.IndexedMesh raw, byte[] classes)
-        {
-            int faces = classes.Length;
-            var positions = new Vector3[faces * 3]; var colors = new Color[faces * 3]; var indices = new int[faces * 3];
-            var kept = new Color(0.45f, 0.8f, 0.45f); var back = new Color(0.9f, 0.25f, 0.25f); var rim = new Color(1f, 0.6f, 0.15f);
-            for (int f = 0; f < faces; ++f) {
-                var color = classes[f] == RemeshTrim.Kept ? kept : classes[f] == RemeshTrim.Back ? back : rim;
-                for (int k = 0; k < 3; ++k) {
-                    positions[f * 3 + k] = raw.positions[raw.indices[f * 3 + k]];
-                    colors[f * 3 + k] = color; indices[f * 3 + k] = f * 3 + k;
-                }
-            }
-            return BuildMesh(name, positions, indices, null, colors);
         }
 
         // The Hull shape: a coarse voxelization without surface fitting (blocky by
@@ -853,85 +924,132 @@ namespace SashaRX.MeshLab
                     node.simplified.indices,node.voxel.positions,node.voxel.indices,node.voxelSyntheticFaces,token),token);
                 node.selectedSyntheticFaces = node.syntheticFaces != null ? new bool[node.simplified.TriangleCount] : null;
                 node.completeSyntheticFaces = node.syntheticFaces;
-                node.syntheticRegions = node.syntheticFaces != null ? await Task.Run(() => RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld),token) : null;
+                node.syntheticRegions = node.completeSyntheticRegions = node.syntheticFaces != null ? await Task.Run(() => RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld),token) : null;
                 if (node.syntheticRegions != null) UvtLog.Info(UvtLog.Category.RemeshDiag,
                     $"[{node.name}] Closure mask projected from remesh: {node.syntheticRegions.faces.Count} connected regions; areas measured in square metres of the scene. Mixed regions require manual inspection.");
                 node.syntheticPickBvh = node.syntheticFaces != null ? await Task.Run(() => new TriangleBvh(node.simplified.positions, node.simplified.indices), token) : null;
                 before += node.voxel.TriangleCount; after += node.simplified.TriangleCount;
-                BuildSimplifiedPreview(node);
+                var preview = await Task.Run(() => RemeshMeshData.Of(node.name + "_Simplified", node.simplified, token), token);
+                ShowSimplified(node, preview);
             }
+            var shown = Primary; string name = ResultName;
+            var lids = shown.syntheticFaces == null ? null : await Task.Run(() =>
+                LidsOf(name, shown.simplified, shown.syntheticFaces, shown.selectedSyntheticFaces, token), token);
             token.ThrowIfCancellationRequested();
-            RebuildSyntheticPreview();
+            ShowLids(lids);
             Status = $"Simplify: {PartWords()}{UiNumber.Count(before)} → {UiNumber.Count(after)} triangles.";
         }
 
         public float SimplifyError => Primary?.simplifyError ?? 0f;
 
-        internal void RebuildSyntheticPreview()
+        /// <summary>Paints the lids of the part looked at as they are picked now. The mesh stays: a pick changes colours only.</summary>
+        internal void PaintPickedLids()
         {
-            if (syntheticMaskMesh) Object.DestroyImmediate(syntheticMaskMesh);
-            syntheticMaskMesh = Primary?.syntheticFaces != null ? RemeshSyntheticFaces.Preview(ResultName + "_SyntheticFaces",
-                Primary.simplified, Primary.syntheticFaces, Primary.selectedSyntheticFaces) : null;
+            var node = Primary;
+            if (node?.syntheticFaces == null || !syntheticMaskMesh) return;
+            RemeshSyntheticFaces.Paint(syntheticColors, node.syntheticFaces, node.selectedSyntheticFaces);
+            syntheticMaskMesh.colors = syntheticColors;
+            ++SyntheticPaint;
             Changed?.Invoke();
         }
 
-        internal void RemoveSelectedSyntheticFaces()
+        // What a part becomes when lids go or come back, worked out beside it.
+        sealed class LidEdit
         {
-            if (IsRunning || !Has(Stage.Simplify)) return;
-            if (!nodes.Exists(node => node.selectedSyntheticFaces != null && Array.Exists(node.selectedSyntheticFaces, value => value))) return;
-            // Validate every node before replacing any stage output.
-            var replacements = new List<RemeshNative.IndexedMesh>();
-            foreach (var node in nodes) {
-                if (node.selectedSyntheticFaces != null) {
-                    for (int f = 0; f < node.selectedSyntheticFaces.Length; ++f) {
-                        if (node.selectedSyntheticFaces[f] && node.syntheticFaces[f] == 0)
-                            throw new InvalidOperationException("Only lids can be removed here, not the model's own surface.");
+            internal Node node;
+            internal RemeshNative.IndexedMesh simplified;
+            internal int[] syntheticFaces;
+            internal RemeshSyntheticFaces.Regions regions;
+            internal RemeshMeshData preview;   // null where the simplified mesh stays
+        }
+
+        /// <summary>Takes the picked lids out of every part. The lids are worked out on a worker and the parts change in one step
+        /// after it, so a refusal, thrown here, or a cancel leaves them as they were. False when nothing was changed.</summary>
+        internal Task<bool> RemoveSelectedSyntheticFaces() => !nodes.Exists(HasPick) ? Task.FromResult(false) :
+            EditLids("Removing the picked lids…", "The picked lids are removed. Run Unwrap and Bake again. They can be put back until Simplify runs again.", WithoutPicked);
+
+        /// <summary>Puts the removed lids back into every part, as <see cref="RemoveSelectedSyntheticFaces"/> takes them out.</summary>
+        internal Task<bool> RestoreSyntheticFaces() => EditLids("Putting the lids back…", "The lids are back. Run Unwrap and Bake again.", WithAllLids);
+
+        static bool HasPick(Node node) => node.selectedSyntheticFaces != null && Array.Exists(node.selectedSyntheticFaces, face => face);
+
+        static LidEdit WithoutPicked(Node node, CancellationToken token)
+        {
+            if (!HasPick(node)) return null;
+            var picked = node.selectedSyntheticFaces; var kept = new List<int>();
+            for (int f = 0; f < picked.Length; ++f) {
+                if (!picked[f]) kept.Add(node.syntheticFaces[f]);
+                else if (node.syntheticFaces[f] == 0) throw new InvalidOperationException("Only lids can be removed here, not the model's own surface.");
+            }
+            var simplified = RemeshSyntheticFaces.Remove(node.simplified, picked);
+            token.ThrowIfCancellationRequested();
+            var faces = kept.ToArray();
+            return new LidEdit { node = node, simplified = simplified, syntheticFaces = faces,
+                regions = RemeshSyntheticFaces.Group(simplified, faces, node.spaceToWorld), preview = SimplifiedPreview(node, simplified, token) };
+        }
+
+        static LidEdit WithAllLids(Node node, CancellationToken token)
+        {
+            var faces = node.completeSyntheticFaces;
+            return new LidEdit { node = node, simplified = node.completeSimplified, syntheticFaces = faces,
+                regions = node.completeSyntheticRegions ?? (faces != null ? RemeshSyntheticFaces.Group(node.completeSimplified, faces, node.spaceToWorld) : null),
+                preview = SimplifiedPreview(node, node.completeSimplified, token) };
+        }
+
+        static RemeshMeshData SimplifiedPreview(Node node, RemeshNative.IndexedMesh simplified, CancellationToken token) =>
+            ReferenceEquals(node.simplifiedMeshOf, simplified) ? null : RemeshMeshData.Of(node.name + "_Simplified", simplified, token);
+
+        // A change of the lids is a run of its own: no stage starts and no part is brought up while its worker reads the parts.
+        async Task<bool> EditLids(string doing, string done, Func<Node, CancellationToken, LidEdit> edit)
+        {
+            if (!Has(Stage.Simplify) || Interlocked.CompareExchange(ref running, 1, 0) != 0) return false;
+            ++showRequest;
+            cancellation = new CancellationTokenSource();
+            var token = cancellation.Token;
+            bool locked = false;
+            try {
+                EditorApplication.LockReloadAssemblies(); locked = true;
+                RunningStage = Stage.Simplify; Report(doing);
+                var shown = Primary; string name = ResultName;
+                var (edits, lids) = await Task.Run(() => {
+                    var parts = new List<LidEdit>(); RemeshMeshData ofShown = null;
+                    foreach (var node in nodes) {
+                        token.ThrowIfCancellationRequested();
+                        var part = edit(node, token);
+                        if (part == null) continue;
+                        parts.Add(part);
+                        if (node == shown && part.syntheticFaces != null)
+                            ofShown = LidsOf(name, part.simplified, part.syntheticFaces, new bool[part.syntheticFaces.Length], token);
                     }
-                }
-                replacements.Add(node.selectedSyntheticFaces != null && Array.Exists(node.selectedSyntheticFaces, value => value)
-                    ? RemeshSyntheticFaces.Remove(node.simplified, node.selectedSyntheticFaces) : node.simplified);
+                    return (parts, ofShown);
+                }, token);
+                token.ThrowIfCancellationRequested();
+                ClearFrom(Stage.Unwrap);
+                foreach (var part in edits) Take(part);
+                if (lids != null) ShowLids(lids);
+                Status = done;
+                return true;
             }
-            ClearFrom(Stage.Unwrap);
-            for (int i = 0; i < nodes.Count; ++i) {
-                var node = nodes[i]; var previous = node.simplified;
-                node.simplified = replacements[i];
-                if (ReferenceEquals(previous, node.simplified)) continue;
-                var kept = new List<int>();
-                for (int f = 0; f < node.syntheticFaces.Length; ++f) if (!node.selectedSyntheticFaces[f]) kept.Add(node.syntheticFaces[f]);
-                node.syntheticFaces = kept.ToArray(); node.selectedSyntheticFaces = new bool[kept.Count];
-                node.syntheticPickBvh = null;
-                node.syntheticRegions = RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld);
-            }
-            Status = "The picked lids are removed. Run Unwrap and Bake again. They can be put back until Simplify runs again.";
-            RebuildSimplifiedPreview();
+            catch (OperationCanceledException) { Status = "Cancelled. The lids are as they were."; return false; }
+            catch (Exception e) { Status = e.Message; throw; }
+            finally { EndRun(locked); }
         }
 
-        internal void RestoreSyntheticFaces()
+        static void Take(LidEdit edit)
         {
-            if (IsRunning || !Has(Stage.Simplify)) return;
-            ClearFrom(Stage.Unwrap);
-            foreach (var node in nodes) {
-                node.simplified = node.completeSimplified;
-                node.syntheticFaces = node.completeSyntheticFaces;
-                node.syntheticPickBvh = null;
-                node.selectedSyntheticFaces = node.syntheticFaces != null ? new bool[node.syntheticFaces.Length] : null;
-                node.syntheticRegions = node.syntheticFaces != null ? RemeshSyntheticFaces.Group(node.simplified,node.syntheticFaces,node.spaceToWorld) : null;
-            }
-            Status = "The lids are back. Run Unwrap and Bake again."; RebuildSimplifiedPreview();
+            var node = edit.node;
+            // The tree to pick on is of the simplified mesh: the tab makes one for a new mesh.
+            if (!ReferenceEquals(node.simplified, edit.simplified)) node.syntheticPickBvh = null;
+            node.simplified = edit.simplified;
+            node.syntheticFaces = edit.syntheticFaces; node.syntheticRegions = edit.regions;
+            node.selectedSyntheticFaces = edit.syntheticFaces != null ? new bool[edit.syntheticFaces.Length] : null;
+            if (edit.preview != null) ShowSimplified(node, edit.preview);
         }
 
-        void RebuildSimplifiedPreview()
+        static void ShowSimplified(Node node, RemeshMeshData preview)
         {
-            foreach (var node in nodes) BuildSimplifiedPreview(node);
-            RebuildSyntheticPreview();
-        }
-
-        static void BuildSimplifiedPreview(Node node)
-        {
-            if (node.simplifiedMesh && ReferenceEquals(node.simplifiedMeshOf, node.simplified)) return;
             if (node.simplifiedMesh) Object.DestroyImmediate(node.simplifiedMesh);
-            node.simplifiedMesh = BuildMesh(node.name + "_Simplified", node.simplified.positions, node.simplified.indices,
-                node.simplified.normals, uv: node.simplified.uv, draftUv: node.simplified.draftUv);
+            node.simplifiedMesh = preview.ToMesh();
             node.simplifiedMeshOf = node.simplified;
         }
 
@@ -988,15 +1106,40 @@ namespace SashaRX.MeshLab
         {
             if (!Has(Stage.Unwrap)) throw new InvalidOperationException("Run the UV stage first.");
             // The beauty environment reads scene state (lights, probes, view), so it is
-            // captured once on the main thread before the workers start and re-based
+            // captured once, a few ms a frame, before the workers start and re-based
             // into each node's capture space.
             RemeshBeauty beauty = null;
             if (options.bakeMode == RemeshBakeMode.Beauty) {
                 Report("Capturing scene lighting…");
                 if (!root) throw new InvalidOperationException("The original model is no longer in the scene, and a lit bake reads the light around it. Select it again and run all stages.");
-                beauty = new RemeshBeauty(root, SourceDiagonal);
+                beauty = await RemeshBeauty.CaptureAsync(root, SourceDiagonal, token);
                 if (!string.IsNullOrEmpty(beauty.occluderSummary)) UvtLog.Info("[Remesh] Beauty shadows also test " + beauty.occluderSummary + ".");
             }
+            // With the left-out parts every part bakes from the whole model, whose lightmap regions are read once for all of them.
+            var whole = beauty != null && options.bakeFilteredParts ? unfilteredRoot : null;
+            try {
+                if (whole != null) { Report("Reading lightmaps…"); await whole.ReadLightmapsAsync(token); }
+                await BakeParts(beauty, whole, options, token);
+            }
+            finally { whole?.ReleaseLightmaps(); }
+        }
+
+        // The whole model as one part bakes from it: what its rays can meet, in its space. The trees of a bake are built over its
+        // donor, and over the whole model they would cost each part what the model costs.
+        internal static RemeshSource BakeDonor(Node node, RemeshSource whole, int winding, float reach)
+        {
+            var toRoot = node.LocalToRoot;
+            var (low, high) = MeshGeometry.FaceBounds(node.geometry.positions, node.geometry.indices);
+            var grown = new Bounds((low + high) * .5f, high - low + Vector3.one * (reach * 2f));
+            var donor = whole.Near(MeshGeometry.TransformBounds(grown, toRoot)).InSpace(toRoot.inverse, node.source.diagonal);
+            donor.wholeWinding = winding;
+            return donor;
+        }
+
+        async Task BakeParts(RemeshBeauty beauty, RemeshSource lightmapsOf, RemeshSettings options, CancellationToken token)
+        {
+            var whole = options.bakeFilteredParts ? unfilteredRoot : null;
+            int? winding = null;
             long sourceTriangles = 0, targetTriangles = 0, misses = 0, covered = 0, empty = 0, partialMisses = 0;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             for (int i = 0; i < nodes.Count; ++i) {
@@ -1005,13 +1148,18 @@ namespace SashaRX.MeshLab
                 Report(hierarchy ? $"Baking {node.name} ({i + 1}/{nodes.Count})…"
                     : beauty != null ? "Baking the lit look of the original…" : "Baking the original's materials…");
                 var nodeBeauty = beauty?.ForSpace(node.spaceToWorld, node.source.diagonal);
-                var source = options.bakeFilteredParts
-                    ? await Task.Run(() => ProjectionSource(node, true), token) : node.source;
+                float reach = whole != null ? RemeshBaker.SourceReach(node.source.diagonal, options, beauty != null) : float.PositiveInfinity;
+                bool near = !float.IsPositiveInfinity(reach);
+                if (near) winding ??= await Task.Run(() => RemeshBaker.ProbeWinding(whole, options.sourceBackfaces), token);
+                var source = near ? await Task.Run(() => BakeDonor(node, whole, winding.Value, reach), token) :
+                    options.bakeFilteredParts ? await Task.Run(() => ProjectionSource(node, true), token) : node.source;
+                int donorTriangles = (near ? whole : source).indices.Length / 3;
                 var target = node.geometry; var frame = node.tangents;
                 // The lightmap regions this node's faces use are read now, on the main
                 // thread, and dropped again after the bake — they are float readbacks
                 // and only Beauty needs them.
-                if (nodeBeauty != null) { Report($"Reading lightmaps for {node.name}…"); source.ReadLightmaps(); }
+                if (lightmapsOf != null) source.lightmaps = lightmapsOf.lightmaps;
+                else if (nodeBeauty != null) { Report($"Reading lightmaps for {node.name}…"); await source.ReadLightmapsAsync(token); }
                 try {
                     // GPU: the band loop is driven from here (main thread) so the compute
                     // dispatches are legal; CPU: the whole bake on a worker.
@@ -1022,10 +1170,10 @@ namespace SashaRX.MeshLab
                 finally { source.ReleaseLightmaps(); }
                 // A re-bake without the transfer must not keep the previous colors.
                 VertexChannels.SetColors(node.mesh, node.maps.vertexColors);
-                sourceTriangles += source.indices.Length / 3; targetTriangles += target.indices.Length / 3;
+                sourceTriangles += donorTriangles; targetTriangles += target.indices.Length / 3;
                 misses += node.maps.misses; covered += node.maps.covered; empty += node.maps.empty;
                 partialMisses += node.maps.partialMisses;
-                LogDiagnostics(node, source, options.sourceShape);
+                LogDiagnostics(node, source.diagonal, donorTriangles, options.sourceShape);
                 if (node.support?.addedFaces > 0) UvtLog.Info(LogPrefix + node.name + $": Cap-associated bake texels {node.maps.capCovered}, " +
                     $"missed {node.maps.capMisses}, partially projected {node.maps.capPartialMisses}. Original donors only; nearest-support face classification.");
             }
@@ -1047,9 +1195,9 @@ namespace SashaRX.MeshLab
 
         // Bake health (RemeshDiag log category): BakeHealth judges the counters the bake
         // collected and the source/target scale; the pipeline only hands it the node.
-        static void LogDiagnostics(Node node, RemeshSource source, RemeshShape shape)
+        static void LogDiagnostics(Node node, float sourceDiagonal, int sourceTriangles, RemeshShape shape)
         {
-            BakeHealth.Log(BakeHealth.Build(node.name, node.maps, source.diagonal, source.indices.Length / 3,
+            BakeHealth.Log(BakeHealth.Build(node.name, node.maps, sourceDiagonal, sourceTriangles,
                 node.geometry.positions, node.geometry.indices.Length / 3, shape));
         }
 
@@ -1085,18 +1233,8 @@ namespace SashaRX.MeshLab
             return mesh;
         }
 
-        internal static Mesh BuildMesh(string name, Vector3[] positions, int[] indices, Vector3[] normals = null, Color[] colors = null, Vector2[] uv = null, bool draftUv = false)
-        {
-            var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32, hideFlags = HideFlags.HideAndDontSave };
-            mesh.vertices = positions; mesh.triangles = indices;
-            mesh.normals = MeshGeometry.NormalsOrFallback(positions, indices, normals);
-            if (uv == null || uv.Length != positions.Length) MeshUvState.SetGeneratedUv(mesh, MeshGeometry.NormalizedXYUv(positions));
-            else if (draftUv) MeshUvState.SetGeneratedUv(mesh, uv);
-            else mesh.uv = uv;
-            if (colors != null) mesh.colors = colors;
-            mesh.RecalculateBounds();
-            return mesh;
-        }
+        internal static Mesh BuildMesh(string name, Vector3[] positions, int[] indices, Vector3[] normals = null, Color[] colors = null, Vector2[] uv = null, bool draftUv = false) =>
+            new RemeshMeshData(name, positions, indices) { normals = normals, colors = colors, uv = uv, draftUv = draftUv }.Complete(CancellationToken.None).ToMesh();
 
         /// <summary>Drops the output of `stage` and every stage after it.</summary>
         public void ClearFrom(Stage stage)
@@ -1119,13 +1257,13 @@ namespace SashaRX.MeshLab
             }
             if (stage <= Stage.Simplify) {
                 if (syntheticMaskMesh) Object.DestroyImmediate(syntheticMaskMesh);
-                syntheticMaskMesh = null;
+                syntheticMaskMesh = null; syntheticColors = null;
                 keys[(int)Stage.Simplify] = null;
                 foreach (var node in nodes) {
                     if (node.simplifiedMesh) Object.DestroyImmediate(node.simplifiedMesh);
                     node.simplifiedMesh = null; node.simplifiedMeshOf = null;
                     node.simplified = node.completeSimplified = null; node.syntheticFaces = node.completeSyntheticFaces = null; node.syntheticPickBvh = null;
-                    node.syntheticRegions = null;
+                    node.syntheticRegions = node.completeSyntheticRegions = null;
                     node.selectedSyntheticFaces = null; node.simplifyError = 0;
                 }
             }
@@ -1142,11 +1280,8 @@ namespace SashaRX.MeshLab
                 if (sourceMesh) Object.DestroyImmediate(sourceMesh);
                 if (closureMesh) Object.DestroyImmediate(closureMesh);
                 if (closureRims) Object.DestroyImmediate(closureRims);
-                sourceMesh = closureMesh = closureRims = null; preparationKey = null; ClosureSummary = null;
-                ClosureSelectionWarning = null; ClosureLoopRanges = null;
-                ClosureContourInfo = null;
-                ClosureContourNames = null; ClosureContourEdges = null;
-                ClosureContourColors = null; ClosureContourReasons = null;
+                sourceMesh = closureMesh = closureRims = null; sourceMeshOf = closureMeshAround = null; closure = null;
+                preparationKey = preparedState = null; ClosureSummary = null;
                 leftOut.Clear(); SourceMeshes = DroppedSmall = DroppedThin = DroppedMeshes = materialNotes = 0; LimitsIgnored = false;
                 closureSpace = Matrix4x4.identity;
                 nodes.Clear(); previewNode = null; hierarchy = false; CapturedSource = null; CapturedFbxPath = null; unfilteredRoot = null;

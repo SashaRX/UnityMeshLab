@@ -283,7 +283,7 @@ The rows from **Adapt search distance** to **Use the GPU** stand in **Fine-tunin
 - `<Name>.fbx`: the mesh `<Name>_LOD0`
 - `<Name>.prefab`: the model with its material, ready to place
 - `<Name>.mat`: the material (Standard, or Lit in URP; an unlit one for Lit look)
-- `BaseColor.png`, `Normal.png`, `MetallicSmoothness.png`, `Occlusion.png`, `Emission.exr`
+- `BaseColor.png`, `Normal.png`, `MetallicSmoothness.png`, `Occlusion.png`, and `Emission.exr` when the original emits light
 
 With **Keep hierarchy** every part has its own material and textures, with its name in front. A second save makes a folder with a number; the line under the button names it beforehand. If the original has no folder of its own under Assets, the tab asks for one.
 

@@ -283,7 +283,7 @@
 - `<Имя>.fbx`: меш `<Имя>_LOD0`
 - `<Имя>.prefab`: модель с материалом, её можно сразу ставить в сцену
 - `<Имя>.mat`: материал (Standard или Lit в URP, а для Lit look без освещения)
-- `BaseColor.png`, `Normal.png`, `MetallicSmoothness.png`, `Occlusion.png`, `Emission.exr`
+- `BaseColor.png`, `Normal.png`, `MetallicSmoothness.png`, `Occlusion.png` и `Emission.exr`, если оригинал светится сам
 
 С **Keep hierarchy** у каждой части свой материал и свои текстуры, её имя стоит в начале имени файла. Второе сохранение создаст папку с номером, строка под кнопкой назовёт её заранее. Если у оригинала нет своей папки в Assets, вкладка спросит, куда сохранить.
 

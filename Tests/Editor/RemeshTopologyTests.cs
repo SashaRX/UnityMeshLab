@@ -1,9 +1,11 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -137,6 +139,48 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsTrue(File.Exists(latest), "Even an oversized newest capture must remain available.");
             }
             finally { Directory.Delete(directory, true); }
+        }
+
+        [Test]
+        public void CapturesOfOneKindKeepTheNewestAndLeaveTheOthers()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "meshlab-capture-test-" + Guid.NewGuid().ToString("N"));
+            try {
+                string other = RemeshGeometryDiagnostics.WriteCapture("unwrap_", 3, writer => writer.Write(7), directory);
+                var written = new string[5];
+                for (int i = 0; i < written.Length; ++i) {
+                    int content = i;
+                    written[i] = RemeshGeometryDiagnostics.WriteCapture("remesh_", 3, writer => writer.Write(content), directory);
+                    Assert.IsTrue(File.Exists(written[i]), "the capture just written stays, also of two in one millisecond");
+                }
+                Assert.AreEqual(3, Directory.GetFiles(directory, "remesh_*.bin").Length);
+                Assert.AreEqual(4, BitConverter.ToInt32(File.ReadAllBytes(written[4]), 0));
+                Assert.IsTrue(File.Exists(other));
+            }
+            finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
+        }
+
+        [Test]
+        public void TheTopologyLineIsCancelledWithItsStageAndTakesTheCheckOfTheSolidGuard()
+        {
+            var level = UvtLog.Current; var categories = UvtLog.EnabledCategories;
+            var source = new RemeshSource { positions = TetraPositions(), indices = (int[])Tetrahedron.Clone() };
+            var closed = new RemeshNative.IndexedMesh { positions = TetraPositions(), indices = (int[])Tetrahedron.Clone() };
+            try {
+                UvtLog.Current = UvtLog.Level.Info; UvtLog.EnabledCategories = UvtLog.Category.RemeshDiag;
+                using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+                Assert.Throws<OperationCanceledException>(() => RemeshGeometryDiagnostics.Capture(source, closed, closed, new RemeshSettings(), cancelled.Token));
+
+                string whole = RemeshTopology.Inspect(closed.positions, closed.indices).Description;
+                Assert.AreEqual(whole, RemeshNative.GuardVoxelSolid(closed, 0u, 64, default, _ => closed).checkedTopology);
+                var trimmed = new RemeshNative.IndexedMesh { positions = TetraPositions(), indices = new[] { 0, 2, 1 } };
+                string open = RemeshTopology.Inspect(trimmed.positions, trimmed.indices).Description;
+                LogAssert.Expect(LogType.Log, new Regex(Regex.Escape($"raw voxel [{whole}]; trimmed [{open}].")));
+                RemeshGeometryDiagnostics.Capture(source, closed, trimmed, new RemeshSettings(), default);
+                LogAssert.Expect(LogType.Log, new Regex(Regex.Escape($"raw voxel [{open}]; trimmed [{open}].")));
+                RemeshGeometryDiagnostics.Capture(source, trimmed, trimmed, new RemeshSettings(), default);
+            }
+            finally { UvtLog.Current = level; UvtLog.EnabledCategories = categories; }
         }
 
         static void AssertCaptureMesh(BinaryReader reader, Vector3[] positions, int[] indices)

@@ -18,7 +18,8 @@ namespace SashaRX.MeshLab
                     $"UV atlas cannot be certified: complete={report.complete}, invalid={report.invalidFaces}, degenerate={report.degenerateFaces}, pairs={report.pairs}, comparisons={report.comparisons}."));
             if (report.pairs == 0) return geometry;
             var quality = UvChartQuality.Measure(geometry, token);
-            var repaired = SplitConflicts(geometry, report.conflicts, token);
+            var cuts = Cuts(report.conflicts, token);
+            var repaired = CutOut(geometry, cuts, token);
             UvtLog.Info(UvtLog.Category.RemeshDiag,
                 $"[UV] repair-cuts: baseline charts={geometry.chartCount}, overlapPairs={report.pairs}; cut charts={repaired.chartCount}. UV triangle shapes preserved.");
             if (!UvChartMerge.RepackForRepair(repaired, settings, token))
@@ -37,7 +38,7 @@ namespace SashaRX.MeshLab
                     if (precision <= previous) continue;
                     previous = precision;
                     token.ThrowIfCancellationRequested();
-                    var precise = SplitConflicts(geometry, report.conflicts, token);
+                    var precise = CutOut(geometry, cuts, token);
                     if (!UvChartMerge.RepackForRepair(precise, settings, token, precision)) continue;
                     repaired = precise;
                     check = UvAtlasDiagnostics.Measure(repaired, token);
@@ -62,26 +63,45 @@ namespace SashaRX.MeshLab
         /// conflicting pair loses at least one face to a separate chart; clean chart
         /// interiors remain together. Input arrays are never modified.</summary>
         internal static RemeshNative.Geometry SplitConflicts(RemeshNative.Geometry g,
-            List<(int a, int b)> conflicts, CancellationToken token)
+            List<(int a, int b)> conflicts, CancellationToken token) => CutOut(g, Cuts(conflicts, token), token);
+
+        // The faces that get a chart of their own: the one with the most conflicts left first, of equals the lowest.
+        static HashSet<int> Cuts(List<(int a, int b)> conflicts, CancellationToken token)
         {
-            var pending = new List<(int a, int b)>(conflicts);
+            var neighbours = new Dictionary<int, List<int>>();
+            void Link(int face, int other)
+            {
+                if (!neighbours.TryGetValue(face, out var list)) {
+                    list = new List<int>();
+                    neighbours.Add(face, list);
+                }
+                list.Add(other);
+            }
+            foreach (var (a, b) in conflicts) { Link(a, b); Link(b, a); }
+            var degrees = new Dictionary<int, int>(neighbours.Count);
+            var order = new SortedSet<(int negativeDegree, int face)>();
+            foreach (var pair in neighbours) { degrees.Add(pair.Key, pair.Value.Count); order.Add((-pair.Value.Count, pair.Key)); }
             var cuts = new HashSet<int>();
-            while (pending.Count > 0)
+            while (order.Count > 0)
             {
                 token.ThrowIfCancellationRequested();
-                var degrees = new Dictionary<int, int>();
-                foreach (var pair in pending) {
-                    degrees.TryGetValue(pair.a, out int a); degrees[pair.a] = a + 1;
-                    degrees.TryGetValue(pair.b, out int b); degrees[pair.b] = b + 1;
-                }
-                int best = -1, most = 0;
-                foreach (var pair in degrees)
-                    if (pair.Value > most || pair.Value == most && (best < 0 || pair.Key < best)) {
-                        best = pair.Key; most = pair.Value;
-                    }
+                var (negativeDegree, best) = order.Min;
+                if (negativeDegree == 0) break;
+                order.Remove((negativeDegree, best));
                 cuts.Add(best);
-                pending.RemoveAll(p => p.a == best || p.b == best);
+                foreach (int other in neighbours[best]) {
+                    if (cuts.Contains(other)) continue;
+                    int degree = degrees[other];
+                    order.Remove((-degree, other)); order.Add((1 - degree, other));
+                    degrees[other] = degree - 1;
+                }
             }
+            return cuts;
+        }
+
+        // The geometry with each cut face in a chart of its own.
+        static RemeshNative.Geometry CutOut(RemeshNative.Geometry g, HashSet<int> cuts, CancellationToken token)
+        {
             var faceCharts = new int[g.indices.Length / 3];
             int chartCount = g.chartCount;
             for (int f = 0; f < faceCharts.Length; ++f)

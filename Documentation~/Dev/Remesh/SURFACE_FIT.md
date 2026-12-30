@@ -182,7 +182,7 @@ upper join budget to 2,233. Even perfect remaining joins leave at least
 remaining refinement bracket, no probe can win chart-count selection. This
 points to a safe early-exit condition based on the rejected upper budget;
 the current fast-packing refinement does not implement it. Pair checks also
-rebuild/retry globally after each accepted join. Caching rejected pairs until
-either endpoint chart changes is a separate proposed optimization, requiring
-exact output/deterministic-order controls before adoption. Neither proposal
-is included in these measurement-only changes.
+rebuilt and retried globally after each accepted join; since then a refused
+pair stays refused until either endpoint chart changes, with the same output
+bit for bit ([CHART_MERGE.md](../Uv/CHART_MERGE.md)). Neither was included in the
+measurement-only changes above.
