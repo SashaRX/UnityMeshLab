@@ -80,7 +80,7 @@ namespace SashaRX.MeshLab
             public int hiddenClasses;
             // The column the Groups step's list is ordered by; none: as the scene has them.
             public UiSort groupSort;
-            public bool onlyReferenceZones, showSettings, showDraft;
+            public bool onlyReferenceZones, showDraft;
             public string zoneFilter = "";
             // Groups of the room list folded by hand, by their path in the Hierarchy.
             public List<string> foldedZoneGroups = new List<string>();
@@ -305,6 +305,7 @@ namespace SashaRX.MeshLab
         protected override void OnDeactivating()
         {
             DropGroupsRead();
+            DropGroupsLook();
             // A read the user cancelled is asked for again on the return to the tab.
             groupsDeclined = false;
             if (!StartReads)
@@ -314,6 +315,7 @@ namespace SashaRX.MeshLab
             }
             DeactivateDraft();
             ReleaseDebug();
+            ForgetInspected();
             // A run in flight and a result outlive the tab's absence, and so does the watch over their scene. The watch over
             // bakes stays too (a check's start set it): what a check found is dropped by the next bake, here or away.
             if (!WatchesScene)
@@ -339,7 +341,7 @@ namespace SashaRX.MeshLab
             Bakes(OnBaked, false);
             StopBakeCheck();
             ReleaseDraft();
-            ReleaseAreasUndo();
+            ReleaseAreas();
             SceneChanges(OnSceneChanged, false);
         }
 
@@ -410,6 +412,7 @@ namespace SashaRX.MeshLab
             zonesStale = true;
             areaScopeStale = true;
             groupsStale = true;
+            sceneGroupsStale = true;
             RequestRepaint?.Invoke();
         }
 
@@ -1265,9 +1268,11 @@ namespace SashaRX.MeshLab
             draftQuality = null;
             sliceDirty = true;
             sliceLayer = value?.Analysis != null ? ProbeDebugView.DefaultLayer(value.Analysis) : 0;
-            // The lines are a run's: they do not hold a replaced run's space and geometry.
+            // The lines and the air's layer are a run's: they do not hold a replaced run's space and geometry.
             debugStats = null;
             debugStatsOf = null;
+            airOf = null;
+            ForgetInspected();
             ForgetFoundRooms();
         }
 
@@ -1423,7 +1428,7 @@ namespace SashaRX.MeshLab
             // The Groups step shows the scene's groups only: dark probes, the draft or a result on top would hide which set a probe is of.
             if ((Step)state.step == Step.Groups)
             {
-                DrawGroupsScene();
+                DrawGroupsScene(sv);
                 return;
             }
             DrawFoundRoomsScene();
@@ -1442,7 +1447,7 @@ namespace SashaRX.MeshLab
         void DrawProbesScene(SceneView sv)
         {
             DrawBakedScene(sv);
-            DrawPredictionScene();
+            DrawPredictionScene(sv);
             if (ShowsDraft)
             {
                 DrawDraftScene(sv);
@@ -1485,6 +1490,14 @@ namespace SashaRX.MeshLab
             }
             Handles.color = ProbePalette.Links;
             Handles.DrawLines(LinksInSight(linkSegments, SceneView.currentDrawingSceneView));
+        }
+
+        // A sphere to look at, not to click, of a share of the handles' size there: on a repaint, where the view holds it.
+        static void DrawSphere(Vector3 position, float scale, InView view)
+        {
+            float size = HandleUtility.GetHandleSize(position) * scale;
+            if (view.Holds(position, size * 1.5f))
+                Handles.SphereHandleCap(0, position, Quaternion.identity, size, EventType.Repaint);
         }
 
         // The result of a calculation: the links between the probes, each accepted probe as a button in its role's colour, and on a
@@ -1597,7 +1610,7 @@ namespace SashaRX.MeshLab
         ProbeQualityReport draftQuality;
         int issuesVersion = -1;
         string newGroupName = "";
-        List<LightProbeGroup> overlapping;
+        List<LightProbeGroup> overlapping = new List<LightProbeGroup>();
         int overlapVersion = -1;
         LightProbeGroup overlapTarget;
         string draftMessage = "";
@@ -1873,12 +1886,14 @@ namespace SashaRX.MeshLab
             SaveAndReleaseIfHidden(old);
             saveScheduled = false;
             draft = GetSceneDraft(scene);
+            draftUndone = draftToFollow = false;
             draftSelection.Clear();
             draftIssues.Clear();
             issuesVersion = -1;
             draftReport = null;
             draftQuality = null;
             overlapVersion = -1;
+            ForgetInspected();
             return draft;
         }
 
@@ -1892,11 +1907,26 @@ namespace SashaRX.MeshLab
             bool ofAreas = areasUndone;
             areasUndone = false;
             // Asked whatever the areas took: the draft counts the step by it.
-            bool ofDraft = draft != null && draft.TookUndo();
+            SeeDraftUndo();
+            bool ofDraft = draftUndone;
+            draftUndone = false;
             // Behind another tab the tab's own OnUndoRedo is not called: the draft is written as the step left it.
-            if (ofDraft && !IsActive)
+            if (!IsActive)
                 FollowUndo();
             return ofAreas || ofDraft;
+        }
+
+        // An Undo or a Redo of the draft, for the two that ask after one: the window (TakeUndo) and the tab, which follows it
+        // (FollowUndo). Unity calls them in the order they joined, and the draft answers for a step only once.
+        bool draftUndone, draftToFollow;
+
+        void SeeDraftUndo()
+        {
+            if (draft == null || !draft.TookUndo())
+                return;
+            foreach (var tab in activeDraftTabs)
+                if (tab.draft == draft)
+                    tab.draftUndone = tab.draftToFollow = true;
         }
 
         // A step of the scene's probe groups, which the draft holds nothing of: it takes the step's number, for TakeUndo.
@@ -1914,11 +1944,19 @@ namespace SashaRX.MeshLab
             if (draft == null)
                 return;
             OnHierarchyChanged();
+            // The step may have been the group's own: whether it still holds the draft is asked again.
+            DraftIsNotWritten();
+            heldAskedFor = default;
+            SeeDraftUndo();
             FollowUndo();
         }
 
+        // Any other step of the editor leaves the draft as it was, with what was measured of it.
         void FollowUndo()
         {
+            if (!draftToFollow)
+                return;
+            draftToFollow = false;
             SetDraftMessage("", false);
             draft.version++;
             FollowDraft();
@@ -1936,23 +1974,34 @@ namespace SashaRX.MeshLab
             draftSelection.RemoveAll(index => index < 0 || index >= draft.probes.Count);
             // A change of the draft is not in a group until Write (or Load Group, which calls this first) says so.
             DraftIsNotWritten();
-            // One write per editor tick, not one per drag frame.
+            // What the inspector said was of the probes before this change.
+            if (inspectedSet == ProbeSet.Draft)
+                ForgetInspected();
             if (!saveScheduled)
             {
                 saveScheduled = true;
                 // The draft that changed, not whatever the field holds by then (another scene's after a switch).
                 var changed = draft;
-                Later(() =>
-                {
-                    // Switching drafts already parked the edit, wrote it, or handed it to RetrySave.
-                    if (!saveScheduled || changed == null || changed != draft)
-                        return;
-                    saveScheduled = false;
-                    SaveInBackground(changed);
-                });
+                Later(() => WriteOnceLetGo(changed));
             }
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
+        }
+
+        // One write per drag, not one per tick of it: a handle held in the Scene view changes the draft with every move of the
+        // mouse, and each write copies every probe. What takes the draft away meanwhile writes it before it goes.
+        void WriteOnceLetGo(ProbeDraft changed)
+        {
+            // Switching drafts already parked the edit, wrote it, or handed it to RetrySave.
+            if (!saveScheduled || changed == null || changed != draft)
+                return;
+            if (GUIUtility.hotControl != 0)
+            {
+                Later(() => WriteOnceLetGo(changed));
+                return;
+            }
+            saveScheduled = false;
+            SaveInBackground(changed);
         }
 
         // The draft's file written on a worker: the draft stays, and the editor waits neither for the disk nor for a program
@@ -2001,8 +2050,10 @@ namespace SashaRX.MeshLab
             else
             {
                 DraftSaved(changed);
-                // Edited while its file was written: once more. Else done with, when no tab shows it.
-                SaveInBackground(changed);
+                // Edited while its file was written: once more, by the write already waiting for it if there is one. Else done
+                // with, when no tab shows it.
+                if (!activeDraftTabs.Any(tab => tab.draft == changed && tab.saveScheduled))
+                    SaveInBackground(changed);
             }
             foreach (var tab in activeDraftTabs)
                 tab.RequestRepaint?.Invoke();
@@ -2131,9 +2182,10 @@ namespace SashaRX.MeshLab
             if (surface == null)
                 return null;
             var region = surface.Region;
-            var interiors = openSpace.Outdoor.Scope?.Interiors?.Select(box => box.Grown(ProbeDraft.RoomBoxMargin)).ToList() ?? new List<ProbeTurnedBox>();
+            // By cells: every probe the draft opened from a group is asked, over the boxes of every room of the level.
+            var interiors = new ProbeBoxSet(openSpace.Outdoor.Scope?.Interiors?.Select(box => box.Grown(ProbeDraft.RoomBoxMargin)).ToList() ?? new List<ProbeTurnedBox>());
             return point => point.x >= region.min.x && point.x <= region.max.x && point.z >= region.min.z && point.z <= region.max.z && !surface.InExcluded(point)
-                && !interiors.Any(box => box.Contains(point));
+                && !interiors.Any(point);
         }
 
         // Where the rooms were calculated: inside the calculation's volume (null: no volume, all of each room).
@@ -2252,52 +2304,58 @@ namespace SashaRX.MeshLab
         // the same places, objects and walls, also where the rooms went one at a time.
         bool QualityHasRun => result != null && result.QualityCheck != null && runScene == draftScene;
 
+        // A job of the tab: Unity's tetrahedra and the colliders in steps on the main thread, the places, the walls and the
+        // objects on a worker. By the rooms' own check where the last run has it, by the common measure (against what the
+        // calculation's whole set was measured against) where it has that, or by both.
         void MeasureDraft()
         {
-            if (ChecksHaveRun)
-            {
-                draftReport = ProbeLayout.Measure(result.Analysis, result.Geometry, result.Sources, ProbeDraftChecks.AsCandidates(draft.probes, result.Candidates),
-                    new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates }, Lightmapping.Tetrahedralize, result.VolumeBoxes);
-                draftProblems = ProbeResultSummary.Problems(draftReport.Points, new ProbeLayoutSettings().LeakThreshold);
-                UiFolds.Set(DraftCoverageFold, true);
-            }
-            if (QualityHasRun)
-                MeasureDraftQuality();
             state.showDraft = true;
             SceneView.RepaintAll();
-        }
-
-        // The draft by the common measure, against what the calculation's whole set was measured against. A job of the tab:
-        // Unity's tetrahedra and the colliders in steps on the main thread, the tetrahedra's lookup, the places and the objects
-        // on a worker.
-        void MeasureDraftQuality()
-        {
-            var check = result.QualityCheck;
+            if (draft == null || !ChecksHaveRun && !QualityHasRun)
+                return;
             var of = draft;
             int version = draft.version;
-            var scene = draftScene;
-            var probes = draft.probes.Select(probe => probe.position).Distinct().ToArray();
-            // The centres of moving objects stand in their models on purpose: counted apart from the probes in colliders.
-            var inside = draft.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray();
-            var openings = DraftOpenings(draft);
-            var preparing = DraftQualityPreparing(probes, inside, openings, check, scene);
+            var against = result;
+            bool Current() => ReferenceEquals(of, draft) && draft != null && draft.version == version && ReferenceEquals(against, result);
+            ProbeLayoutReport report = null;
             ProbeQualityReport quality = null;
-            var job = new UiJob(ToolName)
-                .InSlices("The draft by the common measure: Unity joins the probes", preparing.Steps)
-                .OnWorker("The draft by the common measure: the places and the objects",
-                    worker => quality = ProbeQuality.Evaluate(preparing.Finish(), check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
+            var job = new UiJob(ToolName);
+            if (ChecksHaveRun)
+                AddDraftCoveragePhases(job, of, against, made => report = made);
+            if (QualityHasRun)
+                AddDraftQualityPhases(job, "by the common measure", of, against.QualityCheck, draftScene, Current, made => quality = made);
             job.Then((outcome, error) =>
             {
                 if (outcome == UiJobOutcome.Failed)
                     SetDraftMessage("The draft was not measured: " + error?.Message, true);
-                // The draft edited or another one loaded meanwhile: the measure is of the probes as they were.
-                if (outcome != UiJobOutcome.Done || quality == null || !ReferenceEquals(of, draft) || draft.version != version)
+                // The draft edited, another one loaded or another result meanwhile: the measure is of what was there before.
+                if (outcome != UiJobOutcome.Done || !Current())
                     return;
+                if (report != null)
+                {
+                    draftReport = report;
+                    draftProblems = ProbeResultSummary.Problems(report.Points, new ProbeLayoutSettings().LeakThreshold);
+                    UiFolds.Set(DraftCoverageFold, true);
+                }
                 draftQuality = quality;
+                SceneView.RepaintAll();
                 Repaint();
             });
             if (!Run(job))
                 SetDraftMessage(JobBlockedBy ?? "The draft could not be measured now.", true);
+        }
+
+        // The coverage and the light from behind walls at the rooms' places (ProbeLayout.Measure), over tetrahedra Unity made of
+        // the same probes in the step before.
+        static void AddDraftCoveragePhases(UiJob job, ProbeDraft of, ProbeRunResult against, Action<ProbeLayoutReport> take)
+        {
+            var set = ProbeDraftChecks.AsCandidates(of.probes, against.Candidates);
+            int[] indices = null;
+            Vector3[] output = null;
+            job.InSlices("The draft's coverage: Unity joins the probes",
+                    () => Tetrahedralize(set.Select(probe => probe.position).ToArray(), made => (indices, output) = made))
+                .OnWorker("The draft's coverage: the places and the walls", worker => take(ProbeLayout.Measure(against.Analysis, against.Geometry, against.Sources, set,
+                    new ProbeLayoutSettings { GlassIsolates = against.GlassIsolates }, BakedProbeCheck.Given(indices, output), against.VolumeBoxes)));
         }
 
         // The draft's probes at openings: a close pair of two of them is counted apart (ProbeQualityReport.OpeningPairs).
@@ -2309,18 +2367,58 @@ namespace SashaRX.MeshLab
         static ProbeQuality.Preparing DraftQualityPreparing(Vector3[] probes, Vector3[] inside, Vector3[] openings, ProbeQualityCheck check, Scene scene) =>
             new ProbeQuality.Preparing(probes, check.Settings, Lightmapping.Tetrahedralize, () => ProbeRun.ColliderTest(scene), inside, openings);
 
+        // The most probes of a selection checked again with every move of a held handle.
+        const int CheckedWhileDragged = 8;
+        // The draft's version and the number of its probes at the last look of UpdateIssues, while a drag puts the whole check off.
+        int draggedVersion = -1, issuesCount;
+
         void UpdateIssues()
         {
             if (issuesVersion == draft.version)
                 return;
-            issuesVersion = draft.version;
             // Measured for the probes as they were.
             draftReport = null;
             draftProblems = null;
             draftQuality = null;
+            // Fourteen rays a probe, for each move of the mouse: while a handle is held only the probes it moves are looked at,
+            // and all of them once it is let go. A probe added or taken out turns the numbers round: that is checked at once.
+            if (GUIUtility.hotControl != 0 && issuesVersion >= 0 && draft.probes.Count == issuesCount)
+            {
+                if (draggedVersion != draft.version)
+                    CheckDragged();
+                draggedVersion = draft.version;
+                return;
+            }
+            bool letGo = draggedVersion >= 0;
+            draggedVersion = -1;
+            issuesVersion = draft.version;
+            issuesCount = draft.probes.Count;
             var positions = draft.probes.Select(probe => probe.position).ToList();
             draftIssues = ChecksHaveRun ? ProbeDraftChecks.Issues(positions, result.Analysis, result.Geometry, draft.probes.Select(probe => probe.purpose).ToList())
                 : ProbeDraftChecks.Issues(positions, null, null);
+            // The Scene view and the pane both draw the issues, and only one of them drew this check.
+            if (letGo)
+            {
+                RequestRepaint?.Invoke();
+                SceneView.RepaintAll();
+            }
+        }
+
+        // The moved probes against the model and the player's space, so that the red ring goes as a probe leaves a wall. Whether
+        // one is a duplicate is asked of all the probes, with the whole check.
+        void CheckDragged()
+        {
+            if (!ChecksHaveRun || draftSelection.Count > CheckedWhileDragged)
+                return;
+            foreach (int index in draftSelection)
+            {
+                if (draftIssues.TryGetValue(index, out var known) && known.kind == ProbeDraftIssueKind.Duplicate)
+                    continue;
+                draftIssues.Remove(index);
+                var probe = draft.probes[index];
+                if (ProbeDraftChecks.Issues(new[] { probe.position }, result.Analysis, result.Geometry, new[] { probe.purpose }).TryGetValue(0, out var issue))
+                    draftIssues.Add(index, issue);
+            }
         }
 
         void WriteDraft()
@@ -2422,17 +2520,18 @@ namespace SashaRX.MeshLab
 
         // The finding's probe in its group as the group is now: a Write since the check may have shifted the indices or removed
         // the probe.
-        static int CurrentIndex(BakedProbeCheck.Finding finding)
+        static int CurrentIndex(BakedProbeCheck.Finding finding) =>
+            NearestIndex(finding.group.probePositions.Select(finding.group.transform.TransformPoint).ToArray(), finding.position);
+
+        // The nearest one, as the check itself matched it; the old index says nothing once the group was written. -1: none
+        // within the match distance.
+        static int NearestIndex(Vector3[] places, Vector3 position)
         {
-            var local = finding.group.probePositions;
-            var transform = finding.group.transform;
-            float Distance(int index) => (transform.TransformPoint(local[index]) - finding.position).magnitude;
-            // The nearest one, as the check itself matched it; the old index says nothing once the group was written.
             int found = -1;
             float best = BakedProbeCheck.MatchDistance;
-            for (int i = 0; i < local.Length; i++)
+            for (int i = 0; i < places.Length; i++)
             {
-                float distance = Distance(i);
+                float distance = (places[i] - position).magnitude;
                 if (distance > best)
                     continue;
                 best = distance;
@@ -2556,22 +2655,36 @@ namespace SashaRX.MeshLab
             });
         }
 
-        // The baked probe positions cover every loaded scene. Read in one call; the caller's step goes on with the probes by room.
-        List<(BakedProbeCheck.Room room, Bounds bounds)> DarkZoneBoxes()
+        // The rooms' boxes of every loaded scene, which the baked probes cover, in the short steps of a check's job: a scene's
+        // areas, then its rooms, each scene by its own areas. The open scene's areas are the tab's where they stand as read.
+        IEnumerator<float> BakedRoomsSteps(Action<List<(BakedProbeCheck.Room room, Bounds bounds)>> take)
         {
             var boxes = new List<(Transform zone, Bounds bounds)>();
-            var activeScene = SceneManager.GetActiveScene();
-            for (int i = 0; i < SceneManager.sceneCount; i++)
+            var scenes = Enumerable.Range(0, SceneManager.sceneCount).Select(SceneManager.GetSceneAt).ToList();
+            for (int i = 0; i < scenes.Count; i++)
             {
-                var scene = SceneManager.GetSceneAt(i);
+                var scene = scenes[i];
+                // Unloaded since the first step.
                 if (!scene.isLoaded)
                     continue;
-                // Each scene by its own areas.
-                var rules = scene == activeScene ? Rules : ProjectRules.WithAreas(ProbeAreaSet.Load(scene.path).Resolve(scene));
-                boxes.AddRange(ProbeSceneCapture.ZoneBoxes(scene, rules));
+                bool active = scene == SceneManager.GetActiveScene();
+                ProbeAreaScope scope = null;
+                if (active && AreaScopeReady && !areaScopeStale)
+                    scope = areaScope;
+                else
+                    using (var steps = (active ? Areas() : KeptAreas(scene.path)).Resolving(scene, true, true, read => scope = read))
+                        while (steps.MoveNext())
+                            yield return (i + .5f * steps.Current) / scenes.Count;
+                if (!scene.isLoaded)
+                    continue;
+                using (var steps = ProbeSceneCapture.ZoneBoxesSteps(scene, ProjectRules.WithAreas(scope), read => boxes.AddRange(read)))
+                    while (steps.MoveNext())
+                        yield return (i + .5f + .5f * steps.Current) / scenes.Count;
             }
+            // A room destroyed while the next scene was read is no room.
+            boxes.RemoveAll(box => box.zone == null);
             UiJob.Doing("the baked probes' rooms");
-            return BakedProbeCheck.IdentifyRooms(boxes);
+            take(BakedProbeCheck.IdentifyRooms(boxes));
         }
 
         void DeleteSelection()

@@ -2065,6 +2065,14 @@ namespace SashaRX.MeshLab
         internal static Material[] OriginalPreviewMaterials(Renderer renderer, bool forAssetWrite = false)
             => PreviewMaterials.Original(renderer, forAssetWrite);
 
+        /// <summary>The mesh that this window's lightmap preview replaced with <paramref name="preview"/>; null when it is no copy of this window's.</summary>
+        internal Mesh MeshUnderLightmapPreview(Mesh preview)
+        {
+            foreach (var backup in lightmapBackups)
+                if (backup.tempMesh == preview) return backup.origMesh;
+            return null;
+        }
+
         /// <summary>Appends every lightmap preview layer this window captured for the renderer.</summary>
         /// <param name="renderer">The renderer whose preview backups are requested.</param>
         /// <param name="layers">The destination list; existing entries are retained.</param>

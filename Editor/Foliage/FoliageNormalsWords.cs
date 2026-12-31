@@ -144,9 +144,18 @@ namespace SashaRX.MeshLab
         {
             string stopped = $"{file} could not be written or imported (the Console says why), ";
             if (left.Count == 0) return stopped + "so nothing is saved: every file is as it was before.";
-            string they = left.Count == 1 ? "It holds" : "They hold", them = left.Count == 1 ? "it" : "them";
-            return stopped + $"and the save could not be taken back from {string.Join(", ", left)}. {they} the new normals: reimport {them} once the cause is fixed.";
+            return stopped + "and " + NotTakenBack(left);
         }
+
+        static string NotTakenBack(IReadOnlyCollection<string> left)
+        {
+            string they = left.Count == 1 ? "It holds" : "They hold", them = left.Count == 1 ? "it" : "them";
+            return $"the save could not be taken back from {string.Join(", ", left)}. {they} the new normals: reimport {them} once the cause is fixed.";
+        }
+
+        /// <summary>What a cancelled save left on disk. <paramref name="left"/>: the files that could not be put back.</summary>
+        internal static string SaveCancelled(IReadOnlyCollection<string> left) =>
+            left.Count == 0 ? "The save was cancelled: every file is as it was before." : "The save was cancelled, but " + NotTakenBack(left);
 
         /// <summary>A save that stopped after a file was imported: its message, and that the result went with it.</summary>
         internal static string ResultDropped(string stopped) => $"{stopped} The result was dropped: press {MakeNormals} again before the next save.";

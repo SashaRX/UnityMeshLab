@@ -46,75 +46,96 @@ namespace SashaRX.MeshLab
             return null;
         }
 
+        /// <summary>What the steps of a save came to; read once they are over or stopped.</summary>
+        internal sealed class Outcome
+        {
+            /// <summary>The files written; none while the save is not finished, or when it stopped.</summary>
+            internal string[] written = Array.Empty<string>();
+            /// <summary>The names of the files a stopped overwrite could not put back: they hold the new normals.</summary>
+            internal string[] left = Array.Empty<string>();
+        }
+
         /// <summary>
-        /// Writes the results into the FBX files they came from: all of them or none. A file that cannot be written or
-        /// imported stops the save, and those written before it are put back.
+        /// The results by the FBX each came from, as a save takes them. Throws, in the user's words, when one of them
+        /// cannot be saved.
         /// </summary>
+        internal static Dictionary<string, List<FoliageTargetSnapshot>> BySource(IReadOnlyList<FoliageTargetSnapshot> targets)
+        {
+            var groups = new Dictionary<string, List<FoliageTargetSnapshot>>(StringComparer.OrdinalIgnoreCase);
+            foreach (var target in targets)
+            {
+                string source = AssetDatabase.GetAssetPath(target.source);
+                ValidateSource(target, source);
+                if (!groups.TryGetValue(source, out var group))
+                {
+                    group = new List<FoliageTargetSnapshot>();
+                    groups.Add(source, group);
+                }
+                group.Add(target);
+            }
+            if (groups.Count == 0) throw new InvalidOperationException("No foliage results to export.");
+            return groups;
+        }
+
+        static void ValidateSource(FoliageTargetSnapshot target, string source)
+        {
+            string problem = Problem(target.source, target.working && target.working.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent));
+            if (problem != null) throw new InvalidOperationException(problem);
+            if (((ModelImporter)AssetImporter.GetAtPath(source)).meshCompression != ModelImporterMeshCompression.Off)
+                UvtLog.Warn($"[Foliage] '{source}' uses lossy Mesh Compression. The FBX document preserves excluded normals, UVs and colours exactly; its Unity importer can quantize them on reimport. Disable Mesh Compression on the output FBX for uncompressed shading.");
+        }
+
+        /// <summary><see cref="OverwriteSteps"/> in one call, once <paramref name="confirm"/> agreed to the files.</summary>
         internal static string[] Overwrite(IReadOnlyList<FoliageTargetSnapshot> targets,
             Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)
         {
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            var groups = GroupSources(targets);
-            if (groups.Count == 0) throw new InvalidOperationException("No foliage results to export.");
+            var groups = BySource(targets);
             if (confirm == null || !confirm(groups.Keys.ToArray())) return Array.Empty<string>();
-            // Validate every group before any source file is changed or imported.
-            var prepared = groups.Select(group => {
-                PrepareGroup(group.Key, group.Value, importAsset, out var entries, out var selection);
-                return (source: group.Key, targets: group.Value, entries, selection);
-            }).ToArray();
-            foreach (var group in prepared) {
-                group.selection.allowSourceOverwrite = true;
-                if (!FbxChannelWrite.Write(group.source, group.entries, FbxExportIntent.Normals | FbxExportIntent.Tangents,
-                    null, null, shadingSelection: group.selection, validationOnly: true))
-                    throw new InvalidOperationException($"Foliage FBX preflight failed for '{group.source}'. No source was overwritten.");
-            }
-            // It holds the files' copies only: each file is imported on its own.
-            using var copies = new ModelImportBatch();
-            EditorApplication.LockReloadAssemblies();
-            try
-            {
-                // Every copy is made before the first write: one that cannot be stops the save with nothing changed.
-                var sources = prepared.Select(group => new OverwrittenSource
-                {
-                    before = copies.Keep(group.source),
-                    relinks = group.targets.Select(t => (t.filter, name: t.source.name)).ToArray(),
-                    selection = group.selection,
-                    importer = group.selection.importAsset,
-                }).ToArray();
-                for (int i = 0; i < prepared.Length; i++)
-                {
-                    if (OverwriteSource(prepared[i].source, prepared[i].entries, sources[i])) continue;
-                    var left = sources.Take(i + 1).Where(source => !PutBack(source)).Select(source => Path.GetFileName(source.before.path)).ToArray();
-                    throw new InvalidOperationException(FoliageNormalsWords.OverwriteStopped(Path.GetFileName(prepared[i].source), left));
-                }
-                return prepared.Select(group => group.source).ToArray();
-            }
-            finally { EditorApplication.UnlockReloadAssemblies(); }
+            var outcome = new Outcome();
+            Drain(OverwriteSteps(groups, importAsset, false, outcome));
+            return outcome.written;
+        }
+
+        /// <summary><see cref="SaveSteps"/> in one call.</summary>
+        internal static string[] Save(IReadOnlyList<FoliageTargetSnapshot> targets, string folder, Action<string, ImportAssetOptions> importAsset = null)
+        {
+            var outcome = new Outcome();
+            Drain(SaveSteps(BySource(targets), folder, importAsset, false, outcome));
+            return outcome.written;
+        }
+
+        internal static void Drain(IEnumerator<float> steps)
+        {
+            using (steps)
+                while (steps.MoveNext()) { /* every step in this call */ }
+        }
+
+        /// <summary>
+        /// Writes the results into the FBX files they came from, in the steps of a job's sliced stage
+        /// (<paramref name="sliced"/>: each FBX is read on a worker): all of them or none. A file that cannot be written or
+        /// imported stops the save, and it and those written before it are put back; so they are when the steps are left
+        /// before their end (Cancel). Ask the user before the first step.
+        /// </summary>
+        internal static IEnumerator<float> OverwriteSteps(Dictionary<string, List<FoliageTargetSnapshot>> groups,
+            Action<string, ImportAssetOptions> importAsset, bool sliced, Outcome outcome)
+        {
+#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
+            return OverwriteSources(groups, importAsset, sliced, outcome);
 #else
             throw new InvalidOperationException("Install Unity FBX Exporter (com.unity.formats.fbx) to overwrite FBX.");
 #endif
         }
 
-        internal static string[] Save(IReadOnlyList<FoliageTargetSnapshot> targets, string folder, Action<string, ImportAssetOptions> importAsset = null)
+        /// <summary>
+        /// Writes the results into new FBX files in <paramref name="folder"/>, in steps as <see cref="OverwriteSteps"/>:
+        /// all of them or none. A folder no file can go into is refused here, before the first step.
+        /// </summary>
+        internal static IEnumerator<float> SaveSteps(Dictionary<string, List<FoliageTargetSnapshot>> groups, string folder,
+            Action<string, ImportAssetOptions> importAsset, bool sliced, Outcome outcome)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            var groups = GroupSources(targets);
-            if (groups.Count == 0) throw new InvalidOperationException("No foliage results to export.");
             if (!MeshAssetOperations.EnsureOutputFolder(folder)) throw new InvalidOperationException("Choose a writable folder under Assets.");
-            var paths = new List<string>();
-            var ownership = new List<FbxSourceDocument.MediaOwnership>();
-            UnityEditor.EditorApplication.LockReloadAssemblies();
-            try
-            {
-                foreach (var group in groups) SaveGroup(group.Key, group.Value, folder, paths, ownership, importAsset);
-                return paths.ToArray();
-            }
-            catch
-            {
-                RemoveFailedOutputs(paths, ownership);
-                throw;
-            }
-            finally { UnityEditor.EditorApplication.UnlockReloadAssemblies(); }
+            return SaveVariants(groups, folder, importAsset, sliced, outcome);
 #else
             throw new InvalidOperationException("Install Unity FBX Exporter (com.unity.formats.fbx) to save a separate FBX.");
 #endif
@@ -130,22 +151,166 @@ namespace SashaRX.MeshLab
             internal Action<string, ImportAssetOptions> importer;
         }
 
-        static bool OverwriteSource(string path, List<MeshEntry> entries, OverwrittenSource source)
+        // How much of an overwrite's progress the check of every file is; the writes are the rest.
+        const float CheckShare = 0.3f;
+
+        static IEnumerator<float> OverwriteSources(Dictionary<string, List<FoliageTargetSnapshot>> groups,
+            Action<string, ImportAssetOptions> importAsset, bool sliced, Outcome outcome)
         {
-            bool importAttempted = false;
-            source.selection.importAsset = (imported, options) => { importAttempted = true; source.importer(imported, options); };
+            // Validate every group before any source file is changed or imported.
+            var prepared = groups.Select(group => {
+                PrepareGroup(group.Key, group.Value, importAsset, out var entries, out var selection);
+                selection.allowSourceOverwrite = true;
+                return (source: group.Key, targets: group.Value, entries, selection);
+            }).ToArray();
+            for (int i = 0; i < prepared.Length; i++)
+            {
+                var group = prepared[i];
+                var check = new FbxChannelWrite.WriteRun();
+                using (var steps = FbxChannelWrite.WriteSteps(group.source, group.entries, Shading, null, null, null, group.selection, true, null, check, sliced))
+                    while (steps.MoveNext()) yield return CheckShare * (i + steps.Current) / prepared.Length;
+                if (check.outcome != FbxWriteOutcome.Written)
+                    throw new InvalidOperationException($"Foliage FBX preflight failed for '{group.source}'. No source was overwritten.");
+            }
+            // It holds the files' copies only: each file is imported on its own.
+            using var copies = new ModelImportBatch();
+            var sources = new List<OverwrittenSource>();
+            // The files to put back when the save does not get to its end: an error, or steps left by a Cancel.
+            int begun = 0;
+            EditorApplication.LockReloadAssemblies();
             try
             {
-                bool written = FbxExport.WriteChannels(path, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, null, null, source.selection);
-                if (importAttempted) RelinkSourceMeshes(path, source.relinks);
-                return written;
+                // Every copy is made before the first write: one that cannot be stops the save with nothing changed.
+                foreach (var group in prepared)
+                {
+                    sources.Add(new OverwrittenSource
+                    {
+                        before = copies.Keep(group.source),
+                        relinks = group.targets.Select(t => (t.filter, name: t.source.name)).ToArray(),
+                        selection = group.selection,
+                        importer = group.selection.importAsset,
+                    });
+                    yield return CheckShare;
+                }
+                for (int i = 0; i < prepared.Length; i++)
+                {
+                    // Between two files the steps can be left; after the last one the save is whole.
+                    if (i > 0) yield return CheckShare + (1 - CheckShare) * i / prepared.Length;
+                    begun = i + 1;
+                    var write = new SourceWrite(sources[i]);
+                    using (var steps = write.Steps(prepared[i].source, prepared[i].entries, sliced))
+                        while (steps.MoveNext()) yield return CheckShare + (1 - CheckShare) * (i + steps.Current) / prepared.Length;
+                    if (write.Written) continue;
+                    begun = 0;
+                    outcome.left = PutBack(sources.Take(i + 1));
+                    throw new InvalidOperationException(FoliageNormalsWords.OverwriteStopped(Path.GetFileName(prepared[i].source), outcome.left));
+                }
+                begun = 0;
+                outcome.written = prepared.Select(group => group.source).ToArray();
             }
-            catch (Exception ex)
+            finally
             {
-                UvtLog.Error("[FBX Export] " + ex.Message);
-                return false;
+                try { if (begun > 0) outcome.left = PutBack(sources.Take(begun)); }
+                finally { EditorApplication.UnlockReloadAssemblies(); }
             }
         }
+
+        static IEnumerator<float> SaveVariants(Dictionary<string, List<FoliageTargetSnapshot>> groups, string folder,
+            Action<string, ImportAssetOptions> importAsset, bool sliced, Outcome outcome)
+        {
+            var paths = new List<string>();
+            var ownership = new List<FbxSourceDocument.MediaOwnership>();
+            bool whole = false;
+            int saved = 0;
+            EditorApplication.LockReloadAssemblies();
+            try
+            {
+                foreach (var group in groups)
+                {
+                    if (saved > 0) yield return (float)saved / groups.Count;
+                    using (var steps = SaveGroup(group.Key, group.Value, folder, paths, ownership, importAsset, sliced))
+                        while (steps.MoveNext()) yield return (saved + steps.Current) / groups.Count;
+                    saved++;
+                }
+                whole = true;
+                outcome.written = paths.ToArray();
+            }
+            finally
+            {
+                try { if (!whole) RemoveFailedOutputs(paths, ownership); }
+                finally { EditorApplication.UnlockReloadAssemblies(); }
+            }
+        }
+
+        const FbxExportIntent Shading = FbxExportIntent.Normals | FbxExportIntent.Tangents;
+
+        // One FBX written in steps; an error that stops it is kept here, not thrown: C# cannot yield under a catch.
+        sealed class FileWrite
+        {
+            internal Exception error;
+            readonly FbxChannelWrite.WriteRun run = new FbxChannelWrite.WriteRun();
+
+            internal bool Written => error == null && run.outcome == FbxWriteOutcome.Written;
+
+            internal IEnumerator<float> Steps(string source, List<MeshEntry> entries, string output, FbxExport.ShadingSelection selection, bool sliced)
+            {
+                using var steps = FbxChannelWrite.WriteSteps(source, entries, Shading, output, null, null, selection, false, null, run, sliced);
+                while (Next(steps, source, selection)) yield return steps.Current;
+            }
+
+            bool Next(IEnumerator<float> steps, string source, FbxExport.ShadingSelection selection)
+            {
+                try { return steps.MoveNext(); }
+                catch (Exception ex) when (!(ex is OperationCanceledException))
+                {
+                    error = ex;
+                    // The file is written then, and its caller says what that means for the save.
+                    if (ex is FbxExport.PostCommitException) return false;
+                    UvtLog.Error($"[FBX Export] '{source}' {(selection.allowSourceOverwrite ? "overwrite did not complete" : "was not written")}: {ex.Message}");
+                    UvtLog.Verbose(ex.ToString());
+                    return false;
+                }
+            }
+        }
+
+        // A source file written over, and the scene's objects given its new meshes once it was imported.
+        sealed class SourceWrite
+        {
+            readonly OverwrittenSource source;
+            readonly FileWrite file = new FileWrite();
+            bool importAttempted, relinked;
+
+            internal SourceWrite(OverwrittenSource source) { this.source = source; }
+
+            internal bool Written => file.Written && relinked;
+
+            internal IEnumerator<float> Steps(string path, List<MeshEntry> entries, bool sliced)
+            {
+                source.selection.importAsset = (imported, options) => { importAttempted = true; source.importer(imported, options); };
+                using (var steps = file.Steps(path, entries, null, source.selection, sliced))
+                    while (steps.MoveNext()) yield return steps.Current;
+                relinked = Relink(path);
+            }
+
+            bool Relink(string path)
+            {
+                try
+                {
+                    if (file.error is FbxExport.PostCommitException) UvtLog.Error("[FBX Export] " + file.error.Message);
+                    else if (importAttempted) RelinkSourceMeshes(path, source.relinks);
+                    return true;
+                }
+                catch (Exception ex)
+                {
+                    UvtLog.Error("[FBX Export] " + ex.Message);
+                    return false;
+                }
+            }
+        }
+
+        // Puts back the files a stopped overwrite had begun, and gives the names of those that could not be.
+        static string[] PutBack(IEnumerable<OverwrittenSource> begun) =>
+            begun.Where(source => !PutBack(source)).Select(source => Path.GetFileName(source.before.path)).ToArray();
 
         // The file as it was before the save, and what the scene shows of it; false when it holds the save still.
         static bool PutBack(OverwrittenSource source)
@@ -164,32 +329,8 @@ namespace SashaRX.MeshLab
             return true;
         }
 
-        static Dictionary<string, List<FoliageTargetSnapshot>> GroupSources(IReadOnlyList<FoliageTargetSnapshot> targets)
-        {
-            var groups = new Dictionary<string, List<FoliageTargetSnapshot>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var target in targets)
-            {
-                string source = AssetDatabase.GetAssetPath(target.source);
-                ValidateSource(target, source);
-                if (!groups.TryGetValue(source, out var group))
-                {
-                    group = new List<FoliageTargetSnapshot>();
-                    groups.Add(source, group);
-                }
-                group.Add(target);
-            }
-            return groups;
-        }
-
-        static void ValidateSource(FoliageTargetSnapshot target, string source)
-        {
-            string problem = Problem(target.source, target.working && target.working.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent));
-            if (problem != null) throw new InvalidOperationException(problem);
-            if (((ModelImporter)AssetImporter.GetAtPath(source)).meshCompression != ModelImporterMeshCompression.Off)
-                UvtLog.Warn($"[Foliage] '{source}' uses lossy Mesh Compression. The FBX document preserves excluded normals, UVs and colours exactly; its Unity importer can quantize them on reimport. Disable Mesh Compression on the output FBX for uncompressed shading.");
-        }
-
-        static void SaveGroup(string source, List<FoliageTargetSnapshot> targets, string folder, List<string> paths, List<FbxSourceDocument.MediaOwnership> ownership, Action<string, ImportAssetOptions> importAsset)
+        static IEnumerator<float> SaveGroup(string source, List<FoliageTargetSnapshot> targets, string folder, List<string> paths,
+            List<FbxSourceDocument.MediaOwnership> ownership, Action<string, ImportAssetOptions> importAsset, bool sliced)
         {
             string candidate = Path.Combine(folder, Path.GetFileNameWithoutExtension(source) + "_FoliageNormals.fbx").Replace('\\', '/');
             string output = AssetDatabase.GenerateUniqueAssetPath(candidate);
@@ -198,17 +339,18 @@ namespace SashaRX.MeshLab
             PrepareGroup(source, targets, importAsset, out var entries, out var selection);
             paths.Add(output);
             ownership.Add(selection.mediaOwnership);
-            bool written;
-            try { written = FbxExport.WriteChannels(source, entries, FbxExportIntent.Normals | FbxExportIntent.Tangents, output, null, selection); }
-            catch (FbxExport.PostCommitException ex)
+            var write = new FileWrite();
+            using (var steps = write.Steps(source, entries, output, selection, sliced))
+                while (steps.MoveNext()) yield return steps.Current;
+            if (write.error is FbxExport.PostCommitException committed)
             {
                 // The output is committed and owns its media: the failed-save cleanup leaves it
                 // alone and removes only the groups before it.
                 paths.RemoveAt(paths.Count - 1);
                 ownership.RemoveAt(ownership.Count - 1);
-                throw new InvalidOperationException($"FBX export for '{source}' wrote '{output}', but {ex.Message} Fix the cause and reimport it; earlier outputs of this save were removed.", ex);
+                throw new InvalidOperationException($"FBX export for '{source}' wrote '{output}', but {committed.Message} Fix the cause and reimport it; earlier outputs of this save were removed.", committed);
             }
-            if (!written)
+            if (!write.Written)
                 throw new InvalidOperationException($"FBX export failed for '{source}'. See the Mesh Lab log; no result was accepted.");
         }
 

@@ -26,6 +26,7 @@ namespace SashaRX.MeshLab
         const string NoModel = "Select a model in the Hierarchy.";
         const string NoLodGroup = "Select a model with a LOD group in the Hierarchy.";
         const string NoSuite = "Choose a test suite, or make one with New Suite.";
+        const string NoValidSettings = "The suite has no valid settings to try.";
         // The page of a sweep's or a benchmark's folder that compares its runs.
         const string ResultPage = "index.html";
 
@@ -206,17 +207,18 @@ namespace SashaRX.MeshLab
 
             UiSection.Gap();
             string blocked = JobBlockedBy ?? (!suite ? NoSuite : null);
+            bool sweeps = !suite || suite.techniques == null || suite.techniques.legacyXatlasSweep;
             if (UiActions.Button("Run Sweep on the Model in Mesh Lab" + (runs > 0 ? $" ({runs})" : ""),
                     "Runs UV2 Transfer on the model once for each combination of the suite's settings and writes a page that compares them. " +
                     "The settings are put back at the end; the last run's lightmap UVs stay on the model, not saved. As for any UV2 run, " +
                     "Mesh Compression, Optimize Mesh and Weld Vertices are switched off in the model's import settings: Discard New UV2 in UV2 Transfer puts them back.",
-                    blockedBy: blocked ?? (invalid != null || runs == 0 ? "The suite has no valid settings to try." : !Context.LodGroup ? NoLodGroup : null)))
+                    blockedBy: blocked ?? (invalid != null || runs == 0 ? NoValidSettings : !Context.LodGroup ? NoLodGroup : null)))
                 Later(RunSweep);
             if (UiActions.Button("Run Benchmark on the Suite's Models" + (cases > 0 ? $" ({cases})" : ""),
                     "Puts each model of the suite in the scene for a moment and runs every technique the suite names on it. " +
                     "The scene stays as it is. The models are reimported without Mesh Compression, Optimize Mesh and Weld Vertices, " +
                     "and get their import settings back at the end. A model shown in Mesh Lab keeps them off: Put Import Settings Back in UV2 Transfer turns them on again.",
-                    blockedBy: blocked ?? (cases == 0 ? "Add models to the suite's Cases in the Inspector." : null)))
+                    blockedBy: blocked ?? (cases == 0 ? "Add models to the suite's Cases in the Inspector." : sweeps && invalid != null ? NoValidSettings : null)))
                 Later(RunBenchmark);
             if (Busy)
                 UiStatus.Line(UiState.Running, "It goes on when you leave this tab. Its progress and Cancel are at the bottom of the window.");
@@ -371,10 +373,10 @@ namespace SashaRX.MeshLab
             if (string.IsNullOrEmpty(picked)) return;
             try
             {
-                string rebuilt = BenchmarkRunner.RebuildReport(picked);
+                string rebuilt = BenchmarkRunner.RebuildReport(picked, out string from);
                 if (string.IsNullOrEmpty(rebuilt))
                     DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Warning, "No runs of a sweep were found in that folder: its files are named *_sweep_res….csv.", picked);
-                else DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Ok, "The report was made again.", Path.Combine(rebuilt, ResultPage));
+                else DiagnosticResults.Tell(DiagnosticGroup.Bench, UiState.Ok, "The report was made again from " + from + ".", Path.Combine(rebuilt, ResultPage));
             }
             catch (Exception ex)
             {

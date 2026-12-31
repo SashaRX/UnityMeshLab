@@ -2,7 +2,7 @@ namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Shared CSV field escaping for the tool's report writers
-    /// (BenchmarkRecorder, BenchmarkSweep, FbxMetricsExporter).
+    /// (BenchmarkRecorder, BenchmarkSweep, FbxMetricsExporter, the smoke run, the visibility ray benchmark).
     /// </summary>
     internal static class CsvUtil
     {

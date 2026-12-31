@@ -946,6 +946,7 @@ namespace SashaRX.MeshLab
                         BenchmarkRecorder.Current.RecordMesh(e);
                     }
             }
+            if (useAsync) await BenchmarkRecorder.FinishAsync(_bench);
             return completedSuccessfully;
         }
 
@@ -1766,6 +1767,7 @@ namespace SashaRX.MeshLab
                     foreach (var e in entries)
                         BenchmarkRecorder.Current.RecordMesh(e);
                 if (ownsProgress) EndProgress(ran && entries.All(e => e.repackedMesh != null));
+                if (useAsync) await BenchmarkRecorder.FinishAsync(_bench);
             }
         }
 
@@ -2235,6 +2237,7 @@ namespace SashaRX.MeshLab
                 BenchmarkRecorder.Current?.StageEnd("transfer");
                 if (completedSuccessfully && ownsSession) RecordIncludedTransferMeshes();
                 if (ownsProgress) EndProgress(noTargets || (completedSuccessfully && ctx.HasTransfer));
+                if (useAsync) await BenchmarkRecorder.FinishAsync(_bench);
             }
         }
 

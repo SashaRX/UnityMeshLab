@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -64,8 +66,8 @@ namespace SashaRX.MeshLab
         // attenuation all stay in the same units whatever the source root's scale.
         readonly Directional[] directionals;
         readonly Local[] locals;
-        readonly Probe[] probes;
-        readonly Probe fallbackProbe;
+        Probe[] probes = Array.Empty<Probe>();
+        Probe fallbackProbe;
         readonly Color[] ambientGrid;         // evaluated by Unity on the main thread
         readonly bool flatAmbient, trilightAmbient;
         readonly Color ambientFlat, ambientSky, ambientEquator, ambientGround;
@@ -101,7 +103,7 @@ namespace SashaRX.MeshLab
                 var baking = light.bakingOutput;
                 if (baking.lightmapBakeType == LightmapBakeType.Baked) continue;
                 bool bakedDirect = baking.lightmapBakeType == LightmapBakeType.Mixed && baking.mixedLightingMode == MixedLightingMode.Subtractive;
-                Color color = light.color.linear * light.intensity;
+                Color color = LightColor(light);
                 float shadowStrength = light.shadows == LightShadows.None ? 0f : light.shadowStrength;
                 // The light's culling mask decides per captured renderer (layer) whether
                 // it lights and shadows that face at all; see Direct.
@@ -146,30 +148,8 @@ namespace SashaRX.MeshLab
                 ambientGrid = AmbientGrid(RenderSettings.ambientProbe);
             }
 
-            var probeList = new List<Probe>();
             if (reflections)
-            foreach (var rp in Object.FindObjectsByType<ReflectionProbe>(FindObjectsSortMode.None)) {
-                if (!rp.enabled || !rp.gameObject.activeInHierarchy) continue;
-                var texture = rp.customBakedTexture ? rp.customBakedTexture : rp.bakedTexture;
-                if (texture == null) continue;
-                var probe = ReadProbe(texture, ProbeMips);
-                if (probe == null) continue;
-                probe.bounds = rp.bounds; probe.bounded = true; probe.importance = rp.importance;
-                probe.worldPos = rp.transform.position;
-                probe.boxMin = rp.bounds.min; probe.boxMax = rp.bounds.max;
-                probe.boxProjection = rp.boxProjection;
-                probe.blendDistance = Mathf.Max(0f, rp.blendDistance);
-                probeList.Add(probe);
-            }
-            probes = probeList.ToArray();
-            // Outside every probe (and in each probe's blend band) the game falls back to
-            // the environment reflection: the custom cubemap in Custom mode, else the
-            // reflection Unity generated from the skybox.
-            if (reflections) {
-                Texture environment = RenderSettings.defaultReflectionMode == DefaultReflectionMode.Custom
-                    ? RenderSettings.customReflection : ReflectionProbe.defaultTexture;
-                fallbackProbe = environment != null ? ReadProbe(environment, ProbeMips) : null;
-            }
+                foreach (bool _ in ReflectionSteps(root)) { /* every step at once */ }
 
             // Shadow rays also test the rest of the scene: a neighbouring building, a
             // canopy, or a sibling keep-hierarchy node shadows the source in the game, and
@@ -189,6 +169,26 @@ namespace SashaRX.MeshLab
                 : world.center + new Vector3(0.55f, 0.45f, -0.7f).normalized * (world.extents.magnitude * 2.5f + 1f);
         }
 
+        /// <summary>The lighting around root as the constructor reads it with everything on, a few ms a frame: the reflection
+        /// probes a level at a time, the scene's shadow casters a renderer at a time. Main thread.</summary>
+        internal static async Task<RemeshBeauty> CaptureAsync(GameObject root, float sourceDiagonal, CancellationToken token)
+        {
+            var frame = new RemeshFrameSlice();
+            var beauty = new RemeshBeauty(root, sourceDiagonal, reflections: false, sceneCasts: false);
+            foreach (bool _ in beauty.RestSteps(root)) {
+                await frame.Rest(token);
+                if (!root) throw new InvalidOperationException("The original model was deleted while the light around it was read.");
+            }
+            return beauty;
+        }
+
+        IEnumerable<bool> RestSteps(GameObject root)
+        {
+            foreach (bool step in ReflectionSteps(root)) yield return step;
+            using var casters = SceneCasterSteps(root, rootCasts: true);
+            while (casters.MoveNext()) yield return true;
+        }
+
         /// <summary>The same scene snapshot for geometry captured in another space (a
         /// keep-hierarchy node): shares the probe, lightmap and light data, converts
         /// through the given matrix instead. Bind the node's own BVH before baking.</summary>
@@ -198,6 +198,19 @@ namespace SashaRX.MeshLab
             copy.bvh = null; copy.sourceGeometry = null; copy.sourceShadows = null;
             copy.SetSpace(spaceToWorld, sourceDiagonal);
             return copy;
+        }
+
+        /// <summary>
+        /// A light's colour times its intensity, linear, as Unity hands it to the shaders: with linear intensities (URP sets
+        /// them) the light's colour temperature tints it, without them (Built-in by default) the intensity scales the colour as
+        /// it is picked and there is no temperature.
+        /// </summary>
+        internal static Color LightColor(Light light)
+        {
+            if (!GraphicsSettings.lightsUseLinearIntensity) return (light.color * light.intensity).linear;
+            Color color = light.color.linear * light.intensity;
+            return light.useColorTemperature && GraphicsSettings.lightsUseColorTemperature
+                ? color * Mathf.CorrelatedColorTemperatureToRGB(light.colorTemperature) : color;
         }
 
         void SetSpace(Matrix4x4 spaceToWorld, float sourceDiagonal)
@@ -338,7 +351,7 @@ namespace SashaRX.MeshLab
 
         // One probe's prefiltered reflection along the (box-projected) reflection ray:
         // the r(1.7−0.7r)·maxMip remap with the fractional part lerped between levels.
-        static Color SampleProbe(Probe probe, Vector3 worldR, Vector3 worldP, float roughness)
+        internal static Color SampleProbe(Probe probe, Vector3 worldR, Vector3 worldP, float roughness)
         {
             Vector3 dir = probe.boxProjection ? BoxProjected(worldR, worldP, probe) : worldR;
             float remapped = roughness * (1.7f - 0.7f * roughness);
@@ -541,9 +554,7 @@ namespace SashaRX.MeshLab
         // A renderer's triangles as its mesh counts them; -1 without a mesh.
         static long TriangleCount(Renderer renderer)
         {
-            Mesh mesh = null;
-            if (renderer is SkinnedMeshRenderer skin) mesh = skin.sharedMesh;
-            else if (renderer.TryGetComponent<MeshFilter>(out var filter)) mesh = filter.sharedMesh;
+            var mesh = RemeshSource.MeshOf(renderer);
             return mesh ? MeshFaces.TriangleCount(mesh) : -1;
         }
 
@@ -555,11 +566,12 @@ namespace SashaRX.MeshLab
             return new Vector2(u, v);
         }
 
-        static Color SampleEquirect(Color[] pixels, int width, int height, Vector3 dir)
+        internal static Color SampleEquirect(Color[] pixels, int width, int height, Vector3 dir)
             => SampleBilinear(pixels, width, height, EquirectUV(dir));
 
         // clamp: lightmap regions are sub-rects of the atlas, so their edges clamp
-        // (wrapping would read the far edge); equirect maps wrap.
+        // (wrapping would read the far edge). Equirect maps wrap around the horizon only:
+        // past the first row stands the pole, not the ground on the other side.
         static Color SampleBilinear(Color[] pixels, int width, int height, Vector2 uv, bool clamp = false)
         {
             if (pixels == null || pixels.Length == 0) return Color.black;
@@ -568,7 +580,7 @@ namespace SashaRX.MeshLab
             float fx = x - ix, fy = y - iy;
             Color At(int xx, int yy) => clamp
                 ? pixels[Mathf.Clamp(yy, 0, height - 1) * width + Mathf.Clamp(xx, 0, width - 1)]
-                : pixels[Wrap(yy, height) * width + Wrap(xx, width)];
+                : pixels[Mathf.Clamp(yy, 0, height - 1) * width + Wrap(xx, width)];
             Color Row(int yy) => Color.LerpUnclamped(At(ix, yy), At(ix + 1, yy), fx);
             return Color.LerpUnclamped(Row(iy), Row(iy + 1), fy);
         }
@@ -579,34 +591,84 @@ namespace SashaRX.MeshLab
 
         // Cubemap → equirect readback through Hidden/MeshLab/RemeshBeautyEquirect
         // (directions in world axes, linear). lod samples the probe's own prefiltered
-        // mip — the roughness blur the game samples.
-        internal static Color[] ReadEquirect(Texture cube, int lod, int width, int height)
+        // mip — the roughness blur the game samples. decode: the probe's HDR decode values,
+        // which carry its intensity and undo its encoding, as unity_SpecCube0_HDR in the game.
+        internal static Color[] ReadEquirect(Texture cube, Vector4 decode, int lod, int width, int height)
         {
             var shader = Shader.Find("Hidden/MeshLab/RemeshBeautyEquirect");
             if (!shader || !cube) return null;
             var material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             try {
-                material.SetFloat("_Lod", lod);
+                material.SetFloat("_Lod", lod); material.SetVector("_Decode", decode);
                 return GpuReadback.ReadColors(cube, width, height, material);
             }
             finally { Object.DestroyImmediate(material); }
         }
 
-        // Six-level equirectangular mip chain (256×128 halving down), mirroring the
-        // prefiltered mip chain the game samples with its r(1.7−0.7r)·maxMip remap.
-        const int ProbeMips = 6;
+        // Seven-level equirectangular mip chain (256×128 halving down), mirroring the
+        // prefiltered mip chain the game samples with its r(1.7−0.7r)·maxMip remap, where
+        // maxMip is Unity's UNITY_SPECCUBE_LOD_STEPS, 6, whatever the probe's own size.
+        internal const int ProbeMips = 7;
 
-        static Probe ReadProbe(Texture cube, int levels)
+        // The reflection probes that can show on the model and the environment behind them, a level a step.
+        IEnumerable<bool> ReflectionSteps(GameObject root)
         {
-            var probe = new Probe { mips = new Color[levels][], widths = new int[levels], heights = new int[levels] };
-            for (int lod = 0; lod < levels; ++lod) {
+            // A model whose renderers are switched off has no bounds here: every probe is read for it.
+            Bounds model = MeshTransform.WorldBounds(root, new Bounds(Vector3.zero, Vector3.one * float.MaxValue));
+            var read = new List<Probe>();
+            foreach (var rp in Object.FindObjectsByType<ReflectionProbe>(FindObjectsSortMode.None)) {
+                if (!rp || !rp.enabled || !rp.gameObject.activeInHierarchy) continue;
+                var texture = ShownTexture(rp, out Vector4 decode);
+                float blend = Mathf.Max(0f, rp.blendDistance);
+                if (texture == null || !Reaches(rp.bounds, blend, model)) continue;
+                var probe = new Probe { bounds = rp.bounds, bounded = true, importance = rp.importance, worldPos = rp.transform.position,
+                    boxMin = rp.bounds.min, boxMax = rp.bounds.max, boxProjection = rp.boxProjection, blendDistance = blend };
+                foreach (bool step in LevelSteps(probe, texture, decode)) yield return step;
+                if (probe.mipCount > 0) read.Add(probe);
+            }
+            probes = read.ToArray();
+            // Outside every probe (and in each probe's blend band) the game falls back to
+            // the environment reflection: the custom cubemap in Custom mode, else the
+            // reflection Unity generated from the skybox.
+            Texture environment = RenderSettings.defaultReflectionMode == DefaultReflectionMode.Custom
+                ? RenderSettings.customReflectionTexture : ReflectionProbe.defaultTexture;
+            var behind = new Probe();
+            if (environment)
+                foreach (bool step in LevelSteps(behind, environment, ReflectionProbe.defaultTextureHDRDecodeValues)) yield return step;
+            fallbackProbe = behind.mipCount > 0 ? behind : null;
+        }
+
+        /// <summary>Whether a probe can weigh anything on the model (ProbeWeights): each one read costs a readback a level. The
+        /// model's bounds count twice their size, as a skinned renderer's are not those of its pose.</summary>
+        internal static bool Reaches(Bounds probe, float blendDistance, Bounds model)
+        {
+            probe.Expand(blendDistance * 2f);
+            model.Expand(model.size);
+            return probe.Intersects(model);
+        }
+
+        // What a probe shows, of its baked and its custom texture, with the values that decode it. A probe that shows neither
+        // (a realtime one) stands for what was baked for it, plain, at its intensity: the values are of the texture it shows.
+        static Texture ShownTexture(ReflectionProbe probe, out Vector4 decode)
+        {
+            var shown = probe.texture;
+            bool kept = shown && (shown == probe.customBakedTexture || shown == probe.bakedTexture);
+            decode = kept ? probe.textureHDRDecodeValues : new Vector4(probe.intensity, 1, 0, 0);
+            if (kept) return shown;
+            return probe.customBakedTexture ? probe.customBakedTexture : probe.bakedTexture;
+        }
+
+        static IEnumerable<bool> LevelSteps(Probe probe, Texture cube, Vector4 decode)
+        {
+            probe.mips = new Color[ProbeMips][]; probe.widths = new int[ProbeMips]; probe.heights = new int[ProbeMips];
+            for (int lod = 0; lod < ProbeMips; ++lod) {
                 int width = Mathf.Max(4, 256 >> lod), height = Mathf.Max(2, 128 >> lod);
-                var read = ReadEquirect(cube, lod, width, height);
-                if (read == null) break;
+                var read = ReadEquirect(cube, decode, lod, width, height);
+                if (read == null) yield break;
                 probe.mips[lod] = read; probe.widths[lod] = width; probe.heights[lod] = height;
                 probe.mipCount = lod + 1;
+                yield return true;
             }
-            return probe.mipCount > 0 ? probe : null;
         }
 
         // Lightmap readbacks are float (16 bytes per texel) and a scene lightmap can be
@@ -616,37 +678,80 @@ namespace SashaRX.MeshLab
         internal const int MaxLightmapPixels = 2048 * 2048;
 
         // Lightmap readback: the renderer's region of the lightmap blitted into a float
-        // RT, then decoded. HDR encodings (Unity "High Quality", Bakery's default .hdr
-        // output) come through linear directly. Unity's own RGBA32 lightmaps are RGBM
-        // (rgb * a * 8); Bakery's 8-bit output is plain linear with alpha pinned at 1,
-        // so "alpha ~ 1 everywhere" (a real RGBM scene always has dark texels with
-        // alpha < 1) identifies a plain map and skips the decode that would
-        // overbrighten it eightfold. The optional direction texture is linear data and
-        // needs no decode at all. The returned st maps uv2 into the region.
+        // RT as linear light (Shaders/RemeshLightmapReadback). A texture imported as a
+        // Lightmap holds the encoding of the active target (Project Settings, Lightmap
+        // Encoding: none, RGBM or dLDR) and is decoded as the game's shaders decode it;
+        // any other one (Bakery's plain 8-bit output, a float map) is light as it stands.
+        // The optional direction texture needs no decode at all. The returned st maps uv2
+        // into the region.
         internal static Lightmap ReadLightmap(Texture2D lightmap, Texture2D lightmapDir, Vector4 st)
         {
             var region = LightmapRegion(st, lightmap.width, lightmap.height, out Vector4 regionSt);
-            bool hdr = lightmap.format == TextureFormat.RGBAFloat || lightmap.format == TextureFormat.RGBAHalf;
-            var pixels = ReadRegion(lightmap, region, out int width, out int height);
-            if (pixels == null) throw new InvalidOperationException("GPU readback of lightmap '" + lightmap.name + "' failed.");
-            if (!hdr) {
-                bool rgbm = false;
-                int step = Math.Max(1, pixels.Length / 4096);
-                for (int i = 0; i < pixels.Length; i += step)
-                    if (pixels[i].a < 0.999f) { rgbm = true; break; }
-                if (rgbm)
-                    for (int i = 0; i < pixels.Length; ++i) {
-                        var c = pixels[i];
-                        float scale = c.a * 8f;
-                        pixels[i] = new Color(c.r * scale, c.g * scale, c.b * scale, 1f);
-                    }
+            var map = new Lightmap { st = regionSt };
+            var blit = LightmapBlit();
+            try {
+                blit.SetFloat(LightProperty, LightIn(lightmap));
+                map.pixels = ReadRegion(lightmap, region, blit, out map.width, out map.height);
+                if (map.pixels == null) throw new InvalidOperationException(UnreadLightmap(lightmap.name));
+                if (lightmapDir != null) {
+                    blit.SetFloat(LightProperty, DirectionMap);
+                    map.dirPixels = ReadRegion(lightmapDir, region, blit, out map.dirWidth, out map.dirHeight);
+                    if (map.dirPixels == null) throw new InvalidOperationException(UnreadLightmap(lightmapDir.name));
+                    map.hasDir = true;
+                }
+                return map;
             }
-            var map = new Lightmap { pixels = pixels, width = width, height = height, st = regionSt };
-            if (lightmapDir != null) {
-                map.dirPixels = ReadRegion(lightmapDir, region, out map.dirWidth, out map.dirHeight);
-                map.hasDir = map.dirPixels != null;
+            finally { Object.DestroyImmediate(blit); }
+        }
+
+        /// <summary>
+        /// As <see cref="ReadLightmap"/>, without waiting for the GPU: the region is on its way when this returns, and
+        /// <paramref name="texels"/> says how much of the card's memory it holds until it is there. Main thread; needs
+        /// asynchronous readback. The caller keeps <paramref name="blit"/> (<see cref="LightmapBlit"/>) while it asks.
+        /// </summary>
+        internal static Task<Lightmap> ReadLightmapAsync(Texture2D lightmap, Texture2D lightmapDir, Vector4 st, Material blit, out long texels)
+        {
+            var region = LightmapRegion(st, lightmap.width, lightmap.height, out Vector4 regionSt);
+            var map = new Lightmap { st = regionSt, hasDir = lightmapDir != null };
+            blit.SetFloat(LightProperty, LightIn(lightmap));
+            var pixels = ReadRegionAsync(lightmap, region, blit, out map.width, out map.height);
+            texels = (long)map.width * map.height;
+            Task<Color[]> direction = null;
+            if (map.hasDir) {
+                blit.SetFloat(LightProperty, DirectionMap);
+                direction = ReadRegionAsync(lightmapDir, region, blit, out map.dirWidth, out map.dirHeight);
+                texels += (long)map.dirWidth * map.dirHeight;
             }
+            return Arrived(map, pixels, direction, UnreadLightmap(lightmap.name));
+        }
+
+        static async Task<Lightmap> Arrived(Lightmap map, Task<Color[]> pixels, Task<Color[]> direction, string unread)
+        {
+            try { await (direction == null ? (Task)pixels : Task.WhenAll(pixels, direction)); }
+            catch (InvalidOperationException e) { throw new InvalidOperationException(unread, e); }
+            map.pixels = pixels.Result; map.dirPixels = direction?.Result;
             return map;
+        }
+
+        static string UnreadLightmap(string name) => "GPU readback of lightmap '" + name + "' failed.";
+
+        // What the blit takes a map for (_Light).
+        const string LightProperty = "_Light";
+        const float DirectionMap = 0, PlainLight = 1, EncodedLight = 2;
+
+        static float LightIn(Texture2D lightmap)
+        {
+            if (lightmap.format == TextureFormat.RGBAFloat || lightmap.format == TextureFormat.RGBAHalf) return PlainLight;
+            return AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(lightmap)) is TextureImporter { textureType: TextureImporterType.Lightmap }
+                ? EncodedLight : PlainLight;
+        }
+
+        /// <summary>The blit that takes a region out of a lightmap; whoever asks for it destroys it.</summary>
+        internal static Material LightmapBlit()
+        {
+            var shader = Shader.Find("Hidden/MeshLab/RemeshLightmapReadback");
+            if (!shader || !shader.isSupported) throw new InvalidOperationException("Remesh lightmap readback shader is unavailable.");
+            return new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
         }
 
         // The UV rect [x, y, x+width, y+height] of the lightmap that uv2 × st.xy + st.zw
@@ -679,11 +784,18 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static Color[] ReadRegion(Texture2D texture, Rect region, out int width, out int height)
+        static Color[] ReadRegion(Texture2D texture, Rect region, Material blit, out int width, out int height)
         {
             RegionSize(region, texture.width, texture.height, out width, out height);
-            // Blit(scale, offset) samples the source at uv × scale + offset — the region.
-            return GpuReadback.ReadColors(texture, width, height, null, new Vector2(region.width, region.height), new Vector2(region.x, region.y));
+            blit.SetVector("_Region", new Vector4(region.width, region.height, region.x, region.y));
+            return GpuReadback.ReadColors(texture, width, height, blit);
+        }
+
+        static Task<Color[]> ReadRegionAsync(Texture2D texture, Rect region, Material blit, out int width, out int height)
+        {
+            RegionSize(region, texture.width, texture.height, out width, out height);
+            blit.SetVector("_Region", new Vector4(region.width, region.height, region.x, region.y));
+            return GpuReadback.ReadColorsAsync(texture, width, height, blit);
         }
     }
 }

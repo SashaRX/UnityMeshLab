@@ -43,8 +43,6 @@ namespace SashaRX.MeshLab
 
         internal static bool TryGet(DiagnosticGroup group, out DiagnosticResult result) => last.TryGetValue(group, out result);
 
-        internal static void Forget() => last.Clear();
-
         internal static string FirstLine(string text)
         {
             if (string.IsNullOrEmpty(text)) return "no reason given";

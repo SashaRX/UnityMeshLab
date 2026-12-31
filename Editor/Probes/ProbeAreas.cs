@@ -292,6 +292,16 @@ namespace SashaRX.MeshLab
 
         public void Save() => Save(Folder, LocalFolder);
 
+        // An edit made while the file is known to be held by another program: one try, the file is not waited for.
+        internal void SaveNow()
+        {
+            version++;
+            TryAgain(wait: false);
+        }
+
+        // A write that failed, once more.
+        internal void TryAgain(bool wait) => Write(Folder, LocalFolder, evenEmpty: true, wait ? null : () => true);
+
         // An unsaved scene's areas live in memory only.
         internal void Save(string folder) => Save(folder, LocalBeside(folder));
 
@@ -318,7 +328,7 @@ namespace SashaRX.MeshLab
         }
 
         // The project's file only when it changes: a calculation leaves nothing to commit where the areas are as they were.
-        private void Write(string folder, string localFolder, bool evenEmpty = false)
+        private void Write(string folder, string localFolder, bool evenEmpty = false, Func<bool> giveUp = null)
         {
             if (string.IsNullOrEmpty(scenePath))
                 return;
@@ -342,8 +352,10 @@ namespace SashaRX.MeshLab
                 string kept = Path.Combine(localFolder, Path.GetFileName(path) + ReplacedEnding + "." + Guid.NewGuid().ToString("N"));
                 ProbeJsonFile.Write(kept, there);
                 UvtLog.Warn($"Light probes: {path} was changed outside this window and is written over by an edit made here. What it held is kept in {kept}.");
+                // Kept once: a write that fails below is tried again.
+                _onDisk = there;
             }
-            ProbeJsonFile.Write(path, text);
+            ProbeJsonFile.Write(path, text, overwrite: true, giveUp);
             Know(path, text);
             KeepOwn(localFolder, text);
         }

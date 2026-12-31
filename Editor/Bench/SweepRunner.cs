@@ -179,10 +179,10 @@ namespace SashaRX.MeshLab
         /// <summary>A UTC stamp with milliseconds, so two runs started in the same second get distinct directories.</summary>
         internal static string Stamp() => DateTime.UtcNow.ToString("yyyy-MM-dd_HH-mm-ss-fff", CultureInfo.InvariantCulture);
 
-        /// <summary>Letters, digits, '-' and '_' kept, everything else '_'; "case" for an empty name.</summary>
-        internal static string SanitizeForPath(string s)
+        /// <summary>Letters, digits, '-' and '_' kept, everything else '_'; <paramref name="empty"/> for an empty name.</summary>
+        internal static string SanitizeForPath(string s, string empty = "case")
         {
-            if (string.IsNullOrEmpty(s)) return "case";
+            if (string.IsNullOrEmpty(s)) return empty;
             var sb = new System.Text.StringBuilder(s.Length);
             foreach (char c in s) sb.Append(char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
             return sb.ToString();
@@ -190,11 +190,17 @@ namespace SashaRX.MeshLab
 
         // ── the run ──
 
-        /// <summary>The pipeline run a sweep is waiting for, so that what holds the cell (a benchmark's spawn) goes only after it.</summary>
+        /// <summary>
+        /// The pipeline run a sweep is waiting for, so that what holds the cell (a benchmark's spawn) goes only after it;
+        /// and which package runs them, asked once for all the sweeps of a benchmark.
+        /// </summary>
         internal sealed class InFlight
         {
             public Task run;
+            Task<BenchmarkSweep.Provenance> provenance;
             public bool Running => run != null && !run.IsCompleted;
+            /// <summary>Main thread.</summary>
+            public Task<BenchmarkSweep.Provenance> Provenance => provenance ??= BenchmarkSweep.ProvenanceAsync();
         }
 
         /// <summary>
@@ -231,8 +237,8 @@ namespace SashaRX.MeshLab
         /// <paramref name="host"/>, each run awaited a frame at a time. Each cell writes its own CSV/JSON under the
         /// sweep directory (<paramref name="sweepDirOverride"/>, else a new `BenchmarkReports/sweep_&lt;stamp&gt;/`);
         /// the aggregate (summary.csv, winner.json, index.html) is rewritten after every cell so a crash leaves usable
-        /// reports, and the manifest and archive are written at the end. The context's settings and the host's
-        /// symmetry mode are restored whatever happens; stopped while a pipeline runs, it is asked to stop and the
+        /// reports, and the manifest and archive are written at the end on a worker, waited for unless the sweep was
+        /// stopped. The context's settings and the host's symmetry mode are restored whatever happens; stopped while a pipeline runs, it is asked to stop and the
         /// restore waits for it (<paramref name="inFlight"/> holds the run). <paramref name="over"/> gets the cells that gave a result.
         /// </summary>
         internal static IEnumerator<float> Cells(ISweepHost host, TestSuiteAsset.SweepMatrix sm, string sweepDirOverride,
@@ -270,10 +276,13 @@ namespace SashaRX.MeshLab
             // A capture asked for the user's next run is not taken by the sweep's.
             bool captureNext = ctx.CaptureNextTransfer;
             ctx.CaptureNextTransfer = false;
+            // Lent already in a benchmark, whose cases follow one another on the same settings.
+            bool lent = ctx.SettingsLent;
             ctx.SettingsLent = true;
 
             var writtenCsvPaths = new List<string>(total);
             var cellConfigs = new List<BenchmarkSweep.CellConfig>(total);
+            var read = new Dictionary<string, BenchmarkSweep.RunSummary>(total);
 
             string sweepDir = !string.IsNullOrEmpty(sweepDirOverride) ? sweepDirOverride : NewFolder();
             try { Directory.CreateDirectory(sweepDir); }
@@ -288,6 +297,8 @@ namespace SashaRX.MeshLab
             string prevRecorderOverride = BenchmarkRecorder.OutputDirectoryOverride;
             if (!string.IsNullOrEmpty(sweepDir)) BenchmarkRecorder.OutputDirectoryOverride = sweepDir;
 
+            var provenance = inFlight.Provenance;
+            Task archive = null;
             int done = 0;
             bool cancelled = false, finished = false;
             try
@@ -332,7 +343,7 @@ namespace SashaRX.MeshLab
 
                     if (!string.IsNullOrEmpty(sweepDir))
                     {
-                        try { BenchmarkSweep.WriteAggregateReport(writtenCsvPaths, cellConfigs, sweepDir); }
+                        try { BenchmarkSweep.WriteAggregateReport(writtenCsvPaths, cellConfigs, sweepDir, read); }
                         catch (Exception ex) { UvtLog.Warn(UvtLog.Category.Benchmark, $"[Sweep] Incremental aggregate failed: {ex.Message}"); }
                     }
 
@@ -351,7 +362,7 @@ namespace SashaRX.MeshLab
                     BenchmarkRecorder.OutputDirectoryOverride = prevRecorderOverride;
                     PutSettings();
                     ctx.CaptureNextTransfer = captureNext;
-                    ctx.SettingsLent = false;
+                    ctx.SettingsLent = lent;
                     host.SymmetrySplitMode = origSymMode;
                     SymmetrySplitShells.CurrentThresholdMode = origSymMode;
                     bool stopped = cancelled || !finished;
@@ -359,11 +370,11 @@ namespace SashaRX.MeshLab
 
                     if (writtenCsvPaths.Count >= 1)
                     {
-                        try { BenchmarkSweep.WriteAggregateReport(writtenCsvPaths, cellConfigs, sweepDir); }
+                        try { BenchmarkSweep.WriteAggregateReport(writtenCsvPaths, cellConfigs, sweepDir, read); }
                         catch (Exception ex) { UvtLog.Error(UvtLog.Category.Benchmark, $"[Sweep] Aggregate report failed: {ex.Message}"); }
                     }
                     if (!string.IsNullOrEmpty(sweepDir) && Directory.Exists(sweepDir))
-                        WriteManifestAndArchive(sweepDir, sm, ctx.LodGroup != null ? ctx.LodGroup.name : "standalone", writtenCsvPaths.Count);
+                        archive = WriteManifestAndArchive(sweepDir, sm, provenance, ctx.LodGroup != null ? ctx.LodGroup.name : "standalone", writtenCsvPaths.Count);
                     over?.Invoke(writtenCsvPaths.Count(path => path != null));
                 }
                 if (inFlight.Running)
@@ -374,6 +385,12 @@ namespace SashaRX.MeshLab
                     inFlight.run.ContinueWith(_ => Restore(), TaskScheduler.FromCurrentSynchronizationContext());
                 }
                 else Restore();
+            }
+            // Reached by a sweep that came to its end; one that was stopped leaves its archive to end on its own.
+            while (archive != null && !archive.IsCompleted)
+            {
+                UiJob.RestOfFrame();
+                yield return 1f;
             }
         }
 
@@ -390,30 +407,45 @@ namespace SashaRX.MeshLab
             SymmetrySplitShells.CurrentThresholdMode = cell.symMode;
         }
 
-        // Provenance manifest + archive; losing either is logged, never thrown.
-        static void WriteManifestAndArchive(string sweepDir, TestSuiteAsset.SweepMatrix sm, string label, int cellCount)
+        // Provenance manifest + archive on a worker, scripts reloading only once they are written; losing either is
+        // logged, never thrown.
+        static Task WriteManifestAndArchive(string sweepDir, TestSuiteAsset.SweepMatrix sm, Task<BenchmarkSweep.Provenance> provenance, string label, int cellCount)
+        {
+            string stamp = Path.GetFileName(sweepDir);
+            if (stamp != null && stamp.StartsWith("sweep_", StringComparison.Ordinal)) stamp = stamp.Substring("sweep_".Length);
+            var manifest = new BenchmarkSweep.SweepManifest
+            {
+                sweepStamp = stamp ?? "", sweepLabel = label,
+                unityVersion = Application.unityVersion, platform = Application.platform.ToString(),
+                hostUser = Environment.UserName, hostMachine = Environment.MachineName, hostOs = Environment.OSVersion.VersionString,
+                processor = SystemInfo.processorType,
+                cellCount = cellCount, caseCount = 1, matrix = sm,
+            };
+            EditorApplication.LockReloadAssemblies();
+            var work = Task.Run(() => WriteManifestAndArchive(sweepDir, manifest, provenance));
+            _ = UnlockReloadsAfter(work);
+            return work;
+        }
+
+        static async Task WriteManifestAndArchive(string sweepDir, BenchmarkSweep.SweepManifest manifest, Task<BenchmarkSweep.Provenance> provenance)
         {
             try
             {
-                var prov = BenchmarkSweep.ResolvePackageProvenance();
-                string stamp = Path.GetFileName(sweepDir);
-                if (stamp != null && stamp.StartsWith("sweep_", StringComparison.Ordinal)) stamp = stamp.Substring("sweep_".Length);
-                BenchmarkSweep.WriteManifest(sweepDir, new BenchmarkSweep.SweepManifest
-                {
-                    sweepDir = sweepDir, sweepStamp = stamp ?? "", sweepLabel = label,
-                    packageName = prov.pkgName, packageVersion = prov.pkgVersion,
-                    gitSha = prov.gitSha, gitBranch = prov.gitBranch, gitDirty = prov.gitDirty,
-                    unityVersion = Application.unityVersion, platform = Application.platform.ToString(),
-                    hostUser = Environment.UserName, hostMachine = Environment.MachineName, hostOs = Environment.OSVersion.VersionString,
-                    processor = SystemInfo.processorType,
-                    cellCount = cellCount, caseCount = 1, matrix = sm, caseLabels = null,
-                });
+                manifest.package = await provenance.ConfigureAwait(false);
+                BenchmarkSweep.WriteManifest(sweepDir, manifest);
                 BenchmarkSweep.ArchiveSweep(sweepDir);
             }
             catch (Exception ex)
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark, $"[Sweep] manifest/archive step failed: {ex.Message}");
             }
+        }
+
+        // Comes back to the main thread once the archive is written.
+        static async Task UnlockReloadsAfter(Task archive)
+        {
+            await archive;
+            EditorApplication.UnlockReloadAssemblies();
         }
     }
 }

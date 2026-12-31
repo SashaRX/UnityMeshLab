@@ -2,7 +2,8 @@
 // off a wall), and the Scene view shows what lights that point through the probes: the tetrahedron of Unity's
 // tetrahedralization that holds it, its four probes with their weights, the line to each probe (red where a wall stands in the
 // way, with the first wall and where it is met) and the tetrahedron's six edges (dotted where one crosses geometry). The
-// probes are those shown: the draft, else the result, else every Light Probe Group of the scene that is on.
+// probes are those shown: the draft, else the result, else, as in the Groups step, every Light Probe Group of the scene that is
+// on. The answer goes when those probes do: with an edit of the draft, another result, another step or scene.
 
 using System.Collections.Generic;
 using System.Linq;
@@ -13,10 +14,28 @@ namespace SashaRX.MeshLab
 {
     internal sealed partial class LightProbesTool
     {
+        // The set of probes the Scene view shows, and the inspector answers for.
+        enum ProbeSet { Draft, Result, Groups }
+
         bool inspecting;
         ProbeInfluence inspected;
+        // The answer in words; alone, with nothing to mark, for a set of fewer than four probes.
         List<string> inspectedLines;
-        string inspectedOf;
+        // Whose probes the answer is of, the probes themselves and Unity's tetrahedra over them, kept for the next click.
+        ProbeSet inspectedSet;
+        List<Vector3> inspectedProbes;
+        ProbeLayout.Hull inspectedHull;
+
+        // The Groups step shows the scene's groups alone, whatever the draft and the result hold.
+        ProbeSet ShownSet => (Step)state.step == Step.Groups ? ProbeSet.Groups : ShowsDraft ? ProbeSet.Draft : result != null ? ProbeSet.Result : ProbeSet.Groups;
+
+        void ForgetInspected()
+        {
+            inspected = null;
+            inspectedLines = null;
+            inspectedProbes = null;
+            inspectedHull = null;
+        }
 
         // The panel's switch.
         void DrawInspectToggle()
@@ -26,7 +45,7 @@ namespace SashaRX.MeshLab
                     width: OverlayRow))
                 return;
             if (!inspecting)
-                inspected = null;
+                ForgetInspected();
             SceneView.RepaintAll();
         }
 
@@ -47,13 +66,19 @@ namespace SashaRX.MeshLab
             else if (e.type == EventType.KeyDown && e.keyCode == KeyCode.Escape)
             {
                 inspecting = false;
-                inspected = null;
+                ForgetInspected();
                 e.Use();
                 SceneView.RepaintAll();
                 return;
             }
-            if (inspected != null && e.type == EventType.Repaint)
-                DrawInspected(sv);
+            if (inspectedLines != null && inspectedSet != ShownSet)
+                ForgetInspected();
+            if (e.type != EventType.Repaint)
+                return;
+            if (inspected != null)
+                DrawInspectedMarks();
+            if (inspectedLines != null)
+                DrawInspectedText(sv);
         }
 
         // The probes shown and what stops light between them: the calculation's geometry with its walls when the result has it
@@ -61,20 +86,26 @@ namespace SashaRX.MeshLab
         // open space after them has two captures, neither of the whole: the colliders answer for it.
         void Inspect(Vector3 point)
         {
-            var probes = InspectedProbes(out inspectedOf);
+            var set = ShownSet;
+            var probes = ProbesOf(set);
+            // Unity joins thousands of probes in a tenth of a second: once for a set, not at every click on it.
+            if (inspectedProbes == null || !probes.SequenceEqual(inspectedProbes))
+                inspectedHull = null;
+            inspectedSet = set;
+            inspectedProbes = probes;
             if (probes.Count < 4)
             {
                 inspected = null;
-                inspectedLines = new List<string> { $"{inspectedOf}: fewer than 4 probes, no light is blended between them" };
+                inspectedLines = new List<string> { $"{NameOf(set)}: fewer than 4 probes, no light is blended between them" };
                 SceneView.RepaintAll();
                 return;
             }
-            var hull = ProbeLayout.Hull.Build(probes.Select(position => new ProbeCandidate { position = position }).ToList(), Lightmapping.Tetrahedralize);
+            inspectedHull ??= ProbeLayout.Hull.Build(probes.Select(position => new ProbeCandidate { position = position }).ToList(), Lightmapping.Tetrahedralize);
             if (result?.WholeGeometry != null)
             {
                 var sources = result.Sources;
                 var layout = new ProbeLayoutSettings { GlassIsolates = result.GlassIsolates };
-                inspected = ProbeInfluence.Of(point, hull, result.Geometry, source => ProbeLayout.Separates(sources[source], layout));
+                inspected = ProbeInfluence.Of(point, inspectedHull, result.Geometry, source => ProbeLayout.Separates(sources[source], layout));
                 inspectedLines = inspected.Describe(source => source >= 0 && source < sources.Count ? sources[source].path : null);
             }
             else
@@ -93,30 +124,44 @@ namespace SashaRX.MeshLab
                     source = -1;
                     return false;
                 }
-                inspected = ProbeInfluence.Of(point, hull, Linecast, Linecast);
+                inspected = ProbeInfluence.Of(point, inspectedHull, Linecast, Linecast);
                 inspectedLines = inspected.Describe(source => source >= 0 && source < colliders.Count ? "the collider " + PathOf(colliders[source].transform) : null);
             }
-            inspectedLines.Insert(0, $"Probes: {inspectedOf}, {probes.Count}");
+            inspectedLines.Insert(0, $"Probes: {NameOf(set)}, {probes.Count}");
             RequestRepaint?.Invoke();
             SceneView.RepaintAll();
         }
 
-        List<Vector3> InspectedProbes(out string what)
+        // The scene's groups were read again: an answer over their probes as they were before goes.
+        void FollowInspectedGroups()
         {
-            if (ShowsDraft)
+            if (inspectedProbes != null && inspectedSet == ProbeSet.Groups && !ProbesOf(ProbeSet.Groups).SequenceEqual(inspectedProbes))
+                ForgetInspected();
+        }
+
+        static string NameOf(ProbeSet set)
+        {
+            switch (set)
             {
-                what = "the draft";
-                return draft.probes.Select(probe => probe.position).ToList();
+                case ProbeSet.Draft: return "the draft";
+                case ProbeSet.Result: return "the result";
+                default: return "the scene's Light Probe Groups";
             }
-            if (result != null && (Step)state.step != Step.Groups)
+        }
+
+        List<Vector3> ProbesOf(ProbeSet set)
+        {
+            switch (set)
             {
-                what = "the result";
-                return result.Accepted.Select(candidate => candidate.position).ToList();
+                case ProbeSet.Draft: return draft.probes.Select(probe => probe.position).ToList();
+                case ProbeSet.Result: return result.Accepted.Select(candidate => candidate.position).ToList();
+                // In one order from read to read: the same groups are the same probes.
+                default:
+                    return Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None)
+                        .Where(group => group.isActiveAndEnabled)
+                        .OrderBy(group => group.SessionId())
+                        .SelectMany(group => group.probePositions.Select(position => group.transform.TransformPoint(position))).ToList();
             }
-            what = "the scene's Light Probe Groups";
-            return Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None)
-                .Where(group => group.isActiveAndEnabled)
-                .SelectMany(group => group.probePositions.Select(position => group.transform.TransformPoint(position))).ToList();
         }
 
         static string PathOf(Transform transform)
@@ -127,7 +172,7 @@ namespace SashaRX.MeshLab
             return path.ToString();
         }
 
-        void DrawInspected(SceneView sv)
+        void DrawInspectedMarks()
         {
             var point = inspected.Point;
             float size = HandleUtility.GetHandleSize(point);
@@ -160,8 +205,10 @@ namespace SashaRX.MeshLab
                     }
                 }
             }
-            if (inspectedLines == null)
-                return;
+        }
+
+        void DrawInspectedText(SceneView sv)
+        {
             Handles.BeginGUI();
             var text = string.Join("\n", inspectedLines);
             var style = EditorStyles.helpBox;

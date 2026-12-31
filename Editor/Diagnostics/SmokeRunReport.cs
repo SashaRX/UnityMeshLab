@@ -136,7 +136,7 @@ namespace SashaRX.MeshLab
                     Int(uv.meshes), Int(uv.faces), Int(uv.degenerate), Int(uv.invalid), Int(uv.stretched), Int(uv.overlapPairs), Int(uv.outOfBoundsVertices),
                     Number(uv.worstAnisotropy, "F2"), Number(uv.FaultShare, "F4"), Number(uv.TransferredShare, "F4"), Int(uv.shellsRejected),
                 });
-                text.Append(string.Join(",", cells.Select(Escape))).Append('\n');
+                text.Append(string.Join(",", cells.Select(CsvUtil.Escape))).Append('\n');
             }
             return text.ToString();
         }
@@ -200,7 +200,7 @@ namespace SashaRX.MeshLab
             if (s.Final != SmokeStatus.Skipped) text.Append(' ').Append(Number(s.seconds, "F1")).Append(" s");
             if (s.holds.Count > 0) text.Append($", {s.holds.Count} holds (max {s.Longest.Value.seconds * 1000:F0} ms)");
             if (s.errors > 0) text.Append($", {s.errors} errors");
-            if (s.uv != null) text.Append($", UV faults {s.uv.FaultShare:P1}");
+            if (s.uv != null) text.Append($", UV faults {Number(s.uv.FaultShare, "P1")}");
             return text.ToString();
         }
 
@@ -209,12 +209,6 @@ namespace SashaRX.MeshLab
         static string Int(int value) => value.ToString(CultureInfo.InvariantCulture);
 
         static string Number(double value, string format) => value.ToString(format, CultureInfo.InvariantCulture);
-
-        static string Escape(string value)
-        {
-            value = value ?? "";
-            return value.IndexOfAny(new[] { ',', '"', '\n', '\r' }) < 0 ? value : "\"" + value.Replace("\"", "\"\"") + "\"";
-        }
     }
 
     /// <summary>The models a run takes: model files and folders, read from a list file or the command line.</summary>

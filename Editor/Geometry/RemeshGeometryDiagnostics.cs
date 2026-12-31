@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -155,38 +156,51 @@ namespace SashaRX.MeshLab
         }
 
         internal static void Capture(RemeshSource source, RemeshNative.IndexedMesh raw,
-            RemeshNative.IndexedMesh trimmed, RemeshSettings settings)
+            RemeshNative.IndexedMesh trimmed, RemeshSettings settings, CancellationToken token)
         {
             if (UvtLog.Current < UvtLog.Level.Info || !UvtLog.IsCategoryEnabled(UvtLog.Category.RemeshDiag)) return;
             try {
                 // The dump is the source, the raw voxel and the trimmed mesh in full, written
                 // on every remesh: Verbose only. The topology summary stays an Info line.
                 if (UvtLog.Current >= UvtLog.Level.Verbose) {
-                    string dir = Path.Combine(Path.GetTempPath(), "meshlab-uvmerge");
-                    Directory.CreateDirectory(dir);
-                    string path = Path.Combine(dir, "remesh_" + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") +
-                        "_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".bin");
-                    using (var writer = new BinaryWriter(File.Create(path))) {
+                    string path = WriteCapture("remesh_", 3, writer => {
                         writer.Write(0x524D4C42); writer.Write(1);
                         writer.Write(JsonUtility.ToJson(settings));
                         Write(writer, source.positions, source.indices);
                         Write(writer, raw.positions, raw.indices);
                         Write(writer, trimmed.positions, trimmed.indices);
-                    }
+                    });
                     UvtLog.Verbose(UvtLog.Category.RemeshDiag, "Source, raw voxel, trimmed geometry and settings captured to " + path);
-                    var stale = Directory.GetFiles(dir, "remesh_*.bin");
-                    Array.Sort(stale, StringComparer.Ordinal);
-                    for (int i = 0; i < stale.Length - 3; i++) File.Delete(stale[i]);
                 }
-                UvtLog.Info(UvtLog.Category.RemeshDiag, "Remesh stage topology: source [" +
-                    RemeshTopology.Inspect(source.positions, source.indices).Description + "]; raw voxel [" +
-                    RemeshTopology.Inspect(raw.positions, raw.indices).Description + "]; trimmed [" +
-                    RemeshTopology.Inspect(trimmed.positions, trimmed.indices).Description + "].");
+                string before = RemeshTopology.Inspect(source.positions, source.indices, token).Description;
+                string voxel = raw.checkedTopology ?? RemeshTopology.Inspect(raw.positions, raw.indices, token).Description;
+                string after = ReferenceEquals(raw, trimmed) ? voxel : RemeshTopology.Inspect(trimmed.positions, trimmed.indices, token).Description;
+                UvtLog.Info(UvtLog.Category.RemeshDiag, $"Remesh stage topology: source [{before}]; raw voxel [{voxel}]; trimmed [{after}].");
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception error) { UvtLog.Warn(UvtLog.Category.RemeshDiag, "Remesh input capture failed: " + error.Message); }
         }
 
-        static void Write(BinaryWriter writer, Vector3[] positions, int[] indices)
+        /// <summary>
+        /// Writes one capture of a kind, named by <paramref name="prefix"/> and the time, into %TEMP%/meshlab-uvmerge and
+        /// answers its path; of the older ones of that kind the last <paramref name="keep"/> - 1 stay. The file is closed
+        /// when this returns: it outlives a crash of what comes after it.
+        /// </summary>
+        internal static string WriteCapture(string prefix, int keep, Action<BinaryWriter> write, string directory = null)
+        {
+            directory ??= Path.Combine(Path.GetTempPath(), "meshlab-uvmerge");
+            Directory.CreateDirectory(directory);
+            string path = Path.Combine(directory, prefix + DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") +
+                "_" + Guid.NewGuid().ToString("N").Substring(0, 6) + ".bin");
+            using (var writer = new BinaryWriter(File.Create(path))) write(writer);
+            // Of two written in one millisecond the names do not tell the newer: the one just written always stays.
+            var stale = Array.FindAll(Directory.GetFiles(directory, prefix + "*.bin"), item => !string.Equals(item, path, StringComparison.Ordinal));
+            Array.Sort(stale, StringComparer.Ordinal);
+            for (int i = 0; i <= stale.Length - keep; ++i) File.Delete(stale[i]);
+            return path;
+        }
+
+        internal static void Write(BinaryWriter writer, Vector3[] positions, int[] indices)
         {
             writer.Write(positions.Length); writer.Write(indices.Length);
             foreach (var p in positions) { writer.Write(p.x); writer.Write(p.y); writer.Write(p.z); }

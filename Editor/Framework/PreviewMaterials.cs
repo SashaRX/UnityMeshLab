@@ -33,5 +33,22 @@ namespace SashaRX.MeshLab
             }
             return PreviewSafetyGuard.ResolveOriginalMaterials(renderer.sharedMaterials, layers, forAssetWrite);
         }
+
+        /// <summary>
+        /// The mesh the lightmap preview of any open window stands over where <paramref name="shown"/> is the preview's
+        /// copy; any other mesh is itself.
+        /// </summary>
+        internal static Mesh OriginalMesh(Mesh shown)
+        {
+            if (!PreviewSafetyGuard.HasLightmapPreviewLayers || !shown || (shown.hideFlags & HideFlags.DontSave) == 0) return shown;
+            foreach (var hub in UvToolHub.OpenWindows)
+            {
+                if (!hub) continue;
+                // One window's copy may stand over another's.
+                var under = hub.MeshUnderLightmapPreview(shown);
+                if (under) return OriginalMesh(under);
+            }
+            return shown;
+        }
     }
 }

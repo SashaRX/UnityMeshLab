@@ -101,7 +101,8 @@ namespace SashaRX.MeshLab
             }
 
             diagnostics.after = Measure(result, token);
-            diagnostics.volumeChange = Math.Abs(FoliageProxyBuilder.SignedVolume(result.positions, result.indices) / FoliageProxyBuilder.SignedVolume(input.positions, input.indices) - 1);
+            diagnostics.volumeChange = Math.Abs(MeshGeometry.SignedVolume(result.positions, result.indices, result.positions[0]) /
+                MeshGeometry.SignedVolume(input.positions, input.indices, input.positions[0]) - 1);
             diagnostics.maxSurfaceDistance = Deviation(result, state.reference, token);
             diagnostics.maxReverseDistance = Deviation(input, new TriangleBvh(result.positions, result.indices), token);
             if (diagnostics.volumeChange > .25 || Math.Max(diagnostics.maxSurfaceDistance, diagnostics.maxReverseDistance) > length * FarthestEdges)
@@ -607,12 +608,10 @@ namespace SashaRX.MeshLab
             internal void Relax(float strength)
             {
                 if (strength <= 0) { return; }
+                // On the cores: each new position is read from the surface as it stands, and none is taken before all are
+                // found, so the order they are found in changes nothing.
                 var positions = new Vector3[vertices.Count];
-                for (int i = 0; i < vertices.Count; i++)
-                {
-                    Check(i);
-                    positions[i] = RelaxPosition(i, strength);
-                }
+                Parallel.For(0, positions.Length, Cores(token), i => { positions[i] = RelaxPosition(i, strength); });
                 ApplyRelaxedPositions(positions);
             }
 
@@ -644,10 +643,7 @@ namespace SashaRX.MeshLab
                 {
                     return projected;
                 }
-                else
-                {
-                    diagnostics.rejected++;
-                }
+                Interlocked.Increment(ref diagnostics.rejected);
                 return vertex.position;
             }
 
@@ -704,7 +700,7 @@ namespace SashaRX.MeshLab
                     // topology roots do not identify the corresponding input shells.
                     int component = vertices[f.a].component;
                     componentVolumes.TryGetValue(component, out double volume);
-                    componentVolumes[component] = volume + FoliageProxyBuilder.FaceVolume(positions, indices, i * 3, componentOrigins[component]);
+                    componentVolumes[component] = volume + MeshGeometry.FaceVolume(positions, indices, i * 3, componentOrigins[component]);
                 }
                 return new RemeshNative.IndexedMesh { positions = positions, indices = indices };
             }
@@ -778,6 +774,9 @@ namespace SashaRX.MeshLab
             quality.meanShape /= mesh.TriangleCount;
             return quality;
         }
+        static ParallelOptions Cores(CancellationToken token) =>
+            new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) };
+
         static float Deviation(RemeshNative.IndexedMesh mesh, TriangleBvh reference, CancellationToken token)
         {
             // The farthest of the vertices and the triangle middles from the reference, on the cores:
@@ -786,7 +785,7 @@ namespace SashaRX.MeshLab
             int count = vertices + mesh.indices.Length / 3;
             float maximum = 0;
             object gate = new object();
-            Parallel.For(0, count, new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) },
+            Parallel.For(0, count, Cores(token),
                 () => 0f,
                 (i, _, local) =>
                 {

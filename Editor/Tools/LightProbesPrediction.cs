@@ -22,6 +22,9 @@ namespace SashaRX.MeshLab
         const float GapReach = 2.6f;
 
         ProbeBakedPrediction.Measurement prediction;
+        // The rooms the measurement's probes were filed under, as its job read them: the gaps are filed under the same ones at
+        // every judgement, however often a threshold is dragged.
+        List<(BakedProbeCheck.Room room, Bounds bounds)> predictionRooms = new List<(BakedProbeCheck.Room room, Bounds bounds)>();
         HashSet<int> predictionDark;
         // The same probes with their kind: the refinement moves the black ones and leaves the ones in a shadow.
         Dictionary<int, BakedProbeCheck.Darkness> predictionDarkKinds;
@@ -81,6 +84,7 @@ namespace SashaRX.MeshLab
                 predictionJob.Cancel();
             predictionJob = null;
             prediction = null;
+            predictionRooms = new List<(BakedProbeCheck.Room room, Bounds bounds)>();
             predictionDark = null;
             predictionDarkKinds = null;
             gaps = null;
@@ -238,17 +242,19 @@ namespace SashaRX.MeshLab
 
         // ── The measurement ──
 
-        // What a measurement of the baked probes gives as its job goes: the dark probes with their kind, then the measurement.
+        // What a measurement of the baked probes gives as its job goes: the dark probes with their kind, the measurement, then
+        // the rooms its probes are filed under.
         sealed class PredictionRun
         {
             public int generation;
             public Dictionary<int, BakedProbeCheck.Darkness> dark;
             public ProbeBakedPrediction.Measuring measuring;
+            public List<(BakedProbeCheck.Room room, Bounds bounds)> rooms = new List<(BakedProbeCheck.Room room, Bounds bounds)>();
         }
 
         // The baked probes are read in one call (an indivisible editor call), tetrahedralized in a step, their dark ones found on a
-        // worker, then a colour of probes is taken out per step of the tab's job: the window
-        // stays live, and a bake that ends meanwhile stops it (OnBaked).
+        // worker, then a colour of probes is taken out per step of the tab's job, and the scenes' rooms are read a few objects a
+        // step: the window stays live, and a bake that ends meanwhile stops it (OnBaked).
         void MeasurePrediction()
         {
             var probes = LightmapSettings.lightProbes;
@@ -288,7 +294,13 @@ namespace SashaRX.MeshLab
                     predictionRun.dark = BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).ToDictionary(finding => finding.index, finding => finding.kind);
                     predictionRun.measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, new HashSet<int>(predictionRun.dark.Keys), Lightmapping.Tetrahedralize, sunChannel);
                 })
-                .InSlices("Missing and unneeded: each probe against the others", () => predictionRun.measuring.Steps());
+                .InSlices("Missing and unneeded: each probe against the others", () => predictionRun.measuring.Steps())
+                .InSlices("Missing and unneeded: reading the rooms", () => BakedRoomsSteps(read => predictionRun.rooms = read))
+                .OnWorker("Missing and unneeded: the probes by room", worker =>
+                {
+                    foreach (var probe in predictionRun.measuring.Result.probes)
+                        probe.room = BakedProbeCheck.RoomAt(probe.position, predictionRun.rooms);
+                });
             return predictionRun;
         }
 
@@ -312,9 +324,7 @@ namespace SashaRX.MeshLab
             prediction = run.measuring.Result;
             predictionDarkKinds = run.dark;
             predictionDark = new HashSet<int>(run.dark.Keys);
-            var zoneBoxes = DarkZoneBoxes();
-            foreach (var probe in prediction.probes)
-                probe.room = BakedProbeCheck.RoomAt(probe.position, zoneBoxes);
+            predictionRooms = run.rooms;
             gaps = null;
             gapRoom = null;
             predictionDraftVersion = -1;
@@ -332,9 +342,8 @@ namespace SashaRX.MeshLab
                 (from, to) => Physics.Linecast(from, to, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore), state.predictUndersampled,
                 reached: at => Physics.Raycast(at + Vector3.up * .05f, Vector3.down, out var floor, GapReach, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore)
                     && floor.normal.y > .7f);
-            var zoneBoxes = DarkZoneBoxes();
             foreach (var gap in gaps)
-                gap.room = BakedProbeCheck.RoomAt(gap.at, zoneBoxes);
+                gap.room = BakedProbeCheck.RoomAt(gap.at, predictionRooms);
             predictionJudgedUndersampled = state.predictUndersampled;
             predictionJudgedRedundant = state.predictRedundant;
             predictionJudgedLength = state.predictGapLength;
@@ -505,36 +514,37 @@ namespace SashaRX.MeshLab
         }
 
         // A probe by what it holds: the colour and the size grow with its value; one with no value (on the hull, dark) is not drawn.
-        static void DrawValueMark(ProbeBakedPrediction.Probe probe)
+        static void DrawValueMark(ProbeBakedPrediction.Probe probe, InView view)
         {
             if (!ProbeBakedPrediction.HasValue(probe))
                 return;
             float value = probe.Value;
             Handles.color = ProbePalette.Value(value);
-            Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * Mathf.Lerp(.06f, .12f, value), EventType.Repaint);
+            DrawSphere(probe.position, Mathf.Lerp(.06f, .12f, value), view);
         }
 
         IEnumerable<ProbeBakedPrediction.Gap> ShownGaps() => gaps.Where(gap => gapRoom == null || gap.room.id == gapRoom.Value.id);
 
-        void DrawPredictionScene()
+        void DrawPredictionScene(SceneView sv)
         {
             if (prediction == null || gaps == null || !state.showPrediction || Event.current.type != EventType.Repaint)
                 return;
+            var view = InView.Of(sv);
             foreach (var probe in prediction.probes)
             {
                 if (gapRoom != null && probe.room.id != gapRoom.Value.id)
                     continue;
                 if (state.showProbeValue)
-                    DrawValueMark(probe);
+                    DrawValueMark(probe, view);
                 else if (probe.verdict == ProbeBakedPrediction.Verdict.Undersampled)
                 {
                     Handles.color = ProbePalette.Undersampled;
-                    Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * .1f, EventType.Repaint);
+                    DrawSphere(probe.position, .1f, view);
                 }
                 else if (probe.verdict == ProbeBakedPrediction.Verdict.Redundant)
                 {
                     Handles.color = ProbePalette.Redundant;
-                    Handles.SphereHandleCap(0, probe.position, Quaternion.identity, HandleUtility.GetHandleSize(probe.position) * .06f, EventType.Repaint);
+                    DrawSphere(probe.position, .06f, view);
                 }
             }
             // What the list's Show flies to: seen through what stands in front of it, as a dark probe's mark is.
@@ -543,8 +553,9 @@ namespace SashaRX.MeshLab
                 Handles.color = tint(ProbePalette.Gap);
                 foreach (var gap in ShownGaps())
                 {
+                    // The line whole: it may cross the view with both its ends outside.
                     Handles.DrawDottedLine(prediction.probes[gap.from].position, prediction.probes[gap.to].position, 3f);
-                    Handles.SphereHandleCap(0, gap.at, Quaternion.identity, HandleUtility.GetHandleSize(gap.at) * .12f, EventType.Repaint);
+                    DrawSphere(gap.at, .12f, view);
                 }
             });
         }

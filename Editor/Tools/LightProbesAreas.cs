@@ -68,7 +68,7 @@ namespace SashaRX.MeshLab
             else if (areas == null || scene != areasScene || areas.scenePath != scene.path)
             {
                 areasScene = scene;
-                areas = ProbeAreaSet.Load(scene.path);
+                areas = KeptAreas(scene.path);
                 ReleaseAreasUndo();
                 areaScope = null;
                 areaScopeVersion = -1;
@@ -90,16 +90,21 @@ namespace SashaRX.MeshLab
             return areas;
         }
 
+        // A scene's areas as they were left. Edits whose file could not be written yet are not in it: the set that waits for it
+        // is the scene's.
+        ProbeAreaSet KeptAreas(string scenePath) => areasUnsaved.Find(waiting => waiting.scenePath == scenePath) ?? ProbeAreaSet.Load(scenePath);
+
         // When the areas' file was last asked whether version control or another editor changed it.
         double areasAskedAt;
         const double AreasAskSeconds = 2;
 
         // Areas changed outside the window (an update from version control) are read again: an edit here would else be made on
-        // the old ones and saved over the new. Not while a calculation or a drag of a box works with the ones shown.
+        // the old ones and saved over the new. Not while a calculation or a drag of a box works with the ones shown,
+        // or an edit of them still waits for its file.
         void TakeAreasFromDisk()
         {
             double now = EditorApplication.timeSinceStartup;
-            if (areas == null || boxDragged || Busy || Calculating || areasScene != SceneManager.GetActiveScene() || now - areasAskedAt < AreasAskSeconds)
+            if (areas == null || areasUnsaved.Contains(areas) || boxDragged || Busy || Calculating || areasScene != SceneManager.GetActiveScene() || now - areasAskedAt < AreasAskSeconds)
                 return;
             areasAskedAt = now;
             if (!areas.ChangedOnDisk())
@@ -112,19 +117,14 @@ namespace SashaRX.MeshLab
         }
 
         // The same scene under a new path (saved for the first time, or saved as): its areas go with it.
-        void AreasFollowScene() => areas.Follow(areasScene.path);
+        void AreasFollowScene() => WriteAreas(areas, edited: true, follow: true);
 
         // The scene was saved: its areas are written now, not at the next draw of the tab. Behind another tab, or with the window
         // closed right after the save, that draw does not come, and the areas of a scene never saved before would be lost.
         void AreasFollowSave(Scene saved)
         {
-            if (areas == null || areasScene != saved || areas.scenePath == saved.path)
-                return;
-            try { AreasFollowScene(); }
-            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
-            {
-                UvtLog.Warn($"Light probes: the areas of {saved.path} were not saved: {error.Message}. The next change of the areas saves them.");
-            }
+            if (areas != null && areasScene == saved && areas.scenePath != saved.path)
+                AreasFollowScene();
         }
 
         void ReleaseAreasUndo()
@@ -463,14 +463,93 @@ namespace SashaRX.MeshLab
 
         void SaveAreas()
         {
-            // A file version control keeps read-only until it is checked out, say: the edit stands in the window, unsaved.
-            try { areas.Save(); }
-            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
-            {
-                SetStatus($"The areas were not saved: {error.Message} The next change of the areas tries again.", true);
-            }
+            WriteAreas(areas, edited: true);
             ForgetZones();
             SceneView.RepaintAll();
+        }
+
+        // The areas whose file could not be written, of the scene shown or of one left since: written by a later try.
+        readonly List<ProbeAreaSet> areasUnsaved = new List<ProbeAreaSet>();
+        double areasRetryAt;
+        // What the header says meanwhile, to take back once they are written.
+        string areasNotSaved;
+
+        // A file held by another program (an antivirus, a sync client), or kept read-only by version control until it is checked out,
+        // neither loses the edit nor throws out of the tab's drawing: the areas stay in memory, the header says so, and the write is
+        // tried again every few seconds. edited: what the areas pick changed; a later try writes the same again. follow: the scene
+        // has another path, and its areas go there.
+        void WriteAreas(ProbeAreaSet set, bool edited, bool follow = false)
+        {
+            // Waited for once: each later try, or an edit made meanwhile, only looks whether the file is free.
+            bool wait = closed || !areasUnsaved.Contains(set);
+            try
+            {
+                if (follow)
+                    set.Follow(areasScene.path);
+                else if (!edited)
+                    set.TryAgain(wait);
+                else if (wait)
+                    set.Save();
+                else
+                    set.SaveNow();
+            }
+            catch (Exception error) when (error is System.IO.IOException || error is UnauthorizedAccessException)
+            {
+                AreasNotSaved(set, error, edited);
+                return;
+            }
+            if (!areasUnsaved.Remove(set) || areasUnsaved.Count > 0)
+                return;
+            // Another status since: the words are not on screen any longer.
+            if (statusIsError && status == areasNotSaved)
+                SetStatus(resultLine, false);
+            areasNotSaved = null;
+            RequestRepaint?.Invoke();
+        }
+
+        void AreasNotSaved(ProbeAreaSet set, Exception error, bool edited)
+        {
+            string what = $"The areas of {set.scenePath} were not saved: {error.Message}";
+            if (closed)
+            {
+                UvtLog.Warn($"Light probes: {what} The window is closed: the last edits of the areas are lost.");
+                return;
+            }
+            string every = $"every {UiNumber.Of(SaveRetrySeconds, "0")} s";
+            if (!areasUnsaved.Contains(set))
+            {
+                areasUnsaved.Add(set);
+                UvtLog.Warn($"Light probes: {what} Trying again {every}.");
+            }
+            // Said for each edit, not for each try: another status may have come since.
+            if (edited)
+            {
+                areasNotSaved = $"{what} The edits are in memory; the write is tried again {every}.";
+                SetStatus(areasNotSaved, true);
+            }
+            areasRetryAt = EditorApplication.timeSinceStartup + SaveRetrySeconds;
+            Updates(RetryAreas, true);
+            RequestRepaint?.Invoke();
+        }
+
+        void RetryAreas()
+        {
+            if (EditorApplication.timeSinceStartup < areasRetryAt)
+                return;
+            Updates(RetryAreas, false);
+            foreach (var set in areasUnsaved.ToArray())
+                WriteAreas(set, edited: false);
+        }
+
+        // The window closes, and the areas go with it: the last try.
+        void ReleaseAreas()
+        {
+            Updates(RetryAreas, false);
+            foreach (var set in areasUnsaved.ToArray())
+                WriteAreas(set, edited: false);
+            areasUnsaved.Clear();
+            areasNotSaved = null;
+            ReleaseAreasUndo();
         }
 
         // ── Areas the project lost ──

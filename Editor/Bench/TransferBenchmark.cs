@@ -36,6 +36,10 @@ namespace SashaRX.MeshLab
             internal Matrix4x4 sourceLocalToWorld = Matrix4x4.identity;
             internal List<GroupedShellTransfer.OverlapSourceHint> overlapHints;
             internal List<GroupedShellTransfer.CrossLodMatchHint> matchHints;
+            /// <summary>The faces of the other meshes in the source's atlas, and the meshes of the capture they come from; null without any.</summary>
+            internal Vector2[] atlasNeighbours;
+            internal string[] atlasNeighbourMeshes;
+            internal float boundaryToleranceTexels = UvTransferTolerance.BoundaryTexels;
             public void Dispose()
             {
                 if (source) UnityEngine.Object.DestroyImmediate(source);
@@ -107,19 +111,18 @@ namespace SashaRX.MeshLab
         {
             Validate(config);
             if (UvProgress.IsActive) throw new InvalidOperationException("Wait for the active operation to finish.");
-            var provenance = BenchmarkSweep.ResolvePackageProvenance();
+            var package = BenchmarkSweep.ProvenanceAsync();
             var report = new Report { createdUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture), unityVersion = Application.unityVersion,
-                packageName = provenance.pkgName, packageVersion = provenance.pkgVersion, gitSha = provenance.gitSha, gitBranch = provenance.gitBranch,
-                gitDirty = provenance.gitDirty, config = config, folder = NewFolder(config.outputRoot) };
+                config = config, folder = NewFolder(config.outputRoot) };
             report.corpus = new TransferCaseCapture.Manifest { createdUtc = report.createdUtc, unityVersion = report.unityVersion,
-                packageName = report.packageName, packageVersion = report.packageVersion, gitSha = report.gitSha, gitBranch = report.gitBranch,
-                gitDirty = report.gitDirty, run = "Frozen benchmark inputs; reference semantics are recorded in comparison.json", status = "recording" };
+                run = "Frozen benchmark inputs; reference semantics are recorded in comparison.json", status = "recording" };
             Directory.CreateDirectory(report.folder);
             // Production exposes last-run counters for the UI. A benchmark must not replace them.
             int iterations = GroupedShellTransfer.LastTopologyIterations, fixedCount = GroupedShellTransfer.LastTopologyFixed;
             bool cap = GroupedShellTransfer.LastTopologyCapHit;
             UvProgress.Begin("Compare UV transfer methods", cancelable: true);
             try {
+                NamePackage(report, await package);
                 var jobs = Jobs(config); report.requestedCases = jobs.Count;
                 foreach (var job in jobs) {
                     if (UvProgress.CancelRequested) break;
@@ -144,6 +147,16 @@ namespace SashaRX.MeshLab
             }
             UvtLog.Info(UvtLog.Category.Benchmark, "[TransferBenchmark] " + Path.Combine(report.folder, "comparison.json") + " complete=" + report.complete);
             return report;
+        }
+
+        static void NamePackage(Report report, BenchmarkSweep.Provenance package)
+        {
+            var corpus = report.corpus;
+            corpus.packageName = report.packageName = package.pkgName;
+            corpus.packageVersion = report.packageVersion = package.pkgVersion;
+            corpus.gitSha = report.gitSha = package.gitSha;
+            corpus.gitBranch = report.gitBranch = package.gitBranch;
+            corpus.gitDirty = report.gitDirty = package.gitDirty;
         }
 
         static string NewFolder(string root)
@@ -177,10 +190,7 @@ namespace SashaRX.MeshLab
         static void AddCapture(Config config, List<Job> jobs, string path)
         {
             var file = new FileInfo(path);
-            if (!file.Exists || file.Length > TransferCaseCapture.MaxManifestBytes) throw new InvalidDataException("Missing or oversized capture: " + path);
-            var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(file.FullName));
-            if (manifest == null || (manifest.schema != 1 && manifest.schema != 2) || manifest.pairs == null || manifest.pairs.Count > TransferCaseCapture.MaxPairs)
-                throw new InvalidDataException("Unsupported transfer capture: " + path);
+            var manifest = TransferCaseReplay.ReadManifest(path);
             int added = 0;
             foreach (var pair in manifest.pairs)
             {
@@ -188,7 +198,7 @@ namespace SashaRX.MeshLab
                 if (jobs.Count >= config.maxPairs) throw new InvalidDataException("Selected captures exceed maxPairs; select a smaller corpus or raise the limit.");
                 var captured = pair;
                 jobs.Add(new Job { name = Path.GetFileName(file.DirectoryName) + "/" + pair.index + "/" + pair.target,
-                    load = () => Task.FromResult(LoadCapture(file, manifest.schema, captured)) });
+                    load = () => LoadCapture(file, manifest.schema, captured) });
                 ++added;
             }
             if (added == 0) throw new InvalidDataException("The capture has no finished run: tick Capture the next UV2 run in Diagnostics, then run UV2 Transfer. " + path);
@@ -204,20 +214,25 @@ namespace SashaRX.MeshLab
                 }
         }
 
-        static Input LoadCapture(FileInfo file, int schema, TransferCaseCapture.Pair pair)
+        static async Task<Input> LoadCapture(FileInfo file, int schema, TransferCaseCapture.Pair pair)
         {
             var input = new Input { name = Path.GetFileName(file.DirectoryName) + "/" + pair.index + "/" + pair.target,
                 description = "Frozen capture; reference is the recorded output, not independent ground truth.", capture = file.FullName,
                 sourceHash = pair.sourceMesh, targetHash = pair.targetMesh, atlasWidth = pair.atlasWidth, atlasHeight = pair.atlasHeight,
                 localToWorld = pair.localToWorld, hasSourceTransform = pair.hasSourceTransform,
-                sourceLocalToWorld = pair.sourceLocalToWorld, clamp = pair.clamp };
+                sourceLocalToWorld = pair.sourceLocalToWorld, clamp = pair.clamp,
+                atlasNeighbourMeshes = pair.atlasNeighbourMeshes, boundaryToleranceTexels = pair.BoundaryToleranceTexels };
+            // Such a pair took its UV2 from the source's surface, which none of the methods does.
+            if (pair.preparedProjection) input.description = "Frozen capture; reference is the recorded surface projection, not a grouped transfer and not independent ground truth.";
             try {
-                var details = schema == 2 ? TransferCaseCapture.ReadDetails<TransferCaseCapture.PairDetails>(file.DirectoryName, pair.details) : null;
+                var details = schema == 2
+                    ? await Task.Run(() => TransferCaseCapture.ReadDetails<TransferCaseCapture.PairDetails>(file.DirectoryName, pair.details)) : null;
                 input.overlapHints = schema == 2 ? details?.overlapHints : pair.overlapHints;
                 input.matchHints = schema == 2 ? details?.matchHints : pair.matchHints;
-                input.source = TransferCaseReplay.Load(file.DirectoryName, pair.sourceMesh);
-                input.target = TransferCaseReplay.Load(file.DirectoryName, pair.targetMesh);
-                var baseline = TransferCaseReplay.Load(file.DirectoryName, pair.outputMesh);
+                input.atlasNeighbours = await TransferCaseReplay.LoadAtlasNeighbours(file.DirectoryName, pair.atlasNeighbourMeshes);
+                input.source = await TransferCaseReplay.LoadAsync(file.DirectoryName, pair.sourceMesh);
+                input.target = await TransferCaseReplay.LoadAsync(file.DirectoryName, pair.targetMesh);
+                var baseline = await TransferCaseReplay.LoadAsync(file.DirectoryName, pair.outputMesh);
                 try { input.reference = baseline.uv2; }
                 finally { UnityEngine.Object.DestroyImmediate(baseline); }
                 if (TransferMeshSnapshot.UvHash(input.reference) != pair.baselineUvHash) throw new InvalidDataException("Captured reference UV2 hash mismatch.");
@@ -237,10 +252,10 @@ namespace SashaRX.MeshLab
             }
             using (input) {
                 byte[] sourceBytes = TransferMeshSnapshot.Capture(input.source), targetBytes = TransferMeshSnapshot.Capture(input.target);
-                input.sourceHash = TransferMeshSnapshot.Hash(sourceBytes); input.targetHash = TransferMeshSnapshot.Hash(targetBytes);
+                (input.sourceHash, input.targetHash) = await Task.Run(() => (TransferMeshSnapshot.Hash(sourceBytes), TransferMeshSnapshot.Hash(targetBytes)));
                 await StoreMesh(report.folder, input.sourceHash, sourceBytes); await StoreMesh(report.folder, input.targetHash, targetBytes);
                 await FreezeInput(input, report);
-                var sourceQuality = Quality.From(TransferUvQuality.Measure(input.source, input.source.uv2, Vector2.one,
+                var sourceQuality = Quality.From(await MeasureAsync(input.source, input.source.uv2,
                     input.hasSourceTransform ? input.sourceLocalToWorld : Matrix4x4.identity));
                 foreach (string method in config.methods) {
                     if (UvProgress.CancelRequested) break;
@@ -251,6 +266,13 @@ namespace SashaRX.MeshLab
                     await Save(report);
                 }
             }
+        }
+
+        // The mesh is read here, on the main thread; the scan for stretch and overlaps can take seconds and runs on a worker.
+        static Task<TransferUvQuality> MeasureAsync(Mesh mesh, Vector2[] uv, Matrix4x4 localToWorld)
+        {
+            var positions = mesh.vertices; var triangles = mesh.triangles;
+            return Task.Run(() => TransferUvQuality.Measure(positions, triangles, uv, Vector2.one, localToWorld));
         }
 
         static Row MakeRow(Input input, string method, Quality sourceQuality) => new Row { name = input.name, method = method,
@@ -273,7 +295,7 @@ namespace SashaRX.MeshLab
                 watch.Stop(); times[run] = watch.Elapsed.TotalMilliseconds;
                 CheckOutput(output, input.target.vertexCount);
                 int clamped = input.clamp ? XatlasRepack.ClampUvsToUnit(output.uv) : 0;
-                string hash = TransferMeshSnapshot.UvHash(output.uv), mapping = MappingHash(output);
+                var (hash, mapping) = await Task.Run(() => (TransferMeshSnapshot.UvHash(output.uv), MappingHash(output)));
                 if (first == null) { first = output; row.uvHash = hash; row.mappingHash = mapping; row.clampedVertices = clamped; }
                 else row.deterministic &= hash == row.uvHash && mapping == row.mappingHash;
             }
@@ -283,7 +305,7 @@ namespace SashaRX.MeshLab
             row.misses = first.misses; row.fallbackVertices = first.fallbackVertices;
             var uv = (Vector2[])first.uv.Clone();
             var qualityWatch = Stopwatch.StartNew();
-            var quality = TransferUvQuality.Measure(input.target, uv, Vector2.one, input.localToWorld);
+            var quality = await MeasureAsync(input.target, uv, input.localToWorld);
             qualityWatch.Stop(); row.qualityMilliseconds = qualityWatch.Elapsed.TotalMilliseconds; row.quality = Quality.From(quality);
             ReferenceError(input, uv, row);
             if (first.result != null) {
@@ -295,9 +317,11 @@ namespace SashaRX.MeshLab
             var diagnostic = await TransferBenchmarkMethods.Run(row.method, input, trace);
             CheckOutput(diagnostic, input.target.vertexCount);
             if (input.clamp) XatlasRepack.ClampUvsToUnit(diagnostic.uv);
-            row.deterministic &= TransferMeshSnapshot.UvHash(diagnostic.uv) == row.uvHash && MappingHash(diagnostic) == row.mappingHash;
-            row.inputUnchanged = input.sourceHash == TransferMeshSnapshot.Hash(TransferMeshSnapshot.Capture(input.source))
-                && input.targetHash == TransferMeshSnapshot.Hash(TransferMeshSnapshot.Capture(input.target));
+            byte[] sourceNow = TransferMeshSnapshot.Capture(input.source), targetNow = TransferMeshSnapshot.Capture(input.target);
+            var (same, unchanged) = await Task.Run(() => (
+                TransferMeshSnapshot.UvHash(diagnostic.uv) == row.uvHash && MappingHash(diagnostic) == row.mappingHash,
+                input.sourceHash == TransferMeshSnapshot.Hash(sourceNow) && input.targetHash == TransferMeshSnapshot.Hash(targetNow)));
+            row.deterministic &= same; row.inputUnchanged = unchanged;
             row.details = await TransferCaseCapture.StoreDetailsAsync(report.folder, new Details { uv = uv, reference = input.reference,
                 localToWorld = input.localToWorld, atlasWidth = input.atlasWidth, atlasHeight = input.atlasHeight,
                 quality = quality, trace = trace, result = diagnostic.result });
@@ -340,7 +364,7 @@ namespace SashaRX.MeshLab
                 throw new InvalidDataException("Empty transfer input.");
             ValidateMesh(input.source, true); ValidateMesh(input.target, false);
             if (input.reference == null || input.reference.Length != input.target.vertexCount) throw new InvalidDataException("Invalid reference UV2 length.");
-            CheckUv(input.reference);
+            TransferCaseReplay.CheckUv(input.reference);
             for (int i = 0; i < 16; ++i) if (!Finite(input.localToWorld[i])) throw new InvalidDataException("Non-finite world matrix.");
         }
         static void ValidateMesh(Mesh mesh, bool source)
@@ -352,15 +376,13 @@ namespace SashaRX.MeshLab
             if (Array.Exists(mesh.vertices, vertex => !Finite(vertex.x) || !Finite(vertex.y) || !Finite(vertex.z)))
                 throw new InvalidDataException("Non-finite position.");
             if (mesh.uv.Length != mesh.vertexCount || (source && mesh.uv2.Length != mesh.vertexCount)) throw new InvalidDataException("Transfer requires complete UV0 and source UV2.");
-            CheckUv(mesh.uv); if (source) CheckUv(mesh.uv2);
+            TransferCaseReplay.CheckUv(mesh.uv); if (source) TransferCaseReplay.CheckUv(mesh.uv2);
         }
         static void CheckOutput(TransferBenchmarkMethods.Output output, int count)
         {
             if (output == null || output.uv == null || output.uv.Length != count) throw new InvalidDataException("Transfer produced incomplete UV2.");
-            CheckUv(output.uv);
+            TransferCaseReplay.CheckUv(output.uv);
         }
-        static void CheckUv(Vector2[] uv)
-        { if (Array.Exists(uv, value => !Finite(value.x) || !Finite(value.y))) throw new InvalidDataException("Non-finite UV."); }
 
         static async Task StoreMesh(string folder, string hash, byte[] bytes)
         {
@@ -375,17 +397,28 @@ namespace SashaRX.MeshLab
             string baselineHash;
             try {
                 baseline.uv2 = input.reference;
-                var bytes = TransferMeshSnapshot.Capture(baseline); baselineHash = TransferMeshSnapshot.Hash(bytes);
+                var bytes = TransferMeshSnapshot.Capture(baseline); baselineHash = await Task.Run(() => TransferMeshSnapshot.Hash(bytes));
                 await StoreMesh(report.folder, baselineHash, bytes);
             }
             finally { UnityEngine.Object.DestroyImmediate(baseline); }
             string details = await TransferCaseCapture.StoreDetailsAsync(report.folder, new TransferCaseCapture.PairDetails {
                 overlapHints = input.overlapHints, matchHints = input.matchHints });
+            await FreezeNeighbours(input, report.folder);
             report.corpus.pairs.Add(new TransferCaseCapture.Pair { index = report.corpus.pairs.Count, source = input.source.name, target = input.name,
                 sourceMesh = input.sourceHash, targetMesh = input.targetHash, outputMesh = baselineHash, baselineUvHash = TransferMeshSnapshot.UvHash(input.reference),
                 atlasWidth = input.atlasWidth, atlasHeight = input.atlasHeight, localToWorld = input.localToWorld,
                 hasSourceTransform = input.hasSourceTransform, sourceLocalToWorld = input.sourceLocalToWorld,
+                hasBoundaryTolerance = true, boundaryToleranceTexels = input.boundaryToleranceTexels, atlasNeighbourMeshes = input.atlasNeighbourMeshes,
                 clamp = input.clamp, details = details, status = "complete" });
+        }
+
+        // The corpus replays without the capture it came from: the meshes that shared the atlas go with it.
+        static async Task FreezeNeighbours(Input input, string folder)
+        {
+            if (input.atlasNeighbourMeshes == null) return;
+            string capture = Path.GetDirectoryName(input.capture);
+            foreach (string hash in input.atlasNeighbourMeshes)
+                if (!string.IsNullOrEmpty(hash)) await StoreMesh(folder, hash, await Task.Run(() => TransferCaseReplay.Verify(capture, hash)));
         }
 
         internal static async Task Save(Report report)
@@ -393,11 +426,11 @@ namespace SashaRX.MeshLab
             if (report.rows.Count > MaxRows) throw new InvalidDataException("Benchmark report exceeds the row limit.");
             byte[] bytes = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(report, true));
             if (bytes.LongLength > TransferCaseCapture.MaxManifestBytes) throw new InvalidDataException("Benchmark metadata exceeds the size limit.");
-            string path = Path.Combine(report.folder, "comparison.json"), temp = path + ".tmp";
-            await File.WriteAllBytesAsync(temp, bytes);
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(temp, path);
-            if (report.corpus != null) await File.WriteAllTextAsync(Path.Combine(report.folder, "manifest.json"), JsonUtility.ToJson(report.corpus, true));
+            string corpus = report.corpus != null ? JsonUtility.ToJson(report.corpus, true) : null;
+            await Task.Run(() => {
+                WholeFile.WriteAllBytes(Path.Combine(report.folder, "comparison.json"), bytes);
+                if (corpus != null) WholeFile.WriteAllText(Path.Combine(report.folder, "manifest.json"), corpus);
+            });
             await File.WriteAllTextAsync(Path.Combine(report.folder, "comparison.csv"), TransferBenchmarkReport.Csv(report));
             await File.WriteAllTextAsync(Path.Combine(report.folder, "index.html"), TransferBenchmarkReport.Html(report));
         }

@@ -139,7 +139,7 @@ namespace SashaRX.MeshLab
             var predictionRun = prediction == null ? AddPredictionPhases(job, probes) : null;
             bool Current() => of != null && ReferenceEquals(of, draft) && generation == predictionGeneration && forgotten == refinementsForgotten;
             if (check != null)
-                AddDraftQualityPhases(job, "before", of, check, scene, Current, value => before = value);
+                AddDraftQualityPhases(job, "before the refinement", of, check, scene, Current, value => before = value);
             job.InSlices("Refining the draft from the bake", () => RefineSteps(of, version, generation, predictionRun, check?.Geometry, () => before = null, value =>
             {
                 done = value;
@@ -147,7 +147,7 @@ namespace SashaRX.MeshLab
             }));
             // The measure after is of the draft as the refinement left it: a draft edited since then is measured by Measure.
             if (check != null)
-                AddDraftQualityPhases(job, "after", of, check, scene,
+                AddDraftQualityPhases(job, "after the refinement", of, check, scene,
                     () => Current() && of.version == applied && before != null && done.HasValue && done.Value.Changed, value => after = value);
             job.Then((outcome, error) =>
             {
@@ -185,16 +185,16 @@ namespace SashaRX.MeshLab
 
         // A measure of the draft by the common measure as two phases of a job: Unity's tetrahedra and the colliders in steps on
         // the main thread, the tetrahedra's lookup, the places and the objects on a worker. The draft's probes are read when the phase starts.
-        static void AddDraftQualityPhases(UiJob job, string when, ProbeDraft of, ProbeQualityCheck check, Scene scene, Func<bool> wanted, Action<ProbeQualityReport> take)
+        static void AddDraftQualityPhases(UiJob job, string measure, ProbeDraft of, ProbeQualityCheck check, Scene scene, Func<bool> wanted, Action<ProbeQualityReport> take)
         {
             ProbeQuality.Preparing preparing = null;
-            job.InSlices($"The draft {when} the refinement: Unity joins the probes", () =>
+            job.InSlices($"The draft {measure}: Unity joins the probes", () =>
                 {
                     preparing = wanted() ? DraftQualityPreparing(of.probes.Select(probe => probe.position).Distinct().ToArray(),
                         of.probes.Where(ProbeMovingCentres.IsCentre).Select(probe => probe.position).ToArray(), DraftOpenings(of), check, scene) : null;
                     return preparing != null ? preparing.Steps() : Enumerable.Repeat(1f, 1).GetEnumerator();
                 })
-                .OnWorker($"The draft {when} the refinement: the places and the objects", worker =>
+                .OnWorker($"The draft {measure}: the places and the objects", worker =>
                 {
                     if (preparing != null)
                         take(ProbeQuality.Evaluate(preparing.Finish(), check.Receivers, check.Geometry, check.Barrier, check.Settings, worker.Token));
@@ -235,7 +235,7 @@ namespace SashaRX.MeshLab
             var at = of.IndicesAt(measurement.probes.Select(probe => probe.position).ToList());
             var inCollider = ProbeRun.ColliderTest(draftScene);
             var path = new ProbeRefinePath(draftScene, geometry);
-            var zoneBoxes = DarkZoneBoxes();
+            var zoneBoxes = predictionRooms;
             UiJob.Doing("the refinement planned");
             Func<int, bool> inRoom = null;
             if (gapRoom != null)

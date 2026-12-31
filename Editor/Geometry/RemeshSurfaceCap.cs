@@ -41,17 +41,19 @@ namespace SashaRX.MeshLab
                 exact = new RemeshCapIntersection.Q[positions.Length][]};
             for (int i = 0; i < positions.Length; ++i) search.exact[i] = RemeshCapIntersection.Point(positions[i]);
             try {
-                List<int> result=null; RemeshPlanarCap.ExternalContacts contacts=null;
+                List<int> result=null;
                 bool filled;
-                try { filled=Fill(search,new List<int>(loop),new List<int>(source),external?.Fork(),out result,out contacts); }
+                try { filled=Fill(search,new List<int>(loop),new List<int>(source),external,out result); }
                 catch (InvalidOperationException failure) when (maxCandidates==MaxCandidates && failure.Message.Contains("candidate search budget exceeded")) {
                     filled=false;
                 }
                 if (!filled && maxCandidates==MaxCandidates)
-                    filled=FillIntervals(search,source,loop,external,out result,out contacts);
+                    filled=FillIntervals(search,source,loop,external,out result);
                 if (!filled) throw Refuse("no complete audited triangulation" + (search.lastFailure == null ? "" : ": " + search.lastFailure));
                 // Re-audit the entire accepted patch before exporting any triangles or
-                // statistics. Failed search branches never alter the caller's arrays.
+                // statistics. Failed search branches never alter the caller's arrays. The
+                // audits of the search counted parts of this patch: the statistics start anew.
+                var contacts=external?.Fork();
                 RemeshPlanarCap.AuditContacts(positions, search.exact, result.ToArray(), search.originalFaces,
                     token, ref search.trials, out tests, contacts);
                 external?.Merge(contacts);
@@ -60,10 +62,10 @@ namespace SashaRX.MeshLab
             finally { trials = search.trials; }
         }
 
-        static bool Fill(Search search, List<int> ring, List<int> faces, RemeshPlanarCap.ExternalContacts contacts,
-            out List<int> result, out RemeshPlanarCap.ExternalContacts acceptedContacts)
+        static bool Fill(Search search, List<int> ring, List<int> faces, RemeshPlanarCap.ExternalContacts external,
+            out List<int> result)
         {
-            search.token.ThrowIfCancellationRequested(); result = null; acceptedContacts = null;
+            search.token.ThrowIfCancellationRequested(); result = null;
             var topology = RemeshTopology.Inspect(search.positions, faces.ToArray(), search.token);
             var ears = RankedEars(search.positions, ring, topology);
             foreach (var ear in ears) {
@@ -78,10 +80,9 @@ namespace SashaRX.MeshLab
                 var current = RemeshTopology.Inspect(search.positions, candidate.ToArray(), search.token);
                 int remaining = ring.Count == 3 ? 0 : next.Count;
                 if (!current.Valid || current.boundary.Count != search.initialBoundary - search.rimEdges + remaining) continue;
-                var branch = contacts?.Fork();
                 try {
                     RemeshPlanarCap.AuditContacts(search.positions, search.exact, candidate.ToArray(), faces.Count / 3,
-                        search.token, ref search.trials, out _, branch);
+                        search.token, ref search.trials, out _, external?.Fork());
                 }
                 catch (InvalidOperationException failure) when (!failure.Message.Contains("budget")) {
                     // Contact with fixed input faces is independent of earlier ears.
@@ -90,8 +91,8 @@ namespace SashaRX.MeshLab
                         search.sourceBlocked.Add(key);
                     search.lastFailure = failure.Message; continue;
                 }
-                if (ring.Count == 3) { result = candidate; acceptedContacts = branch; return true; }
-                if (Fill(search, next, candidate, branch, out result, out acceptedContacts)) return true;
+                if (ring.Count == 3) { result = candidate; return true; }
+                if (Fill(search, next, candidate, external, out result)) return true;
             }
             return false;
         }
@@ -108,9 +109,9 @@ namespace SashaRX.MeshLab
         // immutable source contacts before ranking. This is a bounded candidate
         // family; the assembled disk still needs the exact whole-patch audit.
         static bool FillIntervals(Search search,int[] source,List<int> ring,RemeshPlanarCap.ExternalContacts external,
-            out List<int> result,out RemeshPlanarCap.ExternalContacts acceptedContacts)
+            out List<int> result)
         {
-            result=null; acceptedContacts=null;
+            result=null;
             const int retained=4,maxCombinations=1000000;
             int n=ring.Count;
             long planned=(long)n*(n-1)*(n-2)/6*retained*retained;
@@ -149,15 +150,14 @@ namespace SashaRX.MeshLab
                 var candidate=new List<int>(source); candidate.AddRange(path.faces);
                 var topology=RemeshTopology.Inspect(search.positions,candidate.ToArray(),search.token);
                 if (!topology.Valid || topology.boundary.Count!=search.initialBoundary-search.rimEdges) continue;
-                var contacts=external?.Fork();
                 try {
                     RemeshPlanarCap.AuditContacts(search.positions,search.exact,candidate.ToArray(),search.originalFaces,
-                        search.token,ref search.trials,out _,contacts);
+                        search.token,ref search.trials,out _,external?.Fork());
                 }
                 catch (InvalidOperationException failure) when (!failure.Message.Contains("budget")) {
                     search.lastFailure=failure.Message; continue;
                 }
-                result=candidate; acceptedContacts=contacts; return true;
+                result=candidate; return true;
             }
             return false;
         }

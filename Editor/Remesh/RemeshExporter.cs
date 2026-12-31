@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -11,7 +13,7 @@ namespace SashaRX.MeshLab
 {
     /// <summary>
     /// Writes a baked <see cref="RemeshPipeline"/> result to a new, uniquely named folder:
-    /// the five maps per node (imported with the right texture settings), one material
+    /// the maps per node (five, or four where nothing emits; imported with the right texture settings), one material
     /// per node, the meshes and a prefab. A single-node (weld) result ships as an FBX
     /// when the FBX exporter package is present, otherwise as a mesh asset; a
     /// keep-hierarchy result is always mesh assets under a rebuilt root prefab.
@@ -178,9 +180,11 @@ namespace SashaRX.MeshLab
         {
             var model = run.model = new SavedModel(pipeline, settings, run.sourceOverwrite);
             string guid = AssetDatabase.CreateFolder(parentFolder, Path.GetFileName(run.folder));
-            if (string.IsNullOrEmpty(guid)) throw new IOException("Could not create " + run.folder + ".");
+            // Where it fails, Unity may answer with an ID of zeros, which names no place: the files would go to the root of the drive.
+            string created = AssetDatabase.GUIDToAssetPath(guid);
+            if (string.IsNullOrEmpty(created)) throw new IOException("Could not create " + run.folder + ".");
             run.createdFolder = true;
-            run.folder = AssetDatabase.GUIDToAssetPath(guid);
+            run.folder = created;
             var names = ExportNames(pipeline.Nodes, model.hierarchy, run.sourceOverwrite, outputFbxPath);
             yield return .02f;
 
@@ -258,8 +262,8 @@ namespace SashaRX.MeshLab
             return names;
         }
 
-        // One node's maps: encoded (on a worker when sliced), then each written and imported in a step, then each
-        // importer configured in a step (its own reimport).
+        // One node's maps: encoded, each given its place in the project, then written there (both on a worker when sliced),
+        // then each importer configured in a step, whose reimport is the one import of the whole map.
         static IEnumerator<float> WriteNodeMapsSteps(string folder, string prefix, RemeshBaker.Maps maps, Action<string[]> written,
             bool sliced, float from, float span)
         {
@@ -273,13 +277,21 @@ namespace SashaRX.MeshLab
             var paths = new string[MapNames.Length];
             for (int i = 0; i < paths.Length; ++i)
             {
-                paths[i] = WriteMap(folder, prefix, i, encoded[i]);
-                yield return from + span * (i + 1) / (2f * paths.Length);
+                if (encoded[i] != null) paths[i] = PlaceMap(folder, prefix, i);
+                yield return from + span * (i + 1) / (10f * paths.Length);
             }
+            if (sliced)
+            {
+                // Cancel waits for the files: one still being written would stand in the way of taking the folder back.
+                using (UiJob.HoldCancel())
+                using (var wait = UiJob.Wait("Writing the maps", _ => { WriteMaps(paths, encoded); return true; }, _ => { }, from + span / 10f))
+                    while (wait.MoveNext()) yield return wait.Current;
+            }
+            else WriteMaps(paths, encoded);
             for (int i = 0; i < paths.Length; ++i)
             {
-                ConfigureMap(paths[i], i, maps.size);
-                yield return from + span * (paths.Length + i + 1) / (2f * paths.Length);
+                if (paths[i] != null) ConfigureMap(paths[i], i, maps.size);
+                yield return from + span * (.1f + .9f * (i + 1) / paths.Length);
             }
             written(paths);
         }
@@ -353,11 +365,22 @@ namespace SashaRX.MeshLab
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER
             if (!model.hierarchy || outputFbxPath != null || fbxModel)
             {
-                // From the write on, Cancel waits for the end: a replaced source with no prefab or a half-saved folder is worse than a wait.
-                using (UiJob.HoldCancel())
-                using (var fbx = ExportFbxSteps(outputFbxPath ?? Path.Combine(folder, clean + ".fbx").Replace('\\', '/'), model.root, model.materials, prefabPath,
-                           model.normalize || model.sourceOverwrite, committed, written, sliced))
-                    while (fbx.MoveNext()) yield return .1f + .9f * fbx.Current;
+                // The FBX identifier is separate from the readable .mat filename. ASCII survives Maya name conversion;
+                // the index distinguishes parts even when their authored names collide after that conversion.
+                for (int i = 0; i < names.Length; ++i) model.materials[i].name = "MeshLab_Remesh_" + i;
+                try
+                {
+                    // From the write on, Cancel waits for the end: a replaced source with no prefab or a half-saved folder is worse than a wait.
+                    using (UiJob.HoldCancel())
+                    using (var fbx = ExportFbxSteps(outputFbxPath ?? Path.Combine(folder, clean + ".fbx").Replace('\\', '/'), model.root, model.materials, prefabPath,
+                               model.normalize || model.sourceOverwrite, committed, written, sliced))
+                        while (fbx.MoveNext()) yield return .1f + .9f * fbx.Current;
+                }
+                finally
+                {
+                    // The importer keeps the identifiers. The material is saved under its file's name: Unity warns of an asset named otherwise.
+                    for (int i = 0; i < names.Length; ++i) if (model.materials[i]) model.materials[i].name = names[i];
+                }
                 yield break;
             }
 #endif
@@ -412,9 +435,9 @@ namespace SashaRX.MeshLab
             if (!fbxRoot) throw new IOException("FBX reimport failed.");
             var instance = (GameObject)PrefabUtility.InstantiatePrefab(fbxRoot);
             try {
-                var renderers = instance.GetComponentsInChildren<MeshRenderer>(true);
-                for (int i = 0; i < renderers.Length && i < materials.Length; i++)
-                    renderers[i].sharedMaterial = materials[i];
+                // The FBX's own mesh/material links, remapped by identifier, survive a changed traversal order.
+                // Never guess by count or node name: a bad import must not quietly save somebody else's atlas.
+                ValidateImportedMaterials(instance, materials);
                 PrefabUtility.SaveAsPrefabAsset(instance, prefabPath, out bool success);
                 if (!success) throw new IOException("Prefab save failed.");
             }
@@ -422,6 +445,22 @@ namespace SashaRX.MeshLab
             written(fbxRoot);
         }
 #endif
+
+        internal static void ValidateImportedMaterials(GameObject root, IReadOnlyList<Material> materials)
+        {
+            var remaining = new HashSet<Material>(materials);
+            var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+            if (remaining.Count != materials.Count || renderers.Length != materials.Count)
+                throw new IOException("The FBX parts do not match the baked materials.");
+            foreach (var renderer in renderers)
+            {
+                var slots = renderer.sharedMaterials;
+                var filter = renderer.GetComponent<MeshFilter>();
+                if (!filter || !filter.sharedMesh || filter.sharedMesh.subMeshCount != 1 ||
+                    slots.Length != 1 || !slots[0] || !remaining.Remove(slots[0]))
+                    throw new IOException("The FBX material of '" + renderer.name + "' could not be matched to one baked part.");
+            }
+        }
 
         // ── pieces ──
 
@@ -478,14 +517,23 @@ namespace SashaRX.MeshLab
             return string.IsNullOrWhiteSpace(clean) ? fallback : clean;
         }
 
-        // Writes and imports one of the five maps. These are new exports in a uniquely
-        // created folder, never source-asset writes.
-        static string WriteMap(string folder, string prefix, int index, byte[] bytes)
+        // Makes one of the five maps an asset, for its importer to take settings: with a stand-in of a few texels, since
+        // an import of the whole map before its settings would only be done again after them. These are new exports in a
+        // uniquely created folder, never source-asset writes.
+        static string PlaceMap(string folder, string prefix, int index)
         {
-            string path = folder + "/" + prefix + MapNames[index] + (index == EmissionMap ? ".exr" : ".png");
-            File.WriteAllBytes(path, bytes);
+            const int size = 4;
+            bool emission = index == EmissionMap;
+            string path = folder + "/" + prefix + MapNames[index] + (emission ? ".exr" : ".png");
+            TextureAssets.WriteFile(path, emission ? TextureAssets.EncodeExr(new Color[size * size], size, size)
+                : TextureAssets.EncodePng(new Color32[size * size], size, size));
             AssetDatabase.ImportAsset(path);
             return path;
+        }
+
+        static void WriteMaps(string[] paths, byte[][] encoded)
+        {
+            for (int i = 0; i < paths.Length; ++i) TextureAssets.WriteFile(paths[i], encoded[i]);
         }
 
         // Base color is sRGB, the normal map a normal map, the rest linear data.
@@ -496,7 +544,8 @@ namespace SashaRX.MeshLab
         {
             var material = new Material(shader) { name = name };
             var maps = new Texture[paths.Length];
-            for (int i = 0; i < paths.Length; ++i) maps[i] = AssetDatabase.LoadAssetAtPath<Texture2D>(paths[i]);
+            for (int i = 0; i < paths.Length; ++i)
+                if (paths[i] != null) maps[i] = AssetDatabase.LoadAssetAtPath<Texture2D>(paths[i]);
             ConfigureMaterial(material, urp, unlit, maps);
             return material;
         }
@@ -527,33 +576,31 @@ namespace SashaRX.MeshLab
             if (urp) SetKeyword(material, "_OCCLUSIONMAP", maps[3]);
         }
 
+        /// <summary>Whether any texel gives light. The alpha says nothing: it is 1 all over. Safe on a worker.</summary>
+        internal static bool Emits(Color[] emission)
+        {
+            foreach (var e in emission) if (e.r > 0 || e.g > 0 || e.b > 0) return true;
+            return false;
+        }
+
         static void SetKeyword(Material material, string keyword, bool enabled)
         {
             if (enabled) material.EnableKeyword(keyword); else material.DisableKeyword(keyword);
         }
 
-        // Bakes a world scale into the vertex data so the saved root sits at scale 1:
-        // positions and tangents (direction vectors) scale component-wise, normals take
-        // the inverse (inverse-transpose of a diagonal matrix); both renormalize and the
-        // tangent is re-orthogonalized against its normal. A negative determinant
-        // mirrors the mesh, so the winding and the tangent handedness flip with it.
-        internal static void BakeScaleIntoMesh(Mesh mesh, Vector3 scale)
-        {
-            if (Mathf.Approximately(scale.x, 1) && Mathf.Approximately(scale.y, 1) && Mathf.Approximately(scale.z, 1)) return;
-            if (Mathf.Abs(scale.x) < 1e-6f || Mathf.Abs(scale.y) < 1e-6f || Mathf.Abs(scale.z) < 1e-6f) return;
-            MeshTransform.BakeMatrix(mesh, Matrix4x4.Scale(scale));
-        }
-
-        // The five maps' files, straight from the buffers (safe on a worker thread).
+        // The five maps' files, straight from the buffers (safe on a worker thread) and side by side; null for an emission that
+        // gives no light, which the material does without.
         static byte[][] EncodeAll(RemeshBaker.Maps maps)
         {
             var bytes = new byte[MapNames.Length][];
-            for (int i = 0; i < bytes.Length; ++i) bytes[i] = Encode(maps, i);
+            try { Parallel.For(0, bytes.Length, i => bytes[i] = Encode(maps, i)); }
+            catch (AggregateException e) { ExceptionDispatchInfo.Capture(e.GetBaseException()).Throw(); }
             return bytes;
         }
 
         static byte[] Encode(RemeshBaker.Maps maps, int index)
         {
+            if (index == EmissionMap && maps.emission?.Length == maps.size * maps.size && !Emits(maps.emission)) return null;
             var pixels = index == 0 ? maps.color : index == 1 ? maps.normal : index == 2 ? maps.metal : maps.ao;
             var bytes = index == EmissionMap
                 ? TextureAssets.EncodeExr(maps.emission, maps.size, maps.size)

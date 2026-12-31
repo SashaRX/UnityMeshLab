@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
@@ -35,7 +36,7 @@ namespace SashaRX.MeshLab
         static async Task RunLastCaptureAsync()
         {
             if (UvProgress.IsActive) { UvtLog.Warn("[ReverseUV] Wait for the active operation to finish."); return; }
-            UvProgress.Begin("Reverse UV frozen benchmark");
+            UvProgress.Begin("Reverse UV frozen benchmark", cancelable: true);
             try
             {
                 string folder = Path.Combine(SweepRunner.ReportsRoot(), "reverse_bench_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff"));
@@ -44,6 +45,11 @@ namespace SashaRX.MeshLab
                 DiagnosticResults.Tell(DiagnosticGroup.Capture, summary.refused == 0 ? UiState.Ok : UiState.Warning,
                     $"Reverse UV on the last capture: {summary.accepted} accepted, {summary.refused} refused.", Path.Combine(folder, "summary.json"));
                 UvProgress.End();
+            }
+            catch (OperationCanceledException)
+            {
+                DiagnosticResults.Tell(DiagnosticGroup.Capture, UiState.Warning, "Reverse UV on the last capture was stopped before its end.");
+                UvProgress.Cancel();
             }
             catch (Exception ex)
             {
@@ -56,29 +62,41 @@ namespace SashaRX.MeshLab
         internal static async Task<Summary> Run(string manifestPath, string outputDirectory)
         {
             var file = new FileInfo(manifestPath);
-            if (!file.Exists || file.Length > TransferCaseCapture.MaxManifestBytes)
-                throw new InvalidDataException("Choose an existing bounded transfer capture first.");
-            var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(await File.ReadAllTextAsync(file.FullName));
-            if (manifest == null || manifest.pairs == null || manifest.pairs.Count == 0 || manifest.pairs.Count > TransferCaseCapture.MaxPairs)
-                throw new InvalidDataException("Capture has no supported transfer pairs.");
+            var manifest = await Task.Run(() => TransferCaseReplay.ReadManifest(manifestPath));
+            if (manifest.pairs.Count == 0) throw new InvalidDataException("The capture has no transfer pairs: " + manifestPath);
             Directory.CreateDirectory(outputDirectory);
             var summary = new Summary { manifest = file.FullName };
             var sourceFrames = await ReadSourceFrames(manifest, file.DirectoryName);
             var previousOutput = BenchmarkRecorder.OutputDirectoryOverride;
+            using var cancellation = new CancellationTokenSource();
+            void PollCancel() { if (UvProgress.CancelRequested) cancellation.Cancel(); }
+            EditorApplication.update += PollCancel;
             try
             {
                 BenchmarkRecorder.OutputDirectoryOverride = outputDirectory;
+                int trials = manifest.pairs.Count * 2;
                 foreach (var pair in manifest.pairs)
                     foreach (bool overlap in new[] { false, true })
-                        await RunTrial(pair, overlap, file, sourceFrames, summary);
+                    {
+                        PollCancel();
+                        cancellation.Token.ThrowIfCancellationRequested();
+                        int done = summary.trials.Count;
+                        // The trial reports its own share and detail; the phase stands beside them.
+                        if (UvProgress.IsActive) UvProgress.SetPhase($"Trial {done + 1} of {trials}: {pair.target}", (float)done / trials);
+                        await RunTrial(pair, overlap, file, sourceFrames, summary, cancellation.Token);
+                    }
                 await File.WriteAllTextAsync(Path.Combine(outputDirectory,"summary.json"),JsonUtility.ToJson(summary,true));
                 return summary;
             }
-            finally { BenchmarkRecorder.OutputDirectoryOverride = previousOutput; }
+            finally
+            {
+                EditorApplication.update -= PollCancel;
+                BenchmarkRecorder.OutputDirectoryOverride = previousOutput;
+            }
         }
 
         static async Task RunTrial(TransferCaseCapture.Pair pair, bool overlap, FileInfo file,
-            List<TransferCaseCapture.MeshState> sourceFrames, Summary summary)
+            List<TransferCaseCapture.MeshState> sourceFrames, Summary summary, CancellationToken token)
         {
             var trial = new Trial { pair = pair.index, source = pair.source, target = pair.target, allowOverlap = overlap };
             summary.trials.Add(trial);
@@ -88,8 +106,8 @@ namespace SashaRX.MeshLab
             {
                 // A forward capture's target is the coarse mesh. Prepare
                 // it from geometry rather than copying failed forward UV2.
-                coarse = TransferCaseReplay.Load(file.DirectoryName, pair.targetMesh);
-                fine = TransferCaseReplay.Load(file.DirectoryName, pair.sourceMesh);
+                coarse = await TransferCaseReplay.LoadAsync(file.DirectoryName, pair.targetMesh);
+                fine = await TransferCaseReplay.LoadAsync(file.DirectoryName, pair.sourceMesh);
                 trial.failureStage = "cleanup";
                 var sources = new[] {
                     new ReverseUvTransfer.Level { lod = 1, inputs = new[] { new ReverseUvTransfer.Input { mesh = coarse, key = pair.target, toWorld = pair.localToWorld } } },
@@ -98,13 +116,13 @@ namespace SashaRX.MeshLab
                 trial.failureStage = "seed/projection";
                 using var prepared = await ReverseUvJunctionTrial.Build(sources, new ReverseUvTransfer.Options {
                     performance = trial.performance,
-                    seedResolution = 256, projectionReach = .05f, preserveProjectedOverlap = overlap }, true, 0, true);
+                    seedResolution = 256, projectionReach = .05f, preserveProjectedOverlap = overlap }, true, 0, true, token);
                 var levels = prepared.inputs.levels; var result = prepared.result;
                 trial.failureStage = "audit";
                 trial.audit = ReverseUvAudit.Write(result, levels); trial.result = result.report;
                 trial.accepted = true; trial.failureStage = null; ++summary.accepted;
             }
-            catch (Exception ex) { trial.error = ex.Message; ++summary.refused; }
+            catch (Exception ex) when (!(ex is OperationCanceledException)) { trial.error = ex.Message; ++summary.refused; }
             finally
             {
                 if (coarse) UnityEngine.Object.DestroyImmediate(coarse);

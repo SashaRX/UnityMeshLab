@@ -408,10 +408,11 @@ namespace SashaRX.MeshLab
                 var options = JsonUtility.FromJson<RemeshSettings>(JsonUtility.ToJson(settings));
                 options.Validate();
                 int uv = uvChannel;
-                var renderers = RemeshSource.CollectRenderers(root, lod0Only);
-                var source = lighting
-                    ? RemeshSource.Capture(Matrix4x4.identity, renderers, asyncTextures: true, captureRoot: root.transform)
-                    : RemeshSource.Capture(Matrix4x4.identity, renderers, aoOnly: true, aoReadbackSettings: options, captureRoot: root.transform);
+                var renderers = new List<Renderer>();
+                var frame = new RemeshFrameSlice();
+                foreach (bool _ in RemeshSource.CollectRendererSteps(root, lod0Only, renderers)) await frame.Rest(token);
+                if (!root) throw new InvalidOperationException("The model was deleted while it was read.");
+                var source = await RemeshSource.CaptureModelAsync(root.transform, renderers, lighting ? null : options, token);
                 await GpuReadback.AwaitReadbacks(source.TextureReadbacks, token);
                 // The scene's light is read once on the main thread, in the capture's space (the root's frame);
                 // its lightmap regions are read for the bake and dropped after it.
@@ -420,10 +421,10 @@ namespace SashaRX.MeshLab
                 {
                     status = (UiState.Running, "Reading the scene's lights…"); repaint?.Invoke();
                     await Task.Yield(); token.ThrowIfCancellationRequested();
-                    beauty = new RemeshBeauty(root, source.diagonal).ForSpace(root.transform.localToWorldMatrix, source.diagonal);
+                    beauty = (await RemeshBeauty.CaptureAsync(root, source.diagonal, token)).ForSpace(root.transform.localToWorldMatrix, source.diagonal);
                     await Task.Yield(); token.ThrowIfCancellationRequested();
                     readLightmaps = source;
-                    source.ReadLightmaps();
+                    await source.ReadLightmapsAsync(token);
                     await Task.Yield(); token.ThrowIfCancellationRequested();
                 }
                 trees = new RemeshSourceTrees(source, options);

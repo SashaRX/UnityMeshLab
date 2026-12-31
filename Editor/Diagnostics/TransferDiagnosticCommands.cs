@@ -25,7 +25,7 @@ namespace SashaRX.MeshLab
 
         internal static UvToolHub FindHub()
         {
-            foreach (var hub in Resources.FindObjectsOfTypeAll<UvToolHub>())
+            foreach (var hub in UvToolHub.OpenWindows)
                 if (hub.DiagnosticContext != null && hub.DiagnosticContext.MeshEntries.Count > 0) return hub;
             throw new InvalidOperationException("Open Mesh Lab and select a LODGroup first.");
         }
@@ -86,6 +86,10 @@ namespace SashaRX.MeshLab
                 var report = await TransferCaseReplay.Replay(path);
                 var (state, words) = ReplayTold(report);
                 DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, Path.Combine(report.folder, "replay.json"));
+            }
+            catch (OperationCanceledException)
+            {
+                DiagnosticResults.Tell(DiagnosticGroup.Capture, UiState.Warning, "The replay was stopped before its first transfer.");
             }
             catch (Exception error)
             {

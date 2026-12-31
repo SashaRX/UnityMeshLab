@@ -2621,7 +2621,8 @@ namespace SashaRX.MeshLab
             if (existing != null) return existing;
             var color = material.HasProperty("_BaseColor") ? material.GetColor("_BaseColor")
                 : material.HasProperty("_Color") ? material.GetColor("_Color") : Color.white;
-            var texture = MainTexture(material);
+            string baseColour = MaterialMainTexture.Property(material);
+            var texture = baseColour != null ? material.GetTexture(baseColour) : null;
             string assetPath = texture != null ? AssetDatabase.GetAssetPath(texture) : null;
             // Only an image file can be the FBX texture's file: a texture embedded in another
             // model (a sub-asset of an .fbx) or generated in memory leaves the colour alone.
@@ -2643,23 +2644,6 @@ namespace SashaRX.MeshLab
         }
 
         static string PhysicalPath(string path) => AssetFilePath.Physical(path);
-
-        // The texture the shader declares as its main one ([MainTexture]), else the first of the
-        // common base-colour names. material.mainTexture would log an error on a shader with neither.
-        static Texture MainTexture(Material material)
-        {
-            var shader = material.shader;
-            if (shader != null)
-                for (int i = 0; i < shader.GetPropertyCount(); i++)
-                    if (shader.GetPropertyType(i) == UnityEngine.Rendering.ShaderPropertyType.Texture
-                        && (shader.GetPropertyFlags(i) & UnityEngine.Rendering.ShaderPropertyFlags.MainTexture) != 0)
-                        return material.GetTexture(shader.GetPropertyNameId(i));
-            foreach (string name in MainTextureNames)
-                if (material.HasProperty(name)) return material.GetTexture(name);
-            return null;
-        }
-
-        static readonly string[] MainTextureNames = { "_BaseMap", "_MainTex", "_BaseColorMap", "_AlbedoMap", "_Albedo" };
 
         static Reference Resolve(FbxSourceDocument document, Dictionary<string, FbxChannelWrite.Tagged> tagged, string name, string sourcePath = null,
             FbxNode node = null)

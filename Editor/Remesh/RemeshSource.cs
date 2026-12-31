@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
@@ -9,7 +10,7 @@ namespace SashaRX.MeshLab
 {
     // All Unity objects are read on the main thread. Workers only see these snapshots.
     // Geometry is expressed in the capture space (the source root or a hierarchy node).
-    internal sealed class RemeshSource
+    internal sealed partial class RemeshSource
     {
         const string EmissionMapProperty = "_EmissionMap";
 
@@ -37,19 +38,63 @@ namespace SashaRX.MeshLab
             public Vector4 scaleOffset;
         }
 
-        /// <summary>Reads the referenced lightmap regions (main thread). No-op when already read.</summary>
+        /// <summary>Reads the referenced lightmap regions (main thread), all in one call: each is a readback the editor waits for.
+        /// No-op when already read.</summary>
         public void ReadLightmaps()
         {
+            foreach (bool _ in LightmapSteps()) { /* every region at once */ }
+        }
+
+        /// <summary>As <see cref="ReadLightmaps"/>, without waiting for the GPU where it can answer later, else a few ms a frame.
+        /// Cancelled halfway, it leaves none read.</summary>
+        internal async Task ReadLightmapsAsync(CancellationToken token)
+        {
             if (lightmaps != null || lightmapRefs == null) return;
+            var frame = new RemeshFrameSlice();
+            if (!SystemInfo.supportsAsyncGPUReadback) {
+                foreach (bool _ in LightmapSteps()) await frame.Rest(token);
+                return;
+            }
+            var asked = new List<Task<RemeshBeauty.Lightmap>>();
+            var blit = RemeshBeauty.LightmapBlit();
+            try {
+                long onTheWay = 0;
+                foreach (var map in lightmapRefs) {
+                    asked.Add(RemeshBeauty.ReadLightmapAsync(map.color, map.direction, map.scaleOffset, blit, out long texels));
+                    onTheWay += texels;
+                    // Many small regions travel together; the large ones do not fill the card's memory.
+                    if (onTheWay >= RemeshBeauty.MaxLightmapPixels) {
+                        await GpuReadback.AwaitReadbacks(Task.WhenAll(asked), token);
+                        onTheWay = 0;
+                    }
+                    await frame.Rest(token);
+                }
+                await GpuReadback.AwaitReadbacks(Task.WhenAll(asked), token);
+                lightmaps = asked.ConvertAll(map => map.Result).ToArray();
+            }
+            finally {
+                Object.DestroyImmediate(blit);
+                if (lightmaps == null) _ = GpuReadback.ObserveFailure(Task.WhenAll(asked));
+            }
+        }
+
+        IEnumerable<bool> LightmapSteps()
+        {
+            if (lightmaps != null || lightmapRefs == null) yield break;
             var read = new RemeshBeauty.Lightmap[lightmapRefs.Length];
-            for (int i = 0; i < read.Length; ++i)
+            for (int i = 0; i < read.Length; ++i) {
                 read[i] = RemeshBeauty.ReadLightmap(lightmapRefs[i].color, lightmapRefs[i].direction, lightmapRefs[i].scaleOffset);
+                yield return true;
+            }
             lightmaps = read;
         }
 
         public void ReleaseLightmaps() { lightmaps = null; }
         public Surface[] materials;
         public float diagonal;
+        // Of a cut of a model (Near): which way the whole model's faces look, as RemeshBaker.ProbeWinding answers, since the
+        // faces of the cut alone may not tell. Null: the bake probes this snapshot.
+        internal int? wholeWinding;
         // World-horizontal floor expressed in the capture space, including FBX
         // axis conversion and nonuniform scale. It is a plane normal, not a direction.
         internal Vector3 groundNormal = Vector3.up;
@@ -72,7 +117,8 @@ namespace SashaRX.MeshLab
         }
 
         internal const string NoUvReason = "no UV0", DraftUvReason = "its UV0 is a placeholder: unwrap it first",
-            NoMaterialReason = "empty material slot", NoSurfaceReason = "only lines or points", TextureLimitReason = "over 512 MiB of textures";
+            NoMaterialReason = "empty material slot", NoSurfaceReason = "only lines or points", TextureLimitReason = "over 512 MiB of textures",
+            NothingReason = "no triangles, or all of them at one point";
 
         // A mesh left out while it is read: the message goes to the log, the reason to the tab.
         sealed class LeftOutException : InvalidOperationException
@@ -104,6 +150,14 @@ namespace SashaRX.MeshLab
 
         internal sealed class Image
         {
+            // A byte has 256 linear values, and a bake asks for them twelve times a sample.
+            static readonly float[] SrgbToLinear = LinearOfBytes();
+            static float[] LinearOfBytes()
+            {
+                var linear = new float[256];
+                for (int i = 0; i < linear.Length; ++i) linear[i] = Mathf.GammaToLinearSpace(i / 255f);
+                return linear;
+            }
             public Color32[] pixels;
             public bool srgb;
             // GPU readback preserves unscaled canonical channels. Alpha records
@@ -123,8 +177,9 @@ namespace SashaRX.MeshLab
             Color At(int x, int y)
             {
                 int index = Wrap(y, height, wrapV) * width + Wrap(x, width, wrapU);
-                Color c = hdrPixels != null ? hdrPixels[index] : (Color)pixels[index];
-                return srgb ? c.linear : c;
+                if (hdrPixels != null) return srgb ? hdrPixels[index].linear : hdrPixels[index];
+                var c = pixels[index];
+                return srgb ? new Color(SrgbToLinear[c.r], SrgbToLinear[c.g], SrgbToLinear[c.b], c.a / 255f) : (Color)c;
             }
             static int Wrap(int x, int size, TextureWrapMode mode)
             {
@@ -187,224 +242,6 @@ namespace SashaRX.MeshLab
             return false;
         }
 
-        /// <summary>The whole subtree under root welded into one snapshot in root-local space.</summary>
-        public static RemeshSource Capture(GameObject root, bool lod0Only)
-        {
-            if (!root) throw new ArgumentException("Select a model in the Hierarchy first.");
-            return Capture(Matrix4x4.identity, CollectRenderers(root, lod0Only), captureRoot: root.transform);
-        }
-
-        /// <summary>
-        /// Snapshot of the given renderers. With captureRoot, worldToSpace maps
-        /// root-local coordinates to capture space; otherwise it maps world coordinates.
-        /// Returns null when they contribute no triangles and
-        /// required is false; throws otherwise. <paramref name="leftOut"/> takes the meshes skipped whole.
-        /// </summary>
-        public static RemeshSource Capture(Matrix4x4 worldToSpace, IList<Renderer> renderers, bool required = true,
-            bool geometryOnly = false, bool aoOnly = false, RemeshSettings aoReadbackSettings = null, bool asyncTextures = false,
-            Transform captureRoot = null, List<LeftOutMesh> leftOut = null)
-        {
-            leftOut ??= new List<LeftOutMesh>();
-            var positions = new List<Vector3>(); var normals = new List<Vector3>();
-            var tangents = new List<Vector4>(); var uv = new List<Vector2>(); var colors = new List<Color>();
-            var uv2 = new List<Vector2>();
-            bool hasColors = false;
-            var indices = new List<int>(); var faces = new List<int>(); var materials = new List<Surface>();
-            var materialIds = new Dictionary<Material, int>();
-            var faceLightmaps = new List<int>();
-            var lightmapRefs = new List<LightmapRef>();
-            var lightmapIds = new Dictionary<(Texture2D, Texture2D, Vector4), int>();
-            var vertexRenderer = new List<int>(); var rendererToSpace = new List<Matrix4x4>(); var rendererLayer = new List<int>();
-            string[] warnings;
-            Task textureReadbacks = Task.CompletedTask;
-            using (var reader = new Reader(aoOnly ? aoReadbackSettings : null, asyncTextures)) {
-                foreach (var renderer in renderers) {
-                    // One hostile mesh (line submeshes, no UV0, an unreadable import)
-                    // must cost its own exclusion, never the whole scene-block capture:
-                    // every renderer is isolated, and recoverable offenders degrade to
-                    // a warning + skip.
-                    Mesh mesh = null;
-                    // A renderer that fails halfway (a missing material on its second submesh)
-                    // is rolled back to these marks, so a "skipped" renderer leaves no orphan
-                    // vertices for the oriented boxes or stray faces for the remesh.
-                    int keepVertices = positions.Count, keepIndices = indices.Count, keepRenderers = rendererToSpace.Count;
-                    bool keepColors = hasColors;
-                    try {
-                        // A skinned source is baked at its current pose into a fresh runtime
-                        // mesh. BakeMesh bakes the LAST EVALUATED skinning, which in edit mode
-                        // can predate the current bone transforms — every part then lands at
-                        // its authored origin instead of its posed place, so the bone list is
-                        // reassigned first to mark the skinning dirty and force a re-evaluation.
-                        // The result stays in the renderer's local space with no transform
-                        // scale, and the shared path below applies the transform exactly once,
-                        // like a static mesh under the same node.
-                        if (renderer is SkinnedMeshRenderer skin) {
-                            mesh = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-                            SkinnedMeshPose.Bake(skin, mesh);
-                            MeshUvState.SetDraft(mesh, MeshUvState.IsDraft(skin.sharedMesh));
-                            if (skin.sharedMesh) mesh.name = skin.sharedMesh.name;
-                        }
-                        else if (renderer is MeshRenderer) {
-                            var filter = renderer.GetComponent<MeshFilter>();
-                            if (!filter || !filter.sharedMesh) continue;
-                            // An Instantiate clone of a Read/Write-disabled import carries no CPU data,
-                            // but editor code can still read the imported asset; copy from that.
-                            mesh = MeshAccess.ReadableCopy(filter.sharedMesh);
-                        }
-                        else continue;
-                        // KeepQuads FBX imports still contain surfaces. Convert only this
-                        // detached readable copy; imported meshes and settings stay intact.
-                        TriangulateCaptureQuads(mesh);
-                        // Lines/points carry no surface area and remain excluded.
-                        int triangleSubmeshes = 0;
-                        for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                            if (mesh.GetTopology(sub) == MeshTopology.Triangles) ++triangleSubmeshes;
-                        if (triangleSubmeshes == 0) {
-                            reader.warnings.Add(renderer.name + ": no triangle or quad surface submeshes, skipped.");
-                            leftOut.Add(new LeftOutMesh(renderer, NoSurfaceReason));
-                            continue;
-                        }
-                        if (triangleSubmeshes < mesh.subMeshCount)
-                            reader.warnings.Add(renderer.name + ": " + (mesh.subMeshCount - triangleSubmeshes) + " non-triangle submesh(es) skipped.");
-                        // Unity's normal/tangent recalculation tries every submesh,
-                        // including lines. Empty those slots on the capture copy first.
-                        for (int sub = 0; sub < mesh.subMeshCount; ++sub)
-                            if (mesh.GetTopology(sub) != MeshTopology.Triangles)
-                                mesh.SetIndices(Array.Empty<int>(), MeshTopology.Triangles, sub, false);
-                        // A geometry-only capture (scene shadow casters, the Scene highlight)
-                        // needs positions and triangles alone: a mesh without UV0 casts
-                        // shadows in the game and keeps doing so here.
-                        bool hasUv0 = UvTopology.HasFinalUv(mesh, 0) && mesh.uv.Length == mesh.vertexCount;
-                        if (!hasUv0 && !geometryOnly && !aoOnly) {
-                            bool draft = MeshUvState.IsDraft(mesh);
-                            reader.warnings.Add(renderer.name + (draft
-                                ? ": source UV0 is draft; unwrap before material transfer, skipped."
-                                : ": no source UV0 for material transfer, skipped."));
-                            leftOut.Add(new LeftOutMesh(renderer, draft ? DraftUvReason : NoUvReason));
-                            continue;
-                        }
-                        if (mesh.normals.Length != mesh.vertexCount) mesh.RecalculateNormals();
-                        if (hasUv0 && mesh.tangents.Length != mesh.vertexCount) mesh.RecalculateTangents();
-                        var p = mesh.vertices; var n = mesh.normals; var t = mesh.tangents;
-                        if (t.Length != p.Length) {
-                            if (!geometryOnly && !aoOnly) throw new InvalidOperationException(renderer.name + " has no valid tangent frame.");
-                            t = new Vector4[p.Length];
-                            for (int i = 0; i < t.Length; ++i) t[i] = new Vector4(1, 0, 0, 1);
-                        }
-                        var transform = worldToSpace * (captureRoot ? PreviewSpace.LocalToRoot(renderer.transform, captureRoot)
-                            : renderer.localToWorldMatrix);
-                        var normalTransform = NormalTransform(transform);
-                        float sign = transform.determinant < 0 ? -1 : 1;
-                        int first = positions.Count;
-                        int rendererId = rendererToSpace.Count;
-                        rendererToSpace.Add(transform); rendererLayer.Add(renderer.gameObject.layer);
-                        for (int i = 0; i < p.Length; ++i) {
-                            vertexRenderer.Add(rendererId);
-                            positions.Add(transform.MultiplyPoint3x4(p[i]));
-                            Vector3 nn = normalTransform.MultiplyVector(n[i]).normalized;
-                            normals.Add(nn);
-                            Vector3 tt = transform.MultiplyVector(new Vector3(t[i].x, t[i].y, t[i].z));
-                            tt = (tt - nn * Vector3.Dot(nn, tt)).normalized;
-                            tangents.Add(new Vector4(tt.x, tt.y, tt.z, t[i].w * sign));
-                        }
-                        if (hasUv0) uv.AddRange(mesh.uv);
-                        else for (int i = 0; i < p.Length; ++i) uv.Add(Vector2.zero);
-                        // Beauty bakes sample the renderer's baked lightmap at its UV2;
-                        // only the reference is kept here (see ReadLightmaps).
-                        var lmUv = mesh.uv2;
-                        if (lmUv.Length == p.Length) uv2.AddRange(lmUv);
-                        else for (int i = 0; i < p.Length; ++i) uv2.Add(Vector2.zero);
-                        int lightmapId = -1;
-                        int lightmapIndex = geometryOnly ? -1 : renderer.lightmapIndex;
-                        if (lightmapIndex >= 0 && lightmapIndex < LightmapSettings.lightmaps.Length) {
-                            var data = LightmapSettings.lightmaps[lightmapIndex];
-                            var map = data.lightmapColor;
-                            var st = renderer.lightmapScaleOffset;
-                            if (map != null) {
-                                var key = (map, data.lightmapDir, st);
-                                if (!lightmapIds.TryGetValue(key, out lightmapId)) {
-                                    lightmapId = lightmapRefs.Count;
-                                    lightmapRefs.Add(new LightmapRef { color = map, direction = data.lightmapDir, scaleOffset = st });
-                                    lightmapIds.Add(key, lightmapId);
-                                }
-                            }
-                        }
-                        var c = mesh.colors;
-                        if (c.Length == p.Length) { colors.AddRange(c); hasColors = true; }
-                        else for (int i = 0; i < p.Length; ++i) colors.Add(Color.white);
-                        var shared = renderer.sharedMaterials;
-                        for (int sub = 0; sub < mesh.subMeshCount; ++sub) {
-                            if (mesh.GetTopology(sub) != MeshTopology.Triangles || mesh.GetIndexCount(sub) == 0) continue;
-                            int material = 0;
-                            if (geometryOnly) {
-                                // Geometry-only captures (the Scene highlight) never read materials
-                                // or textures: one placeholder surface for every face.
-                                if (materials.Count == 0) materials.Add(new Surface());
-                            }
-                            else {
-                                Material authored = sub < shared.Length ? shared[sub] : null;
-                                if (!authored && !aoOnly) throw new LeftOutException(renderer.name + " has a missing material.", NoMaterialReason);
-                                if (aoOnly && (!authored || !hasUv0)) {
-                                    // AO geometry needs neither material nor UV. Only the
-                                    // source normal/AO maps require UV0; never sample them
-                                    // at a fabricated zero UV on a mesh without that stream.
-                                    material = materials.Count;
-                                    materials.Add(reader.ReadAoSurface(authored, false));
-                                }
-                                else if (!materialIds.TryGetValue(authored, out material)) {
-                                    material = materials.Count;
-                                    materials.Add(aoOnly ? reader.ReadAoSurface(authored, true) : reader.ReadSurface(authored));
-                                    materialIds.Add(authored, material);
-                                }
-                            }
-                            var tri = mesh.GetTriangles(sub);
-                            for (int i = 0; i < tri.Length; i += 3) {
-                                indices.Add(first + tri[i]);
-                                indices.Add(first + tri[i + (sign < 0 ? 2 : 1)]);
-                                indices.Add(first + tri[i + (sign < 0 ? 1 : 2)]);
-                                faces.Add(material);
-                                faceLightmaps.Add(lightmapId);
-                            }
-                        }
-                    }
-                    catch (InvalidOperationException e) {
-                        reader.warnings.Add(renderer.name + ": " + e.Message + " Skipped.");
-                        leftOut.Add(new LeftOutMesh(renderer, (e as LeftOutException)?.reason ?? e.Message.TrimEnd('.')));
-                        positions.RemoveRange(keepVertices, positions.Count - keepVertices);
-                        normals.RemoveRange(keepVertices, normals.Count - keepVertices);
-                        tangents.RemoveRange(keepVertices, tangents.Count - keepVertices);
-                        uv.RemoveRange(keepVertices, uv.Count - keepVertices);
-                        uv2.RemoveRange(keepVertices, uv2.Count - keepVertices);
-                        colors.RemoveRange(keepVertices, colors.Count - keepVertices);
-                        vertexRenderer.RemoveRange(keepVertices, vertexRenderer.Count - keepVertices);
-                        indices.RemoveRange(keepIndices, indices.Count - keepIndices);
-                        faces.RemoveRange(keepIndices / 3, faces.Count - keepIndices / 3);
-                        faceLightmaps.RemoveRange(keepIndices / 3, faceLightmaps.Count - keepIndices / 3);
-                        rendererToSpace.RemoveRange(keepRenderers, rendererToSpace.Count - keepRenderers);
-                        rendererLayer.RemoveRange(keepRenderers, rendererLayer.Count - keepRenderers);
-                        hasColors = keepColors;
-                    }
-                    finally { if (mesh) Object.DestroyImmediate(mesh); }
-                }
-                reader.FlushWarnings();
-                warnings = reader.warnings.ToArray();
-                textureReadbacks = reader.Readbacks;
-            }
-            if (indices.Count == 0) {
-                if (!required) return null;
-                throw new InvalidOperationException("No source triangles found." + (leftOut.Count > 0 ? " " + LeftOutWords(leftOut, renderers.Count) : ""));
-            }
-            var bounds = new Bounds(positions[0], Vector3.zero);
-            foreach (var p in positions) bounds.Encapsulate(p);
-            if (bounds.size.magnitude <= 1e-8f) throw new InvalidOperationException("Source bounds are empty.");
-            return new RemeshSource { positions = positions.ToArray(), normals = normals.ToArray(), tangents = tangents.ToArray(),
-                uv = uv.ToArray(), uv2 = uv2.ToArray(), colors = colors.ToArray(), hasColors = hasColors, indices = indices.ToArray(), faceMaterials = faces.ToArray(),
-                faceLightmaps = faceLightmaps.ToArray(), lightmapRefs = lightmapRefs.ToArray(), materials = materials.ToArray(),
-                diagonal = bounds.size.magnitude, groundNormal = worldToSpace.inverse.transpose.MultiplyVector(Vector3.up).normalized,
-                warnings = warnings, TextureReadbacks = textureReadbacks,
-                vertexRenderer = vertexRenderer.ToArray(), rendererToSpace = rendererToSpace.ToArray(), rendererLayer = rendererLayer.ToArray() };
-        }
-
         internal int[] FaceOwners()
         {
             if (vertexRenderer == null || vertexRenderer.Length != positions.Length) return null;
@@ -441,7 +278,7 @@ namespace SashaRX.MeshLab
             removedSmall = removedThin = 0;
             var cls = ClassifyParts(minSize, minRodVoxels, resolution);
             if (cls == null) return true;
-            int faceCount = indices.Length / 3, vertexCount = positions.Length, dropped = 0;
+            int faceCount = indices.Length / 3, dropped = 0;
             foreach (var c in cls) if (c != PartKept) ++dropped;
             if (dropped == 0) return true;
             if (dropped == faceCount) return false;
@@ -456,10 +293,17 @@ namespace SashaRX.MeshLab
                 if (!counted.Add(root)) continue;
                 if (cls[f] == PartSmall) ++removedSmall; else ++removedThin;
             }
-            // Compact faces, then vertices.
             var keptFaces = new List<int>(faceCount);
             for (int f = 0; f < faceCount; ++f)
                 if (cls[f] == PartKept) keptFaces.Add(f);
+            KeepFaces(keptFaces);
+            return true;
+        }
+
+        // Compacts the faces to those kept, in the order given, then the vertices to those the faces use.
+        void KeepFaces(List<int> keptFaces)
+        {
+            int vertexCount = positions.Length;
             var remap = new int[vertexCount];
             for (int i = 0; i < vertexCount; ++i) remap[i] = -1;
             int next = 0;
@@ -485,7 +329,6 @@ namespace SashaRX.MeshLab
             positions = Compact(positions); normals = Compact(normals); tangents = Compact(tangents);
             uv = Compact(uv); uv2 = Compact(uv2); colors = Compact(colors); vertexRenderer = Compact(vertexRenderer);
             indices = newIndices; faceMaterials = newFaceMaterials; faceLightmaps = newFaceLightmaps;
-            return true;
         }
 
         static Matrix4x4 NormalTransform(Matrix4x4 transform)
@@ -509,6 +352,24 @@ namespace SashaRX.MeshLab
             var copy = (RemeshSource)MemberwiseClone();
             copy.lightmaps = null;
             return copy;
+        }
+
+        /// <summary>This snapshot with the faces that reach into a box of its space, the box of each held against it: every face
+        /// there is one of them. Where nothing reaches into it one face stays, for a tree to be built of.</summary>
+        internal RemeshSource Near(Bounds box)
+        {
+            Vector3 low = box.min, high = box.max;
+            var kept = new List<int>();
+            for (int f = 0; f < indices.Length / 3; ++f) {
+                Vector3 a = positions[indices[f * 3]], b = positions[indices[f * 3 + 1]], c = positions[indices[f * 3 + 2]];
+                Vector3 min = Vector3.Min(a, Vector3.Min(b, c)), max = Vector3.Max(a, Vector3.Max(b, c));
+                if (min.x <= high.x && min.y <= high.y && min.z <= high.z && max.x >= low.x && max.y >= low.y && max.z >= low.z) kept.Add(f);
+            }
+            var near = CopyForFiltering();
+            if (kept.Count == indices.Length / 3) return near;
+            if (kept.Count == 0) kept.Add(0);
+            near.KeepFaces(kept);
+            return near;
         }
 
         /// <summary>Rebase an immutable donor snapshot into a hierarchy node's space.
@@ -581,40 +442,80 @@ namespace SashaRX.MeshLab
         /// The part filter's verdict per face without changing the capture: PartKept,
         /// PartSmall (extent under minSize × diagonal) or PartRod (cross-section under
         /// minRodVoxels cells). Null when both thresholds are 0 or the capture is empty.
-        /// The Scene highlight paints from this; FilterSmallParts compacts by it.
+        /// FilterSmallParts compacts by it.
         /// </summary>
         public byte[] ClassifyParts(float minSize, float minRodVoxels, int resolution)
         {
-            if (minSize <= 0 && minRodVoxels <= 0) return null;
+            var parts = minSize > 0 || minRodVoxels > 0 ? MeasureParts(CancellationToken.None) : null;
+            if (parts == null) return null;
+            var verdicts = parts.Verdicts(minSize, minRodVoxels, resolution);
+            var cls = new byte[indices.Length / 3];
+            for (int f = 0; f < cls.Length; ++f) cls[f] = verdicts[parts.ofVertex[indices[f * 3]]];
+            return cls;
+        }
+
+        /// <summary>The connected pieces of a capture and their measures, which no limit of the part filter changes: found once,
+        /// they are held against any limits (<see cref="Verdicts"/>). The Scene highlight paints from this.</summary>
+        internal sealed class Parts
+        {
+            /// <summary>The piece of each vertex, numbered as they come.</summary>
+            internal int[] ofVertex;
+            /// <summary>How many faces a piece has.</summary>
+            internal int[] faces;
+            /// <summary>A piece's extents along its own principal axes, the largest first.</summary>
+            internal Vector3[] extents;
+            /// <summary>The whole capture: its diagonal and its longest side.</summary>
+            internal float diagonal, longestSide;
+
+            /// <summary>PartKept, PartSmall or PartRod for each piece; a limit of 0 holds nothing against it.</summary>
+            internal byte[] Verdicts(float minSize, float minRodVoxels, int resolution)
+            {
+                float cell = longestSide / Mathf.Max(1, resolution);
+                float rodLimit = minRodVoxels * cell;
+                var verdicts = new byte[extents.Length];
+                for (int part = 0; part < verdicts.Length; ++part) {
+                    bool small = minSize > 0 && extents[part].magnitude < minSize * diagonal;
+                    bool rod = !small && rodLimit > 0 && extents[part].y < rodLimit;
+                    verdicts[part] = small ? PartSmall : rod ? PartRod : PartKept;
+                }
+                return verdicts;
+            }
+        }
+
+        /// <summary>The connected pieces of this capture; null when it is empty. Plain data: safe on a worker.</summary>
+        internal Parts MeasureParts(CancellationToken token)
+        {
             int vertexCount = positions.Length, faceCount = indices.Length / 3;
             if (vertexCount == 0 || faceCount == 0) return null;
             Vector3 boundsMin = positions[0], boundsMax = positions[0];
             foreach (var p in positions) { boundsMin = Vector3.Min(boundsMin, p); boundsMax = Vector3.Max(boundsMax, p); }
             var extent = boundsMax - boundsMin;
-            float cell = Mathf.Max(extent.x, Mathf.Max(extent.y, extent.z)) / Mathf.Max(1, resolution);
-            float rodLimit = minRodVoxels * cell;
+            token.ThrowIfCancellationRequested();
             var slot = WeldSlots(out int slotCount);
+            token.ThrowIfCancellationRequested();
             var components = ComponentForest(slot, slotCount);
-            var members = new Dictionary<int, List<Vector3>>();
-            var firstOfSlot = new int[slotCount];
-            for (int i = 0; i < slotCount; ++i) firstOfSlot[i] = -1;
+            token.ThrowIfCancellationRequested();
+            var partOf = new int[slotCount];
+            for (int i = 0; i < slotCount; ++i) partOf[i] = -1;
+            var counted = new bool[slotCount];
+            var ofVertex = new int[vertexCount]; var members = new List<List<Vector3>>();
             for (int i = 0; i < vertexCount; ++i) {
-                if (firstOfSlot[slot[i]] >= 0) continue;  // one point per welded position
-                firstOfSlot[slot[i]] = i;
                 int root = components.Find(slot[i]);
-                if (!members.TryGetValue(root, out var list)) members[root] = list = new List<Vector3>();
-                list.Add(positions[i]);
+                if (partOf[root] < 0) { partOf[root] = members.Count; members.Add(new List<Vector3>()); }
+                ofVertex[i] = partOf[root];
+                if (counted[slot[i]]) continue;  // one point per welded position
+                counted[slot[i]] = true;
+                members[ofVertex[i]].Add(positions[i]);
             }
-            var verdict = new Dictionary<int, byte>();
-            foreach (var pair in members) {
-                var extents = PrincipalExtents(pair.Value);  // descending
-                bool small = minSize > 0 && extents.magnitude < minSize * diagonal;
-                bool rod = !small && rodLimit > 0 && extents.y < rodLimit;
-                verdict[pair.Key] = small ? PartSmall : rod ? PartRod : PartKept;
+            var faces = new int[members.Count];
+            for (int f = 0; f < faceCount; ++f) ++faces[ofVertex[indices[f * 3]]];
+            var extents = new Vector3[members.Count];
+            for (int part = 0; part < extents.Length; ++part) {
+                token.ThrowIfCancellationRequested();
+                extents[part] = PrincipalExtents(members[part]);
             }
-            var cls = new byte[faceCount];
-            for (int f = 0; f < faceCount; ++f) cls[f] = verdict[components.Find(slot[indices[f * 3]])];
-            return cls;
+            return new Parts { ofVertex = ofVertex, faces = faces, extents = extents, diagonal = diagonal,
+                longestSide = Mathf.Max(extent.x, Mathf.Max(extent.y, extent.z)) };
         }
 
         // Weld by exact position so split-normal / UV-seam duplicates share a slot.
@@ -710,9 +611,11 @@ namespace SashaRX.MeshLab
         {
             var excluded = new HashSet<Renderer>();
             foreach (var group in root.GetComponentsInChildren<LODGroup>()) {
-                ExcludeLowerLods(group, excluded);
+                // Deleted since the frame before: a reading over frames goes on without it.
+                if (group) ExcludeLowerLods(group, excluded);
                 yield return true;
             }
+            if (!root) yield break;   // deleted whole meanwhile: there is nothing left to collect
             foreach (var renderer in root.GetComponentsInChildren<Renderer>()) {
                 if (Collected(renderer, excluded, lod0Only)) result.Add(renderer);
                 yield return true;
@@ -731,13 +634,17 @@ namespace SashaRX.MeshLab
         static bool Collected(Renderer renderer, HashSet<Renderer> excluded, bool lod0Only)
         {
             if (!renderer || !renderer.enabled || excluded.Contains(renderer)) return false;
-            Mesh mesh;
-            if (renderer is SkinnedMeshRenderer skin) mesh = skin.sharedMesh;
-            else if (renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter)) mesh = filter.sharedMesh;
-            else return false;
+            var mesh = MeshOf(renderer);
             if (!mesh) return false;
             if (MeshNaming.IsCollision(renderer.name) || MeshNaming.IsCollision(mesh.name)) return false;
             return !(lod0Only && (IsHigherLodName(renderer.name) || IsHigherLodName(mesh.name)));
+        }
+
+        /// <summary>The mesh a renderer shows; null for one that shows none, or is of another kind (a line, particles).</summary>
+        internal static Mesh MeshOf(Renderer renderer)
+        {
+            if (renderer is SkinnedMeshRenderer skin) return skin.sharedMesh;
+            return renderer is MeshRenderer && renderer.TryGetComponent<MeshFilter>(out var filter) ? filter.sharedMesh : null;
         }
 
         // Repo LOD naming is Name_LOD{N} (see the LOD/collision naming rule); anything
@@ -769,18 +676,41 @@ namespace SashaRX.MeshLab
 
         internal static bool IsHigherLodName(string name) => MeshNaming.LodIndex(name) > 0;
 
-        sealed class Reader : IDisposable
+        /// <summary><see cref="CollectSceneShadowCasterSteps"/> in one call.</summary>
+        internal static List<Renderer> CollectSceneShadowCasters(bool includeHigherLods = false)
         {
-            readonly Dictionary<(Texture, bool, bool, bool, RemeshNormalFrame.Mode), Image> cache =
-                new Dictionary<(Texture, bool, bool, bool, RemeshNormalFrame.Mode), Image>();
-            readonly Material blit;
-            long bytes;
+            var result = new List<Renderer>();
+            foreach (bool _ in CollectSceneShadowCasterSteps(result, includeHigherLods)) { /* every step at once */ }
+            return result;
+        }
+
+        /// <summary>How much texture a capture may read back.</summary>
+        internal sealed class TextureBudget
+        {
+            internal const long Limit = 512L * 1024 * 1024;
+            long taken;
+
+            /// <summary>Counts a texture in; false where it does not fit, and then it takes nothing: a smaller one after it may.</summary>
+            internal bool Take(long bytes)
+            {
+                if (taken + bytes > Limit) return false;
+                taken += bytes;
+                return true;
+            }
+        }
+
+        // The materials and textures of one capture.
+        sealed class Reader
+        {
+            readonly SharedReads reads;
+            // The textures this capture reads, and their size: the limit holds for a capture, also for textures another one read.
+            readonly HashSet<(Texture, bool, bool, bool, RemeshNormalFrame.Mode)> counted = new HashSet<(Texture, bool, bool, bool, RemeshNormalFrame.Mode)>();
+            readonly TextureBudget textures = new TextureBudget();
             readonly bool asyncTextures, readNormals, readAO;
             readonly RemeshNormalFrame.Mode fallbackNormalFrameMode;
-            readonly List<Task> pending = new List<Task>();
-            public Task Readbacks => Task.WhenAll(pending);
-            public Reader(RemeshSettings aoSettings = null, bool asynchronous = false)
+            public Reader(SharedReads reads, RemeshSettings aoSettings, bool asynchronous)
             {
+                this.reads = reads;
                 asyncTextures = asynchronous || aoSettings != null;
                 readNormals = aoSettings == null || aoSettings.sourceAO.normalMap;
                 readAO = aoSettings == null || aoSettings.multiplySourceAO;
@@ -790,16 +720,6 @@ namespace SashaRX.MeshLab
                 var pipeline = UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline;
                 fallbackNormalFrameMode = pipeline && pipeline.GetType().FullName == "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset"
                     ? RemeshNormalFrame.Mode.Urp : RemeshNormalFrame.Mode.BuiltIn;
-                var shader = Shader.Find("Hidden/MeshLab/RemeshReadback");
-                if (!shader || !shader.isSupported) throw new InvalidOperationException("Remesh readback shader is unavailable.");
-                blit = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
-            }
-            public void Dispose()
-            {
-                // Capture can fail before transferring Readbacks to its caller. Never
-                // wait here: GPU callbacks release their textures even after failure.
-                if (pending.Count > 0) _ = GpuReadback.ObserveFailure(Readbacks);
-                Object.DestroyImmediate(blit);
             }
             public readonly List<string> warnings = new List<string>();
             // Materials on shaders other than Standard / URP Lit, grouped by shader: one
@@ -943,32 +863,29 @@ namespace SashaRX.MeshLab
                 map.scale = material.GetTextureScale(property); map.offset = material.GetTextureOffset(property);
                 var normalMode = normal ? NormalFrameMode(material) : RemeshNormalFrame.Mode.BuiltIn;
                 var key = (texture, color, normal, hdr, normalMode);
-                if (!cache.TryGetValue(key, out var image)) {
-                    bytes += (long)texture.width * texture.height * (hdr ? 16 : 4);
-                    if (bytes > 512L * 1024 * 1024) throw new LeftOutException("Source texture readback exceeds 512 MiB. Process the model in smaller groups.", TextureLimitReason);
+                if (!counted.Contains(key) && !textures.Take((long)texture.width * texture.height * (hdr ? 16 : 4)))
+                    throw new LeftOutException("Source texture readback exceeds 512 MiB. Process the model in smaller groups.", TextureLimitReason);
+                if (!reads.images.TryGetValue(key, out var image)) {
+                    var blit = reads.blit;
                     blit.SetFloat("_HDR", hdr ? 1 : 0);
                     blit.SetFloat("_DecodeNormal", normal ? 1 : 0); blit.SetFloat("_ColorMap", color ? 1 : 0);
                     blit.SetFloat("_NormalConvention", (float)normalMode);
+                    image = new Image { srgb = color && !hdr, normalReadback = normal, width = texture.width, height = texture.height,
+                        wrapU = texture.wrapModeU, wrapV = texture.wrapModeV };
                     if (asyncTextures && SystemInfo.supportsAsyncGPUReadback) {
-                        image = new Image { srgb = color && !hdr, normalReadback = normal, width = texture.width, height = texture.height,
-                            wrapU = texture.wrapModeU, wrapV = texture.wrapModeV };
-                        pending.Add(hdr
+                        reads.pending.Add(hdr
                             ? PopulateHdrPixels(image, GpuReadback.ReadColorsAsync(texture, texture.width, texture.height, blit))
                             : PopulatePixels(image, GpuReadback.ReadPixels32Async(texture, texture.width, texture.height, blit)));
-                        cache.Add(key, image);
-                        map.image = image;
-                        return map;
                     }
-                    var copy = GpuReadback.Read(texture, texture.width, texture.height, hdr, blit);
-                    if (!copy) throw new InvalidOperationException(material.name + "." + property + ": GPU readback of '" + texture.name + "' failed.");
-                    try {
-                        image = new Image { pixels = hdr ? null : copy.GetPixels32(), hdrPixels = hdr ? copy.GetPixels() : null, srgb = color && !hdr,
-                            normalReadback = normal, width = texture.width, height = texture.height,
-                            wrapU = texture.wrapModeU, wrapV = texture.wrapModeV };
-                        cache.Add(key, image);
+                    else {
+                        var copy = GpuReadback.Read(texture, texture.width, texture.height, hdr, blit);
+                        if (!copy) throw new InvalidOperationException(material.name + "." + property + ": GPU readback of '" + texture.name + "' failed.");
+                        try { if (hdr) image.hdrPixels = copy.GetPixels(); else image.pixels = copy.GetPixels32(); }
+                        finally { Object.DestroyImmediate(copy); }
                     }
-                    finally { Object.DestroyImmediate(copy); }
+                    reads.images.Add(key, image);
                 }
+                counted.Add(key);
                 map.image = image;
                 return map;
             }

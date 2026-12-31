@@ -46,7 +46,7 @@ namespace SashaRX.MeshLab
             token.ThrowIfCancellationRequested();
             TwoSided = Source.TwoSidedFaces(settings.sourceBackfaces);
             var normals = MeshGeometry.FaceNormals(Source.positions, Source.indices);
-            int winding = RemeshBaker.ProbeWinding(Bvh, Source.positions, normals, TwoSided);
+            int winding = Source.wholeWinding ?? RemeshBaker.ProbeWinding(Bvh, Source.positions, normals, TwoSided);
             FacingFilter = winding != 0;
             if (winding < 0)
                 for (int f = 0; f < normals.Length; ++f) normals[f] = -normals[f];

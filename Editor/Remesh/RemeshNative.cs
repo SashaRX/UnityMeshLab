@@ -37,6 +37,10 @@ namespace SashaRX.MeshLab
             public bool draftUv; // temporary planar UV0, not a completed unwrap
             public int[] indices;
             public int TriangleCount => indices.Length / 3;
+            // What the check of the whole surface found, where the stage that made it checked it: not scanned again for the log.
+            internal string checkedTopology;
+
+            internal IndexedMesh Checked(RemeshTopology.Snapshot topology) { checkedTopology = topology.Description; return this; }
 
             internal IndexedMesh PrepareChannels(CancellationToken token = default)
             {
@@ -116,7 +120,7 @@ namespace SashaRX.MeshLab
             token.ThrowIfCancellationRequested();
             if ((flags & 2u) != 0) return result;
             var topology = RemeshTopology.Inspect(result.positions, result.indices, token);
-            if (result.TriangleCount > 0 && topology.Valid && topology.boundary.Count == 0) return result;
+            if (result.TriangleCount > 0 && topology.Valid && topology.boundary.Count == 0) return result.Checked(topology);
             var repaired = RepairVoxelFins(result,token);
             if (!ReferenceEquals(repaired,result)) return repaired;
             if ((flags & 1u) == 0) {
@@ -140,7 +144,7 @@ namespace SashaRX.MeshLab
             }
             UvtLog.Info(UvtLog.Category.RemeshDiag, $"Solid voxel fallback accepted at resolution {resolution}: " +
                 $"{result.TriangleCount} → {retry.TriangleCount} faces, boundary {topology.boundary.Count} → 0; source fitting disabled for this native attempt only.");
-            return retry;
+            return retry.Checked(after);
         }
 
         static IndexedMesh RetryManifoldSolid(IndexedMesh first, IndexedMesh rejected, int resolution, CancellationToken token,
@@ -166,7 +170,7 @@ namespace SashaRX.MeshLab
             }
             UvtLog.Info(UvtLog.Category.RemeshDiag, $"Solid occupancy fallback accepted at resolution {resolution}: " +
                 $"{rejected.TriangleCount} → {candidate.TriangleCount} faces; closed topology and component volumes verified.");
-            return candidate;
+            return candidate.Checked(topology);
         }
 
         static IndexedMesh RepairVoxelFins(IndexedMesh result, CancellationToken token)
@@ -177,7 +181,7 @@ namespace SashaRX.MeshLab
             if (!topology.Valid || topology.boundary.Count != 0) return result;
             foreach (bool closed in RemeshTopology.ClosedVolumeFaces(candidate.positions,candidate.indices,token)) if (!closed) return result;
             UvtLog.Info(UvtLog.Category.RemeshDiag,$"Solid voxel cleanup removed {removed} coincident opposing fin patch faces; retained {candidate.TriangleCount} faces, closed topology verified.");
-            return candidate.PrepareChannels(token);
+            return candidate.Checked(topology).PrepareChannels(token);
         }
 
         static IndexedMesh VoxelizeRaw(Vector3[] positions, int[] indices, int resolution, uint flags, CancellationToken token,

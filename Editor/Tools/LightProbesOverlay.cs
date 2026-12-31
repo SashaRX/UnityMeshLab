@@ -34,14 +34,23 @@ namespace SashaRX.MeshLab
                 return;
             Handles.BeginGUI();
             GUILayout.BeginArea(new Rect(OverlayInset, sv.position.height - OverlayFromBottom - OverlayHeight, OverlayWidth, OverlayHeight), EditorStyles.helpBox);
-            GUILayout.Label(ShowsDraft ? $"Light Probes: the draft, {draft.probes.Count}" : result != null ? $"Light Probes: the result, {result.Accepted.Count()}" : "Light Probes",
-                EditorStyles.miniBoldLabel);
+            GUILayout.Label(OverlayTitle(), EditorStyles.miniBoldLabel);
             DrawOverlayKey();
             DrawOverlayLayers();
             DrawNextProblem();
             DrawInspectToggle();
             GUILayout.EndArea();
             Handles.EndGUI();
+        }
+
+        string OverlayTitle()
+        {
+            switch (ShownSet)
+            {
+                case ProbeSet.Draft: return $"Light Probes: {NameOf(ProbeSet.Draft)}, {draft.probes.Count}";
+                case ProbeSet.Result: return $"Light Probes: {NameOf(ProbeSet.Result)}, {result.Accepted.Count()}";
+                default: return "Light Probes";
+            }
         }
 
         // A probe's colour by what it is for, two to a row.

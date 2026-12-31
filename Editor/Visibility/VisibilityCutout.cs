@@ -219,7 +219,7 @@ namespace SashaRX.MeshLab
                         if (main != null) return (main, shader.GetPropertyName(i));
                     }
             foreach (var name in TextureNames)
-                if (material.HasProperty(name) && material.GetTexture(name) is Texture texture && texture != null)
+                if (material.HasTexture(name) && material.GetTexture(name) is Texture texture && texture != null)
                     return (texture, name);
             return (null, null);
         }

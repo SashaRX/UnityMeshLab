@@ -30,24 +30,35 @@ namespace SashaRX.MeshLab
             public List<PairReport> pairs = new List<PairReport>();
         }
 
+        /// <summary>The manifest of a capture, refused when it is missing, too large, or of a version this code does not know; safe on a worker.</summary>
+        internal static TransferCaseCapture.Manifest ReadManifest(string path)
+        {
+            var file = new FileInfo(path);
+            if (!file.Exists || file.Length > TransferCaseCapture.MaxManifestBytes) throw new InvalidDataException("Missing or oversized transfer capture: " + path);
+            var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(file.FullName));
+            if (manifest == null || (manifest.schema != 1 && manifest.schema != 2) || manifest.pairs == null || manifest.pairs.Count > TransferCaseCapture.MaxPairs)
+                throw new InvalidDataException("Unsupported transfer capture: " + path);
+            return manifest;
+        }
+
         internal static async Task<Report> Replay(string manifestPath)
         {
             if (UvProgress.IsActive) throw new InvalidOperationException("Wait for the active operation to finish.");
             var file = new FileInfo(manifestPath);
-            if (!file.Exists || file.Length > TransferCaseCapture.MaxManifestBytes) throw new InvalidDataException("Missing or oversized transfer manifest.");
-            string json = await File.ReadAllTextAsync(file.FullName);
+            var manifest = await Task.Run(() => ReadManifest(manifestPath));
             if (UvProgress.IsActive) throw new InvalidOperationException("Wait for the active operation to finish.");
-            var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(json);
-            if (manifest == null || (manifest.schema != 1 && manifest.schema != 2) || manifest.pairs == null || manifest.pairs.Count > TransferCaseCapture.MaxPairs)
-                throw new InvalidDataException("Unsupported transfer manifest.");
             string root = file.DirectoryName;
-            int ready = VerifyPairs(root, manifest);
-            if (ready == 0) throw new InvalidDataException(LastTransferCapture.NothingToReplay);
-            var report = new Report { capture = file.FullName, capturedStatus = manifest.status, unityVersion = Application.unityVersion,
-                folder = Path.Combine(root, "replay_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
-                    + "_" + Guid.NewGuid().ToString("N").Substring(0, 8)) };
-            Directory.CreateDirectory(report.folder);
             UvProgress.Begin("Replay transfer capture", cancelable: true);
+            int ready;
+            Report report;
+            try {
+                UvProgress.Report(-1f, "Checking the capture's files");
+                ready = await Task.Run(() => VerifyPairs(root, manifest));
+                if (ready == 0) throw new InvalidDataException(LastTransferCapture.NothingToReplay);
+                report = NewReport(file, manifest);
+            }
+            catch (OperationCanceledException) { UvProgress.Cancel(); throw; }
+            catch (Exception error) { UvProgress.Fail(error.Message); throw; }
             try {
                 await ReplayPairs(root, manifest, report, ready);
                 report.complete = report.pairs.Count == ready && !UvProgress.CancelRequested
@@ -62,12 +73,26 @@ namespace SashaRX.MeshLab
             return report;
         }
 
+        static Report NewReport(FileInfo file, TransferCaseCapture.Manifest manifest)
+        {
+            var report = new Report { capture = file.FullName, capturedStatus = manifest.status, unityVersion = Application.unityVersion,
+                folder = Path.Combine(file.DirectoryName, "replay_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
+                    + "_" + Guid.NewGuid().ToString("N").Substring(0, 8)) };
+            Directory.CreateDirectory(report.folder);
+            return report;
+        }
+
+        /// <summary>The finished pairs, each file of theirs read and checked once; safe on a worker.</summary>
         static int VerifyPairs(string root, TransferCaseCapture.Manifest manifest)
         {
             int ready = 0;
+            // One source often stands in several pairs.
+            var meshes = new HashSet<string>(StringComparer.Ordinal);
+            void CheckMesh(string hash) { if (meshes.Add(hash)) Verify(root, hash); }
             foreach (var pair in manifest.pairs) {
                 if (pair.status != "complete") continue;
-                Verify(root, pair.sourceMesh); Verify(root, pair.targetMesh); Verify(root, pair.outputMesh);
+                if (UvProgress.CancelRequested) throw new OperationCanceledException();
+                CheckMesh(pair.sourceMesh); CheckMesh(pair.targetMesh); CheckMesh(pair.outputMesh);
                 if (manifest.schema == 2) Verify(root, pair.details, "details", ".json");
                 ++ready;
             }
@@ -80,7 +105,7 @@ namespace SashaRX.MeshLab
                 if (pair.status != "complete") continue;
                 if (UvProgress.CancelRequested) break;
                 UvProgress.Report((float)report.pairs.Count / ready, pair.target);
-                if (manifest.schema == 2) TransferCaseCapture.RestorePairDetails(root, pair);
+                if (manifest.schema == 2) await Task.Run(() => TransferCaseCapture.RestorePairDetails(root, pair));
                 var item = await ReplayPair(root, pair, report.folder);
                 report.pairs.Add(item);
                 // The next pair does not need the previous capture's large diagnostic arrays.
@@ -103,9 +128,11 @@ namespace SashaRX.MeshLab
             var details = new PairDetails { trace = new TransferMatchTrace() };
             Mesh source = null, target = null, baseline = null;
             try {
-                source = Load(root, pair.sourceMesh); target = Load(root, pair.targetMesh); baseline = Load(root, pair.outputMesh);
+                source = await LoadAsync(root, pair.sourceMesh);
+                target = await LoadAsync(root, pair.targetMesh);
+                baseline = await LoadAsync(root, pair.outputMesh);
                 ValidateInput(source, true); ValidateInput(target, false);
-                var neighbours = LoadAtlasNeighbours(root, pair.atlasNeighbourMeshes);
+                var neighbours = await LoadAtlasNeighbours(root, pair.atlasNeighbourMeshes);
                 var first = await Run(pair, target, source, details.trace, neighbours);
                 if (first.uv2 == null) throw new InvalidDataException("Replay produced no UV2.");
                 details.result = first;
@@ -137,15 +164,15 @@ namespace SashaRX.MeshLab
             return item;
         }
 
-        // The faces of the other meshes that shared the source atlas, as the capture stored them.
-        static Vector2[] LoadAtlasNeighbours(string root, string[] meshes)
+        /// <summary>The faces of the other meshes that shared the source atlas, as the capture stored them; null when it knows of none.</summary>
+        internal static async Task<Vector2[]> LoadAtlasNeighbours(string root, string[] meshes)
         {
             if (meshes == null) return null;
             var corners = new List<Vector2>();
             foreach (string hash in meshes)
             {
                 if (string.IsNullOrEmpty(hash)) continue;
-                var mesh = Load(root, hash);
+                var mesh = await LoadAsync(root, hash);
                 try { corners.AddRange(GroupedShellTransfer.AtlasCorners(mesh)); }
                 finally { UnityEngine.Object.DestroyImmediate(mesh); }
             }
@@ -185,7 +212,9 @@ namespace SashaRX.MeshLab
             return changed;
         }
 
-        internal static Mesh Load(string root, string hash) => TransferMeshSnapshot.Restore(Verify(root, hash));
+        /// <summary>A captured mesh: its file is read and checked on a worker, the mesh made back on the main thread.</summary>
+        internal static async Task<Mesh> LoadAsync(string root, string hash)
+            => TransferMeshSnapshot.Restore(await Task.Run(() => Verify(root, hash)));
         internal static byte[] Verify(string root, string hash, string directory = "meshes", string extension = ".bin")
         {
             if (hash == null || hash.Length != 64) throw new InvalidDataException("Invalid mesh hash.");
@@ -213,7 +242,7 @@ namespace SashaRX.MeshLab
                 CheckUv(uv);
             }
         }
-        static void CheckUv(Vector2[] uv)
+        internal static void CheckUv(Vector2[] uv)
         { if (Array.Exists(uv, value => !Finite(value.x) || !Finite(value.y))) throw new InvalidDataException("Non-finite UV."); }
 
         internal static bool SameUvBits(Vector2 a, Vector2 b)
