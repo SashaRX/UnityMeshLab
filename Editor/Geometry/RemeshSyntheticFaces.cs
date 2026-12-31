@@ -111,18 +111,25 @@ namespace SashaRX.MeshLab
                 uv = input.uv, draftUv = input.draftUv }.PrepareChannels();
         }
 
-        internal static Mesh Preview(string name, RemeshNative.IndexedMesh mesh, int[] labels, bool[] selected)
+        /// <summary>The mesh with three corners of its own for each face, painted by <see cref="Paint"/>.</summary>
+        internal static RemeshMeshData Preview(string name, RemeshNative.IndexedMesh mesh, int[] labels, bool[] selected)
         {
-            var positions = new Vector3[mesh.indices.Length]; var colors = new Color[positions.Length];
-            var indices = new int[positions.Length];
-            for (int f = 0; f < mesh.TriangleCount; ++f) {
+            var positions = new Vector3[mesh.indices.Length]; var indices = new int[positions.Length];
+            for (int i = 0; i < positions.Length; ++i) { positions[i] = mesh.positions[mesh.indices[i]]; indices[i] = i; }
+            var colors = new Color[positions.Length];
+            Paint(colors, labels, selected);
+            return new RemeshMeshData(name, positions, indices) { colors = colors };
+        }
+
+        /// <summary>The colour of each face's corners: picked, a lid, partly lid, or the original surface.</summary>
+        internal static void Paint(Color[] colors, int[] labels, bool[] selected)
+        {
+            var original = new Color(.45f,.5f,.55f);
+            for (int f = 0; f < labels.Length; ++f) {
                 var color = selected != null && selected[f] ? ViewportHighlight.Selected : labels[f] < 0
-                    ? ViewportHighlight.Cap : labels[f] > 0 ? ViewportHighlight.Closure : new Color(.45f,.5f,.55f);
-                for (int k = 0; k < 3; ++k) {
-                    int i = f*3+k; positions[i] = mesh.positions[mesh.indices[i]]; colors[i] = color; indices[i] = i;
-                }
+                    ? ViewportHighlight.Cap : labels[f] > 0 ? ViewportHighlight.Closure : original;
+                colors[f*3] = colors[f*3+1] = colors[f*3+2] = color;
             }
-            return RemeshPipeline.BuildMesh(name, positions, indices, colors: colors);
         }
     }
 }

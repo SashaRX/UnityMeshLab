@@ -43,8 +43,8 @@ namespace SashaRX.MeshLab
         internal const float MaxWorstStretch = 4f;
         // Broader proposals are candidates only: relax/repack must still pass the
         // original global stretch gates and preserve the narrow atlas's packing.
-        const float BroadSeamResidual = .1f;
-        const float BroadLocalWorstStretch = 6f;
+        static readonly SeamGate NarrowSeams = new SeamGate(MaxSeamResidual, MaxWorstStretch);
+        static readonly SeamGate BroadSeams = new SeamGate(.1f, 6f);
         const float StretchSlack = 1.1f;       // ...and never >10% worse than the same faces pre-merge
         const uint OrphanChart = 0xFFFFFFFFu;
 
@@ -61,10 +61,10 @@ namespace SashaRX.MeshLab
             // curved patches that rigid matching excludes; relax must distribute the
             // temporary deformation before the unchanged final atlas gates accept it.
             var narrow = CloneCandidate(geometry);
-            ApplyStrategy(narrow, preMerge, preMerge, settings, token, MaxSeamResidual, MaxWorstStretch);
+            ApplyStrategy(narrow, preMerge, preMerge, settings, token, NarrowSeams);
             var narrowQuality = UvChartQuality.Measure(narrow, token);
             var broad = CloneCandidate(geometry);
-            ApplyStrategy(broad, preMerge, narrowQuality, settings, token, BroadSeamResidual, BroadLocalWorstStretch);
+            ApplyStrategy(broad, preMerge, narrowQuality, settings, token, BroadSeams);
             var broadQuality = UvChartQuality.Measure(broad, token);
             var narrowPacking = UvPackingQuality.Measure(narrow, token);
             var broadPacking = UvPackingQuality.Measure(broad, token);
@@ -96,7 +96,7 @@ namespace SashaRX.MeshLab
             => (long)originalCharts - mergeLimit <= referenceCharts;
 
         static void ApplyStrategy(RemeshNative.Geometry geometry, UvChartQuality preMerge, UvChartQuality stretchReference, RemeshSettings settings,
-            CancellationToken token, float seamResidual, float localWorstStretch)
+            CancellationToken token, SeamGate gate)
         {
             if (geometry == null || settings == null || geometry.charts == null || geometry.uv == null ||
                 geometry.indices == null || geometry.chartCount < 2)
@@ -128,6 +128,8 @@ namespace SashaRX.MeshLab
                 // bounded to the interactive 512px fast-packing case.
                 bool refinePacking = !settings.packBruteForce && settings.textureResolution <= 512;
                 int packingAttempts = refinePacking ? 6 : 32;
+                // Every attempt starts from the same baseline: the joins of the first are the beginning of all.
+                var joins = new List<Join>();
                 for (int attempt = 0; attempt < packingAttempts; ++attempt)
                 {
                     // In the halving path every later budget is smaller. Even
@@ -139,7 +141,7 @@ namespace SashaRX.MeshLab
                         break;
                     }
                     var mergedCharts = new HashSet<int>();
-                    int merged = MergeChartsLimited(geometry, settings, token, mergedCharts, mergeLimit, seamResidual, localWorstStretch);
+                    int merged = MergeChartsLimited(geometry, settings, token, mergedCharts, mergeLimit, gate, joins);
                     UvtLog.Info(UvtLog.Category.RemeshDiag,
                         $"[UV] merge-candidate: charts={chartCountSnapshot}->{geometry.chartCount}, acceptedMerges={merged}; candidate is not the final unwrap.");
                     if (merged <= 0) return;
@@ -234,306 +236,465 @@ namespace SashaRX.MeshLab
         /// `mergedChartIds` collects the compacted ids of charts that absorbed or were
         /// absorbed. Returns the accepted merge count.</summary>
         internal static int MergeCharts(RemeshNative.Geometry geometry, RemeshSettings settings, CancellationToken token, HashSet<int> mergedChartIds)
-            => MergeChartsLimited(geometry, settings, token, mergedChartIds, int.MaxValue, MaxSeamResidual, MaxWorstStretch);
+            => MergeChartsLimited(geometry, settings, token, mergedChartIds, int.MaxValue, NarrowSeams);
 
-        static int MergeChartsLimited(RemeshNative.Geometry geometry, RemeshSettings settings, CancellationToken token,
-            HashSet<int> mergedChartIds, int mergeLimit, float seamResidual, float localWorstStretch)
+        /// <summary>As <see cref="MergeCharts"/>, up to <paramref name="mergeLimit"/> joins. <paramref name="joins"/>, where it is
+        /// given, holds the joins found so far from this same baseline: the search is deterministic, so a run with a lower limit is
+        /// the beginning of the one before it and only repeats them. New ones are added.</summary>
+        internal static int MergeChartsLimited(RemeshNative.Geometry geometry, RemeshSettings settings, CancellationToken token,
+            HashSet<int> mergedChartIds, int mergeLimit, SeamGate gate, List<Join> joins = null)
         {
-            int faceCount = geometry.indices.Length / 3;
-            var faceChart = new int[faceCount];
-            for (int f = 0; f < faceCount; ++f)
-            {
-                int chart = geometry.charts[geometry.indices[f * 3]];
-                if (geometry.charts[geometry.indices[f * 3 + 1]] != chart || geometry.charts[geometry.indices[f * 3 + 2]] != chart)
-                    return 0; // a face spanning two charts cannot be merged consistently
-                faceChart[f] = chart;
-            }
-            int chartCount = geometry.chartCount;
-            var slots = MeshGeometry.WeldPositions(geometry.positions, out int slotCount);
-            var slotVertex = new int[slotCount];
-            for (int v = 0; v < slots.Length; ++v) slotVertex[slots[v]] = v;
-
-            // Welded edge incidences. Non-manifold edges (>2 faces) never merge and
-            // count toward no chart's boundary.
-            var edgeFaces = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
-            for (int f = 0; f < faceCount; ++f)
-                for (int k = 0; k < 3; ++k)
-                {
-                    int sa = slots[geometry.indices[f * 3 + k]];
-                    int sb = slots[geometry.indices[f * 3 + (k + 1) % 3]];
-                    if (sa == sb) continue;
-                    long key = EdgeKey(sa, sb);
-                    if (!edgeFaces.TryGetValue(key, out var list)) edgeFaces[key] = list = new List<int>(2);
-                    list.Add(f);
-                }
-            var edgeKeys = new long[edgeFaces.Count]; // canonical order: float sums stay deterministic
-            edgeFaces.Keys.CopyTo(edgeKeys, 0);
-            Array.Sort(edgeKeys);
-
-            var chartFaces = new List<int>[chartCount];
-            var chartVerts = new List<int>[chartCount];
-            var chartArea = new float[chartCount];
-            var chartBoundary = new float[chartCount];
-            var chartUvMin = new Vector2[chartCount];
-            var chartUvMax = new Vector2[chartCount];
-
+            if (!TryFaceCharts(geometry, out var faceChart)) return 0;
+            joins ??= new List<Join>();
+            var search = new JoinSearch(geometry, faceChart, settings, gate, token);
             int merged = 0;
-            for (int round = 0; round < chartCount && merged < mergeLimit; ++round)
+            while (merged < mergeLimit)
             {
-                token.ThrowIfCancellationRequested();
-                // ── per-chart aggregates for the current face assignment ──
-                for (int c = 0; c < chartCount; ++c)
+                if (merged == joins.Count)
                 {
-                    chartFaces[c]?.Clear();
-                    chartVerts[c]?.Clear();
-                    chartArea[c] = 0f;
-                    chartBoundary[c] = 0f;
-                    chartUvMin[c] = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
-                    chartUvMax[c] = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
+                    if (!search.TryFind(out var found)) break;
+                    joins.Add(found);
                 }
-                for (int f = 0; f < faceCount; ++f)
-                {
-                    int c = faceChart[f];
-                    (chartFaces[c] ??= new List<int>()).Add(f);
-                    int i0 = geometry.indices[f * 3], i1 = geometry.indices[f * 3 + 1], i2 = geometry.indices[f * 3 + 2];
-                    chartArea[c] += Vector3.Cross(geometry.positions[i1] - geometry.positions[i0],
-                        geometry.positions[i2] - geometry.positions[i0]).magnitude * 0.5f;
-                }
-                for (int v = 0; v < geometry.charts.Length; ++v)
-                {
-                    int c = geometry.charts[v];
-                    (chartVerts[c] ??= new List<int>()).Add(v);
-                    chartUvMin[c] = Vector2.Min(chartUvMin[c], geometry.uv[v]);
-                    chartUvMax[c] = Vector2.Max(chartUvMax[c], geometry.uv[v]);
-                }
-                // Per-chart 3D boundary: edges with exactly one face of that chart —
-                // including seam edges shared with the chart's neighbours.
-                foreach (long key in edgeKeys)
-                {
-                    var incident = edgeFaces[key];
-                    if (incident.Count > 2) continue;
-                    if (incident.Count == 1) { chartBoundary[faceChart[incident[0]]] += EdgeLength(geometry.positions, slotVertex, key); continue; }
-                    int ca = faceChart[incident[0]], cb = faceChart[incident[1]];
-                    if (ca == cb) continue;
-                    float length = EdgeLength(geometry.positions, slotVertex, key);
-                    chartBoundary[ca] += length;
-                    chartBoundary[cb] += length;
-                }
-                // Adjacency: count-2 edges spanning two charts, with their seam edges.
-                var adjacency = new Dictionary<(int, int), List<long>>();
-                foreach (long key in edgeKeys)
-                {
-                    var incident = edgeFaces[key];
-                    if (incident.Count != 2) continue;
-                    int ca = faceChart[incident[0]], cb = faceChart[incident[1]];
-                    if (ca == cb) continue;
-                    var pair = ca < cb ? (ca, cb) : (cb, ca);
-                    if (!adjacency.TryGetValue(pair, out var seams)) adjacency[pair] = seams = new List<long>();
-                    seams.Add(key);
-                }
-                if (adjacency.Count == 0) break;
-                var pairs = new List<(int, int)>(adjacency.Keys);
-                // Prefer joins that remove a large fraction of the smaller chart's
-                // border, rather than letting chart ids dictate long chains/fins.
-                var seamCoverage = new Dictionary<(int, int), double>();
-                foreach (var pair in pairs)
-                {
-                    double length = 0;
-                    foreach (long edge in adjacency[pair]) length += EdgeLength(geometry.positions, slotVertex, edge);
-                    double border = Math.Min(chartBoundary[pair.Item1], chartBoundary[pair.Item2]);
-                    seamCoverage[pair] = border > 0 ? length / border : 0;
-                }
-                pairs.Sort((x, y) => {
-                    int order = seamCoverage[y].CompareTo(seamCoverage[x]);
-                    if (order != 0) return order;
-                    return x.Item1 != y.Item1 ? x.Item1.CompareTo(y.Item1) : x.Item2.CompareTo(y.Item2);
-                });
-
-                bool accepted = false;
-                foreach (var pair in pairs)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (TryMergePair(geometry, faceChart, slots, slotVertex, edgeFaces, pair.Item1, pair.Item2,
-                            adjacency[pair], chartFaces, chartVerts, chartArea, chartBoundary, chartUvMin, chartUvMax,
-                            settings, mergedChartIds, token, seamResidual, localWorstStretch))
-                    {
-                        ++merged;
-                        accepted = true;
-                        for (int f = 0; f < faceCount; ++f)
-                            for (int k = 0; k < 3; ++k)
-                                geometry.charts[geometry.indices[f * 3 + k]] = faceChart[f];
-                        break; // first-accept greedy; the next round re-evaluates everything
-                    }
-                }
-                if (!accepted) break;
+                var join = joins[merged++];
+                search.Make(join);
+                mergedChartIds.Add(join.acceptor);
+                mergedChartIds.Add(join.mover);
             }
-            if (merged > 0) CompactChartIds(geometry, faceChart, faceCount, mergedChartIds);
+            if (merged > 0) CompactChartIds(geometry, faceChart, faceChart.Length, mergedChartIds);
             return merged;
         }
 
-        struct Candidate
+        /// <summary>The chart of every face; false when a face spans two charts, which can be neither merged nor packed.</summary>
+        static bool TryFaceCharts(RemeshNative.Geometry geometry, out int[] faceChart)
         {
-            public float residual;
-            public int movedVertices;
-            public int acceptor, mover;
-            public float cos, sin, scale;
-            public Vector2 offset;
-            public bool mirror;
+            faceChart = new int[geometry.indices.Length / 3];
+            for (int f = 0; f < faceChart.Length; ++f)
+            {
+                int chart = geometry.charts[geometry.indices[f * 3]];
+                if (geometry.charts[geometry.indices[f * 3 + 1]] != chart || geometry.charts[geometry.indices[f * 3 + 2]] != chart) return false;
+                faceChart[f] = chart;
+            }
+            return true;
         }
 
-        /// <summary>Evaluates both merge directions for one adjacent pair and applies
-        /// the deterministic best one. The geometry is left untouched unless a merge
-        /// is applied. Returns true when a merge was applied.</summary>
-        static bool TryMergePair(RemeshNative.Geometry g, int[] faceChart, int[] slots, int[] slotVertex,
-            Dictionary<long, List<int>> edgeFaces, int chartA, int chartB, List<long> seamKeys,
-            List<int>[] chartFaces, List<int>[] chartVerts, float[] chartArea, float[] chartBoundary,
-            Vector2[] chartUvMin, Vector2[] chartUvMax, RemeshSettings settings, HashSet<int> mergedChartIds,
-            CancellationToken token, float seamResidual, float localWorstStretch)
+        /// <summary>How far off a seam may be and still be tried: its fit error, relative to the acceptor's UV bbox diagonal, and the
+        /// worst stretch the snap may leave.</summary>
+        internal readonly struct SeamGate
         {
-            // Only shared edges define the join. A coincident corner can be on
-            // another side of an existing UV cut and must not be snapped closed.
-            var seamSlots = new HashSet<int>();
-            foreach (long key in seamKeys) { seamSlots.Add((int)(key >> 32)); seamSlots.Add((int)key); }
-            if (!TryBuildSlotMap(g, chartVerts[chartA], slots, seamSlots, out var slotsA) ||
-                !TryBuildSlotMap(g, chartVerts[chartB], slots, seamSlots, out var slotsB)) return false;
-            var seamSlotList = new List<int>(seamSlots);
-            seamSlotList.Sort();
-            float seamLength = 0f;
-            foreach (long key in seamKeys) seamLength += EdgeLength(g.positions, slotVertex, key);
+            internal readonly float residual, worstStretch;
 
-            Candidate best = default;
-            bool haveBest = false;
-            for (int dir = 0; dir < 2; ++dir)
+            internal SeamGate(float residual, float worstStretch) { this.residual = residual; this.worstStretch = worstStretch; }
+        }
+
+        /// <summary>Rotation, uniform scale and translation of a chart's UVs, after a mirroring where its winding is the other one.</summary>
+        internal readonly struct Similarity
+        {
+            readonly float cos, sin, scale;
+            readonly Vector2 offset;
+            readonly bool mirror;
+
+            internal Similarity(float cos, float sin, float scale, Vector2 offset, bool mirror)
             {
-                token.ThrowIfCancellationRequested();
-                int acceptor = dir == 0 ? chartA : chartB;
-                int mover = dir == 0 ? chartB : chartA;
-                // The slot maps follow the direction: the acceptor's UVs are the fit
-                // target, the mover's seam copies are the ones transformed and snapped.
-                var acceptorSlotOf = dir == 0 ? slotsA : slotsB;
-                var moverSlotOf = dir == 0 ? slotsB : slotsA;
-                if (EvaluateDirection(g, faceChart, slots, edgeFaces, acceptorSlotOf, moverSlotOf, seamSlotList, seamKeys,
-                        chartFaces, chartArea, chartBoundary, chartUvMin, chartUvMax,
-                        acceptor, mover, seamLength, settings, seamResidual, localWorstStretch, out var candidate) &&
-                    (!haveBest || Better(candidate, best)))
+                this.cos = cos; this.sin = sin; this.scale = scale; this.offset = offset; this.mirror = mirror;
+            }
+
+            internal void MoveUvs(Vector2[] uvs, List<int> vertices)
+            {
+                foreach (int v in vertices)
                 {
-                    best = candidate;
-                    haveBest = true;
+                    var uv = uvs[v];
+                    if (mirror) uv.x = -uv.x;
+                    uvs[v] = scale * new Vector2(cos * uv.x - sin * uv.y, sin * uv.x + cos * uv.y) + offset;
                 }
             }
-            if (!haveBest) return false;
-
-            // Re-apply the winning transform from the pristine UVs (evaluations restore).
-            var moverVerts = chartVerts[best.mover];
-            ApplySimilarity(g, moverVerts, best.cos, best.sin, best.scale, best.offset, best.mirror);
-            SnapSeam(g, moverVerts, slots, best.acceptor == chartA ? slotsA : slotsB);
-            foreach (int f in chartFaces[best.mover]) faceChart[f] = best.acceptor;
-            mergedChartIds.Add(best.acceptor);
-            mergedChartIds.Add(best.mover);
-            return true;
         }
 
-        // Smaller seam residual wins; then fewer moved vertices; then lower acceptor id.
-        static bool Better(Candidate candidate, Candidate best)
+        /// <summary>One chart moved onto its neighbour, and what the choice between two joins goes by.</summary>
+        internal readonly struct Join
         {
-            if (candidate.residual < best.residual - 1e-12f) return true;
-            if (best.residual < candidate.residual - 1e-12f) return false;
-            if (candidate.movedVertices != best.movedVertices) return candidate.movedVertices < best.movedVertices;
-            return candidate.acceptor < best.acceptor;
-        }
+            internal readonly int acceptor, mover;
+            internal readonly Similarity fit;
+            readonly int movedVertices;
+            readonly float residual;
 
-        /// <summary>One merge direction: fit, gates, staged transform + snap, local
-        /// stretch and overlap checks. Always restores the mover's UVs; on success
-        /// returns the candidate for re-application by the caller.</summary>
-        static bool EvaluateDirection(RemeshNative.Geometry g, int[] faceChart, int[] slots,
-            Dictionary<long, List<int>> edgeFaces, Dictionary<int, int> acceptorSlotOf,
-            Dictionary<int, int> moverSlotOf, List<int> seamSlots, List<long> seamKeys,
-            List<int>[] chartFaces, float[] chartArea, float[] chartBoundary,
-            Vector2[] chartUvMin, Vector2[] chartUvMax, int acceptor, int mover, float seamLength,
-            RemeshSettings settings, float seamResidual, float localWorstStretch, out Candidate candidate)
-        {
-            candidate = default;
-            if (seamSlots.Count < 2) return false;
-            int acceptorSign = ChartWinding(g, chartFaces[acceptor]);
-            int moverSign = ChartWinding(g, chartFaces[mover]);
-            if (acceptorSign == 0 || moverSign == 0) return false;
-            bool mirror = acceptorSign != moverSign;
-
-            // ── Procrustes fit over the seam (orientation-preserving) ──
-            var from = new Vector2[seamSlots.Count];
-            var to = new Vector2[seamSlots.Count];
-            for (int i = 0; i < seamSlots.Count; ++i)
+            internal Join(int acceptor, int mover, in Similarity fit, int movedVertices, float residual)
             {
-                from[i] = g.uv[moverSlotOf[seamSlots[i]]];
-                if (mirror) from[i].x = -from[i].x;
-                to[i] = g.uv[acceptorSlotOf[seamSlots[i]]];
+                this.acceptor = acceptor; this.mover = mover; this.fit = fit;
+                this.movedVertices = movedVertices; this.residual = residual;
             }
-            if (!FitSimilarity(from, to, out float cos, out float sin, out float scale, out Vector2 offset, out float residual))
+
+            // Smaller seam residual wins; then fewer moved vertices; then lower acceptor id.
+            internal bool BetterThan(in Join other)
+            {
+                if (residual < other.residual - 1e-12f) return true;
+                if (other.residual < residual - 1e-12f) return false;
+                if (movedVertices != other.movedVertices) return movedVertices < other.movedVertices;
+                return acceptor < other.acceptor;
+            }
+        }
+
+        // Two neighbouring charts and the edges they share.
+        sealed class Seam
+        {
+            internal readonly int chartA, chartB;   // chartA < chartB
+            internal readonly List<long> edges;     // ascending: the float sums stay deterministic
+            internal double coverage;               // the part of the smaller border the join removes
+
+            internal Seam(int chartA, int chartB, List<long> edges)
+            {
+                this.chartA = chartA; this.chartB = chartB; this.edges = edges;
+            }
+
+            internal int Other(int chart) => chart == chartA ? chartB : chartA;
+        }
+
+        // Prefer joins that remove a large fraction of the smaller chart's
+        // border, rather than letting chart ids dictate long chains/fins.
+        sealed class SeamOrder : IComparer<Seam>
+        {
+            public int Compare(Seam x, Seam y)
+            {
+                int order = y.coverage.CompareTo(x.coverage);
+                if (order != 0) return order;
+                return x.chartA != y.chartA ? x.chartA.CompareTo(y.chartA) : x.chartB.CompareTo(y.chartB);
+            }
+        }
+
+        /// <summary>
+        /// The greedy search: the seams in their order, the first that passes joined, then on from the first again. What a seam's trial
+        /// reads is its two charts, their shared edges and settings that stand still, so a refused seam stays refused until one of
+        /// its charts is joined, and a join measures again only the chart it leaves. Every sum runs over a chart's own faces, vertices
+        /// or edges in ascending order, as it would over the whole mesh, so that the floats are the same to the bit.
+        /// </summary>
+        sealed class JoinSearch
+        {
+            readonly RemeshNative.Geometry g;
+            readonly int[] faceChart, slots, slotVertex;
+            readonly RemeshSettings settings;
+            readonly SeamGate gate;
+            readonly CancellationToken token;
+            readonly Dictionary<long, List<int>> edgeFaces;
+            // Per chart: its faces and vertices, the edges of its border (one of its faces beside them), and their measures.
+            readonly List<int>[] chartFaces, chartVerts;
+            readonly List<long>[] chartBorder;
+            readonly float[] chartArea, chartBoundary;
+            readonly Vector2[] chartUvMin, chartUvMax;
+            readonly bool[] ownsVertex;
+            readonly Dictionary<long, Seam> seams = new Dictionary<long, Seam>(PackedKeyComparer.Instance);
+            readonly HashSet<int>[] neighbours;
+            // The seams still to try; a refused one is out until a join changes one of its charts.
+            readonly SortedSet<Seam> waiting = new SortedSet<Seam>(new SeamOrder());
+
+            internal JoinSearch(RemeshNative.Geometry geometry, int[] faceChart, RemeshSettings settings, SeamGate gate, CancellationToken token)
+            {
+                g = geometry; this.faceChart = faceChart; this.settings = settings; this.gate = gate; this.token = token;
+                slots = MeshGeometry.WeldPositions(g.positions, out int slotCount);
+                slotVertex = new int[slotCount];
+                for (int v = 0; v < slots.Length; ++v) slotVertex[slots[v]] = v;
+                int charts = g.chartCount;
+                chartFaces = Lists<int>(charts); chartVerts = Lists<int>(charts); chartBorder = Lists<long>(charts);
+                chartArea = new float[charts]; chartBoundary = new float[charts];
+                chartUvMin = new Vector2[charts]; chartUvMax = new Vector2[charts];
+                neighbours = new HashSet<int>[charts];
+                for (int c = 0; c < charts; ++c) neighbours[c] = new HashSet<int>();
+
+                for (int f = 0; f < faceChart.Length; ++f) chartFaces[faceChart[f]].Add(f);
+                for (int v = 0; v < g.charts.Length; ++v) chartVerts[g.charts[v]].Add(v);
+                ownsVertex = new bool[g.charts.Length];
+                foreach (int v in g.indices) ownsVertex[v] = true;
+                edgeFaces = EdgeFaces();
+                ReadBorders();
+                for (int c = 0; c < charts; ++c) Measure(c);
+                foreach (var seam in seams.Values) Queue(seam);
+            }
+
+            static List<T>[] Lists<T>(int count)
+            {
+                var lists = new List<T>[count];
+                for (int i = 0; i < count; ++i) lists[i] = new List<T>();
+                return lists;
+            }
+
+            // Welded edge incidences.
+            Dictionary<long, List<int>> EdgeFaces()
+            {
+                var edges = new Dictionary<long, List<int>>(PackedKeyComparer.Instance);
+                for (int f = 0; f < faceChart.Length; ++f)
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        int sa = slots[g.indices[f * 3 + k]];
+                        int sb = slots[g.indices[f * 3 + (k + 1) % 3]];
+                        if (sa == sb) continue;
+                        long key = EdgeKey(sa, sb);
+                        if (!edges.TryGetValue(key, out var list)) edges[key] = list = new List<int>(2);
+                        list.Add(f);
+                    }
+                return edges;
+            }
+
+            // The borders of the charts and the seams between them. Non-manifold edges (>2 faces) never merge and
+            // count toward no chart's border.
+            void ReadBorders()
+            {
+                var keys = new long[edgeFaces.Count];
+                edgeFaces.Keys.CopyTo(keys, 0);
+                Array.Sort(keys);
+                foreach (long key in keys)
+                {
+                    var incident = edgeFaces[key];
+                    if (incident.Count > 2) continue;
+                    int a = faceChart[incident[0]];
+                    if (incident.Count == 1) { chartBorder[a].Add(key); continue; }
+                    int b = faceChart[incident[1]];
+                    if (a == b) continue;
+                    chartBorder[a].Add(key);
+                    chartBorder[b].Add(key);
+                    if (!seams.TryGetValue(EdgeKey(a, b), out var seam)) seam = AddSeam(a, b, new List<long>());
+                    seam.edges.Add(key);
+                }
+            }
+
+            Seam AddSeam(int a, int b, List<long> edges)
+            {
+                var seam = new Seam(Math.Min(a, b), Math.Max(a, b), edges);
+                seams[EdgeKey(a, b)] = seam;
+                neighbours[a].Add(b);
+                neighbours[b].Add(a);
+                return seam;
+            }
+
+            // Takes the seam between two neighbours out, and gives its edges.
+            List<long> RemoveSeam(int a, int b)
+            {
+                long key = EdgeKey(a, b);
+                var seam = seams[key];
+                waiting.Remove(seam);
+                seams.Remove(key);
+                neighbours[a].Remove(b);
+                neighbours[b].Remove(a);
+                return seam.edges;
+            }
+
+            void Queue(Seam seam)
+            {
+                double length = 0;
+                foreach (long edge in seam.edges) length += EdgeLength(g.positions, slotVertex, edge);
+                double border = Math.Min(chartBoundary[seam.chartA], chartBoundary[seam.chartB]);
+                seam.coverage = border > 0 ? length / border : 0;
+                waiting.Add(seam);
+            }
+
+            void Measure(int chart)
+            {
+                float area = 0f, boundary = 0f;
+                foreach (int f in chartFaces[chart])
+                {
+                    var origin = g.positions[g.indices[f * 3]];
+                    area += Vector3.Cross(g.positions[g.indices[f * 3 + 1]] - origin, g.positions[g.indices[f * 3 + 2]] - origin).magnitude * 0.5f;
+                }
+                foreach (long key in chartBorder[chart]) boundary += EdgeLength(g.positions, slotVertex, key);
+                var min = new Vector2(float.PositiveInfinity, float.PositiveInfinity);
+                var max = new Vector2(float.NegativeInfinity, float.NegativeInfinity);
+                foreach (int v in chartVerts[chart])
+                {
+                    min = Vector2.Min(min, g.uv[v]);
+                    max = Vector2.Max(max, g.uv[v]);
+                }
+                chartArea[chart] = area; chartBoundary[chart] = boundary;
+                chartUvMin[chart] = min; chartUvMax[chart] = max;
+            }
+
+            /// <summary>The first join that passes, in the seams' order; the geometry stands as it was.</summary>
+            internal bool TryFind(out Join join)
+            {
+                while (waiting.Count > 0)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var seam = waiting.Min;
+                    if (TrySeam(seam, out join)) return true;
+                    waiting.Remove(seam);
+                }
+                join = default;
                 return false;
-            float normalize = Mathf.Max((chartUvMax[acceptor] - chartUvMin[acceptor]).magnitude, 1e-6f);
-            if (scale < MinDensityScale || scale > MaxDensityScale) return false;           // texel-density gate
-            if (residual > seamResidual * normalize) return false;                         // seam proposal gate
-            float area = chartArea[acceptor] + chartArea[mover];
-            if (settings.maxChartArea > 0f && area > settings.maxChartArea) return false;   // user island area limit
-            float boundary = chartBoundary[acceptor] + chartBoundary[mover] - 2f * seamLength;
-            if (settings.maxChartBoundary > 0f && boundary > settings.maxChartBoundary) return false;
-
-            var moverFaces = chartFaces[mover];
-            var localFaces = new List<int>(moverFaces);
-            var acceptorSeamFaces = new HashSet<int>();
-            foreach (long key in seamKeys)
-                foreach (int f in edgeFaces[key])
-                    if (faceChart[f] == acceptor && acceptorSeamFaces.Add(f))
-                        localFaces.Add(f);
-
-            // Pre-merge stretch and winding of exactly the faces the snap can distort.
-            MeasureStretch(g, localFaces, out double preMean, out var preWorst);
-
-            var moverVerts = new List<int>();
-            for (int v = 0; v < g.charts.Length; ++v) if (g.charts[v] == mover) moverVerts.Add(v);
-            var backup = new Vector2[moverVerts.Count];
-            for (int i = 0; i < moverVerts.Count; ++i) backup[i] = g.uv[moverVerts[i]];
-
-            ApplySimilarity(g, moverVerts, cos, sin, scale, offset, mirror);
-            SnapSeam(g, moverVerts, slots, acceptorSlotOf);
-
-            bool passes = true;
-            for (int i = 0; i < localFaces.Count && passes; ++i)
-            {
-                int postSign = UvWindingSign(g, localFaces[i]);
-                if (postSign != acceptorSign) passes = false; // the entire joined chart must have one winding
             }
-            if (passes)
+
+            /// <summary>Moves a chart onto its neighbour, and measures again what that changes.</summary>
+            internal void Make(in Join join)
             {
-                MeasureStretch(g, localFaces, out double postMean, out var postWorst);
-                if (double.IsNaN(postMean) || double.IsNaN(postWorst) ||
-                    postMean > Math.Max(MaxMeanStretch, preMean * StretchSlack) ||
-                    postWorst > Math.Max(localWorstStretch, preWorst * StretchSlack))
-                    passes = false;
+                token.ThrowIfCancellationRequested();
+                int kept = join.acceptor, gone = join.mover;
+                var shared = RemoveSeam(kept, gone);
+                // Found once already, when the join was: the seam has one UV per position on the acceptor's side.
+                TryBuildSlotMap(g, chartVerts[kept], slots, SeamSlots(shared), out var anchors);
+                join.fit.MoveUvs(g.uv, chartVerts[gone]);
+                SnapSeam(g, chartVerts[gone], slots, anchors);
+                foreach (int f in chartFaces[gone]) faceChart[f] = kept;
+                // A vertex no face uses belongs to its old chart for good.
+                chartVerts[gone].RemoveAll(v => !ownsVertex[v]);
+                foreach (int v in chartVerts[gone]) g.charts[v] = kept;
+
+                chartFaces[kept] = Union(chartFaces[kept], chartFaces[gone]);
+                chartVerts[kept] = Union(chartVerts[kept], chartVerts[gone]);
+                var border = Union(chartBorder[kept], chartBorder[gone]);
+                border.RemoveAll(IsInside);
+                chartBorder[kept] = border;
+                chartFaces[gone].Clear(); chartVerts[gone].Clear(); chartBorder[gone].Clear();
+                Measure(kept);
+
+                foreach (int other in new List<int>(neighbours[gone]))
+                {
+                    var edges = RemoveSeam(gone, other);
+                    if (neighbours[kept].Contains(other)) edges = Union(RemoveSeam(kept, other), edges);
+                    AddSeam(kept, other, edges);
+                }
+                // The kept chart is another one now: each of its seams is tried again, in its new place.
+                foreach (int other in neighbours[kept])
+                {
+                    var seam = seams[EdgeKey(kept, other)];
+                    waiting.Remove(seam);
+                    Queue(seam);
+                }
             }
-            if (passes && !OverlapFree(g, chartFaces[acceptor], moverFaces)) passes = false;
-            // The snap is not a similarity: it moves individual boundary vertices, so a
-            // tightly folded mover can overlap itself without flipping a face or
-            // tripping the stretch gate. Shared edges and corners stay
-            // legal only when the triangles intersect with zero area.
-            if (passes && !OverlapFree(g, moverFaces, moverFaces)) passes = false;
 
-            for (int i = 0; i < moverVerts.Count; ++i) g.uv[moverVerts[i]] = backup[i]; // restore, bit-exact
-            if (!passes) return false;
-            candidate = new Candidate {
-                residual = residual, movedVertices = moverVerts.Count, acceptor = acceptor, mover = mover,
-                cos = cos, sin = sin, scale = scale, offset = offset, mirror = mirror,
-            };
-            return true;
-        }
-
-        static void ApplySimilarity(RemeshNative.Geometry g, List<int> vertices, float cos, float sin, float scale, Vector2 offset, bool mirror)
-        {
-            foreach (int v in vertices)
+            bool IsInside(long key)
             {
-                var uv = g.uv[v];
-                if (mirror) uv.x = -uv.x;
-                g.uv[v] = scale * new Vector2(cos * uv.x - sin * uv.y, sin * uv.x + cos * uv.y) + offset;
+                var incident = edgeFaces[key];
+                return incident.Count == 2 && faceChart[incident[0]] == faceChart[incident[1]];
+            }
+
+            // Two ascending lists as one, what stands in both once.
+            static List<T> Union<T>(List<T> a, List<T> b) where T : IComparable<T>
+            {
+                var all = new List<T>(a.Count + b.Count);
+                int i = 0, j = 0;
+                while (i < a.Count || j < b.Count)
+                {
+                    int order;
+                    if (i == a.Count) order = 1;
+                    else if (j == b.Count) order = -1;
+                    else order = a[i].CompareTo(b[j]);
+                    all.Add(order <= 0 ? a[i] : b[j]);
+                    if (order <= 0) ++i;
+                    if (order >= 0) ++j;
+                }
+                return all;
+            }
+
+            static HashSet<int> SeamSlots(List<long> edges)
+            {
+                var seamSlots = new HashSet<int>();
+                foreach (long key in edges) { seamSlots.Add((int)(key >> 32)); seamSlots.Add((int)key); }
+                return seamSlots;
+            }
+
+            // Both directions of one seam, the better of those that pass.
+            bool TrySeam(Seam seam, out Join best)
+            {
+                best = default;
+                // Only shared edges define the join. A coincident corner can be on
+                // another side of an existing UV cut and must not be snapped closed.
+                var seamSlots = SeamSlots(seam.edges);
+                if (!TryBuildSlotMap(g, chartVerts[seam.chartA], slots, seamSlots, out var slotsA) ||
+                    !TryBuildSlotMap(g, chartVerts[seam.chartB], slots, seamSlots, out var slotsB)) return false;
+                var seamSlotList = new List<int>(seamSlots);
+                seamSlotList.Sort();
+                // The slot maps follow the direction: the acceptor's UVs are the fit
+                // target, the mover's seam copies are the ones transformed and snapped.
+                bool found = TryDirection(seam, seam.chartA, slotsA, slotsB, seamSlotList, out var join);
+                if (found) best = join;
+                token.ThrowIfCancellationRequested();
+                if (TryDirection(seam, seam.chartB, slotsB, slotsA, seamSlotList, out join) && (!found || join.BetterThan(best)))
+                {
+                    best = join;
+                    found = true;
+                }
+                return found;
+            }
+
+            /// <summary>One merge direction: fit, gates, staged transform + snap, local
+            /// stretch and overlap checks. Always restores the mover's UVs; on success
+            /// returns the join for <see cref="Make"/>.</summary>
+            bool TryDirection(Seam seam, int acceptor, Dictionary<int, int> acceptorSlotOf, Dictionary<int, int> moverSlotOf, List<int> seamSlots, out Join join)
+            {
+                join = default;
+                int mover = seam.Other(acceptor);
+                if (seamSlots.Count < 2) return false;
+                int acceptorSign = ChartWinding(g, chartFaces[acceptor]);
+                int moverSign = ChartWinding(g, chartFaces[mover]);
+                if (acceptorSign == 0 || moverSign == 0) return false;
+                bool mirror = acceptorSign != moverSign;
+
+                // ── Procrustes fit over the seam (orientation-preserving) ──
+                var from = new Vector2[seamSlots.Count];
+                var to = new Vector2[seamSlots.Count];
+                for (int i = 0; i < seamSlots.Count; ++i)
+                {
+                    from[i] = g.uv[moverSlotOf[seamSlots[i]]];
+                    if (mirror) from[i].x = -from[i].x;
+                    to[i] = g.uv[acceptorSlotOf[seamSlots[i]]];
+                }
+                if (!FitSimilarity(from, to, out float cos, out float sin, out float scale, out Vector2 offset, out float residual))
+                    return false;
+                float normalize = Mathf.Max((chartUvMax[acceptor] - chartUvMin[acceptor]).magnitude, 1e-6f);
+                if (scale < MinDensityScale || scale > MaxDensityScale) return false;           // texel-density gate
+                if (residual > gate.residual * normalize) return false;                         // seam proposal gate
+                if (!WithinIslandLimits(seam)) return false;
+
+                var moverFaces = chartFaces[mover];
+                var localFaces = new List<int>(moverFaces);
+                var acceptorSeamFaces = new HashSet<int>();
+                foreach (long key in seam.edges)
+                    foreach (int f in edgeFaces[key])
+                        if (faceChart[f] == acceptor && acceptorSeamFaces.Add(f))
+                            localFaces.Add(f);
+
+                // Pre-merge stretch and winding of exactly the faces the snap can distort.
+                MeasureStretch(g, localFaces, out double preMean, out var preWorst);
+
+                var moverVerts = chartVerts[mover];
+                var backup = new Vector2[moverVerts.Count];
+                for (int i = 0; i < moverVerts.Count; ++i) backup[i] = g.uv[moverVerts[i]];
+
+                var fit = new Similarity(cos, sin, scale, offset, mirror);
+                fit.MoveUvs(g.uv, moverVerts);
+                SnapSeam(g, moverVerts, slots, acceptorSlotOf);
+
+                bool passes = true;
+                for (int i = 0; i < localFaces.Count && passes; ++i)
+                {
+                    int postSign = UvWindingSign(g, localFaces[i]);
+                    if (postSign != acceptorSign) passes = false; // the entire joined chart must have one winding
+                }
+                if (passes)
+                {
+                    MeasureStretch(g, localFaces, out double postMean, out var postWorst);
+                    if (double.IsNaN(postMean) || double.IsNaN(postWorst) ||
+                        postMean > Math.Max(MaxMeanStretch, preMean * StretchSlack) ||
+                        postWorst > Math.Max(gate.worstStretch, preWorst * StretchSlack))
+                        passes = false;
+                }
+                if (passes && !OverlapFree(g, chartFaces[acceptor], moverFaces)) passes = false;
+                // The snap is not a similarity: it moves individual boundary vertices, so a
+                // tightly folded mover can overlap itself without flipping a face or
+                // tripping the stretch gate. Shared edges and corners stay
+                // legal only when the triangles intersect with zero area.
+                if (passes && !OverlapFree(g, moverFaces, moverFaces)) passes = false;
+
+                for (int i = 0; i < moverVerts.Count; ++i) g.uv[moverVerts[i]] = backup[i]; // restore, bit-exact
+                if (!passes) return false;
+                join = new Join(acceptor, mover, in fit, moverVerts.Count, residual);
+                return true;
+            }
+
+            // The user's island area and border limits, in source units.
+            bool WithinIslandLimits(Seam seam)
+            {
+                float area = chartArea[seam.chartA] + chartArea[seam.chartB];
+                if (settings.maxChartArea > 0f && area > settings.maxChartArea) return false;
+                float seamLength = 0f;
+                foreach (long key in seam.edges) seamLength += EdgeLength(g.positions, slotVertex, key);
+                float boundary = chartBoundary[seam.chartA] + chartBoundary[seam.chartB] - 2f * seamLength;
+                return !(settings.maxChartBoundary > 0f && boundary > settings.maxChartBoundary);
             }
         }
 
@@ -652,24 +813,36 @@ namespace SashaRX.MeshLab
         /// when their intersection has zero area.</summary>
         static bool OverlapFree(RemeshNative.Geometry g, List<int> facesA, List<int> facesB)
         {
-            int na = facesA.Count, nb = facesB.Count;
-            var aBox = new FaceBox[na];
-            var aOrder = new int[na];
-            var aMinX = new float[na];
-            for (int i = 0; i < na; ++i)
-            {
-                aBox[i] = FaceBoxOf(g, facesA[i]);
-                aOrder[i] = i;
-                aMinX[i] = aBox[i].min.x;
-            }
+            int nb = facesB.Count;
             var bBox = new FaceBox[nb];
             var bOrder = new int[nb];
             var bMinX = new float[nb];
+            var reach = new FaceBox { min = new Vector2(float.PositiveInfinity, float.PositiveInfinity), max = new Vector2(float.NegativeInfinity, float.NegativeInfinity) };
             for (int i = 0; i < nb; ++i)
             {
                 bBox[i] = FaceBoxOf(g, facesB[i]);
                 bOrder[i] = i;
                 bMinX[i] = bBox[i].min.x;
+                reach.min = Vector2.Min(reach.min, bBox[i].min);
+                reach.max = Vector2.Max(reach.max, bBox[i].max);
+            }
+            // Of a chart that has grown over many joins only the part beside the mover is sorted and swept.
+            var aBox = new List<FaceBox>();
+            var aFace = new List<int>();
+            foreach (int f in facesA)
+            {
+                var box = FaceBoxOf(g, f);
+                if (box.max.x < reach.min.x || reach.max.x < box.min.x || box.max.y < reach.min.y || reach.max.y < box.min.y) continue;
+                aBox.Add(box);
+                aFace.Add(f);
+            }
+            int na = aBox.Count;
+            var aOrder = new int[na];
+            var aMinX = new float[na];
+            for (int i = 0; i < na; ++i)
+            {
+                aOrder[i] = i;
+                aMinX[i] = aBox[i].min.x;
             }
             Array.Sort(aMinX, aOrder);
             Array.Sort(bMinX, bOrder);
@@ -687,10 +860,10 @@ namespace SashaRX.MeshLab
                     if (aBox[active[i]].max.x < bb.min.x) active.RemoveAt(i);
                 foreach (int aPos in active)
                 {
-                    ref var ba = ref aBox[aPos];
+                    var ba = aBox[aPos];
                     if (ba.max.x < bb.min.x || bb.max.x < ba.min.x ||
                         ba.max.y < bb.min.y || bb.max.y < ba.min.y) continue;
-                    int fa = facesA[aPos], fb = facesB[bPos];
+                    int fa = aFace[aPos], fb = facesB[bPos];
                     if (sameFaces && fa >= fb) continue;
                     if (intersection.Overlaps(g, fa, fb)) return false;
                 }
@@ -701,25 +874,14 @@ namespace SashaRX.MeshLab
         // ── Local stretch ───────────────────────────────────────────────────
 
         /// <summary>Area-weighted mean and worst conformal stretch (σmax/σmin) over the
-        /// given faces — the same per-face math as UvChartQuality.Measure.</summary>
+        /// given faces.</summary>
         static void MeasureStretch(RemeshNative.Geometry g, List<int> faces, out double mean, out double worst)
         {
             double weighted = 0, area = 0;
             worst = 0;
             foreach (int f in faces)
             {
-                int i0 = g.indices[f * 3], i1 = g.indices[f * 3 + 1], i2 = g.indices[f * 3 + 2];
-                Vector3 e1 = g.positions[i1] - g.positions[i0], e2 = g.positions[i2] - g.positions[i0];
-                Vector2 u1 = g.uv[i1] - g.uv[i0], u2 = g.uv[i2] - g.uv[i0];
-                double length = e1.magnitude, twiceArea = Vector3.Cross(e1, e2).magnitude;
-                if (length <= 0 || twiceArea <= 0) continue;
-                double tx = Vector3.Dot(e1, e2) / length, ty = twiceArea / length;
-                double j00 = u1.x / length, j10 = u1.y / length;
-                double j01 = (u2.x - j00 * tx) / ty, j11 = (u2.y - j10 * tx) / ty;
-                double trace = j00 * j00 + j10 * j10 + j01 * j01 + j11 * j11;
-                double determinant = j00 * j11 - j10 * j01;
-                double largest = (trace + Math.Sqrt(Math.Max(0, trace * trace - 4 * determinant * determinant))) * .5;
-                double stretch = determinant == 0 ? double.PositiveInfinity : largest / Math.Abs(determinant);
+                if (!UvChartQuality.TryFaceStretch(g, g.indices[f * 3], g.indices[f * 3 + 1], g.indices[f * 3 + 2], out double stretch, out double twiceArea)) continue;
                 weighted += stretch * twiceArea;
                 area += twiceArea;
                 if (stretch > worst) worst = stretch;
@@ -786,15 +948,8 @@ namespace SashaRX.MeshLab
         {
             token.ThrowIfCancellationRequested();
             int vertexCount = geometry.positions.Length;
-            int faceCount = geometry.indices.Length / 3;
-            var faceChart = new int[faceCount];
-            for (int f = 0; f < faceCount; ++f)
-            {
-                int chart = geometry.charts[geometry.indices[f * 3]];
-                if (geometry.charts[geometry.indices[f * 3 + 1]] != chart || geometry.charts[geometry.indices[f * 3 + 2]] != chart)
-                    return false;
-                faceChart[f] = chart;
-            }
+            if (!TryFaceCharts(geometry, out var faceChart)) return false;
+            int faceCount = faceChart.Length;
             // xatlas's UvMesh packer requires input UVs inside [0,1] (it asserts and
             // crashes on negative texel coords, xatlas.cpp:8598), and the merge fit can
             // place a rotated chart anywhere in the plane. UvMesh cannot see 3D area:
@@ -873,8 +1028,7 @@ namespace SashaRX.MeshLab
             uint internalPad = (uint)settings.padding * (uint)oversample;
             DumpRepackInputs(flatUv, indices, faceMaterials, internalRes, internalPad,
                 rotateCharts, rotateToAxis, settings.packBlockAlign ? 1 : 0, settings.packBruteForce ? 1 : 0);
-            XatlasNative.xatlasCreate();
-            try
+            using (new XatlasAtlas(token))
             {
                 int addError = XatlasNative.xatlasAddUvMesh(flatUv, (uint)geometry.positions.Length, indices,
                     (uint)indices.Length, faceMaterials, (uint)faceMaterials.Length);
@@ -903,7 +1057,6 @@ namespace SashaRX.MeshLab
                     settings.packBlockAlign ? 1 : 0, settings.packBruteForce ? 1 : 0, rotateCharts, rotateToAxis);
                 return ReadPackedUv(geometry, token);
             }
-            finally { XatlasNative.xatlasDestroy(); }
         }
 
         /// <summary>Crash-capture harness for the chart-merge experiment: the exact
@@ -921,11 +1074,7 @@ namespace SashaRX.MeshLab
             if (UvtLog.Current < UvtLog.Level.Verbose || !UvtLog.IsCategoryEnabled(UvtLog.Category.RemeshDiag)) return;
             try
             {
-                string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "meshlab-uvmerge");
-                System.IO.Directory.CreateDirectory(dir);
-                string path = System.IO.Path.Combine(dir,
-                    "repack_" + System.DateTime.Now.ToString("yyyyMMdd_HHmmss_fff") + ".bin");
-                using (var writer = new System.IO.BinaryWriter(System.IO.File.Create(path)))
+                string path = RemeshGeometryDiagnostics.WriteCapture("repack_", 5, writer =>
                 {
                     writer.Write((uint)flatUv.Length / 2);   // vertexCount
                     writer.Write((uint)indices.Length);      // indexCount
@@ -938,12 +1087,7 @@ namespace SashaRX.MeshLab
                     foreach (float f in flatUv) writer.Write(f);
                     foreach (uint i in indices) writer.Write(i);
                     foreach (uint m in faceMaterials) writer.Write(m);
-                }
-                // Only the newest capture is interesting; keep the directory small.
-                var stale = new List<string>(System.IO.Directory.GetFiles(dir, "repack_*.bin"));
-                stale.Sort(StringComparer.OrdinalIgnoreCase);
-                for (int i = 0; i < stale.Count - 5; ++i)
-                    System.IO.File.Delete(stale[i]);
+                });
                 UvtLog.Verbose("[Remesh] Chart merge re-pack inputs captured to " + path);
             }
             catch (Exception error)

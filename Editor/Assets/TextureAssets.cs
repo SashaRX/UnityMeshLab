@@ -55,12 +55,13 @@ namespace SashaRX.MeshLab
             return ImageConversion.EncodeArrayToPNG(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height);
         }
 
-        /// <summary>The HDR pixels as a float EXR, straight from the buffer as <see cref="EncodePng"/> takes them; safe on a worker.</summary>
+        /// <summary>The HDR pixels as a compressed EXR of half floats, which is what Unity imports one as, straight from the buffer as
+        /// <see cref="EncodePng"/> takes them; safe on a worker.</summary>
         internal static byte[] EncodeExr(Color[] pixels, int width, int height)
         {
             if (pixels == null || pixels.Length != width * height) return null;
             return ImageConversion.EncodeArrayToEXR(pixels, UnityEngine.Experimental.Rendering.GraphicsFormat.R32G32B32A32_SFloat,
-                (uint)width, (uint)height, 0, Texture2D.EXRFlags.OutputAsFloat);
+                (uint)width, (uint)height, 0, Texture2D.EXRFlags.CompressZIP);
         }
 
         /// <summary>

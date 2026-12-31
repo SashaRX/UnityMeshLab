@@ -1237,9 +1237,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(source.path, RemeshBakeTool.SourceFbx(source.instance));
             using var pipeline = new RemeshPipeline();
             var result = Triangle("Result"); result.vertices = new[] { Vector3.zero, Vector3.right * 2, Vector3.up * 2 }; result.RecalculateBounds();
-            var pixels = Enumerable.Repeat(new Color32(180,100,50,255), 16).ToArray();
-            var maps = new RemeshBaker.Maps { size = 4, color = pixels, normal = pixels, metal = pixels, ao = pixels,
-                emission = Enumerable.Repeat(Color.black,16).ToArray() };
+            var maps = BakedMaps(new Color32(180,100,50,255));
             ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "BakedBody", mesh = result, maps = maps });
             typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "BakedBody");
             RemeshExporter.Export(pipeline, new RemeshSettings(), Folder, source.path);
@@ -1253,6 +1251,196 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNotNull(manualFilter.sharedMesh, "Stable sub-asset name must keep unpacked scene references valid.");
             Assert.That(manualFilter.sharedMesh.bounds.size.magnitude, Is.EqualTo(result.bounds.size.magnitude).Within(.001f));
             Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/BakedBody_Remesh/BakedBody.prefab"));
+        }
+
+        // A save makes a folder of its own in the one it is given.
+        static void MakeFolder()
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", Path.GetFileName(Folder));
+        }
+
+        static RemeshBaker.Maps BakedMaps(Color32 color)
+        {
+            const int size = 32;
+            var pixels = Enumerable.Repeat(color, size * size).ToArray();
+            return new RemeshBaker.Maps { size = size, color = pixels, normal = pixels, metal = pixels, ao = pixels,
+                emission = Enumerable.Repeat(new Color(0, 2, 0, 1), size * size).ToArray() };
+        }
+
+        [UnityTest]
+        public IEnumerator SavedRemeshMapsAreTheBakedOnesUnderTheirOwnSettings([Values] bool sliced)
+        {
+            MakeFolder();
+            using var pipeline = new RemeshPipeline();
+            var baked = new Color32(180, 100, 50, 255);
+            ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "Baked", mesh = Triangle("Result"), maps = BakedMaps(baked) });
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Baked");
+            using (var steps = RemeshExporter.ExportSteps(pipeline, new RemeshSettings(), Folder, null, true, null, sliced))
+                while (steps.MoveNext()) yield return null;
+            foreach (string name in new[] { "BaseColor", "Normal", "MetallicSmoothness", "Occlusion", "Emission" }) {
+                string path = Folder + "/Baked_Remesh/" + name + (name == "Emission" ? ".exr" : ".png");
+                var texture = AssetDatabase.LoadAssetAtPath<Texture2D>(path);
+                Assert.IsNotNull(texture, path);
+                Assert.AreEqual(32, texture.width, "The whole map, not what held its place: " + name);
+                var importer = (TextureImporter)AssetImporter.GetAtPath(path);
+                Assert.AreEqual(name == "BaseColor", importer.sRGBTexture, name);
+                Assert.AreEqual(name == "Normal" ? TextureImporterType.NormalMap : TextureImporterType.Default, importer.textureType, name);
+            }
+            var color = TextureAssets.ReadImage(Folder + "/Baked_Remesh/BaseColor.png", out _, out _);
+            Assert.IsTrue(color.All(texel => texel.Equals(baked)));
+        }
+
+        [Test]
+        public void AResultThatGivesNoLightIsSavedWithoutAnEmission()
+        {
+            MakeFolder();
+            using var pipeline = new RemeshPipeline();
+            var maps = BakedMaps(new Color32(180, 100, 50, 255));
+            maps.emission = Enumerable.Repeat(Color.black, maps.emission.Length).ToArray();
+            ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "Dark", mesh = Triangle("Result"), maps = maps });
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Dark");
+            RemeshExporter.Export(pipeline, new RemeshSettings(), Folder, fbxModel: true);
+            Assert.IsTrue(File.Exists(Folder + "/Dark_Remesh/Occlusion.png"));
+            Assert.IsFalse(File.Exists(Folder + "/Dark_Remesh/Emission.exr"));
+            var material = AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Dark_Remesh/Dark.prefab").GetComponentInChildren<MeshRenderer>().sharedMaterial;
+            Assert.IsNull(material.GetTexture("_EmissionMap"));
+            Assert.IsFalse(material.IsKeywordEnabled("_EMISSION"));
+        }
+
+        [Test]
+        public void ASaveIntoAFolderThatIsGoneWritesNothing()
+        {
+            using var pipeline = new RemeshPipeline();
+            ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "Lost", mesh = Triangle("Result"),
+                maps = BakedMaps(new Color32(180, 100, 50, 255)) });
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Lost");
+            // Unity says that it could not make the folder, and the save that it stopped.
+            LogAssert.ignoreFailingMessages = true;
+            try { Assert.Throws<IOException>(() => RemeshExporter.Export(pipeline, new RemeshSettings(), Folder)); }
+            finally { LogAssert.ignoreFailingMessages = false; }
+            Assert.IsFalse(AssetDatabase.IsValidFolder(Folder));
+        }
+
+        // The parts of a hierarchy stand in the source's order, not in the alphabet's, and the FBX changes the name with a space.
+        [Test]
+        public void EachPartOfASavedHierarchyHasItsOwnMaterial()
+        {
+            MakeFolder();
+            using var pipeline = new RemeshPipeline();
+            var names = new[] { "Wheel", "Body 01", "Door" };
+            for (int i = 0; i < names.Length; ++i) {
+                var mesh = Triangle(names[i]);
+                mesh.vertices = mesh.vertices.Select(v => v * (i + 1)).ToArray(); mesh.RecalculateBounds();
+                ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = names[i], mesh = mesh,
+                    maps = BakedMaps(new Color32((byte)(i * 100), 0, 0, 255)) });
+            }
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Cart");
+            typeof(RemeshPipeline).GetField("hierarchy", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetValue(pipeline, true);
+            RemeshExporter.Export(pipeline, new RemeshSettings { normalizeSize = false }, Folder, fbxModel: true);
+            var saved = AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Cart_Remesh/Cart.prefab");
+            var parts = saved.GetComponentsInChildren<MeshFilter>(true);
+            Assert.AreEqual(names.Length, parts.Length);
+            foreach (var part in parts) {
+                // Told by its size: the first triangle is a unit long, the second two, the third three.
+                int which = Mathf.RoundToInt(part.sharedMesh.bounds.size.x) - 1;
+                Assert.AreEqual(Folder + "/Cart_Remesh/" + names[which] + ".mat",
+                    AssetDatabase.GetAssetPath(part.GetComponent<MeshRenderer>().sharedMaterial), part.name);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator RemeshMaterialLinksSurviveReorderedImportAndCollidingNames([Values] bool reorder)
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "MeshLabToolSaveTests");
+            using var pipeline = new RemeshPipeline();
+            var names = new[] { "Wheel", "Body 01", "Body.01", "Body_01", "Part", "Part", "Крыло" };
+            var files = new[] { "Wheel", "Body 01", "Body.01", "Body_01", "Part", "Part_2", "Крыло" };
+            for (int i = 0; i < names.Length; ++i) {
+                var mesh = Triangle(names[i]);
+                mesh.vertices = mesh.vertices.Select(v => v * (i + 1)).ToArray(); mesh.RecalculateBounds();
+                ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = names[i], mesh = mesh,
+                    maps = BakedMaps(new Color32((byte)(i * 30), 0, 0, 255)) });
+            }
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Identity");
+            Set(pipeline, "hierarchy", true);
+            const string fbxPath = Folder + "/Identity_Remesh/Identity.fbx";
+            bool changed = false;
+            using (var steps = RemeshExporter.ExportSteps(pipeline, new RemeshSettings { normalizeSize = false },
+                       Folder, null, true, null, sliced: false)) {
+                while (steps.MoveNext()) {
+                    // The import is complete; change only its traversal order before ExportFbxSteps saves the prefab.
+                    if (reorder && !changed && steps.Current >= .905f - .00001f) {
+                        var importer = (ModelImporter)AssetImporter.GetAtPath(fbxPath);
+                        Assert.IsNotNull(importer);
+                        importer.sortHierarchyByName = true;
+                        importer.SaveAndReimport();
+                        changed = true;
+                    }
+                    yield return null;
+                }
+            }
+            Assert.AreEqual(reorder, changed);
+            foreach (string extension in new[] { ".fbx", ".prefab" }) {
+                var saved = AssetDatabase.LoadAssetAtPath<GameObject>(Folder + "/Identity_Remesh/Identity" + extension);
+                var parts = saved.GetComponentsInChildren<MeshFilter>(true);
+                Assert.AreEqual(names.Length, parts.Length);
+                if (reorder) Assert.AreNotEqual(1f, parts[0].sharedMesh.bounds.size.x, "The fixture must change renderer order.");
+                foreach (var part in parts) {
+                    int which = Mathf.RoundToInt(part.sharedMesh.bounds.size.x) - 1;
+                    Assert.That(which, Is.InRange(0, files.Length - 1));
+                    var material = part.GetComponent<MeshRenderer>().sharedMaterial;
+                    Assert.AreEqual(Folder + "/Identity_Remesh/" + files[which] + ".mat", AssetDatabase.GetAssetPath(material));
+                    Assert.AreEqual(files[which], material.name, "A material is named as its file.");
+                    Assert.AreEqual(Folder + "/Identity_Remesh/" + files[which] + "_BaseColor.png", AssetDatabase.GetAssetPath(material.mainTexture));
+                }
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator CancelBeforeFbxWriteRollsBackFolderAndKeepsBakedResult([Values] bool sliced)
+        {
+            if (!AssetDatabase.IsValidFolder(Folder)) AssetDatabase.CreateFolder("Assets", "MeshLabToolSaveTests");
+            using var pipeline = new RemeshPipeline();
+            var mesh = Triangle("Result");
+            var maps = BakedMaps(new Color32(100, 20, 30, 255));
+            ((List<RemeshPipeline.Node>)pipeline.Nodes).Add(new RemeshPipeline.Node { name = "Cancel", mesh = mesh, maps = maps });
+            typeof(RemeshPipeline).GetProperty("ResultName").SetValue(pipeline, "Cancel");
+            bool saved = false, reached = false;
+            using (var steps = RemeshExporter.ExportSteps(pipeline, new RemeshSettings(), Folder, null, true, null,
+                       sliced, saved: _ => saved = true)) {
+                while (steps.MoveNext()) {
+                    if (steps.Current >= .35f) { reached = true; break; }
+                    yield return null;
+                }
+            }
+            Assert.IsTrue(reached);
+            Assert.IsFalse(saved);
+            Assert.IsFalse(AssetDatabase.IsValidFolder(Folder + "/Cancel_Remesh"));
+            Assert.IsFalse(File.Exists(Folder + "/Cancel_Remesh/Cancel.fbx"));
+            Assert.IsTrue(mesh);
+            Assert.AreSame(maps, pipeline.Nodes[0].maps);
+            Assert.IsTrue(pipeline.Has(RemeshPipeline.Stage.Bake));
+        }
+
+        [Test]
+        public void EqualRendererCountDoesNotAcceptMissingOrRepeatedMaterialLinks()
+        {
+            var root = new GameObject("Imported"); owned.Add(root);
+            var expected = new[] { new Material(Shader.Find("Standard")), new Material(Shader.Find("Standard")) };
+            owned.AddRange(expected);
+            var renderers = new MeshRenderer[2];
+            for (int i = 0; i < 2; ++i) {
+                var part = new GameObject("same name"); part.transform.SetParent(root.transform, false);
+                part.AddComponent<MeshFilter>().sharedMesh = Triangle("same mesh name");
+                renderers[i] = part.AddComponent<MeshRenderer>(); renderers[i].sharedMaterial = expected[1 - i];
+            }
+            Assert.DoesNotThrow(() => RemeshExporter.ValidateImportedMaterials(root, expected));
+            renderers[1].sharedMaterial = expected[1];
+            Assert.Throws<IOException>(() => RemeshExporter.ValidateImportedMaterials(root, expected));
+            renderers[1].sharedMaterial = null;
+            Assert.Throws<IOException>(() => RemeshExporter.ValidateImportedMaterials(root, expected));
+            renderers[1].sharedMaterials = new[] { expected[0], expected[1] };
+            Assert.Throws<IOException>(() => RemeshExporter.ValidateImportedMaterials(root, expected));
         }
 
         [Test]

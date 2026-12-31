@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Fixed
+- Remesh & Bake: saved FBX parts keep their own baked materials when import traversal order changes; ambiguous material links stop the save instead of assigning atlases by position.
+- Remesh & Bake: Cancel during source texture readback ends the wait without waiting for the GPU timeout; late callbacks keep responsibility for cleanup.
 - Collision: importing the model again, refreshing it, returning to the tab or toggling Live Preview rereads meshes even when their counts and bounds have not changed; Generate retires the old preview, and a finished preview for an older plan is not shown. Submesh topology, base vertices and index ranges now invalidate the source cache too.
 - Collision: Cancel is checked before reusing a cached repair and after a native decomposition returns, before starting a fallback.
 - LOD saves: the scene-save question is not opened in batch mode or an unattended job; unsaved scenes remain protected by the rename's existing checks.
@@ -323,6 +325,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - The window is lighter on a level of thousands of renderers: selecting the model, letting go of it, the 3D view with a preview on, the UV quality mark and Baking's FBX Files list take less time.
 - Delete All Sidecars deletes all files in one pass.
 - For scripts: UvCanvasView.SpotMat, ShellOverlayMat, GetShellColorKey, GetUv0ShellMap, HoverWorldPos and GlDrawUvSpot(ox, oy, sz), UvToolContext.BoundaryEdgeCache, ShellColorKeyCache, Uv0ShellMapCache and ShellColorKeyCacheDirty, and PreviewShellData.shellBounds are obsolete. The two materials and shellBounds are always null now, HoverWorldPos is always zero, and the caches are no longer filled.
+- Remesh & Bake: a save writes no Emission.exr where the original gives no light, and a real one as compressed half floats, a fraction of the size.
+- Remesh & Bake: a save imports each baked texture once instead of twice and writes the files without holding the editor.
+- Remesh & Bake: merging UV islands takes about a quarter of the time or less on a dense unwrap, with the same result; the Dense (foil) unwrap and the repair of overlapping UVs are much faster on large meshes.
+- Remesh & Bake: Close holes finishes a lid over a long rim in a fraction of the time, and trimming a dense remesh takes far less memory and stops with Cancel.
+- Remesh & Bake: with Keep hierarchy, Bake left-out parts is several times faster on a model of many parts: each part bakes from the faces around it instead of from the whole model.
+- Remesh & Bake: a Lit look bake reads the light, the reflections, the shadows and the lightmaps around the model without holding the editor, and Cancel works meanwhile.
+- Baking: a texture bake reads the model without holding the editor.
+- Remesh & Bake: large atlases bake faster, and a bake the graphics card cannot take no longer waits for the editor at every band of the atlas.
+- Remesh & Bake: UV islands that fold over themselves are cut apart much faster, with the same cuts.
+- Remesh & Bake: Cancel no longer waits for the topology check written to the log, and the remesh of a dense model does that check once less.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -803,6 +815,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - UV canvas, Pick and Holes: changing the model or its UVs on a level no longer holds the editor while the old previews are let go.
 - Baking: in Hierarchy Mode with thousands of meshes the FBX Files list no longer slows down every move of the pointer over the tab.
 - UV islands and Lightmap previews: saving the scene while a level's preview is still being made no longer puts preview meshes on the saved scene.
+- Remesh & Bake: a run that cannot start no longer drops the finished remesh, UVs and maps, and with the Source field emptied a run works on the model that was read.
+- Remesh & Bake: a stage that was cancelled or failed is no longer shown as done, and the memory of its half-made maps is freed.
+- Remesh & Bake: Read Model no longer holds the editor on a large model, and Cancel answers while it reads.
+- Remesh & Bake: the tab no longer goes through the whole model at every repaint to see whether it changed.
+- Remesh & Bake: with Keep hierarchy, parts that use the same textures share them in memory; a hundred parts of one material could take 25 GB.
+- Remesh & Bake: with Keep hierarchy, a part whose points all lie at one place is left out by name instead of stopping Read Model.
+- Remesh & Bake: one texture over the memory limit no longer leaves out the textures of all the meshes after it.
+- Remesh & Bake: the previews after each stage, the Holes view, the emission of a result, and picking, removing and restoring lids no longer hold the editor on a large model.
+- Remesh & Bake: Show left-out parts reads the model once instead of at every step of a slider, and an error in it stays readable instead of starting the read again without end.
+- Remesh & Bake: of two parts picked quickly after each other, the last one is shown.
+- Remesh & Bake: with Keep hierarchy, each part of a saved model gets its own material; parts that were not in alphabetical order got each other's textures.
+- Remesh & Bake, Lit look: a scene whose environment reflections are Custom with no cubemap set, or with a render texture, no longer stops the bake.
+- Remesh & Bake: a save into a folder that is gone stops with an error instead of writing the textures to the root of the drive.
+- Remesh & Bake: Cancel also ends the packing of merged UV islands, and a UV2 repack can start right after it.
+- Remesh & Bake, Close holes: the log no longer counts pairs with other pieces twice for a curved lid.
+- Remesh & Bake and Baking, lit bakes: with skybox ambient, floors and roofs take their light from the sky; half of it came from the ground.
+- Remesh & Bake and Baking, lit bakes: a light's color temperature counts, and its intensity is taken as the project's settings say.
+- Remesh & Bake and Baking, lit bakes: lightmaps with a Lightmap Encoding of Normal or Low Quality (the default for Android, iOS and the web) are no longer up to 4.5 times too dark, and lightmaps in a Gamma project give the light the scene shows.
+- Remesh & Bake, Lit look: a reflection probe reflects at its intensity, also on platforms that encode reflections, and rough surfaces reflect as blurred as in the scene.
+- Remesh & Bake: starting a single stage on a model of many thousand objects no longer holds the editor while the model is checked for changes.
+- Remesh & Bake: a model or a LOD group deleted while the model is read no longer ends in an error of Unity's; Read Model says that the model was deleted.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.

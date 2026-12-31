@@ -68,7 +68,7 @@ namespace SashaRX.MeshLab
             result.classes = classes;
             result.removed = faces - kept;
             if (result.removed > 0) result.mesh = Compact(mesh, classes, kept);
-            result.flipped = OrientConsistently(result.mesh);
+            result.flipped = OrientConsistently(result.mesh, token);
             result.mesh.PrepareChannels(token);
             return result;
         }
@@ -140,40 +140,36 @@ namespace SashaRX.MeshLab
         /// arbitrary winding comes out orientable and mostly as the source had it.
         /// Returns the number of faces flipped. Non-manifold edges do not propagate.
         /// </summary>
-        internal static int OrientConsistently(RemeshNative.IndexedMesh mesh)
+        internal static int OrientConsistently(RemeshNative.IndexedMesh mesh, CancellationToken token = default)
         {
             var positions = mesh.positions; var indices = mesh.indices;
             int faces = indices.Length / 3;
             if (faces < 2) return 0;
             var slots = MeshGeometry.WeldPositions(positions, out _);
-            // Edge → the faces along it with the direction each traverses it (low→high).
-            var edges = new Dictionary<(int, int), List<(int face, bool dir)>>(faces * 3);
-            for (int f = 0; f < faces; ++f)
-                for (int k = 0; k < 3; ++k) {
-                    int a = slots[indices[f * 3 + k]], b = slots[indices[f * 3 + (k + 1) % 3]];
-                    if (a == b) continue;
-                    var key = a < b ? (a, b) : (b, a);
-                    if (!edges.TryGetValue(key, out var list)) edges[key] = list = new List<(int, bool)>(2);
-                    list.Add((f, a < b));
-                }
-            var neighbours = new List<(int face, bool myDir, bool theirDir)>[faces];
-            for (int f = 0; f < faces; ++f) neighbours[f] = new List<(int, bool, bool)>(3);
-            foreach (var list in edges.Values) {
-                if (list.Count != 2) continue;   // open border or non-manifold: no constraint
-                var (fa, da) = list[0]; var (fb, db) = list[1];
-                neighbours[fa].Add((fb, da, db)); neighbours[fb].Add((fa, db, da));
+            var edges = SharedEdges(slots, indices, token);
+            // Per face its neighbours, at most one an edge, in the order the edges were first met: the flood's order, and
+            // with it which faces of a piece with no consistent orientation (a Moebius strip) are flipped, hangs on it.
+            // A neighbour is its face * 2, plus one where both go along the edge in the same direction.
+            var neighbours = new int[indices.Length]; var counts = new byte[faces];
+            foreach (var edge in edges) {
+                if (edge.count != 2) continue;   // open border or non-manifold: no constraint
+                int same = edge.firstUp == edge.secondUp ? 1 : 0;
+                neighbours[edge.first * 3 + counts[edge.first]++] = edge.second * 2 + same;
+                neighbours[edge.second * 3 + counts[edge.second]++] = edge.first * 2 + same;
             }
             var visited = new bool[faces]; var flip = new bool[faces];
             var queue = new Queue<int>(); var component = new List<int>();
+            int reached = 0;
             for (int seed = 0; seed < faces; ++seed) {
                 if (visited[seed]) continue;
                 component.Clear(); visited[seed] = true; queue.Enqueue(seed);
                 while (queue.Count > 0) {
+                    if ((++reached & 4095) == 0) token.ThrowIfCancellationRequested();
                     int f = queue.Dequeue(); component.Add(f);
-                    foreach (var (nb, myDir, theirDir) in neighbours[f]) {
+                    for (int n = f * 3, end = n + counts[f]; n < end; ++n) {
+                        int nb = neighbours[n] >> 1;
                         if (visited[nb]) continue;
-                        bool mine = myDir ^ flip[f];
-                        flip[nb] = theirDir == mine;   // consistent: opposite directions
+                        flip[nb] = ((neighbours[n] & 1) != 0) != flip[f];   // consistent: opposite directions
                         visited[nb] = true; queue.Enqueue(nb);
                     }
                 }
@@ -188,6 +184,39 @@ namespace SashaRX.MeshLab
                 ++flipped;
             }
             return flipped;
+        }
+
+        // The first two faces along an edge, and whether each goes along it from the lower slot to the higher.
+        struct SharedEdge
+        {
+            internal int first, second, count;
+            internal bool firstUp, secondUp;
+        }
+
+        // Every edge between two welded positions, in the order the faces first meet them.
+        static List<SharedEdge> SharedEdges(int[] slots, int[] indices, CancellationToken token)
+        {
+            int faces = indices.Length / 3;
+            var found = new Dictionary<long, int>(faces * 3 / 2, PackedKeyComparer.Instance);
+            var edges = new List<SharedEdge>(faces * 3 / 2);
+            for (int f = 0; f < faces; ++f) {
+                if ((f & 4095) == 0) token.ThrowIfCancellationRequested();
+                for (int k = 0; k < 3; ++k) {
+                    int a = slots[indices[f * 3 + k]], b = slots[indices[f * 3 + (k + 1) % 3]];
+                    if (a == b) continue;
+                    bool up = a < b;
+                    long key = up ? (long)a << 32 | (uint)b : (long)b << 32 | (uint)a;
+                    if (!found.TryGetValue(key, out int at)) {
+                        found.Add(key, edges.Count);
+                        edges.Add(new SharedEdge { first = f, firstUp = up, count = 1 });
+                        continue;
+                    }
+                    var edge = edges[at];
+                    if (++edge.count == 2) { edge.second = f; edge.secondUp = up; }
+                    edges[at] = edge;
+                }
+            }
+            return edges;
         }
     }
 }

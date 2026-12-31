@@ -94,7 +94,7 @@ namespace SashaRX.MeshLab {
 
         // The edges of one face only, as vertex pairs: an island's outline (vertices are split along UV seams).
         static List<(int, int)> BorderEdges(int[] indices, CancellationToken token) {
-            var uses = new Dictionary<long, int>(indices.Length);
+            var uses = new Dictionary<long, int>(indices.Length, PackedKeyComparer.Instance);
             for (int corner = 0; corner < indices.Length; ++corner) {
                 if ((corner & 4095) == 0) {
                     token.ThrowIfCancellationRequested();
@@ -227,8 +227,9 @@ namespace SashaRX.MeshLab {
                 if (Crosses(a, b, c, d)) {
                     return 0f;
                 }
-                return Mathf.Sqrt(Math.Min(Math.Min(PointToSegment(a, c, d), PointToSegment(b, c, d)),
-                    Math.Min(PointToSegment(c, a, b), PointToSegment(d, a, b))));
+                return Mathf.Sqrt(Math.Min(
+                    Math.Min(UvChartClearance.PointToSegment(a, c, d), UvChartClearance.PointToSegment(b, c, d)),
+                    Math.Min(UvChartClearance.PointToSegment(c, a, b), UvChartClearance.PointToSegment(d, a, b))));
             }
 
             static bool Crosses(Vector2 a, Vector2 b, Vector2 c, Vector2 d) {
@@ -237,13 +238,6 @@ namespace SashaRX.MeshLab {
             }
 
             static float Side(Vector2 a, Vector2 b, Vector2 p) => (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
-
-            static float PointToSegment(Vector2 p, Vector2 a, Vector2 b) {
-                Vector2 ab = b - a;
-                float lengthSq = Vector2.Dot(ab, ab);
-                float t = lengthSq > 0f ? Mathf.Clamp01(Vector2.Dot(p - a, ab) / lengthSq) : 0f;
-                return (a + ab * t - p).sqrMagnitude;
-            }
         }
 
         /// <summary>
@@ -296,7 +290,7 @@ namespace SashaRX.MeshLab {
                 normals = new List<Vector3>(uv.Length);
                 uvs = new List<Vector2>(uv.Length);
                 indices = new int[sourceIndices.Length];
-                vertexOf = new Dictionary<long, int>(uv.Length);
+                vertexOf = new Dictionary<long, int>(uv.Length, PackedKeyComparer.Instance);
                 firstOfUv = Enumerable.Repeat(-1, uv.Length).ToArray();
             }
 

@@ -282,63 +282,80 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
-        static RemeshBaker.Maps EmptyDilationMaps(int size) => new RemeshBaker.Maps {
-            size = size, color = new Color32[size * size], normal = new Color32[size * size],
-            metal = new Color32[size * size], ao = new Color32[size * size], emission = new Color[size * size] };
-
-        static void DilationSeed(RemeshBaker.Maps maps, int i, byte red, byte alpha)
-        {
-            maps.color[i] = new Color32(red, 70, 220, alpha);
-            maps.normal[i] = new Color32(red, 144, 230, 255);
-            maps.metal[i] = new Color32(191, 22, 31, 83);
-            maps.ao[i] = new Color32(41, 41, 41, 255);
-            maps.emission[i] = new Color(8, 2, .5f, .25f);
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void DilationAddsCircularRadiusAfterPaddingAndPreservesEveryChannel(bool transparent)
+        [Test]
+        public void DilationAddsACircularRadiusAfterThePadding()
         {
             const int size = 13, center = 6 * size + 6;
-            var maps = EmptyDilationMaps(size); maps.covered = 1; maps.misses = 2;
-            DilationSeed(maps, center, 207, transparent ? (byte)0 : (byte)193);
             var owners = new int[size * size]; Array.Fill(owners, -1); owners[center] = 0;
             var originalOwners = (int[])owners.Clone();
-            RemeshBaker.PadAndDilate(maps, owners, 1, 2, CancellationToken.None);
+            var receivers = RemeshBaker.BuildReceivers(owners, size, 1, 2, CancellationToken.None);
             for (int y = 0; y < size; ++y)
                 for (int x = 0; x < size; ++x) {
-                    int i = y * size + x;
                     int dx = Math.Max(0, Math.Abs(x - 6) - 1), dy = Math.Max(0, Math.Abs(y - 6) - 1);
-                    bool extended = dx * dx + dy * dy <= 4;
-                    Assert.AreEqual(extended ? maps.color[center] : default, maps.color[i], "color " + i);
-                    Assert.AreEqual(extended ? maps.normal[center] : default, maps.normal[i], "normal " + i);
-                    Assert.AreEqual(extended ? maps.metal[center] : default, maps.metal[i], "packed channels " + i);
-                    Assert.AreEqual(extended ? maps.ao[center] : default, maps.ao[i], "AO " + i);
-                    Assert.AreEqual(extended ? maps.emission[center] : default, maps.emission[i], "HDR " + i);
+                    Assert.AreEqual(dx * dx + dy * dy <= 4 ? 0 : -1, receivers[y * size + x], $"{x}, {y}");
                 }
             CollectionAssert.AreEqual(originalOwners, owners, "The pass does not change UV coverage or chart ownership");
-            Assert.AreEqual(1, maps.covered); Assert.AreEqual(2, maps.misses);
-            Assert.AreEqual(transparent ? 0 : 193, maps.color[center].a);
-            Assert.AreEqual(8f, maps.emission[center].r);
         }
 
         [Test]
-        public void DilationCopiesNearestIslandWithoutBlendingAndCanBeDisabled()
+        public void DilationTakesTheNearestIslandAndCanBeDisabled()
         {
             const int size = 17, left = 8 * size + 4, right = 8 * size + 12;
-            var maps = EmptyDilationMaps(size);
-            DilationSeed(maps, left, 35, 255); DilationSeed(maps, right, 220, 255);
             var owners = new int[size * size]; Array.Fill(owners, -1); owners[left] = 0; owners[right] = 1;
-            RemeshBaker.PadAndDilate(maps, owners, 1, 3, CancellationToken.None);
-            Assert.AreEqual(maps.normal[left], maps.normal[8 * size + 7]);
-            Assert.AreEqual(maps.normal[left], maps.normal[8 * size + 8], "Equidistant borders use a stable seed");
-            Assert.AreEqual(maps.normal[right], maps.normal[8 * size + 9]);
-            Assert.AreEqual(maps.color[left], maps.color[8 * size + 8]);
-            var paddingOnly = EmptyDilationMaps(size); DilationSeed(paddingOnly, left, 35, 255);
+            var receivers = RemeshBaker.BuildReceivers(owners, size, 1, 3, CancellationToken.None);
+            Assert.AreEqual(0, receivers[8 * size + 7]);
+            Assert.AreEqual(0, receivers[8 * size + 8], "Equidistant borders use a stable seed");
+            Assert.AreEqual(1, receivers[8 * size + 9]);
             owners[right] = -1;
-            RemeshBaker.PadAndDilate(paddingOnly, owners, 1, 0, CancellationToken.None);
-            Assert.AreEqual(paddingOnly.normal[left], paddingOnly.normal[8 * size + 5]);
-            Assert.AreEqual(default(Color32), paddingOnly.normal[8 * size + 6]);
+            receivers = RemeshBaker.BuildReceivers(owners, size, 1, 0, CancellationToken.None);
+            Assert.AreEqual(0, receivers[8 * size + 5]);
+            Assert.AreEqual(-1, receivers[8 * size + 6]);
+        }
+
+        [Test]
+        public void ThePaddingIsTheSquareGrownATexelAtATime([Values(0, 1, 3, 8, 32)] int padding)
+        {
+            const int size = 40; var random = new System.Random(padding);
+            for (int pass = 0; pass < 8; ++pass) {
+                // None at all, corners and edges alone, then more and more of the atlas.
+                var owners = new int[size * size]; Array.Fill(owners, -1);
+                for (int covered = 0; covered < pass * pass; ++covered) owners[random.Next(owners.Length)] = covered;
+                if (pass == 1) { owners[0] = 0; owners[owners.Length - 1] = 1; }
+                var grown = Array.ConvertAll(owners, owner => owner >= 0);
+                for (int step = 0; step < padding; ++step) {
+                    var from = (bool[])grown.Clone();
+                    for (int i = 0; i < grown.Length; ++i)
+                        for (int dy = -1; dy <= 1; ++dy)
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                int x = i % size + dx, y = i / size + dy;
+                                if (x >= 0 && y >= 0 && x < size && y < size && from[y * size + x]) grown[i] = true;
+                            }
+                }
+                var mask = RemeshBaker.PaddingMask(owners, size, padding, CancellationToken.None);
+                for (int i = 0; i < mask.Length; ++i) Assert.AreEqual(grown[i] ? i : -1, mask[i], $"pass {pass}, texel {i}");
+            }
+        }
+
+        [Test]
+        public void TheAtlasIsOwnedAlikeHoweverItsRowsAreShared([Values(1, 4)] int samples)
+        {
+            const int size = 64; var random = new System.Random(318);
+            var uv = new Vector2[900]; var indices = new int[uv.Length];
+            for (int i = 0; i < uv.Length; ++i) {
+                // Small, large and thin triangles over each other and past the edges of the atlas.
+                float reach = i % 9 < 3 ? .03f : i % 9 < 6 ? .4f : 1.2f;
+                uv[i] = i % 3 == 0 ? new Vector2((float)random.NextDouble(), (float)random.NextDouble())
+                    : uv[i - i % 3] + reach * new Vector2((float)random.NextDouble() - .5f, ((float)random.NextDouble() - .5f) * (i % 2 == 0 ? .05f : 1));
+                indices[i] = i;
+            }
+            var target = new RemeshNative.Geometry { uv = uv, indices = indices };
+            var offsets = RemeshBaker.SampleOffsets(samples == 1 ? 1 : 2);
+            var whole = RemeshBaker.Rasterize(target, size, offsets, 1, CancellationToken.None);
+            Assert.Greater(whole.Distinct().Count(), 20, "Many faces share the atlas.");
+            foreach (int bands in new[] { 2, 7, size })
+                CollectionAssert.AreEqual(whole, RemeshBaker.Rasterize(target, size, offsets, bands, CancellationToken.None), bands + " bands");
+            using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+            Assert.Throws<OperationCanceledException>(() => RemeshBaker.Rasterize(target, size, offsets, 7, cancellation.Token));
         }
 
         [Test]
@@ -1189,6 +1206,18 @@ namespace SashaRX.MeshLab.Tests
             Assert.That(image.Sample(new Vector2(1.25f,0.5f)).r,Is.EqualTo(1).Within(1e-5f));
         }
 
+        [Test]
+        public void EveryByteOfAColourMapIsReadAsItsLinearValue()
+        {
+            var pixels = Enumerable.Range(0, 256).Select(i => new Color32((byte)i, (byte)(255 - i), (byte)(i * 7), (byte)(i * 3))).ToArray();
+            var image = new RemeshSource.Image { width = pixels.Length, height = 1, pixels = pixels, srgb = true,
+                wrapU = TextureWrapMode.Clamp, wrapV = TextureWrapMode.Clamp };
+            for (int i = 0; i < pixels.Length; ++i) {
+                // The middle of a texel is that texel alone.
+                Assert.AreEqual(((Color)pixels[i]).linear, image.Sample(new Vector2((i + .5f) / pixels.Length, .5f)), "byte " + i);
+            }
+        }
+
         // A 1×1 wall sheet at the origin, a 5-long × 0.01-wide rod strip at z = 3 (optionally
         // yawed 45° so its axis-aligned bounds read fat), two renderers, no shared vertices.
         // Rodrigues rotation: the test runs outside Unity too, where Quaternion is native.
@@ -1542,6 +1571,27 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2, kept); Assert.AreEqual(2, back); Assert.AreEqual(8, rim);
             Assert.IsFalse(result.gaveUp); Assert.AreEqual(0, result.flipped);
         }
+        [Test]
+        public void AMoebiusStripIsWoundFromItsFirstFaceOutwards()
+        {
+            // A band closed with a half turn has no consistent winding. Which faces are flipped is decided by the order
+            // the flood goes in: outwards on both sides from the first face, over each face's edges as they were met.
+            const int n = 7;
+            var p = new Vector3[2 * n]; var ix = new int[n * 6];
+            for (int i = 0; i < p.Length; ++i) p[i] = new Vector3(i % n, i / n, i * i % 5);
+            for (int i = 0; i < n; ++i) {
+                bool last = i == n - 1;
+                int a = i, b = n + i, c = last ? n : i + 1, d = last ? 0 : n + i + 1;
+                new[] { a, b, d, a, d, c }.CopyTo(ix, i * 6);
+            }
+            var mesh = new RemeshNative.IndexedMesh { positions = p, indices = ix };
+            Assert.AreEqual(7, RemeshTrim.OrientConsistently(mesh));
+            CollectionAssert.AreEqual(new[] { 0,7,8, 0,8,1, 1,8,9, 1,9,2, 2,9,10, 2,10,3, 3,10,11,
+                3,4,11, 4,12,11, 4,5,12, 5,13,12, 5,6,13, 6,0,13, 6,7,0 }, mesh.indices);
+            using var cancelled = new CancellationTokenSource(); cancelled.Cancel();
+            Assert.Throws<System.OperationCanceledException>(() => RemeshTrim.OrientConsistently(mesh, cancelled.Token));
+        }
+
         [Test]
         public void OrientConsistentlyRewindsTheMinorityOfEachPiece()
         {
@@ -2013,6 +2063,37 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void ATextureThatDoesNotFitLeavesTheRoomToTheOnesAfterIt()
+        {
+            var budget = new RemeshSource.TextureBudget(); const long half = RemeshSource.TextureBudget.Limit / 2;
+            Assert.IsFalse(budget.Take(RemeshSource.TextureBudget.Limit + 1));
+            Assert.IsTrue(budget.Take(half)); Assert.IsFalse(budget.Take(half + 1));
+            Assert.IsTrue(budget.Take(half)); Assert.IsFalse(budget.Take(1));
+        }
+
+        [Test]
+        public void AGeometryOnlyCaptureTakesThePointsAndTheFacesAndNoOtherChannel()
+        {
+            var part = new GameObject("Mirrored part");
+            var mesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward },
+                triangles = new[] { 0, 1, 2, 0, 2, 3 }, colors = new[] { Color.red, Color.red, Color.red, Color.red } };
+            try {
+                part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var renderer = part.AddComponent<MeshRenderer>();
+                part.transform.position = Vector3.up * 3; part.transform.localScale = new Vector3(-1, 2, 1);
+                var whole = RemeshSource.Capture(Matrix4x4.identity, new Renderer[] { renderer }, aoOnly: true);
+                var points = RemeshSource.Capture(Matrix4x4.identity, new Renderer[] { renderer }, geometryOnly: true);
+                CollectionAssert.AreEqual(whole.positions, points.positions); CollectionAssert.AreEqual(whole.indices, points.indices);
+                CollectionAssert.AreEqual(whole.vertexRenderer, points.vertexRenderer);
+                Assert.AreEqual(whole.diagonal, points.diagonal);
+                Assert.IsTrue(whole.normals != null && whole.hasColors);
+                Assert.IsNull(points.normals); Assert.IsNull(points.tangents); Assert.IsNull(points.uv); Assert.IsNull(points.uv2); Assert.IsNull(points.colors);
+                Assert.IsFalse(points.hasColors);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(part); UnityEngine.Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
         public void CaptureTriangulatesQuadsKeepsMaterialSlotsAndSkipsOnlyLines()
         {
             var root = new GameObject("Mixed surface source");
@@ -2149,17 +2230,6 @@ namespace SashaRX.MeshLab.Tests
             finally { AssetDatabase.DeleteAsset(path); }
         }
 
-        [Test]
-        public void NearestSeedsAssignsEveryTexelToItsClosestSeed()
-        {
-            var seed = new bool[16]; seed[0] = true; seed[15] = true;
-            var nearest = RemeshBaker.NearestSeeds(seed, 4, CancellationToken.None);
-            Assert.AreEqual(0, nearest[0]); Assert.AreEqual(0, nearest[1]); Assert.AreEqual(0, nearest[4]);
-            Assert.AreEqual(15, nearest[15]); Assert.AreEqual(15, nearest[14]); Assert.AreEqual(15, nearest[11]);
-            foreach (var n in nearest) Assert.That(n, Is.GreaterThanOrEqualTo(0));
-            // No seeds at all: everything stays unassigned.
-            foreach (var n in RemeshBaker.NearestSeeds(new bool[16], 4, CancellationToken.None)) Assert.AreEqual(-1, n);
-        }
         [UnityEngine.TestTools.UnityTest]
         public System.Collections.IEnumerator TextureReadbackWaitCancelsWithoutWaitingForGpuCompletion()
         {

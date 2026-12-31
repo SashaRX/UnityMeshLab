@@ -25,7 +25,8 @@ namespace SashaRX.MeshLab
         {
             public readonly Mesh[] meshes = new Mesh[5]; // indexed by Stage; old persisted values stay unchanged
             public Mesh closureRims;
-            public int[] closurePatchFaces;
+            /// <summary>What the holes' mesh was made of: its lids and the rest are taken from it.</summary>
+            public RemeshClosurePreview closure;
             public string[] closureContourNames;
             public Vector3[][] closureContourEdges;
             public Color[] closureContourColors;
@@ -55,6 +56,7 @@ namespace SashaRX.MeshLab
             public Mesh trimMask;
             public Mesh syntheticMask;
             public int[] syntheticLabels;
+            public int syntheticPaint;   // goes up when syntheticMask is painted anew
             // Ray travel of the bake projection (source diagonal × projection distance);
             // the Cage toggle draws the result mesh inflated by ±this along the cage
             // directions, i.e. the exact shells the projection rays start and end on.
@@ -88,8 +90,11 @@ namespace SashaRX.MeshLab
         bool onlyRefusedContours;
         Mesh closureSelectionMesh;
         ClosureSurface closureSurface;
+        // The holes' mesh without its lids, and the lids alone: each made when it is first shown.
         Mesh closurePartsSource, closureOriginal, closurePatches;
+        readonly PreviewWork<RemeshMeshData> closureWork = new PreviewWork<RemeshMeshData>("[Remesh] Holes view");
         Mesh syntheticPartsSource, syntheticPatches;
+        int syntheticPartsPaint;
 
         [Serializable]
         sealed class WindowSettings
@@ -138,6 +143,11 @@ namespace SashaRX.MeshLab
         RemeshSource cageSourceRef; TriangleBvh cageSourceBvh;
         RemeshBaker.Maps mapSource;
         readonly Texture2D[] mapTextures = new Texture2D[5];
+        // The emission is a colour of floats, and each view takes it in a form of its own: worked out for millions of
+        // texels, so on a worker. The maps each was last asked for: a form is asked for once, also while it is made.
+        readonly PreviewWork<ushort[]> emissionWork = new PreviewWork<ushort[]>("[Remesh] Emission preview");
+        readonly PreviewWork<Color32[]> swatchWork = new PreviewWork<Color32[]>("[Remesh] Emission preview");
+        RemeshBaker.Maps emissionOf, swatchOf;
 
         public void Show(Stage value) { stage = value; }
         internal bool IsSource => stage == Stage.Source;
@@ -178,12 +188,7 @@ namespace SashaRX.MeshLab
             if (cageInner) Object.DestroyImmediate(cageInner);
             cageOuter = cageInner = null; cageMeshId = 0; cageKey = null;
             cageSourceRef = null; cageSourceBvh = null;
-            foreach (var texture in mapTextures) if (texture) Object.DestroyImmediate(texture);
-            Array.Clear(mapTextures, 0, mapTextures.Length);
-            mapSource = null;
-            if (emissionTexture) Object.DestroyImmediate(emissionTexture);
-            emissionTexture = null;
-            ReleaseLitNormal();
+            SyncMapSource(null);
             if (resultSurface) Object.DestroyImmediate(resultSurface);
             resultSurface = null;
         }
@@ -356,27 +361,35 @@ namespace SashaRX.MeshLab
         // trimmed remesh while its toggle is on.
         internal Mesh DisplayMesh(Data data)
         {
-            if (stage == Stage.Closure && closureSurface != ClosureSurface.All) {
-                PrepareClosureParts(data);
-                return closureSurface == ClosureSurface.Original ? closureOriginal : closurePatches;
-            }
+            if (stage == Stage.Closure && closureSurface != ClosureSurface.All)
+                return closureSurface == ClosureSurface.Original ? ClosureOriginal(data) : ClosurePatches(data);
             return ShowTrimMask(data) ? data.trimMask : ShowsSyntheticFaces && data.syntheticMask ? data.syntheticMask : data.meshes[(int)stage];
         }
 
-        internal void PrepareClosureParts(Data data)
+        // The lids are few beside the model: made at once.
+        Mesh ClosurePatches(Data data)
+        {
+            SyncClosureParts(data);
+            if (!closurePatches && closurePartsSource) closurePatches = data.closure?.Part(true, CancellationToken.None).ToMesh();
+            return closurePatches;
+        }
+
+        // The rest is the whole model: taken on a worker, and everything is shown until it is there.
+        Mesh ClosureOriginal(Data data)
+        {
+            SyncClosureParts(data);
+            if (closureOriginal) return closureOriginal;
+            var closure = data.closure;
+            if (closurePartsSource && closure != null && !closureWork.IsPending)
+                closureWork.Enqueue(() => token => closure.Part(false, token), part => { closureOriginal = part.ToMesh(); RequestRepaint?.Invoke(); });
+            return closurePartsSource;
+        }
+
+        void SyncClosureParts(Data data)
         {
             var source = data.meshes[(int)Stage.Closure];
             if (ReferenceEquals(closurePartsSource, source)) return;
             ReleaseClosureParts(); closurePartsSource = source;
-            if (!source) return;
-            var patches = new HashSet<int>(data.closurePatchFaces ?? Array.Empty<int>());
-            var triangles = source.triangles; var original = new List<int>(); var added = new List<int>();
-            for (int face = 0; face < triangles.Length / 3; ++face) {
-                var target = patches.Contains(face) ? added : original;
-                for (int k = 0; k < 3; ++k) target.Add(triangles[face * 3 + k]);
-            }
-            closureOriginal = ClosurePart(source, original, "Original");
-            closurePatches = ClosurePart(source, added, "Patches");
         }
 
         internal static Mesh ClosurePart(Mesh source, List<int> indices, string name)
@@ -402,6 +415,7 @@ namespace SashaRX.MeshLab
 
         void ReleaseClosureParts()
         {
+            closureWork.Dispose();
             if (closureOriginal) Object.DestroyImmediate(closureOriginal);
             if (closurePatches) Object.DestroyImmediate(closurePatches);
             closurePartsSource = closureOriginal = closurePatches = null;
@@ -438,8 +452,8 @@ namespace SashaRX.MeshLab
 
         void PrepareSyntheticParts(Data data)
         {
-            if (ReferenceEquals(syntheticPartsSource, data.syntheticMask)) return;
-            ReleaseSyntheticParts(); syntheticPartsSource = data.syntheticMask;
+            if (ReferenceEquals(syntheticPartsSource, data.syntheticMask) && syntheticPartsPaint == data.syntheticPaint) return;
+            ReleaseSyntheticParts(); syntheticPartsSource = data.syntheticMask; syntheticPartsPaint = data.syntheticPaint;
             if (!syntheticPartsSource || data.syntheticLabels == null) return;
             var triangles = syntheticPartsSource.triangles; var indices = new List<int>();
             for (int f = 0; f < data.syntheticLabels.Length && f < triangles.Length / 3; ++f)
@@ -548,9 +562,9 @@ namespace SashaRX.MeshLab
                 view.DrawHighlightMesh(syntheticPatches, data.spaceToWorld, new Color(1,1,1,.65f), true);
             }
             if (stage == Stage.Closure && data.closureRims) {
-                PrepareClosureParts(data);
-                if (closurePatches && closureSurface != ClosureSurface.Original)
-                    view.DrawHighlightMesh(closurePatches, data.closureSpace, new Color(1, 1, 1, .65f), true);
+                var lids = closureSurface != ClosureSurface.Original ? ClosurePatches(data) : null;
+                if (lids)
+                    view.DrawHighlightMesh(lids, data.closureSpace, new Color(1, 1, 1, .65f), true);
                 var color = Color.white;
                 view.DrawLineMesh(data.closureRims, data.closureSpace, color, ViewportHighlight.EdgeWidth);
                 if (closureSelectionMesh == data.meshes[(int)Stage.Closure] && closureContour > 0 && data.closureContourEdges != null && closureContour <= data.closureContourEdges.Length)
@@ -698,10 +712,9 @@ namespace SashaRX.MeshLab
             channel = (Channel)UiFields.Popup("Texture", "The baked texture shown here. Magenta in the base colour: the bake found no original there.", (int)channel, MapNames, labelWidth: UiTheme.RowLabelWidth);
             Rect rect = GUILayoutUtility.GetAspectRect(1);
             if (data.maps == null) { UiStatus.Note("No textures yet: press Run All Stages."); return; }
-            UiStatus.Note($"{data.maps.size} × {data.maps.size} px");
-            if (Event.current.type != EventType.Repaint) return;
             var texture = MapTexture(data.maps, channel);
-            if (texture) EditorGUI.DrawPreviewTexture(rect, texture);
+            UiStatus.Note($"{data.maps.size} × {data.maps.size} px" + (!texture && swatchWork.IsPending ? ", being prepared…" : ""));
+            if (texture && Event.current.type == EventType.Repaint) EditorGUI.DrawPreviewTexture(rect, texture);
         }
 
         Texture2D MapTexture(RemeshBaker.Maps maps, Channel which)
@@ -716,16 +729,53 @@ namespace SashaRX.MeshLab
                 case Channel.MetallicSmoothness: pixels = maps.metal; break;
                 case Channel.Occlusion: pixels = maps.ao; break;
                 default:
-                    pixels = new Color32[maps.emission.Length];
-                    for (int i = 0; i < pixels.Length; ++i) {
-                        var e = maps.emission[i];
-                        pixels[i] = new Color(Mathf.Clamp01(e.r), Mathf.Clamp01(e.g), Mathf.Clamp01(e.b), 1).gamma;
-                    }
-                    break;
+                    if (ReferenceEquals(swatchOf, maps)) return null;
+                    swatchOf = maps;
+                    Prepare(swatchWork, token => EmissionSwatch(maps.emission, token),
+                        swatch => mapTextures[index] = ClampedTexture(swatch, maps.size, linear: true));
+                    return mapTextures[index];
             }
-            var texture = TextureAssets.FromPixels(pixels, maps.size, maps.size, linear: which != Channel.BaseColor);
+            return mapTextures[index] = ClampedTexture(pixels, maps.size, linear: which != Channel.BaseColor);
+        }
+
+        static Texture2D ClampedTexture(Color32[] pixels, int size, bool linear)
+        {
+            var texture = TextureAssets.FromPixels(pixels, size, size, linear);
             if (texture) texture.wrapMode = TextureWrapMode.Clamp;
-            return mapTextures[index] = texture;
+            return texture;
+        }
+
+        // A draw never waits: what it asks for is made on a worker, and the canvas draws again once it is there. Outside
+        // one it is made at once.
+        void Prepare<T>(PreviewWork<T> work, Func<CancellationToken, T> build, Action<T> upload)
+        {
+            if (Event.current == null) upload(build(CancellationToken.None));
+            else work.Enqueue(() => build, made => { upload(made); RequestRepaint?.Invoke(); });
+        }
+
+        // How the Textures view shows it: clipped, and as colours for the eye.
+        static Color32[] EmissionSwatch(Color[] emission, CancellationToken token)
+        {
+            var pixels = new Color32[emission.Length];
+            for (int i = 0; i < pixels.Length; ++i) {
+                if ((i & 65535) == 0) token.ThrowIfCancellationRequested();
+                var e = emission[i];
+                pixels[i] = new Color(Mathf.Clamp01(e.r), Mathf.Clamp01(e.g), Mathf.Clamp01(e.b), 1).gamma;
+            }
+            return pixels;
+        }
+
+        // The texels as the half floats of an RGBAHalf texture; null where nothing gives light: the material then has no
+        // emission, as the saved one.
+        internal static ushort[] EmissionHalves(Color[] emission, CancellationToken token)
+        {
+            if (!RemeshExporter.Emits(emission)) return null;
+            var halves = new ushort[emission.Length * 4];
+            for (int i = 0; i < emission.Length; ++i) {
+                if ((i & 65535) == 0) token.ThrowIfCancellationRequested();
+                for (int channel = 0; channel < 4; ++channel) halves[i * 4 + channel] = Mathf.FloatToHalf(emission[i][channel]);
+            }
+            return halves;
         }
 
         void SyncMapSource(RemeshBaker.Maps maps)
@@ -735,6 +785,8 @@ namespace SashaRX.MeshLab
             Array.Clear(mapTextures, 0, mapTextures.Length);
             if (emissionTexture) Object.DestroyImmediate(emissionTexture);
             emissionTexture = null;
+            emissionWork.Dispose(); swatchWork.Dispose();
+            emissionOf = swatchOf = null;
             ReleaseLitNormal();
             mapSource = maps;
         }
@@ -760,16 +812,21 @@ namespace SashaRX.MeshLab
             litNormalTexture = null;
         }
 
+        // Null while it is being made, and for a map that gives no light.
         Texture2D EmissionTexture(RemeshBaker.Maps maps)
         {
-            if (emissionTexture) return emissionTexture;
+            if (ReferenceEquals(emissionOf, maps)) return emissionTexture;
+            emissionOf = maps;
             if (maps.emission == null || maps.emission.Length != maps.size * maps.size) return null;
             // Emission is linear HDR, unlike the clipped swatch in the Maps panel.
-            emissionTexture = new Texture2D(maps.size, maps.size, TextureFormat.RGBAHalf, false, true) {
-                name = "Remesh emission preview", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp
-            };
-            emissionTexture.SetPixels(maps.emission);
-            emissionTexture.Apply();
+            Prepare(emissionWork, token => EmissionHalves(maps.emission, token), halves => {
+                if (halves == null) return;
+                emissionTexture = new Texture2D(maps.size, maps.size, TextureFormat.RGBAHalf, false, true) {
+                    name = "Remesh emission preview", hideFlags = HideFlags.HideAndDontSave, wrapMode = TextureWrapMode.Clamp
+                };
+                emissionTexture.SetPixelData(halves, 0);
+                emissionTexture.Apply();
+            });
             return emissionTexture;
         }
     }

@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using NUnit.Framework;
 using UnityEngine;
+using UnityEngine.TestTools;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -26,6 +27,24 @@ namespace SashaRX.MeshLab.Tests
                 ix.AddRange(new[] {i,j,j+count,i,j+count,i+count,count*2,j,i});
             }
             return (p,ix.ToArray());
+        }
+
+        [Test]
+        public void TheHolesViewSplitsIntoItsLidsAndTheRest()
+        {
+            // Four faces, the first and the third of them lids; every corner of its own, told apart by its position.
+            var corners = Enumerable.Range(0, 12).ToArray();
+            var all = new RemeshClosurePreview { patchFaces = new[] { 0, 2 },
+                surface = new RemeshMeshData("holes", corners.Select(i => new Vector3(i, 0, 0)).ToArray(), corners) {
+                    normals = corners.Select(i => new Vector3(0, i, 0)).ToArray(), colors = corners.Select(i => new Color(i, 0, 0)).ToArray() } };
+            foreach (bool lids in new[] { true, false }) {
+                var expected = corners.Where(i => i / 3 % 2 == (lids ? 0 : 1)).ToArray();
+                var part = all.Part(lids, System.Threading.CancellationToken.None);
+                CollectionAssert.AreEqual(expected.Select(i => (float)i), part.positions.Select(p => p.x));
+                CollectionAssert.AreEqual(expected.Select(i => (float)i), part.normals.Select(n => n.y));
+                CollectionAssert.AreEqual(expected.Select(i => (float)i), part.colors.Select(c => c.r));
+                CollectionAssert.AreEqual(Enumerable.Range(0, 6), part.indices);
+            }
         }
 
         [TestCase(.125f,false)] [TestCase(1f,false)] [TestCase(8f,true)]
@@ -112,6 +131,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(elementScoped ? 18 : 0,cap.addedFaces);
             Assert.AreEqual(elementScoped ? 0 : 1,cap.loopFailures.Count);
             Assert.AreEqual(elementScoped ? 3 : 23,cap.remainingBoundaryEdges);
+            // The other piece is one face: a pair with each of the lid's faces, counted once.
+            if (elementScoped) Assert.AreEqual(18,cap.externalContacts.excludedElementPairs);
             CollectionAssert.AreEqual(p,cap.positions); CollectionAssert.AreEqual(ix,cap.indices.Take(ix.Length));
         }
 
@@ -823,8 +844,8 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(2,different.faces.Count);
         }
 
-        [Test]
-        public void RemovingRegionInvalidatesUvAndBakeAndRestoresExactOptimizedMesh()
+        [UnityTest]
+        public System.Collections.IEnumerator RemovingRegionInvalidatesUvAndBakeAndRestoresExactOptimizedMesh()
         {
             var mesh=new RemeshNative.IndexedMesh {positions=Box,indices=Faces}.PrepareChannels();
             var labels=new int[12]; labels[0]=labels[1]=1;
@@ -835,18 +856,28 @@ namespace SashaRX.MeshLab.Tests
             var nodes=(List<RemeshPipeline.Node>)typeof(RemeshPipeline).GetField("nodes",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(pipeline);
             nodes.Add(node);
             try {
-                pipeline.RemoveSelectedSyntheticFaces();
+                var edit=pipeline.RemoveSelectedSyntheticFaces();
+                while (!edit.IsCompleted) yield return null;
+                Assert.IsTrue(edit.Result); Assert.IsFalse(pipeline.IsRunning);
                 Assert.AreEqual(10,node.simplified.TriangleCount); Assert.IsNull(node.geometry); Assert.IsNull(node.maps);
                 CollectionAssert.AreEqual(Faces.Skip(6),node.simplified.indices); Assert.AreSame(Box,node.simplified.positions);
-                pipeline.RestoreSyntheticFaces(); Assert.AreSame(mesh,node.simplified); CollectionAssert.AreEqual(labels,node.syntheticFaces);
+                edit=pipeline.RestoreSyntheticFaces();
+                while (!edit.IsCompleted) yield return null;
+                Assert.IsTrue(edit.Result); Assert.AreSame(mesh,node.simplified); CollectionAssert.AreEqual(labels,node.syntheticFaces);
                 node.selectedSyntheticFaces[2]=true;
-                Assert.Throws<InvalidOperationException>(()=>pipeline.RemoveSelectedSyntheticFaces()); Assert.AreSame(mesh,node.simplified);
+                edit=pipeline.RemoveSelectedSyntheticFaces();
+                while (!edit.IsCompleted) yield return null;
+                Assert.IsInstanceOf<InvalidOperationException>(edit.Exception?.InnerException,"The model's own surface is not removed.");
+                StringAssert.Contains("Only lids can be removed",pipeline.Status);
+                Assert.AreSame(mesh,node.simplified); Assert.IsFalse(pipeline.IsRunning);
+                node.selectedSyntheticFaces[2]=false;
+                edit=pipeline.RemoveSelectedSyntheticFaces(); Assert.IsTrue(edit.IsCompleted); Assert.IsFalse(edit.Result,"Nothing is picked.");
             }
             finally {pipeline.Dispose();}
         }
 
-        [Test]
-        public void ALidIsMeasuredInTheSceneNotInTheModelsOwnUnits()
+        [UnityTest]
+        public System.Collections.IEnumerator ALidIsMeasuredInTheSceneNotInTheModelsOwnUnits()
         {
             var mesh=new RemeshNative.IndexedMesh {positions=Box,indices=Faces}.PrepareChannels();
             var labels=new int[12]; labels[0]=labels[1]=1;
@@ -857,7 +888,9 @@ namespace SashaRX.MeshLab.Tests
             var nodes=(List<RemeshPipeline.Node>)typeof(RemeshPipeline).GetField("nodes",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(pipeline);
             nodes.Add(node);
             try {
-                pipeline.RestoreSyntheticFaces();
+                var edit=pipeline.RestoreSyntheticFaces();
+                while (!edit.IsCompleted) yield return null;
+                Assert.IsTrue(edit.Result);
                 double own=RemeshSyntheticFaces.Group(mesh,labels,Matrix4x4.identity).areas[0];
                 Assert.That(node.syntheticRegions.areas[0],Is.EqualTo(own*.01).Within(own*1e-5));
             }

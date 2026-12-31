@@ -566,25 +566,31 @@ namespace SashaRX.MeshLab
         static void ImproveDiagonals(RemeshCapIntersection.Q[][] p, List<int> ix, int x, int y, CancellationToken token)
         {
             int faces = ix.Count / 3;
+            // Edges found to stay as they are. The answer holds until one of the edge's two faces
+            // changes, and a flip changes two faces: only their edges are asked again.
+            var kept = new HashSet<(int, int)>();
             for (int pass = 0; pass < faces * faces; ++pass) {
                 token.ThrowIfCancellationRequested(); bool changed = false;
                 var edges = new Dictionary<(int, int), (int face, int corner)>();
                 for (int f = 0; f < faces && !changed; ++f) for (int k = 0; k < 3; ++k) {
                     int a = ix[f * 3 + k], b = ix[f * 3 + (k + 1) % 3], c = ix[f * 3 + (k + 2) % 3];
-                    var key = a < b ? (a, b) : (b, a);
+                    var key = EdgeKey(a, b);
                     if (!edges.TryGetValue(key, out var previous)) { edges.Add(key, (f, k)); continue; }
+                    if (kept.Contains(key)) continue;
                     int g = previous.face, d = ix[g * 3 + (previous.corner + 2) % 3];
                     int sign = RemeshCapIntersection.Orient(p[a], p[b], p[c], x, y).Sign;
                     if (RemeshCapIntersection.Orient(p[c], p[d], p[b], x, y).Sign != sign ||
-                        RemeshCapIntersection.Orient(p[d], p[c], p[a], x, y).Sign != sign) continue;
+                        RemeshCapIntersection.Orient(p[d], p[c], p[a], x, y).Sign != sign) { kept.Add(key); continue; }
                     var ax = p[a][x] - p[d][x]; var ay = p[a][y] - p[d][y];
                     var bx = p[b][x] - p[d][x]; var by = p[b][y] - p[d][y];
                     var cx = p[c][x] - p[d][x]; var cy = p[c][y] - p[d][y];
                     var circle = (ax * ax + ay * ay) * (bx * cy - by * cx) -
                         (bx * bx + by * by) * (ax * cy - ay * cx) + (cx * cx + cy * cy) * (ax * by - ay * bx);
-                    if (circle.Sign * sign <= 0) continue;
+                    if (circle.Sign * sign <= 0) { kept.Add(key); continue; }
                     ix[f * 3] = c; ix[f * 3 + 1] = d; ix[f * 3 + 2] = b;
                     ix[g * 3] = d; ix[g * 3 + 1] = c; ix[g * 3 + 2] = a;
+                    kept.Remove(EdgeKey(a, c)); kept.Remove(EdgeKey(b, c));
+                    kept.Remove(EdgeKey(a, d)); kept.Remove(EdgeKey(b, d));
                     changed = true; break;
                 }
                 if (!changed) return;

@@ -280,6 +280,58 @@ namespace SashaRX.MeshLab.Tests.Editor
         }
 
         [UnityTest]
+        public IEnumerator TheWatchFindsAChangeOfTheModelBetweenRepaintsAndARunStartsFromIt()
+        {
+            var root = new GameObject("watched root");
+            var child = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            child.transform.SetParent(root.transform, false);
+            var settings = new RemeshSettings { sourceShape = RemeshShape.BoundingBox,
+                keepHierarchy = false, minPartSize = 0, minRodVoxels = 0, planarCap = false };
+            using var pipeline = new RemeshPipeline();
+            int changes = 0;
+            var watch = new RemeshSourceWatch(() => ++changes);
+            string Look() => watch.StateOf(root, settings.lod0Only, pipeline.PreparedState);
+            bool Stale() => pipeline.IsStaleBy(Look(), RemeshPipeline.Stage.Prepare, settings, root);
+            try {
+                Assert.IsNull(Look()); Assert.IsFalse(watch.IsReading, "Nothing was captured, so nothing is watched.");
+                var run = pipeline.RunUpTo(root, settings, RemeshPipeline.Stage.Remesh);
+                while (!run.IsCompleted) yield return null;
+                Assert.IsTrue(run.Result, pipeline.Status);
+                Assert.IsNotNull(pipeline.PreparedState);
+
+                Assert.IsFalse(Stale()); Assert.IsTrue(watch.IsReading, "The model is read later, not in the call.");
+                while (watch.IsReading) yield return null;
+                Assert.AreEqual(pipeline.PreparedState, Look()); Assert.IsFalse(Stale());
+
+                int before = changes;
+                child.transform.localPosition = Vector3.right * 4;
+                watch.LookAgain();
+                Assert.IsFalse(Stale(), "The last answer stands until the model is read again.");
+                while (watch.IsReading) yield return null;
+                Assert.AreEqual(before + 1, changes); Assert.IsTrue(Stale());
+                Assert.IsTrue(pipeline.IsStale(RemeshPipeline.Stage.Prepare, settings, root), "The same answer as going through the model at once.");
+
+                var capture = pipeline.Source;
+                run = pipeline.RunUpTo(root, settings, RemeshPipeline.Stage.Remesh);
+                while (!run.IsCompleted) yield return null;
+                Assert.IsTrue(run.Result, pipeline.Status);
+                Assert.AreNotSame(capture, pipeline.Source, "A run reads a changed model again.");
+                Assert.IsFalse(Stale(), "What was found before the new capture says nothing of it.");
+                while (watch.IsReading) yield return null;
+                Assert.IsFalse(Stale());
+
+                capture = pipeline.Source;
+                settings.trimToSource = !settings.trimToSource;
+                run = pipeline.RunUpTo(root, settings, RemeshPipeline.Stage.Simplify);
+                while (!run.IsCompleted) yield return null;
+                Assert.IsTrue(run.Result, pipeline.Status);
+                Assert.AreSame(capture, pipeline.Source, "An unchanged model is not read again.");
+                Assert.IsTrue(pipeline.Has(RemeshPipeline.Stage.Simplify));
+            }
+            finally { watch.Clear(); Object.DestroyImmediate(root); }
+        }
+
+        [UnityTest]
         public IEnumerator SourcePreviewDefersMeshReadsDuringGuiAndCancelsQueuedWorkOnClear()
         {
             var root=GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -391,13 +443,13 @@ namespace SashaRX.MeshLab.Tests.Editor
                 Assert.That(Vector3.Distance(items[0].matrix.MultiplyPoint3x4(first.bounds.center),
                     first.bounds.center), Is.LessThan(1e-5f));
                 settings.minRodVoxels = 0;
-                items.Clear(); tool.Get3DContent(items);
-                Assert.IsFalse(first, "Threshold changes release the old paint");
+                items.Clear(); Assert.IsTrue(tool.Get3DContent(items));
+                Assert.AreSame(first, items[0].mesh, "The old paint stands until the new colours are there");
                 deadline = EditorApplication.timeSinceStartup + 10;
-                while (!highlight.PreviewMesh && EditorApplication.timeSinceStartup < deadline) yield return null;
-                var second = highlight.PreviewMesh; Assert.IsTrue(second);
-                Assert.IsTrue(System.Array.TrueForAll(second.colors32, c => c.g > c.r), "Disabled filters keep every captured face");
-                tool.SetSource(other); Assert.IsFalse(second, "Changing the model releases the previous paint");
+                while (highlight.IsReading && EditorApplication.timeSinceStartup < deadline) yield return null;
+                Assert.AreSame(first, highlight.PreviewMesh, "Another limit colours the model that was read, it does not read it again");
+                Assert.IsTrue(System.Array.TrueForAll(first.colors32, c => c.g > c.r), "Disabled filters keep every captured face");
+                tool.SetSource(other); Assert.IsFalse(first, "Changing the model releases the previous paint");
                 items.Clear(); tool.Get3DContent(items);
                 deadline = EditorApplication.timeSinceStartup + 10;
                 while (!highlight.PreviewMesh && EditorApplication.timeSinceStartup < deadline) yield return null;
@@ -408,6 +460,70 @@ namespace SashaRX.MeshLab.Tests.Editor
                 highlight.Dispose(); tool.ClearSourcePreview();
                 Object.DestroyImmediate(root); Object.DestroyImmediate(other); Object.DestroyImmediate(rodMesh);
             }
+        }
+
+        [UnityTest]
+        public IEnumerator TheLeftOutPaintIsReadAgainOnlyWhenItsModelChanged()
+        {
+            var root = new GameObject("painted root");
+            var body = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            var switchedOff = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            GameObject elsewhere = null;
+            using (var highlight = new RemeshCaptureHighlight())
+            try {
+                body.transform.SetParent(root.transform, false); switchedOff.transform.SetParent(root.transform, false);
+                switchedOff.GetComponent<Renderer>().enabled = false;
+                IEnumerator Read()
+                {
+                    double deadline = EditorApplication.timeSinceStartup + 10;
+                    while (highlight.IsReading && EditorApplication.timeSinceStartup < deadline) yield return null;
+                    Assert.IsFalse(highlight.IsReading);
+                }
+                highlight.Request(root, new RemeshSettings { keepHierarchy = true });
+                yield return Read();
+                var first = highlight.PreviewMesh; Assert.IsTrue(first, highlight.Error);
+                StringAssert.StartsWith("12 triangles kept", highlight.Summary);
+                StringAssert.Contains("1 object ignored", highlight.Summary);
+                elsewhere = new GameObject("no part of the model");
+                highlight.LookAgain();
+                yield return Read();
+                Assert.AreSame(first, highlight.PreviewMesh, "A change elsewhere in the scene");
+                body.transform.localPosition = new Vector3(3, 0, 0); switchedOff.GetComponent<Renderer>().enabled = true;
+                highlight.LookAgain();
+                yield return Read();
+                Assert.IsFalse(first);
+                Assert.That(highlight.PreviewMesh.bounds.max.x, Is.EqualTo(3.5f).Within(1e-5f));
+                StringAssert.StartsWith("24 triangles kept", highlight.Summary);
+            }
+            finally { Object.DestroyImmediate(root); Object.DestroyImmediate(elsewhere); }
+        }
+
+        [UnityTest]
+        public IEnumerator ALeftOutPaintThatCannotBeMadeSaysWhyAndIsNotTriedAgain()
+        {
+            var root = new GameObject("a point", typeof(MeshFilter), typeof(MeshRenderer));
+            var point = new Mesh { vertices = new Vector3[3], triangles = new[] { 0, 1, 2 } };
+            root.GetComponent<MeshFilter>().sharedMesh = point;
+            var settings = new RemeshSettings { keepHierarchy = false };
+            using (var highlight = new RemeshCaptureHighlight())
+            try {
+                int told = 0; highlight.Changed = () => ++told;
+                highlight.Request(root, settings);
+                double deadline = EditorApplication.timeSinceStartup + 10;
+                while (highlight.IsReading && EditorApplication.timeSinceStartup < deadline) yield return null;
+                StringAssert.Contains("lies at one place", highlight.Error);
+                Assert.AreEqual(RemeshCaptureHighlight.KeyFor(root, settings), highlight.Key);
+                Assert.AreEqual(1, told);
+                highlight.Request(root, settings);
+                Assert.IsFalse(highlight.IsReading, "The next draw does not read the model again");
+                StringAssert.Contains("lies at one place", highlight.Error);
+                // The run reads the other parts of a hierarchy, and so does the paint.
+                settings.keepHierarchy = true;
+                highlight.Build(root, settings);
+                Assert.IsNull(highlight.Error);
+                Assert.IsFalse(highlight.PreviewMesh);
+            }
+            finally { Object.DestroyImmediate(root); Object.DestroyImmediate(point); }
         }
 
         [UnityTest]
@@ -832,12 +948,91 @@ namespace SashaRX.MeshLab.Tests.Editor
         }
 
         [Test]
-        public void BakeScaleIntoMesh_MirrorsWindingAndHandednessAndRefreshesBounds()
+        public void ALodGroupDeletedWhileTheRenderersAreReadIsPassedOver()
+        {
+            var root = new GameObject("read over frames");
+            var mesh = TriangleMesh();
+            try {
+                Renderer Part(string name) {
+                    var part = new GameObject(name);
+                    part.transform.SetParent(root.transform);
+                    part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    return part.AddComponent<MeshRenderer>();
+                }
+                var first = Part("First"); var second = Part("Second");
+                first.gameObject.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { first }) });
+                var deleted = second.gameObject.AddComponent<LODGroup>();
+                deleted.SetLODs(new[] { new LOD(.5f, new[] { second }) });
+                var result = new List<Renderer>();
+                using (var steps = RemeshSource.CollectRendererSteps(root, false, result).GetEnumerator()) {
+                    Assert.IsTrue(steps.MoveNext());
+                    Object.DestroyImmediate(deleted);
+                    while (steps.MoveNext()) { /* the rest of the model */ }
+                }
+                CollectionAssert.AreEqual(new[] { first, second }, result);
+            }
+            finally { Object.DestroyImmediate(root); Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void AModelDeletedWhileItIsLookedOverEndsTheLook()
+        {
+            var root = new GameObject("deleted model");
+            var mesh = TriangleMesh();
+            try {
+                root.AddComponent<MeshFilter>().sharedMesh = mesh;
+                root.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new Renderer[] { root.AddComponent<MeshRenderer>() }) });
+                string whole = null, state = null;
+                foreach (bool _ in RemeshPipeline.SourceStateSteps(root, false, found => whole = found)) { /* every step at once */ }
+                using (var steps = RemeshPipeline.SourceStateSteps(root, false, found => state = found).GetEnumerator()) {
+                    Assert.IsTrue(steps.MoveNext());
+                    Object.DestroyImmediate(root);
+                    while (steps.MoveNext()) { /* nothing is left to read */ }
+                }
+                Assert.IsNotNull(state);
+                Assert.AreNotEqual(whole, state, "Not the model that was read");
+            }
+            finally {
+                Object.DestroyImmediate(mesh);
+                if (root) Object.DestroyImmediate(root);
+            }
+        }
+
+        [Test]
+        public void SceneShadowCastersAreWhatTheGameDrawsIntoTheShadows()
+        {
+            var root = new GameObject("casters");
+            var mesh = TriangleMesh();
+            try {
+                Renderer Part(string name) {
+                    var part = new GameObject(name);
+                    part.transform.SetParent(root.transform);
+                    part.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    return part.AddComponent<MeshRenderer>();
+                }
+                var body = Part("Body"); var both = Part("Both"); var lower = Part("Lower");
+                Part("Body_COL");
+                Part("Unlit").shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                Part("Disabled").enabled = false;
+                Part("Inactive").gameObject.SetActive(false);
+                Part("Empty").GetComponent<MeshFilter>().sharedMesh = null;
+                root.AddComponent<LODGroup>().SetLODs(new[] { new LOD(.5f, new[] { body, both }), new LOD(.1f, new[] { both, lower }) });
+
+                Renderer[] Casters(bool includeHigherLods) =>
+                    RemeshSource.CollectSceneShadowCasters(includeHigherLods).FindAll(r => r.transform.IsChildOf(root.transform)).ToArray();
+                CollectionAssert.AreEquivalent(new[] { body, both }, Casters(false), "LOD0, also where it is shown lower down");
+                CollectionAssert.AreEquivalent(new[] { body, both, lower }, Casters(true), "every level");
+            }
+            finally { Object.DestroyImmediate(root); Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void BakeMatrix_MirrorsWindingAndHandednessAndRefreshesBounds()
         {
             var mesh = TriangleMesh();
             mesh.tangents = new[] { new Vector4(1, 0, 0, 1), new Vector4(1, 0, 0, 1), new Vector4(1, 0, 0, 1) };
             try {
-                RemeshExporter.BakeScaleIntoMesh(mesh, new Vector3(-2, 3, 1));
+                MeshTransform.BakeMatrix(mesh, Matrix4x4.Scale(new Vector3(-2, 3, 1)));
                 Assert.AreEqual(new Vector3(-2, 0, 0), mesh.vertices[1]);
                 Assert.AreEqual(new Vector3(0, 3, 0), mesh.vertices[2]);
                 Assert.AreEqual(new Vector3(-2, 3, 0) * 0.5f, mesh.bounds.center, "bounds follow the scaled vertices");

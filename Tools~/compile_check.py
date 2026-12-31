@@ -101,6 +101,8 @@ SHIMS = [
      "NamedBuildTarget and the define lists by it are 2021.2+; the shim struct below stands in for both."),
     ("**/*.cs", r"AssetDatabase\.ActiveRefreshImportMode\b", "EditorSettingsShim.refreshImportMode",
      "AssetDatabase.ActiveRefreshImportMode is 2021.2+; the same shim stands in for the session's mode."),
+    ("**/*.cs", r"RenderSettings\.customReflectionTexture\b", "RenderSettings.customReflection",
+     "RenderSettings.customReflectionTexture is 2022.1+; the 2021.1 property of a cubemap alone types the same."),
     ("**/RemeshNormalPreviewPacking.cs", r"UnityEditor\.Build\.NamedBuildTarget\.FromBuildTargetGroup\(([^()]*)\)", r"\1",
      "NamedBuildTarget is 2021.2+; the 2021.1 GetNormalMapEncoding overload takes BuildTargetGroup."),
 ]

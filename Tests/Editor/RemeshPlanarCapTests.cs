@@ -649,6 +649,39 @@ namespace SashaRX.MeshLab.Tests
             return simplified;
         }
 
+        // The corners stand on quarters, so doubles decide the circles exactly.
+        static bool EveryInnerEdgeIsBest(Vector3[] p, int[] ix)
+        {
+            var across = new System.Collections.Generic.Dictionary<(int, int), int>();
+            for (int i = 0; i < ix.Length; ++i)
+                across[(ix[i], ix[i / 3 * 3 + (i + 1) % 3])] = ix[i / 3 * 3 + (i + 2) % 3];
+            double Side(int from, int to, int v) => ((double)p[to].x - p[from].x) * ((double)p[v].y - p[from].y) - ((double)p[to].y - p[from].y) * ((double)p[v].x - p[from].x);
+            foreach (var pair in across) {
+                var (a, b) = pair.Key; int c = pair.Value;
+                if (!across.TryGetValue((b, a), out int d)) continue;
+                double sign = System.Math.Sign(Side(a, b, c));
+                if (Side(c, d, b) * sign <= 0 || Side(d, c, a) * sign <= 0) continue;   // no convex quad: it cannot flip
+                double Lift(int v) => ((double)p[v].x - p[d].x) * ((double)p[v].x - p[d].x) + ((double)p[v].y - p[d].y) * ((double)p[v].y - p[d].y);
+                double circle = Lift(a) * Side(d, b, c) - Lift(b) * Side(d, a, c) + Lift(c) * Side(d, a, b);
+                if (circle * sign > 0) return false;
+            }
+            return true;
+        }
+
+        [Test]
+        public void EveryDiagonalOfALongRimsLidIsTheBetterOne()
+        {
+            const int n = 40;
+            var p = new Vector3[n];
+            for (int i = 0; i < n; ++i) {
+                float radius = i % 2 == 0 ? 16 : 9 + i % 3, angle = i * Mathf.PI / 20;
+                p[i] = new Vector3(Mathf.Round(radius * Mathf.Cos(angle) * 4) / 4, Mathf.Round(radius * Mathf.Sin(angle) * 4) / 4, 0);
+            }
+            var lid = RemeshPlanarCap.Triangulate(p, p.Select(RemeshCapIntersection.Point).ToArray(), Enumerable.Range(0, n).ToList(), default);
+            Assert.AreEqual((n - 2) * 3, lid.Length);
+            Assert.IsTrue(EveryInnerEdgeIsBest(p, lid));
+        }
+
         [Test]
         public void ConcaveRimTriangulatesWithoutClosingItsNotch()
         {

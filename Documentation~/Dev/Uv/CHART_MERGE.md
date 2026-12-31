@@ -11,14 +11,16 @@ put the seams where an artist would: see the [seam research](SEAM_RESEARCH.md).
 - Two candidates are made from the same baseline, each on its own copy. The narrow one joins charts whose seam fits within 2% of the
   acceptor's UV diagonal, with a local worst stretch of at most 4; the broad one within 10% and 6. The broad one is taken only when it leaves
   fewer islands, or fewer small ones, with neither count higher, and keeps the narrow one's packing.
-- Pairs are tried in the order of how much of the smaller chart's border the join removes. After each join the neighbours are read again.
+- Pairs are tried in the order of how much of the smaller chart's border the join removes. A join measures the joined chart and its seams
+  again. A pair that was refused is tried again only once one of its two charts was joined: nothing but the two decides, so the result is
+  that of trying every pair after each join.
 - All charts are then relaxed (conformal, at most 50 iterations, the last safe checkpoint kept) and packed.
 - The atlas has to pass: a complete scan without overlaps; mean stretch at most max(1.15, 1.1 × the reference) and worst at most
   max(4, 1.1 × the reference), the reference being the baseline for the narrow candidate and the narrow result for the broad one; at least 95%
   of the baseline's filled area; a density CV of at most max(0.02, 1.1 × the baseline).
 - A refused atlas is tried again from the baseline with fewer joins. With fast packing up to 512 px there are at most six attempts: three
   quarters of the refused number, then halfway between the last that passed and the lowest that was refused. With *Best packing (slow)* or a
-  larger texture the number is halved until the first that passes.
+  larger texture the number is halved until the first that passes. The joins themselves are searched once: fewer are the first of them.
 - Cancelling gives the baseline back. An attempt that fails after another has passed leaves the one that passed.
 
 `unwrap_*.bin`, the exact input of an unwrap, is written at log level Verbose with the RemeshDiag category on; its format is under
