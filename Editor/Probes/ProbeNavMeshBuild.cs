@@ -222,9 +222,18 @@ namespace SashaRX.MeshLab
             alive.Add(this);
             try
             {
+#if MESHLAB_AI_MODULE
                 using (var steps = BuildSteps(due))
                     while (!disposed && steps.MoveNext())
                         yield return steps.Current;
+#else
+                // Without Unity's AI module there is no NavMesh to build.
+                Doing = null;
+                Sources = 0;
+                Built = false;
+                Before = After = default;
+                yield break;
+#endif
             }
             finally
             {
@@ -233,9 +242,9 @@ namespace SashaRX.MeshLab
             }
         }
 
+#if MESHLAB_AI_MODULE
         private IEnumerator<float> BuildSteps(Func<bool> due)
         {
-#if MESHLAB_AI_MODULE
             Doing = "gathering the colliders";
             var colliders = new List<NavMeshBuildSource>();
             var scenes = new List<Scene> { scene };
@@ -310,15 +319,8 @@ namespace SashaRX.MeshLab
             }
             finally { Free(); }
             Built = true;
-#else
-            // Without Unity's AI module there is no NavMesh to build.
-            Doing = null;
-            Sources = 0;
-            Built = false;
-            Before = After = default;
-            yield break;
-#endif
         }
+#endif
 
         // Takes the data off the NavMesh and destroys it; cancels a build in flight first.
         void Free()
