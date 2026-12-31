@@ -267,8 +267,10 @@ namespace SashaRX.MeshLab
             UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] Cannot finish: " + error.Message);
         }
 
+        // Only of the last capture, the one Replay Last Capture opens: one that ends after a newer one was started tells nothing.
         void TellResult()
         {
+            if (LastManifest != ManifestPath) return;
             var (state, words) = Told(Data);
             DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, ManifestPath);
         }

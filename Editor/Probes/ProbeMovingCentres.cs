@@ -133,6 +133,7 @@ namespace SashaRX.MeshLab
                 kept.Add(position);
                 centres.Add(new ProbeMovingCentre { position = position, name = name, side = side, box = box });
             }
+            // An owner destroyed after its part was filed is passed over below, as one destroyed before.
             var parts = new List<(Transform owner, Bounds rest, List<Leaf> leaves)>();
             foreach (var owner in all.Where(transform => transform != null && whole.ContainsKey(transform)))
             {
@@ -162,7 +163,7 @@ namespace SashaRX.MeshLab
                 if (free.TryGetValue(owner, out var rest))
                     parts.Add((owner, rest, leaves));
             }
-            foreach (var (name, rest, leaves) in Objects(parts.Select(part => (part.owner.root, part.rest, part.owner.name, part.leaves)).ToList(), skipped))
+            foreach (var (name, rest, leaves) in Objects(parts.Where(part => part.owner != null).Select(part => (part.owner.root, part.rest, part.owner.name, part.leaves)).ToList(), skipped))
             {
                 var centre = rest.center;
                 if (rest.size.y < FlatHeight)

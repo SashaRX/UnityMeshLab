@@ -745,6 +745,21 @@ namespace SashaRX.MeshLab.Tests
                 Lightmapping.Tetrahedralize));
         }
 
+        // The runs' texts are searched for a decimal comma, and three digits after one read as a thousand there: they are asked here.
+        [Test]
+        public void AFractionOfThreeDigitsHasAPointInALongTextToo()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+                using (UiNumber.Invariant())
+                    Assert.AreEqual("1.234 of 1,234", $"{1.234:0.000} of {1234:N0}");
+                Assert.AreEqual("1,234", $"{1.234:0.000}");
+            }
+            finally { CultureInfo.CurrentCulture = before; }
+        }
+
         private static void AssertNumbersWithAPoint(System.Func<ProbeRun> start)
         {
             var before = CultureInfo.CurrentCulture;
