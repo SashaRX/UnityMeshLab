@@ -40,52 +40,76 @@ namespace SashaRX.MeshLab
         public static ProbeOutdoorScope Read(Scene scene, ProbeSceneRules rules, IReadOnlyList<Transform> within, ProbeOutdoorSettings settings,
             IReadOnlyList<ProbeTriangle> level = null, string levelSource = null)
         {
+            ProbeOutdoorScope scope = null;
+            ProbeHierarchyWalk.Drain(ReadSteps(scene, rules, within, settings, (level, levelSource), null, read => scope = read));
+            return scope;
+        }
+
+        // The colliders, or the level's triangles, looked at between two questions of the time.
+        private const int TrianglesPerLook = 4096;
+
+        // Read in steps: a step is yielded whenever due says so (null: never), an object destroyed between two steps is passed
+        // over; take gets the scope at the end.
+        internal static IEnumerator<float> ReadSteps(Scene scene, ProbeSceneRules rules, IReadOnlyList<Transform> within, ProbeOutdoorSettings settings,
+            (IReadOnlyList<ProbeTriangle> triangles, string source) level, Func<bool> due, Action<ProbeOutdoorScope> take)
+        {
             var asked = (within ?? Array.Empty<Transform>()).Where(transform => transform != null && transform.gameObject.scene == scene).ToList();
+            string askedNames = $"{string.Join(", ", asked.Take(4).Select(transform => transform.name))}{(asked.Count > 4 ? ", …" : "")}";
             var excluded = ProbeSceneCapture.ReferenceRoot(scene, rules);
             var areas = rules.Areas;
-            bool streets = asked.Count == 0 && areas != null && areas.HasStreets && areas.StreetsMakeRegion;
+            // The level's NavMesh gives the region by itself: which colliders lie under no room is not asked then.
+            bool fromLevel = asked.Count == 0 && level.triangles != null && level.triangles.Count > 0;
+            bool streets = !fromLevel && asked.Count == 0 && areas != null && areas.HasStreets && areas.StreetsMakeRegion;
             Bounds outside = default, everywhere = default;
             int outsideCount = 0, everywhereCount = 0, streetsExcluded = 0;
-            foreach (var root in scene.GetRootGameObjects())
+            var colliders = new List<Collider>();
+            using (var walk = ProbeHierarchyWalk.Components(scene.GetRootGameObjects(), false, colliders, due))
+                while (walk.MoveNext())
+                    yield return .3f * walk.Current;
+            for (int i = 0; i < colliders.Count; i++)
             {
-                foreach (var collider in root.GetComponentsInChildren<Collider>(false))
+                if (due != null && due())
+                    yield return .3f + .3f * i / colliders.Count;
+                var collider = colliders[i];
+                if (collider == null || !ProbeColliderCapture.StopsPlayer(collider, excluded, rules.playerLayer))
+                    continue;
+                if (areas != null && areas.IsExcluded(collider.transform))
                 {
-                    if (!ProbeColliderCapture.StopsPlayer(collider, excluded, rules.playerLayer))
-                        continue;
-                    if (areas != null && areas.IsExcluded(collider.transform))
-                    {
-                        // A street takes a collider by its objects or by its boxes: either way the exclusion took it.
-                        if (streets && (areas.InStreet(collider.transform) || areas.InStreetBox(collider.bounds)))
-                            streetsExcluded++;
-                        continue;
-                    }
-                    var transform = collider.transform;
-                    Add(ref everywhere, ref everywhereCount, collider.bounds);
-                    bool taken = asked.Count > 0 ? asked.Any(parent => transform.IsChildOf(parent))
-                        : streets ? areas.InStreet(transform) || areas.InStreetBox(collider.bounds)
-                        : rules.ZoneOf(transform) == null || areas != null && areas.OpenRooms.Contains(rules.ZoneRootOf(transform));
-                    if (taken)
-                        Add(ref outside, ref outsideCount, collider.bounds);
+                    // A street takes a collider by its objects or by its boxes: either way the exclusion took it.
+                    if (streets && (areas.InStreet(collider.transform) || areas.InStreetBox(collider.bounds)))
+                        streetsExcluded++;
+                    continue;
                 }
+                var transform = collider.transform;
+                Add(ref everywhere, ref everywhereCount, collider.bounds);
+                if (fromLevel)
+                    continue;
+                bool taken = asked.Count > 0 ? asked.Any(parent => parent != null && transform.IsChildOf(parent))
+                    : streets ? areas.InStreet(transform) || areas.InStreetBox(collider.bounds)
+                    : rules.ZoneOf(transform) == null || areas != null && areas.OpenRooms.Contains(rules.ZoneRootOf(transform));
+                if (taken)
+                    Add(ref outside, ref outsideCount, collider.bounds);
             }
 
             var scope = new ProbeOutdoorScope();
-            if (asked.Count == 0 && level != null && level.Count > 0)
+            if (fromLevel)
             {
-                outside = new Bounds(level[0].Bounds.min, Vector3.zero);
-                foreach (var triangle in level)
+                outside = new Bounds(level.triangles[0].Bounds.min, Vector3.zero);
+                for (int i = 0; i < level.triangles.Count; i++)
                 {
-                    outside.Encapsulate(triangle.Bounds.min);
-                    outside.Encapsulate(triangle.Bounds.max);
+                    if (i % TrianglesPerLook == 0 && due != null && due())
+                        yield return .6f;
+                    outside.Encapsulate(level.triangles[i].Bounds.min);
+                    outside.Encapsulate(level.triangles[i].Bounds.max);
                 }
                 outsideCount = everywhereCount;
-                scope.From = $"the level's NavMesh ({levelSource}, {level.Count} triangles) less the rooms";
+                scope.From = $"the level's NavMesh ({level.source}, {level.triangles.Count} triangles) less the rooms";
             }
             else if (asked.Count > 0)
             {
                 if (outsideCount == 0)
                     throw new ProbeSceneException("The selected objects have no collider that stops the player: there is no ground to stand on.");
-                scope.From = $"the colliders of the selected objects ({string.Join(", ", asked.Take(4).Select(transform => transform.name))}{(asked.Count > 4 ? ", …" : "")})";
+                scope.From = $"the colliders of the selected objects ({askedNames})";
             }
             else if (streets)
             {
@@ -124,11 +148,16 @@ namespace SashaRX.MeshLab
             scope.Region = outside;
 
             // By the zone's object, not its name: two buildings may each hold a zone of one name.
-            var open = new HashSet<Transform>(asked.Select(transform => rules.ZoneRootOf(transform)).Where(zone => zone != null));
+            var open = new HashSet<Transform>(asked.Where(transform => transform != null).Select(transform => rules.ZoneRootOf(transform)).Where(zone => zone != null));
             // The rooms this calculation leaves to the open space.
             if (areas != null)
                 open.UnionWith(areas.OpenRooms);
-            foreach (var (zone, bounds) in ProbeSceneCapture.ZoneBoxes(scene, rules, withinVolume: false).OrderBy(zone => zone.zone.name, StringComparer.Ordinal))
+            List<(Transform zone, Bounds bounds)> zones = null;
+            using (var boxes = ProbeSceneCapture.ZoneBoxesSteps(scene, rules, read => zones = read, withinVolume: false))
+                while (boxes.MoveNext())
+                    if (due != null && due())
+                        yield return .6f + .4f * boxes.Current;
+            foreach (var (zone, bounds) in zones.OrderBy(zone => zone.zone.name, StringComparer.Ordinal))
             {
                 bool outsideVolume = areas != null && !areas.InVolume(bounds.center);
                 if ((!outsideVolume && open.Contains(zone)) || !bounds.Intersects(outside))
@@ -159,7 +188,7 @@ namespace SashaRX.MeshLab
                     scope.Excluded.Add(box);
                 }
             }
-            return scope;
+            take(scope);
         }
 
         private static void Add(ref Bounds bounds, ref int count, Bounds added)

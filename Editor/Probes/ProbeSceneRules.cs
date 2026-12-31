@@ -71,8 +71,9 @@ namespace SashaRX.MeshLab
             return copy;
         }
 
-        // These rules with the keys of a scene's rooms: a room is filed by its key, which tells two rooms of one name apart.
-        public ProbeSceneRules ForScene(Scene scene) => WithZoneKeys(ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, this)));
+        // These rules with the keys of a scene's rooms: a room is filed by its key, which tells two rooms of one name apart. Keys
+        // these rules had before are no answer to which rooms the scene has now.
+        public ProbeSceneRules ForScene(Scene scene) => WithZoneKeys(ProbeZoneKeys.Of(ProbeZoneKeys.ZoneObjects(scene, WithZoneKeys(null))));
 
         // These rules with the keys of rooms read before (ProbeZoneKeys.ZoneObjectsSteps over these rules): ForScene in steps.
         public ProbeSceneRules WithZoneKeys(ProbeZoneKeys keys)
@@ -86,8 +87,12 @@ namespace SashaRX.MeshLab
         public string KeyOf(Transform zone) =>
             _zoneKeys != null ? _zoneKeys[zone] : zone.name;
 
+        // Rules with a scene's keys know its rooms: a look-up. Without them a room area's object is a room once everything under
+        // it was looked through for a zone, and each object of the room asks that again. A room made since is none to the keys.
         public bool IsZone(Transform transform)
         {
+            if (_zoneKeys != null)
+                return _zoneKeys.TryGetKey(transform, out _);
             if (IsOpenGround(transform))
                 return false;
             if (!string.IsNullOrEmpty(zonePrefix) && transform.name.StartsWith(zonePrefix, StringComparison.Ordinal))
@@ -221,25 +226,6 @@ namespace SashaRX.MeshLab
                 // The namespace itself or one inside it, never a longer name that only starts the same.
                 if (space.StartsWith(name, StringComparison.Ordinal) && (space.Length == name.Length || space[name.Length] == '.'))
                     return true;
-            }
-            return false;
-        }
-
-        // Whether an object carries a component named in centreComponents. Missing scripts are no type.
-        public bool IsCentreObject(GameObject gameObject)
-        {
-            if (centreComponents == null || centreComponents.Count == 0)
-                return false;
-            foreach (var component in gameObject.GetComponents<Component>())
-            {
-                if (component == null)
-                    continue;
-                var type = component.GetType();
-                foreach (string name in centreComponents)
-                {
-                    if (!string.IsNullOrWhiteSpace(name) && (name.Trim() == type.Name || name.Trim() == type.FullName))
-                        return true;
-                }
             }
             return false;
         }

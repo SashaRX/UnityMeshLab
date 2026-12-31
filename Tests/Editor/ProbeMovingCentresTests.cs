@@ -90,6 +90,29 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsEmpty(ProbeMovingCentres.Find(SceneManager.GetActiveScene(), new ProbeSceneRules(), .35f));
         }
 
+        // Which object moves, by the names as they are typed in the settings: a built-in component counts as one of the
+        // project's own does, and what lies under such an object is part of it.
+        [Test]
+        public void AnObjectIsPartOfTheMovingOneAboveIt()
+        {
+            var door = Marked("Door_Parts_Test", null);
+            var handle = Cube("Handle", new GameObject("Holder").transform, Vector3.zero, Vector3.one);
+            handle.parent.SetParent(door, false);
+            var loose = Cube("Loose_Parts_Test", null, Vector3.zero, Vector3.one);
+
+            var movers = new ProbeCentreObjects(new ProbeSceneRules { centreComponents = new List<string> { " ", null, " " + nameof(AudioSource) + " " } });
+            Assert.IsTrue(movers.Any);
+            Assert.IsTrue(movers.IsOne(door.gameObject));
+            Assert.IsFalse(movers.IsOne(handle.gameObject));
+            Assert.IsTrue(movers.IsPart(handle));
+            Assert.IsTrue(movers.IsPart(door));
+            Assert.IsFalse(movers.IsPart(loose));
+
+            var none = new ProbeCentreObjects(new ProbeSceneRules { centreComponents = new List<string> { "" } });
+            Assert.IsFalse(none.Any);
+            Assert.IsFalse(none.IsPart(handle));
+        }
+
         // Level_Plan's cars: each window a breakable network object of its own (Taz2109_Glass_A..G under one holder, another
         // car's under its doors), each window's centre a probe inside the cabin, and the check's pairs round the car against
         // their light through its body: clumps of 13-17. A model's moving parts are one object, one probe; doors along a

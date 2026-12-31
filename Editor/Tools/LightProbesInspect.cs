@@ -126,7 +126,7 @@ namespace SashaRX.MeshLab
                     return false;
                 }
                 inspected = ProbeInfluence.Of(point, inspectedHull, Linecast, Linecast);
-                inspectedLines = inspected.Describe(source => source >= 0 && source < colliders.Count ? "the collider " + PathOf(colliders[source].transform) : null);
+                inspectedLines = inspected.Describe(source => source >= 0 && source < colliders.Count ? "the collider " + HierarchyPath.Of(colliders[source].transform) : null);
             }
             inspectedLines.Insert(0, $"Probes: {NameOf(set)}, {probes.Count}");
             RequestRepaint?.Invoke();
@@ -165,14 +165,6 @@ namespace SashaRX.MeshLab
                         .OrderBy(group => group.SessionId())
                         .SelectMany(group => group.probePositions.Select(position => group.transform.TransformPoint(position))).ToList();
             }
-        }
-
-        static string PathOf(Transform transform)
-        {
-            var path = new System.Text.StringBuilder(transform.name);
-            for (var parent = transform.parent; parent != null; parent = parent.parent)
-                path.Insert(0, "/").Insert(0, parent.name);
-            return path.ToString();
         }
 
         void DrawInspectedMarks()

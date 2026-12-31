@@ -194,6 +194,9 @@ namespace SashaRX.MeshLab
             }
         }
 
+        /// <summary>How the NavMesh is read before the build's data is added and with it (tests: a read that fails).</summary>
+        internal Func<ProbeNavMeshTriangulation> Triangulate { get; set; } = ProbeNavMeshCapture.Triangulate;
+
         /// <summary>What the step under way does, in words (for the progress strip).</summary>
         internal string Doing { get; private set; }
 
@@ -267,11 +270,11 @@ namespace SashaRX.MeshLab
             // the NavMesh only within it.
             Doing = "reading the NavMesh before and after its data is added";
             if (inSteps) yield return 1f;
-            Before = ProbeNavMeshCapture.Triangulate();
+            Before = Triangulate();
             instance = NavMesh.AddNavMeshData(data);
             try
             {
-                After = ProbeNavMeshCapture.Triangulate();
+                After = Triangulate();
                 // Read well: the data is kept for the next build of the same.
                 keep = true;
             }

@@ -59,13 +59,14 @@ namespace SashaRX.MeshLab
 
         // Every baked probe with its light and the median of its neighbours' (0: none), no reason yet: measured once, judged
         // again at another threshold without a new tetrahedralization.
-        public static List<Finding> Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, ProbeLayout.Tetrahedralizer tetrahedralize)
+        public static List<Finding> Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, ProbeLayout.Tetrahedralizer tetrahedralize) =>
+            Measure(positions, baked, Neighbours(positions, tetrahedralize));
+
+        // The same where who neighbours whom is known (Neighbours).
+        internal static List<Finding> Measure(Vector3[] positions, SphericalHarmonicsL2[] baked, List<int>[] neighbours)
         {
             var measured = new List<Finding>();
-            if (positions.Length == 0)
-                return measured;
             var luminance = baked.Select(Luminance).ToArray();
-            var neighbours = Neighbours(positions, tetrahedralize);
             for (int i = 0; i < positions.Length; i++)
             {
                 var around = neighbours[i].Select(n => luminance[n]).OrderBy(value => value).ToList();
@@ -228,24 +229,16 @@ namespace SashaRX.MeshLab
             return neighbours;
         }
 
-        // Which group and probe of the open scene each finding is: the nearest group probe within `MatchDistance`. A group edited
-        // after the bake (a group rebuilt, probes moved) no longer sits exactly on the baked positions; `shift` says by how much.
+        // How far from a finding its group's probe may stand (MapToGroupsSteps).
         public const float MatchDistance = .05f;
-
-        public static void MapToGroups(List<Finding> findings)
-        {
-            using (var steps = MapToGroupsSteps(findings))
-                while (steps.MoveNext())
-                {
-                    // Every step at once: the caller waits for the whole match.
-                }
-        }
 
         // Findings matched in one step, the rest wait for the next: a tab's job stays well inside its step budget.
         const int MatchedPerStep = 4096;
 
         /// <summary>
-        /// <see cref="MapToGroups"/> in steps, for a tab's <c>UiJob.InSlices</c>: a group's probes read per step, then the
+        /// Which group and probe of the open scene each finding is: the nearest group probe within <see cref="MatchDistance"/>.
+        /// A group edited after the bake (a group rebuilt, probes moved) no longer sits exactly on the baked positions;
+        /// <c>shift</c> says by how much. In steps, for a tab's <c>UiJob.InSlices</c>: a group's probes read per step, then the
         /// findings matched a batch per step. Main thread (the groups are scene objects).
         /// </summary>
         internal static IEnumerator<float> MapToGroupsSteps(List<Finding> findings)

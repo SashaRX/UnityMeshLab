@@ -34,6 +34,8 @@ namespace SashaRX.MeshLab.Tests
                 "what is overhead", "the sun's shadow", "the kinds of places", "probes where the light changes", "measuring the light at the player's places", "laying the shell over the level", "checking where the player stands", "adding probes where the error is worst, round 1", "taking out the probes no place needs, round 1", "links between the probes" };
             AssertRising(rooms, false);
             AssertRising(open, true);
+            // The structure's placement reads the places alone, at the point of the run where the rounds measure their light.
+            Assert.AreEqual(ProbeRun.StageShare("measuring the light at the player's places", true), ProbeRun.StageShare(ProbeOutdoorOptimizer.PlacesStage, true));
             Assert.AreEqual(0f, ProbeRun.StageShare(null, false));
         }
 

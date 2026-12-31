@@ -363,6 +363,48 @@ namespace SashaRX.MeshLab.Tests
             StringAssert.Contains("Exclude wins", error.Message);
         }
 
+        // A run asks its rooms by their keys, read once: every object is under the room the rules find without them, whether the
+        // room is named, is an area's object, or is an object of an area that only groups named rooms.
+        [Test]
+        public void RulesWithTheScenesKeysFindTheSameRooms()
+        {
+            var root = Track(new GameObject("Building_AreaTest")).transform;
+            Transform Child(string name, Transform parent)
+            {
+                var child = new GameObject(name).transform;
+                child.SetParent(parent, false);
+                return child;
+            }
+            var hall = Child("Hall_AreaTest", root);
+            var chair = Child("Chair", Child("Props", hall));
+            var floor = Child("Floor_AreaTest", root);
+            var named = Child("Area_AreaTest", floor);
+            var shelf = Child("Shelf", named);
+            var yard = Child("Area_Yard_AreaTest", Child("OutdoorArea", root));
+            var areas = new ProbeAreaScope();
+            areas.Rooms.Add(hall);
+            areas.Rooms.Add(floor);
+            var rules = new ProbeSceneRules().WithAreas(areas);
+            var keyed = rules.ForScene(root.gameObject.scene);
+
+            foreach (var transform in root.GetComponentsInChildren<Transform>(true))
+            {
+                Assert.AreEqual(rules.IsZone(transform), keyed.IsZone(transform), transform.name);
+                Assert.AreSame(rules.ZoneRootOf(transform), keyed.ZoneRootOf(transform), transform.name);
+            }
+            Assert.AreSame(hall, keyed.ZoneRootOf(chair));
+            Assert.AreSame(named, keyed.ZoneRootOf(shelf));
+            Assert.IsFalse(keyed.IsZone(floor), "it holds a named room");
+            Assert.IsFalse(keyed.IsZone(yard), "open ground");
+            // Known once, not looked for again: what an object is asked costs nothing of what stands under the room.
+            var later = Child("Area_Later_AreaTest", hall);
+            Assert.AreSame(hall, keyed.ZoneRootOf(chair));
+            // The scene read again, by rules that have the keys of a read before: the rooms it has now.
+            var again = keyed.ForScene(root.gameObject.scene);
+            Assert.IsTrue(again.IsZone(later));
+            Assert.IsFalse(again.IsZone(hall), "it holds a named room now");
+        }
+
         // Probes of the active groups on an earlier one are copies; Remove takes them out, Undo puts them back.
         [Test]
         public void DuplicateProbesOfTheGroupsAreFoundAndTakenOut()
@@ -414,6 +456,18 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(4, kept.Count, "The ground and the terrace stay");
             Assert.IsTrue(kept.All(triangle => triangle.Bounds.max.y < 10f));
             Assert.AreEqual(6, ProbeNavMeshCapture.KeepGround(triangles, .1f, out _, 0f).Count, "No height limit: the top stays");
+        }
+
+        // A piece its area drops is not asked for its height: dropped once by either rule, and with no share of the ground asked
+        // for (0) the height alone drops it.
+        [Test]
+        public void ASmallNavMeshPieceIsDroppedOnceWhateverItsHeight()
+        {
+            var triangles = Square(Vector3.zero, 40f).Concat(Square(new Vector3(0f, 20f, 0f), 2f)).Concat(Square(new Vector3(42f, 1f, 0f), 2f)).ToList();
+            Assert.AreEqual(2, ProbeNavMeshCapture.KeepGround(triangles, .1f, out int dropped, 6f).Count, "The ground alone");
+            Assert.AreEqual(2, dropped, "The box's top 20 m up and the step beside the ground");
+            Assert.AreEqual(4, ProbeNavMeshCapture.KeepGround(triangles, 0f, out dropped, 6f).Count, "The step stays, however small");
+            Assert.AreEqual(1, dropped, "The top is dropped by its height");
         }
 
         // An area that reads the rooms from the scene's structure says so, and the flag and the Volume kind are kept.

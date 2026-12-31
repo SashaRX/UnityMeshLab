@@ -23,10 +23,9 @@ namespace SashaRX.MeshLab.Tests
             var (model, space, leaf) = TwoOpenings();
             Assert.That(space.Portals, Has.Count.EqualTo(1));
             Assert.That(space.ShellPortals, Has.Count.EqualTo(2));
-            var report = new ProbeLayoutReport();
-            var barrier = ((ProbeSourceFilter)Call(typeof(ProbeLayout), "Barrier", space, model.Sources, report, new ProbeLayoutSettings())).Accepts;
+            var barrier = ProbeLayout.BarrierOf(space, model.Sources, new ProbeLayoutSettings(), out var doorLeaves).Accepts;
             Assert.That(barrier(leaf), Is.True, "The other doorway does not open this leaf.");
-            CollectionAssert.Contains(report.DoorLeaves, "ClosedLeaf");
+            CollectionAssert.Contains(doorLeaves, "ClosedLeaf");
         }
 
         // Level_Plan 2026-12-22: a hill, the asphalt, curbs and benches were taken as door leaves, so walls for the light,
@@ -40,12 +39,11 @@ namespace SashaRX.MeshLab.Tests
             int bench = model.Source("A", false, "Bench", 1.5f, .5f);
             model.Box(new Vector3(2.5f, 0, 4.6f), new Vector3(2.9f, .5f, 6.1f), bench);
             var (_, space, leaf) = TwoOpenings(model);
-            var report = new ProbeLayoutReport();
-            var barrier = ((ProbeSourceFilter)Call(typeof(ProbeLayout), "Barrier", space, model.Sources, report, new ProbeLayoutSettings())).Accepts;
+            var barrier = ProbeLayout.BarrierOf(space, model.Sources, new ProbeLayoutSettings(), out var doorLeaves).Accepts;
             Assert.That(barrier(leaf), Is.True, "The leaf across the closed opening still closes it.");
             Assert.That(barrier(ground), Is.False, "The ground under the opening is no leaf.");
             Assert.That(barrier(bench), Is.False, "A bench beside the opening is no leaf.");
-            CollectionAssert.AreEquivalent(new[] { "ClosedLeaf" }, report.DoorLeaves);
+            CollectionAssert.AreEquivalent(new[] { "ClosedLeaf" }, doorLeaves);
         }
 
         [Test]
@@ -140,6 +138,7 @@ namespace SashaRX.MeshLab.Tests
             var probes = new List<ProbeCandidate>();
             var report = Refine(space, probes, new ProbeLayoutSettings { Iterations = 1, MaxAdded = 1, UseHeights = new[] { 1.5f }, UseSpacing = 1f });
             Assert.That(report.AddedCoverage, Is.EqualTo(1), "A use point of A must be repaired even over a B cell.");
+            Assert.That(report.Iterations, Is.EqualTo(1), "The rounds made, also when none ended the checks early.");
             Assert.That(probes, Has.Count.EqualTo(1));
             Assert.That(probes[0].zone, Is.EqualTo("A"));
         }
@@ -164,6 +163,49 @@ namespace SashaRX.MeshLab.Tests
             var triangles = Enumerable.Range(0, 14).Select(y => new ProbeTriangle(new Vector3(.2f, y, .2f), new Vector3(1.8f, y, .2f), new Vector3(.2f, y, 1.8f), Vector3.up, 0, true)).ToArray();
             var baseline = RasterWithSlabs(grid, triangles, 1);
             foreach (int slabs in new[] { 2, 3, 4, 8, 13 }) CollectionAssert.AreEqual(baseline, RasterWithSlabs(grid, triangles, slabs), $"slabs={slabs}");
+        }
+
+        // Only the cells a triangle's plane can pass are tested; the cells marked are those the box test takes over the whole
+        // grid: on slanted, upright and level triangles, on slivers, far from the origin and in a turned grid.
+        [TestCase(0f, 0f)]
+        [TestCase(0f, 900f)]
+        [TestCase(31f, 0f)]
+        public void RasterizationMarksWhatTheBoxTestTakesOverTheWholeGrid(float turned, float away)
+        {
+            var random = new System.Random(487);
+            float At(float size) => (float)(random.NextDouble() * 1.2 - .1) * size;
+            Vector3 Corner() => new Vector3(At(4f) + away, At(3f), At(3.5f) - away);
+            var rotation = Quaternion.Euler(0f, turned, 0f);
+            var bounds = new Bounds(new Vector3(2f + away, 1.5f, 1.75f - away), new Vector3(4f, 3f, 3.5f));
+            int marked = 0;
+            for (int i = 0; i < 90; i++)
+            {
+                Vector3 a = Corner(), b = Corner(), c = Corner();
+                switch (i % 6)
+                {
+                    case 1: c = a + (b - a) * .4f + Vector3.up * .002f; break;
+                    case 2: c = Vector3.Lerp(a, b, .3f); break;
+                    case 3: b.y = c.y = a.y; break;
+                    case 4: b.x = a.x; c.x = a.x; break;
+                    case 5: b.y = a.y; b.z = a.z; break;
+                }
+                var triangle = new ProbeTriangle(rotation * a, rotation * b, rotation * c, Vector3.up, 0, true);
+                var grid = new ProbeVoxelGrid(bounds, rotation, .1f, 1000000);
+                var mask = new byte[grid.Count];
+                ProbeVoxelizer.RasterizeMask(grid, new[] { triangle }, mask, CancellationToken.None);
+
+                Vector3 la = grid.ToLocal(triangle.a), lb = grid.ToLocal(triangle.b), lc = grid.ToLocal(triangle.c);
+                for (int cell = 0; cell < grid.Count; cell++)
+                {
+                    grid.Coordinates(cell, out int x, out int y, out int z);
+                    bool touched = ProbeVoxelizer.TriangleOverlapsBox(grid.LocalCenter(x, y, z), .05f + 1e-4f, la, lb, lc);
+                    if (touched != (mask[cell] != 0))
+                        Assert.Fail($"triangle {i}, cell {x} {y} {z}: the box test says {touched}");
+                    if (touched)
+                        marked++;
+                }
+            }
+            Assert.Greater(marked, 10000, "the fixture has to cross the grid");
         }
 
         [Test]
@@ -231,7 +273,11 @@ namespace SashaRX.MeshLab.Tests
         private static ProbeLayoutReport Refine(ProbeSpaceAnalysis space, List<ProbeCandidate> probes, ProbeLayoutSettings settings)
         {
             var report = new ProbeLayoutReport();
-            foreach (string _ in ProbeAssembly.RefineRoom("A", space, EmptyGeometry(), Array.Empty<ProbeGeometrySource>(), probes, new ProbeCandidateSettings(), settings, Lightmapping.Tetrahedralize, report)) { }
+            var room = ProbeLayout.ReadRoom(space, EmptyGeometry(), Array.Empty<ProbeGeometrySource>(), settings);
+            foreach (string _ in ProbeAssembly.RefineRoom("A", room, probes, new ProbeCandidateSettings(), Lightmapping.Tetrahedralize, report))
+            {
+                // The steps do the work as they are enumerated.
+            }
             return report;
         }
 

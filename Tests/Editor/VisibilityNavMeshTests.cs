@@ -377,26 +377,34 @@ namespace SashaRX.MeshLab.Tests
             var target = Quad(scene, "Existing owner", Origin + Vector3.up, .4f);
             var baked = Bake(Origin, owner: target);
             var region = new Bounds(Origin + Vector3.right * 120f, Vector3.one * 20f);
+            Floor(scene, region.center);
+            Physics.SyncTransforms();
+            // What the tests before this one left kept is no data of this build's.
+            ProbeNavMeshBuild.ForgetKept();
             var before = Triangles(NavMesh.CalculateTriangulation());
             var ids = DataIds();
-            var temporary = BuildData(region.center, 12f, region);
             int calls = 0;
             var injected = new InvalidOperationException("Injected triangulation failure");
 
-            var thrown = Assert.Throws<InvalidOperationException>(() => ProbeNavMeshCapture.CaptureBuiltData(temporary, region, bounds =>
+            using (var build = new ProbeNavMeshBuild(scene, region, Rules().ForScene(scene), Agent(), null, null, inSteps: false))
             {
-                if (++calls == failAtCapture)
+                build.Triangulate = () =>
                 {
-                    if (calls == 2)
-                        Assert.IsNotEmpty(ProbeNavMeshCapture.Capture(bounds), "The temporary data must really be registered before the injected failure.");
-                    throw injected;
-                }
-                return ProbeNavMeshCapture.Capture(bounds);
-            }));
+                    if (++calls == failAtCapture)
+                    {
+                        if (calls == 2)
+                            Assert.IsNotEmpty(ProbeNavMeshCapture.Capture(region), "The temporary data must really be registered before the injected failure.");
+                        throw injected;
+                    }
+                    return ProbeNavMeshCapture.Triangulate();
+                };
+                Assert.AreSame(injected, Assert.Throws<InvalidOperationException>(() => ProbeHierarchyWalk.Drain(build.Run(null))));
+                Assert.IsFalse(build.Built);
+            }
 
-            Assert.AreSame(injected, thrown);
             Assert.AreEqual(failAtCapture, calls);
-            Assert.IsTrue(temporary == null, "Ownership includes destruction if capture fails before or after registration.");
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive, "Ownership includes destruction if the read fails before or after registration.");
+            Assert.AreEqual(0, ProbeNavMeshBuild.Kept, "The data of a build that failed is not kept for the next one.");
             AssertUnchanged(before, ids, baked);
         }
 

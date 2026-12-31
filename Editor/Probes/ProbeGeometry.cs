@@ -131,6 +131,14 @@ namespace SashaRX.MeshLab
             }
         }
 
+        // Makes what the first queries would make, the managed tree and the filter's tables: for a loop on many threads, which
+        // would each wait for the tree or make tables of their own. Up goes to the tree, aslant to the plugin where it is loaded.
+        internal void Ready(ProbeSourceFilter filter = null)
+        {
+            Ray(Vector3.zero, Vector3.up, 1f, out _, filter);
+            Ray(Vector3.zero, Vector3.one.normalized, 1f, out _, filter);
+        }
+
         /// <summary>Whether the queries run in the meshlab-rays plugin.</summary>
         internal bool Native => _rays != null;
 
@@ -184,6 +192,16 @@ namespace SashaRX.MeshLab
             }
         }
 
+        // The same verdict where it is known already: never worked out here, nor waited for while another thread is at it.
+        internal bool ClosedSourceKnown(int source, out bool closed)
+        {
+            closed = false;
+            if (!Monitor.TryEnter(_closedSources))
+                return false;
+            try { return _closedSources.TryGetValue(source, out closed); }
+            finally { Monitor.Exit(_closedSources); }
+        }
+
         private bool CheckClosedSource(int source)
         {
             var tree = Tree;
@@ -209,30 +227,19 @@ namespace SashaRX.MeshLab
             }
             if (faces.Count == 0)
                 return false;
-            var parent = Enumerable.Range(0, faces.Count).ToArray();
-            int Component(int face)
-            {
-                while (parent[face] != face)
-                {
-                    parent[face] = parent[parent[face]];
-                    face = parent[face];
-                }
-                return face;
-            }
+            var parts = new DisjointSet(faces.Count);
             foreach (var edge in edges)
             {
                 if (!edges.TryGetValue((edge.Key.to, edge.Key.from), out int reverse))
                     return false;
-                int one = Component(edge.Value), other = Component(reverse);
-                if (one != other)
-                    parent[other] = one;
+                parts.Union(edge.Value, reverse);
             }
             var seen = new bool[faces.Count];
             var origins = new Vector3[faces.Count];
             var volumes = new double[faces.Count];
             for (int face = 0; face < faces.Count; face++)
             {
-                int component = Component(face);
+                int component = parts.Find(face);
                 int at = faces[face] * 3;
                 var a = vertices[indices[at]];
                 var b = vertices[indices[at + 1]];

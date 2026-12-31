@@ -242,6 +242,34 @@ namespace SashaRX.MeshLab.Tests
                     Assert.That((merged[a].at - merged[b].at).magnitude, Is.GreaterThanOrEqualTo(.6f));
         }
 
+        // A dragged threshold judges every edge again: the walls and the floor are asked only about a gap that would be kept, and
+        // what is kept is what asking them of every edge first, then comparing each gap with all kept before it, gives.
+        [Test]
+        public void TheWallsAreAskedOnlyAboutTheGapsThatWouldBeKept()
+        {
+            var positions = Lattice();
+            var measurement = Measure(positions, positions.Select(position => Lit(position.x < 2f ? .05f : 1f)).ToArray());
+            bool Blocked(Vector3 from, Vector3 to) => (from.z + to.z) * .5f > 3f;
+            bool Reached(Vector3 at) => at.y < 3f;
+            // Half a gap's least length is the distance gaps are merged at: 1 cm merges none of these.
+            var edges = ProbeBakedPrediction.Gaps(measurement, .02f, null).Where(gap => gap.length >= 1.2f).ToList();
+            var expected = new List<ProbeBakedPrediction.Gap>();
+            foreach (var gap in edges.Where(gap => Reached(gap.at) && !Blocked(positions[gap.from], positions[gap.to])))
+                if (expected.All(other => (other.at - gap.at).sqrMagnitude >= .6f * .6f))
+                    expected.Add(gap);
+            int asked = 0;
+
+            var gaps = ProbeBakedPrediction.Gaps(measurement, 1.2f, (from, to) =>
+            {
+                asked++;
+                return Blocked(from, to);
+            }, reached: Reached);
+
+            Assert.That(expected, Is.Not.Empty);
+            CollectionAssert.AreEqual(expected.Select(gap => (gap.from, gap.to)), gaps.Select(gap => (gap.from, gap.to)));
+            Assert.That(asked, Is.LessThan(edges.Count(gap => Reached(gap.at))), "an edge beside a kept gap needs no ray");
+        }
+
         [Test]
         public void AnUnidentifiedShadowmaskChangeIsNotAttributedToTheSun()
         {
@@ -535,9 +563,39 @@ namespace SashaRX.MeshLab.Tests
             }
 
             Assert.That(last, Is.EqualTo(1f));
-            // The light, the neighbours, then a step per colour of probes: a job gives the frame back between them.
-            Assert.That(count, Is.EqualTo(ProbeBakedPrediction.Colours(whole.neighbours).Count + 2));
+            // The light, the neighbours, then a step per colour of probes and those its worker is waited for in: a job gives the
+            // frame back between them.
+            Assert.That(count, Is.GreaterThanOrEqualTo(ProbeBakedPrediction.Colours(whole.neighbours).Count + 2));
             CollectionAssert.AreEqual(whole.probes.Select(probe => probe.error).ToList(), measuring.Result.probes.Select(probe => probe.error).ToList());
+        }
+
+        // The tab has the whole set joined for the dark probes: who neighbours whom is not asked of Unity again.
+        [Test]
+        public void NeighboursKnownBeforeSpareTheSecondTetrahedralizationOfTheWholeSet()
+        {
+            var positions = Lattice();
+            var baked = positions.Select(position => Lit(.5f + .2f * position.x)).ToArray();
+            var whole = ProbeBakedPrediction.Measure(positions, baked, null, null, Lightmapping.Tetrahedralize);
+            var joined = new List<int>();
+            void Counted(Vector3[] points, out int[] indices, out Vector3[] output)
+            {
+                joined.Add(points.Length);
+                Lightmapping.Tetrahedralize(points, out indices, out output);
+            }
+
+            var measuring = new ProbeBakedPrediction.Measuring(positions, baked, null, null, Counted, neighbours: whole.neighbours);
+            using (var steps = measuring.Steps())
+                while (steps.MoveNext())
+                {
+                    // Every step of the job, one after the other.
+                }
+
+            Assert.That(joined.Count, Is.EqualTo(ProbeBakedPrediction.Colours(whole.neighbours).Count));
+            Assert.That(joined, Has.No.Member(positions.Length));
+            CollectionAssert.AreEqual(whole.probes.Select(probe => probe.error).ToList(), measuring.Result.probes.Select(probe => probe.error).ToList());
+            var dark = positions.Select((position, i) => Lit(i == 62 ? 0f : 1f)).ToArray();
+            CollectionAssert.AreEqual(BakedProbeCheck.Run(positions, dark, Lightmapping.Tetrahedralize).Select(finding => (finding.index, finding.neighbours)),
+                BakedProbeCheck.Judge(BakedProbeCheck.Measure(positions, dark, whole.neighbours)).Select(finding => (finding.index, finding.neighbours)));
         }
 
         [Test]

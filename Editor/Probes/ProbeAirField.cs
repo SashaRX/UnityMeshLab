@@ -1,12 +1,13 @@
 // ProbeAirField.cs — the open ground's free air in cells, each with the light it stands in, read in layers over the floors and
 // joined into volumes of one light: what the structure placement reads its sites from (ProbeStructurePlacement,
 // Documentation~/Dev/Probes/PLACEMENT_AUDIT.md 4.7). A layer is a slice of the air at one height over the ground (the layers
-// follow the floors), a volume a body of air in the sun, in the sun's shadow, under cover or in a room, with a size and a box.
+// follow the floors), a volume a body of air in the sun, in the sun's shadow, under cover or in a room, with a size.
 // The cells stand on every Stride-th column of the surface each way. Pure data: built on a worker.
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -28,8 +29,6 @@ namespace SashaRX.MeshLab
         public float LayerStep = .5f;
         // The air is read up to this far over a floor.
         public float Height = 3f;
-        // How far a ray looks for what hides the sky.
-        public float SkyReach = 30f;
         // A volume under this many cubic metres is a speck: counted apart in the notes, no site of its own.
         public float MinVolume = 4f;
     }
@@ -40,8 +39,6 @@ namespace SashaRX.MeshLab
         public int span;
         public byte layer;
         public ProbeAirLight light;
-        // The share of the sky seen from the place (its first layer), 0..255.
-        public byte sky;
         public int volume;
     }
 
@@ -49,8 +46,6 @@ namespace SashaRX.MeshLab
     {
         public ProbeAirLight light;
         public int cells;
-        public Vector3 min, max;
-        public byte lowest, highest;
     }
 
     internal sealed class ProbeAirField
@@ -81,12 +76,6 @@ namespace SashaRX.MeshLab
 
         public float LayerHeight(int layer) => FirstLayer + layer * Settings.LayerStep;
 
-        // The sky's directions: straight up and four aslant.
-        private static readonly Vector3[] Sky =
-        {
-            Vector3.up, new Vector3(1f, 1f, 0f).normalized, new Vector3(-1f, 1f, 0f).normalized, new Vector3(0f, 1f, 1f).normalized, new Vector3(0f, 1f, -1f).normalized,
-        };
-
         // What a cell's light is read with.
         private sealed class Reading
         {
@@ -107,12 +96,10 @@ namespace SashaRX.MeshLab
             var field = new ProbeAirField { Settings = air, Surface = surface, Stride = stride, FirstLayer = settings.LowHeight, Casts = casts };
             var columnOf = surface.ColumnOfSpans();
             field._columnOf = columnOf;
-            var cells = new List<ProbeAirCell>();
-            var centers = new List<Vector3>();
-            var first = new int[surface.Spans.Length + 1];
             bool sunny = settings.SunDirection.sqrMagnitude >= 1e-6f;
             var reading = new Reading { geometry = geometry, casts = casts, settings = settings, air = air, sunny = sunny, toSun = sunny ? settings.SunDirection.normalized : Vector3.up };
-            int layers = 0;
+            // The places read, in the surface's order.
+            var places = new List<int>();
             // The air a cell of the grid holds already, floor to ceiling: its own column's first (spans go column by column,
             // the cell's own column first in its row), then a place whose air no place of the cell read before shares, so a
             // walkway narrower than a cell and the ground under a thin platform keep their air (Codex P2s on PR 969).
@@ -121,19 +108,13 @@ namespace SashaRX.MeshLab
             {
                 if ((span & 0x3FF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                first[span] = cells.Count;
                 var place = surface.Spans[span];
-                int column = columnOf[span];
                 // A place whose first layer does not fit under its ceiling holds no air: it takes no floor of its cell.
-                if (!place.reachable || place.floor + field.LayerHeight(0) > place.ceiling - .1f
-                    || !Represents(surface, stride, column, place, settings.LevelGap, taken))
-                    continue;
-                layers = Mathf.Max(layers, field.ReadColumn(place, surface.ColumnCenter(column), span, reading, cells, centers));
+                if (place.reachable && place.floor + field.LayerHeight(0) <= place.ceiling - .1f
+                    && Represents(surface, stride, columnOf[span], place, settings.LevelGap, taken))
+                    places.Add(span);
             }
-            first[surface.Spans.Length] = cells.Count;
-            field.Cells = cells.ToArray();
-            field.Centers = centers.ToArray();
-            field.First = first;
+            int layers = field.ReadPlaces(places, reading, cancel);
             field.Layers = new List<int>[layers];
             for (int layer = 0; layer < layers; layer++)
                 field.Layers[layer] = new List<int>();
@@ -144,25 +125,48 @@ namespace SashaRX.MeshLab
             return field;
         }
 
+        // The cells over each of the places, read on every core (a place's light hangs on no other's) and joined in the places'
+        // order; the number of layers of the tallest.
+        private int ReadPlaces(List<int> places, Reading reading, CancellationToken cancel)
+        {
+            var read = new (List<ProbeAirCell> cells, List<Vector3> centers)[places.Count];
+            reading.geometry?.Ready(reading.casts);
+            Parallel.For(0, places.Count, new ParallelOptions { CancellationToken = cancel }, i =>
+            {
+                var column = (cells: new List<ProbeAirCell>(), centers: new List<Vector3>());
+                ReadColumn(Surface.Spans[places[i]], Surface.ColumnCenter(_columnOf[places[i]]), places[i], reading, column.cells, column.centers);
+                read[i] = column;
+            });
+            First = new int[Surface.Spans.Length + 1];
+            int layers = 0;
+            for (int i = 0; i < places.Count; i++)
+            {
+                First[places[i] + 1] = read[i].cells.Count;
+                layers = Mathf.Max(layers, read[i].cells.Count);
+            }
+            for (int span = 0; span < Surface.Spans.Length; span++)
+                First[span + 1] += First[span];
+            Cells = read.SelectMany(column => column.cells).ToArray();
+            Centers = read.SelectMany(column => column.centers).ToArray();
+            return layers;
+        }
+
         // A place's cells, layer over layer from its floor up to Height or under its ceiling, until something stands between
-        // a layer and the one under it; the number of layers read.
-        private int ReadColumn(ProbeOutdoorSpan place, Vector3 at, int span, Reading reading, List<ProbeAirCell> cells, List<Vector3> centers)
+        // a layer and the one under it.
+        private void ReadColumn(ProbeOutdoorSpan place, Vector3 at, int span, Reading reading, List<ProbeAirCell> cells, List<Vector3> centers)
         {
             var air = reading.air;
             float top = Mathf.Min(place.ceiling - .1f, place.floor + air.Height);
-            byte sky = SkyOf(place, at, reading);
-            int layer = 0;
-            for (; layer < 64; layer++)
+            for (int layer = 0; layer < 64; layer++)
             {
                 at.y = place.floor + LayerHeight(layer);
                 if (at.y > top)
                     break;
                 if (layer > 0 && reading.geometry != null && reading.geometry.Ray(new Vector3(at.x, at.y - air.LayerStep, at.z), Vector3.up, air.LayerStep, out _))
                     break;
-                cells.Add(new ProbeAirCell { span = span, layer = (byte)layer, light = LightAt(place, at, reading), sky = sky, volume = -1 });
+                cells.Add(new ProbeAirCell { span = span, layer = (byte)layer, light = LightAt(place, at, reading), volume = -1 });
                 centers.Add(at);
             }
-            return layer;
         }
 
         // Whether a place reads air for its cell of the grid: no place of the cell read yet shares its air, floor to ceiling,
@@ -182,15 +186,6 @@ namespace SashaRX.MeshLab
                 return false;
             airs.Add((place.floor, place.ceiling));
             return true;
-        }
-
-        private static byte SkyOf(ProbeOutdoorSpan place, Vector3 at, Reading reading)
-        {
-            if (reading.geometry == null)
-                return (byte)(place.covered || place.interior ? 0 : 255);
-            at.y = place.floor + reading.settings.LowHeight;
-            int open = Sky.Count(direction => !reading.geometry.Ray(at, direction, reading.air.SkyReach, out _));
-            return (byte)(open * 255 / Sky.Length);
         }
 
         private static ProbeAirLight LightAt(ProbeOutdoorSpan place, Vector3 at, Reading reading)
@@ -284,18 +279,29 @@ namespace SashaRX.MeshLab
         // same light stands with nothing between.
         private void Join(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
+            // The rays between the cells on every core, each cell writing its own; the cells are joined after them, one by one.
+            var walls = new byte[Cells.Length];
+            var next = new (int alongX, int alongZ)[Cells.Length];
+            geometry?.Ready();
+            Parallel.For(0, Cells.Length, new ParallelOptions { CancellationToken = cancel }, i =>
+            {
+                bool wallX = Across(geometry, i, Neighbour(i, 1, 0, settings.LevelGap), out int alongX);
+                bool wallZ = Across(geometry, i, Neighbour(i, 0, 1, settings.LevelGap), out int alongZ);
+                walls[i] = (byte)((wallX ? 1 : 0) | (wallZ ? 2 : 0));
+                next[i] = (alongX, alongZ);
+            });
+            _walls = walls;
             var sets = new DisjointSet(Cells.Length);
-            _walls = new byte[Cells.Length];
             for (int i = 0; i < Cells.Length; i++)
             {
                 if ((i & 0xFFF) == 0)
                     cancel.ThrowIfCancellationRequested();
                 if (i + 1 < First[Cells[i].span + 1] && Cells[i + 1].light == Cells[i].light)
                     sets.Union(i, i + 1);
-                if (!Across(geometry, sets, i, Neighbour(i, 1, 0, settings.LevelGap)))
-                    _walls[i] |= 1;
-                if (!Across(geometry, sets, i, Neighbour(i, 0, 1, settings.LevelGap)))
-                    _walls[i] |= 2;
+                if (next[i].alongX >= 0)
+                    sets.Union(i, next[i].alongX);
+                if (next[i].alongZ >= 0)
+                    sets.Union(i, next[i].alongZ);
             }
             var index = new Dictionary<int, int>();
             for (int i = 0; i < Cells.Length; i++)
@@ -305,14 +311,10 @@ namespace SashaRX.MeshLab
                 {
                     volume = Volumes.Count;
                     index.Add(root, volume);
-                    Volumes.Add(new ProbeAirVolume { light = Cells[i].light, min = Centers[i], max = Centers[i], lowest = Cells[i].layer, highest = Cells[i].layer });
+                    Volumes.Add(new ProbeAirVolume { light = Cells[i].light });
                 }
                 var body = Volumes[volume];
                 body.cells++;
-                body.min = Vector3.Min(body.min, Centers[i]);
-                body.max = Vector3.Max(body.max, Centers[i]);
-                body.lowest = (byte)Mathf.Min(body.lowest, Cells[i].layer);
-                body.highest = (byte)Mathf.Max(body.highest, Cells[i].layer);
                 Volumes[volume] = body;
                 Cells[i].volume = volume;
             }
@@ -327,15 +329,17 @@ namespace SashaRX.MeshLab
             return geometry == null || distance < 1e-4f || !geometry.Ray(from, to / distance, distance, out _);
         }
 
-        // Joins a cell to the next of its light where nothing stands between; false where such a next cell stands behind something.
-        private bool Across(ProbeGeometryIndex geometry, DisjointSet sets, int cell, int other)
+        // Whether the next cell (-1: none) is of this one's light and stands behind something; joined: that cell where nothing
+        // stands between, else -1.
+        private bool Across(ProbeGeometryIndex geometry, int cell, int other, out int joined)
         {
+            joined = -1;
             if (other < 0 || Cells[other].light != Cells[cell].light)
-                return true;
-            if (!Open(geometry, cell, other))
                 return false;
-            sets.Union(cell, other);
-            return true;
+            if (!Open(geometry, cell, other))
+                return true;
+            joined = other;
+            return false;
         }
 
         // Whether something stands between two cells next to one another in the grid, as Join found it (a wall between two

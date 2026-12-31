@@ -144,7 +144,7 @@ namespace SashaRX.MeshLab
         public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "..", ProjectFolder));
 
         // What is this computer's own; until 1.2.633 the areas themselves were kept here.
-        public static string LocalFolder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeAreas"));
+        public static string LocalFolder => ProjectFolders.Library("ProbeAreas");
 
         // The rooms the structure reads and the rules do not name (a stall, a garage, a cafe) are calculated as rooms by default:
         // with no Rooms area reading the structure yet, one is added, once. An area already there is left as it is, on or off,

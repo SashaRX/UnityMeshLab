@@ -118,17 +118,17 @@ namespace SashaRX.MeshLab
             ProbeLayout.Tetrahedralizer tetrahedralize, Action<int, int> progress = null, int sunOcclusionChannel = -1)
         {
             var measuring = new Measuring(positions, baked, occlusion, dark, tetrahedralize, sunOcclusionChannel);
-            var steps = measuring.Steps(progress);
-            while (steps.MoveNext())
-            {
-                // Every step at once: the caller waits for the whole measurement.
-            }
+            using (var steps = measuring.Steps(progress, onWorker: false))
+                while (steps.MoveNext())
+                {
+                    // Every step at once: the caller waits for the whole measurement.
+                }
             return measuring.Result;
         }
 
         // The same measurement in steps, for a caller that must not hold the editor (a tab's UiJob.InSlices): the probes' light
-        // and who neighbours whom first, then a colour of probes taken out per step, each one tetrahedralization of the rest.
-        // Main thread (the tetrahedra are an editor call); Result is there once the steps are over.
+        // and who neighbours whom first, then a colour of probes taken out at a time: one tetrahedralization of the rest, an editor
+        // call on the main thread, and the search of it on a worker. Result is there once the steps are over.
         internal sealed class Measuring
         {
             readonly Vector3[] positions;
@@ -137,10 +137,19 @@ namespace SashaRX.MeshLab
             readonly ISet<int> dark;
             readonly ProbeLayout.Tetrahedralizer tetrahedralize;
             readonly int sunOcclusionChannel;
+            List<int>[] neighbours;
+            List<List<int>> batches;
 
+            // How many probes' light is read in a step (SphericalHarmonicsL2.Evaluate is an editor call, 32 directions a probe).
+            const int LitPerStep = 256;
+
+            // neighbours: who neighbours whom where the caller knows it (BakedProbeCheck.Neighbours of the same positions, on a
+            // worker); null: found in the steps, by a tetrahedralization of the whole set more.
             internal Measuring(Vector3[] positions, SphericalHarmonicsL2[] baked, Vector4[] occlusion, ISet<int> dark,
-                ProbeLayout.Tetrahedralizer tetrahedralize, int sunOcclusionChannel = -1)
+                ProbeLayout.Tetrahedralizer tetrahedralize, int sunOcclusionChannel = -1, List<int>[] neighbours = null)
             {
+                this.neighbours = neighbours;
+                batches = neighbours != null ? Colours(neighbours) : null;
                 this.positions = positions;
                 this.baked = baked;
                 this.occlusion = occlusion;
@@ -152,7 +161,8 @@ namespace SashaRX.MeshLab
             internal Measurement Result { get; private set; }
 
             // Each step yields the share of the measurement done; `progress` is told every batch (index, count) before it.
-            internal IEnumerator<float> Steps(Action<int, int> progress = null)
+            // onWorker: false for a caller that waits for the whole of it and gives no frame back between the steps.
+            internal IEnumerator<float> Steps(Action<int, int> progress = null, bool onWorker = true)
             {
                 var measurement = new Measurement
                 {
@@ -169,22 +179,46 @@ namespace SashaRX.MeshLab
                     baked[i].Evaluate(Directions, colors);
                     measurement.radiance[i] = colors.Select(Luminance).ToArray();
                     measurement.colour[i] = MeanColour(colors);
+                    measurement.probes.Add(new Probe { index = i, position = positions[i], light = Mean(measurement.radiance[i]) });
+                    if (i % LitPerStep == LitPerStep - 1)
+                        yield return 0f;
                 }
                 yield return 0f;
-                measurement.neighbours = BakedProbeCheck.Neighbours(positions, tetrahedralize);
-                for (int i = 0; i < count; i++)
-                    measurement.probes.Add(new Probe { index = i, position = positions[i], light = Mean(measurement.radiance[i]) });
-                var batches = Colours(measurement.neighbours);
+                neighbours ??= BakedProbeCheck.Neighbours(positions, Joined);
+                batches ??= Colours(neighbours);
+                measurement.neighbours = neighbours;
                 yield return 0f;
                 for (int b = 0; b < batches.Count; b++)
                 {
                     progress?.Invoke(b, batches.Count);
-                    var located = Locate(positions, batches[b], measurement.neighbours, tetrahedralize);
-                    foreach (var (i, vertices, weights) in located)
-                        Score(measurement, measurement.probes[i], vertices, weights, dark);
+                    var locating = Locating(positions, batches[b], neighbours, Joined);
+                    if (onWorker)
+                    {
+                        using var wait = UiJob.Wait("Measuring the probes taken out", _ => Scored(measurement, locating), measured => measurement = measured, (float)b / batches.Count);
+                        while (wait.MoveNext())
+                            yield return wait.Current;
+                    }
+                    else
+                        Scored(measurement, locating);
                     yield return (b + 1f) / batches.Count;
                 }
                 Result = measurement;
+            }
+
+            // Unity's own call over all the probes but a few: said to the job as what it is, nothing in it is ours to split.
+            private void Joined(Vector3[] points, out int[] indices, out Vector3[] output)
+            {
+                UiJob.UnityCall("Lightmapping.Tetrahedralize");
+                tetrahedralize(points, out indices, out output);
+                UiJob.Doing("the tetrahedra taken");
+            }
+
+            // The errors of the probes of one colour, plain data: nothing else reads the measurement meanwhile.
+            private Measurement Scored(Measurement measurement, Func<List<(int probe, int[] vertices, Vector4 weights)>> locating)
+            {
+                foreach (var (i, vertices, weights) in locating())
+                    Score(measurement, measurement.probes[i], vertices, weights, dark);
+                return measurement;
             }
 
             // Light averaged over the sphere, a negative lobe of the harmonics taken as none.
@@ -255,16 +289,25 @@ namespace SashaRX.MeshLab
         // The probes of one colour taken out: the rest tetrahedralized once, and each taken probe's place found among the
         // tetrahedra on its neighbours (its hole is filled by them alone). A probe outside the rest's hull is not listed.
         internal static List<(int probe, int[] vertices, Vector4 weights)> Locate(Vector3[] positions, List<int> removed, List<int>[] neighbours,
+            ProbeLayout.Tetrahedralizer tetrahedralize) => Locating(positions, removed, neighbours, tetrahedralize)();
+
+        // Locate in its two halves: Unity's tetrahedralization here, on the main thread, in the one call it is; the answer looks the
+        // probes' places up among the tetrahedra and is safe on a worker.
+        private static Func<List<(int probe, int[] vertices, Vector4 weights)>> Locating(Vector3[] positions, List<int> removed, List<int>[] neighbours,
             ProbeLayout.Tetrahedralizer tetrahedralize)
         {
-            var found = new List<(int, int[], Vector4)>();
             var gone = new HashSet<int>(removed);
             var rest = Enumerable.Range(0, positions.Length).Where(i => !gone.Contains(i)).ToArray();
-            if (rest.Length < 4)
-                return found;
-            tetrahedralize(rest.Select(i => positions[i]).ToArray(), out var indices, out var output);
-            if (indices == null || output == null)
-                return found;
+            int[] indices = null;
+            Vector3[] output = null;
+            if (rest.Length >= 4)
+                tetrahedralize(rest.Select(i => positions[i]).ToArray(), out indices, out output);
+            return () => indices != null && output != null ? Among(positions, removed, rest, neighbours, indices, output) : new List<(int, int[], Vector4)>();
+        }
+
+        private static List<(int probe, int[] vertices, Vector4 weights)> Among(Vector3[] positions, List<int> removed, int[] rest, List<int>[] neighbours, int[] indices, Vector3[] output)
+        {
+            var found = new List<(int, int[], Vector4)>();
             var byPosition = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             foreach (int i in rest)
                 byPosition.TryAdd(positions[i], i);
@@ -281,15 +324,15 @@ namespace SashaRX.MeshLab
                     continue;
                 int id = tetrahedra.Count;
                 tetrahedra.Add(corners);
-                foreach (int corner in corners)
+                foreach (int on in corners)
                 {
-                    if (!onProbe.TryGetValue(corner, out var list))
-                        onProbe[corner] = list = new List<int>();
+                    if (!onProbe.TryGetValue(on, out var list))
+                        onProbe[on] = list = new List<int>();
                     list.Add(id);
                 }
             }
-            const float Tolerance = -1e-4f;
             var tried = new HashSet<int>();
+            var corner = new Vector3[4];
             foreach (int probe in removed)
             {
                 tried.Clear();
@@ -301,11 +344,12 @@ namespace SashaRX.MeshLab
                     {
                         if (!tried.Add(id))
                             continue;
-                        var c = tetrahedra[id];
-                        if (!Barycentric(positions[probe], positions[c[0]], positions[c[1]], positions[c[2]], positions[c[3]], out var weights)
-                            || weights.x < Tolerance || weights.y < Tolerance || weights.z < Tolerance || weights.w < Tolerance)
+                        var vertices = tetrahedra[id];
+                        for (int k = 0; k < 4; k++)
+                            corner[k] = positions[vertices[k]];
+                        if (!ProbeLayout.Barycentric(corner, positions[probe], out var weights))
                             continue;
-                        found.Add((probe, c, weights));
+                        found.Add((probe, vertices, weights));
                         goto next;
                     }
                 }
@@ -358,10 +402,6 @@ namespace SashaRX.MeshLab
                     float occlusion = measurement.hasOcclusion ? (measurement.occlusion[probe.index] - measurement.occlusion[other]).Abs().MaxComponent() : 0f;
                     if (difference < undersampled && occlusion < undersampledOcclusion)
                         continue;
-                    if (reached != null && !reached((probe.position + neighbour.position) * .5f))
-                        continue;
-                    if (blocked != null && blocked(probe.position, neighbour.position))
-                        continue;
                     float scaled = Mathf.Max(difference, occlusion / undersampledOcclusion * undersampled);
                     bool shadowmask = measurement.hasOcclusion && occlusion >= undersampledOcclusion;
                     int sunChannel = measurement.sunOcclusionChannel;
@@ -376,11 +416,22 @@ namespace SashaRX.MeshLab
             }
             var kept = new List<Gap>();
             float merge = minLength * .5f;
+            var near = new ProbeOutdoorOptimizer.SpatialSet(Enumerable.Empty<Vector3>(), merge);
             foreach (var gap in gaps.OrderByDescending(gap => gap.smear).ThenBy(gap => gap.from).ThenBy(gap => gap.to))
-                if (kept.All(other => (other.at - gap.at).sqrMagnitude >= merge * merge))
-                    kept.Add(gap);
+            {
+                // The rays last, and only of a gap that would be kept: a dragged threshold judges thousands of edges anew.
+                if (merge > SamePlace && near.Near(gap.at)
+                    || reached != null && !reached(gap.at)
+                    || blocked != null && blocked(measurement.probes[gap.from].position, measurement.probes[gap.to].position))
+                    continue;
+                kept.Add(gap);
+                near.Add(gap.at);
+            }
             return kept;
         }
+
+        // Gaps merged nearer than this are none: the finest cell their places are filed in.
+        private const float SamePlace = 1e-3f;
 
         // The redundant probes that may go at once: no two of them share a tetrahedron, so each was measured with every probe around
         // it in place, and the others taken out with it leave its neighbours as they were. The one that holds the least first (Probe.Value: light, probe
@@ -467,33 +518,21 @@ namespace SashaRX.MeshLab
             var byPosition = new Dictionary<Vector3, int>(ExactVector3Comparer.Instance);
             for (int k = 0; k < local.Length; k++)
                 byPosition.TryAdd(local[k], neighbours[k]);
-            const float Tolerance = -1e-4f;
+            var corner = new Vector3[4];
             for (int t = 0; t + 3 < indices.Length; t += 4)
             {
-                Vector3 a = output[indices[t]], b = output[indices[t + 1]], c = output[indices[t + 2]], d = output[indices[t + 3]];
-                if (!Barycentric(point, a, b, c, d, out var found) || found.x < Tolerance || found.y < Tolerance || found.z < Tolerance || found.w < Tolerance)
+                for (int k = 0; k < 4; k++)
+                    corner[k] = output[indices[t + k]];
+                if (!ProbeLayout.Barycentric(corner, point, out var found))
                     continue;
-                if (!byPosition.TryGetValue(a, out int ia) || !byPosition.TryGetValue(b, out int ib) || !byPosition.TryGetValue(c, out int ic) || !byPosition.TryGetValue(d, out int id))
+                if (!byPosition.TryGetValue(corner[0], out int a) || !byPosition.TryGetValue(corner[1], out int b) || !byPosition.TryGetValue(corner[2], out int c)
+                    || !byPosition.TryGetValue(corner[3], out int d))
                     continue;
-                vertices = new[] { ia, ib, ic, id };
+                vertices = new[] { a, b, c, d };
                 weights = found;
                 return true;
             }
             return false;
-        }
-
-        private static bool Barycentric(Vector3 p, Vector3 a, Vector3 b, Vector3 c, Vector3 d, out Vector4 weights)
-        {
-            weights = default;
-            Vector3 ab = b - a, ac = c - a, ad = d - a, ap = p - a;
-            float volume = Vector3.Dot(ab, Vector3.Cross(ac, ad));
-            if (Mathf.Abs(volume) < 1e-9f)
-                return false;
-            float wb = Vector3.Dot(ap, Vector3.Cross(ac, ad)) / volume;
-            float wc = Vector3.Dot(ab, Vector3.Cross(ap, ad)) / volume;
-            float wd = Vector3.Dot(ab, Vector3.Cross(ac, ap)) / volume;
-            weights = new Vector4(1f - wb - wc - wd, wb, wc, wd);
-            return true;
         }
 
         private static float Luminance(Color color) => .2126f * color.r + .7152f * color.g + .0722f * color.b;

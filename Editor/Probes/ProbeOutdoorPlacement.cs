@@ -250,8 +250,7 @@ namespace SashaRX.MeshLab
         // shape of the light turns; a probe along the edge of a shadow or of a cover where the light changes; one the check
         // added, where a place of the player's failed; the open ground's fill, where nothing else stood. The role and its
         // numbers are ProbeRoles'.
-        internal const float CornerPriority = ProbeRoles.TurnPriority, EdgePriority = ProbeRoles.ChangePriority,
-            RepairPriority = ProbeRoles.RepairPriority, FillPriority = ProbeRoles.FillPriority;
+        internal const float EdgePriority = ProbeRoles.ChangePriority;
 
         internal static float Priority(ProbeCandidate probe) => ProbeRoles.OutdoorPriority(ProbeRoles.Outdoor(probe));
 

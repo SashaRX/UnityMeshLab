@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
@@ -52,11 +53,38 @@ namespace SashaRX.MeshLab
         public static List<ProbeMovingCentre> Find(Scene scene, ProbeSceneRules rules, float spacing, List<string> skipped = null)
         {
             var centres = new List<ProbeMovingCentre>();
-            if (rules.centreComponents == null || rules.centreComponents.Count == 0 || !scene.IsValid())
-                return centres;
+            ProbeHierarchyWalk.Drain(FindSteps(scene, rules, spacing, skipped, null, centres));
+            return centres;
+        }
+
+        // Find in steps, the probes into centres: a step is yielded whenever due says so (null: never), an object destroyed
+        // between two steps is passed over.
+        internal static IEnumerator<float> FindSteps(Scene scene, ProbeSceneRules rules, float spacing, List<string> skipped, Func<bool> due,
+            List<ProbeMovingCentre> centres)
+        {
+            var marked = new ProbeCentreObjects(rules);
+            if (!marked.Any || !scene.IsValid())
+                yield break;
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
-            var all = scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Transform>(false)).ToList();
-            var moving = new HashSet<Transform>(all.Where(transform => rules.IsCentreObject(transform.gameObject)));
+            var all = new List<Transform>();
+            var renderers = new List<Renderer>();
+            var moving = new HashSet<Transform>();
+            var own = new List<Component>();
+            using (var walk = ProbeHierarchyWalk.Objects(scene.GetRootGameObjects(), false, go =>
+                   {
+                       all.Add(go.transform);
+                       go.GetComponents(own);
+                       foreach (var component in own)
+                       {
+                           if (marked.Marks(component))
+                               moving.Add(go.transform);
+                           if (component is Renderer renderer)
+                               renderers.Add(renderer);
+                       }
+                       return false;
+                   }, due))
+                while (walk.MoveNext())
+                    yield return .5f * walk.Current;
             Transform OwnerOf(Transform transform)
             {
                 for (var current = transform; current != null; current = current.parent)
@@ -76,9 +104,12 @@ namespace SashaRX.MeshLab
             var whole = new Dictionary<Transform, Bounds>();
             var free = new Dictionary<Transform, Bounds>();
             var inBake = new Dictionary<Transform, List<Renderer>>();
-            foreach (var renderer in all.SelectMany(transform => transform.GetComponents<Renderer>()))
+            for (int i = 0; i < renderers.Count; i++)
             {
-                if (!renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
+                if (due != null && due())
+                    yield return .5f + .3f * i / renderers.Count;
+                var renderer = renderers[i];
+                if (renderer == null || !renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
                     continue;
                 var owner = OwnerOf(renderer.transform);
                 if (owner == null)
@@ -103,9 +134,11 @@ namespace SashaRX.MeshLab
                 centres.Add(new ProbeMovingCentre { position = position, name = name, side = side, box = box });
             }
             var parts = new List<(Transform owner, Bounds rest, List<Leaf> leaves)>();
-            foreach (var owner in all.Where(whole.ContainsKey))
+            foreach (var owner in all.Where(transform => transform != null && whole.ContainsKey(transform)))
             {
-                if (reference != null && owner.IsChildOf(reference) || rules.IsIgnored(owner))
+                if (due != null && due())
+                    yield return .8f;
+                if (owner == null || reference != null && owner.IsChildOf(reference) || rules.IsIgnored(owner))
                     continue;
                 var box = whole[owner];
                 float size = Mathf.Max(box.size.x, box.size.y, box.size.z);
@@ -114,7 +147,7 @@ namespace SashaRX.MeshLab
                     skipped?.Add($"{owner.name}: {UiNumber.Of(size, "0.#")} m across, more than one object");
                     continue;
                 }
-                var leaves = inBake.TryGetValue(owner, out var shading) ? Leaves(owner, shading) : new List<Leaf>();
+                var leaves = inBake.TryGetValue(owner, out var shading) ? Leaves(owner, shading.Where(leaf => leaf != null).ToList()) : new List<Leaf>();
                 foreach (var leaf in leaves)
                 {
                     int sides = 0;
@@ -141,7 +174,6 @@ namespace SashaRX.MeshLab
                 }
                 Add(centre, name, false, rest);
             }
-            return centres;
         }
 
         // Moving parts closer than this to each other (their boxes) are parts of one object.
@@ -164,7 +196,7 @@ namespace SashaRX.MeshLab
         {
             var join = new DisjointSet(parts.Count);
             // Root by root, swept along x: only parts whose boxes come within PartGap along x are compared (a level's thousands
-            // of objects lit by the probes, ProbeRun.ProbeUsers, are no pair by pair).
+            // of moving parts are no pair by pair).
             foreach (var root in Enumerable.Range(0, parts.Count).GroupBy(i => parts[i].root))
             {
                 var order = root.OrderBy(i => parts[i].rest.min.x).ToArray();

@@ -245,15 +245,18 @@ namespace SashaRX.MeshLab.Tests
         private static ProbeLayoutReport RunSingleReceiver(ProbeRunResult result, List<ProbeCandidate> candidates, Vector3 receiver, ProbeLayoutSettings settings)
         {
             var report = new ProbeLayoutReport();
-            var objects = new[] { new ProbeReceiver { position = receiver, zone = ProbeDiagonalStairFixture.Zone, name = "Under the stair landing" } };
-            foreach (string _ in ProbeLayout.Steps(result.Analysis, result.Geometry, result.Sources, candidates,
-                         ProbeDiagonalStairFixture.Settings().Candidates(), settings, Lightmapping.Tetrahedralize, report, objects)) { }
+            var room = ProbeLayout.ReadRoom(result.Analysis, result.Geometry, result.Sources, settings);
+            room.Objects = new[] { new ProbeReceiver { position = receiver, zone = ProbeDiagonalStairFixture.Zone, name = "Under the stair landing" } };
+            foreach (string _ in ProbeLayout.Steps(room, candidates, ProbeDiagonalStairFixture.Settings().Candidates(), Lightmapping.Tetrahedralize, report))
+            {
+                // The steps do the work as they are enumerated.
+            }
             return report;
         }
 
         private static ProbeLayoutReport Measure(ProbeRunResult result, List<ProbeCandidate> candidates, IEnumerable<Vector3> positions, ProbeLayoutSettings settings) =>
             ProbeLayout.MeasureAt(positions.Select(point => new ProbeUsePoint { position = point, zone = ProbeDiagonalStairFixture.Zone }),
-                result.Geometry, result.Sources, result.Layout.DoorLeaves, candidates, settings, Lightmapping.Tetrahedralize);
+                result.Geometry, result.Sources, result.Layout.DoorLeaves, ProbeLayout.Prepare(candidates, settings, Lightmapping.Tetrahedralize), settings);
 
         private static bool IsSlabSample(string kind) => kind == "under upper slab" || kind == "upper landing"
             || kind == "under slab mouth" || kind == "upper slab mouth";

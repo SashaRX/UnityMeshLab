@@ -29,9 +29,17 @@ namespace SashaRX.MeshLab.Tests
         private readonly List<Object> _created = new List<Object>();
         private bool _sceneMade;
 
+        [SetUp]
+        public void SetUp()
+        {
+            // The runs are advanced in a loop here, with no editor frame between the steps for Unity to end a build of its own in.
+            ProbeRun.NavMeshInSteps = false;
+        }
+
         [TearDown]
         public void TearDown()
         {
+            ProbeRun.NavMeshInSteps = true;
             foreach (var created in _created.Where(created => created != null))
                 Object.DestroyImmediate(created);
             _created.Clear();

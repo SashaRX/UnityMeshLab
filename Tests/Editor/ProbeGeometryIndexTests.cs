@@ -230,6 +230,83 @@ namespace SashaRX.MeshLab.Tests
             AssertExtents(box, new Vector3(10f, .5f, 0f), new Vector3(2f, .5f, 1f));
         }
 
+        // A collider of an object scaled apart along its axes is still a sphere or a capsule to the physics: its radius goes by
+        // the larger scale across it, a capsule's height by the scale along it. One rule for the probes' walls and Visibility's.
+        [Test]
+        public void ASphereAndACapsuleOfAScaledObjectAreTheOnesThePhysicsHas()
+        {
+            var ball = new GameObject("Ball_Scaled");
+            var pole = new GameObject("Pole_Scaled");
+            try
+            {
+                ball.transform.position = new Vector3(4f, 0f, 0f);
+                ball.transform.localScale = new Vector3(1f, 3f, -2f);
+                var sphere = ball.AddComponent<SphereCollider>();
+                (sphere.center, sphere.radius) = (new Vector3(0f, 1f, 0f), .5f);
+                var round = new System.Collections.Generic.List<ProbeTriangle>();
+                ProbeColliderCapture.SphereShape(sphere, ball.transform.localToWorldMatrix)(round);
+                AssertExtents(round, new Vector3(4f, 3f, 0f), Vector3.one * 1.5f);
+
+                pole.transform.localScale = new Vector3(2f, 1f, 3f);
+                var capsule = pole.AddComponent<CapsuleCollider>();
+                (capsule.direction, capsule.radius, capsule.height) = (2, .3f, 2f);
+                var tall = new System.Collections.Generic.List<ProbeTriangle>();
+                ProbeColliderCapture.CapsuleShape(capsule, pole.transform.localToWorldMatrix)(tall);
+                AssertExtents(tall, Vector3.zero, new Vector3(.6f, .6f, 3f));
+
+                var capture = new VisibilityWalls.Capture(_ => true);
+                capture.Add(sphere);
+                capture.Add(capsule);
+                CollectionAssert.AreEqual(round.Concat(tall).Select(triangle => triangle.a), capture.primitives.Select(triangle => triangle.a));
+            }
+            finally
+            {
+                Object.DestroyImmediate(ball);
+                Object.DestroyImmediate(pole);
+            }
+        }
+
+        // A mirrored copy of a kit piece (one scale below nothing) is ground as the piece itself is: its top looks up, and the
+        // open space finds a floor there.
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        [TestCase(false, true)]
+        public void TheFloorOfAMirroredColliderIsAFloor(bool mirrored, bool box)
+        {
+            var slab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            try
+            {
+                slab.transform.position = new Vector3(3000f, -.1f, 3000f);
+                slab.transform.localScale = new Vector3(mirrored ? -24f : 24f, .2f, 24f);
+                if (!box)
+                {
+                    var mesh = slab.GetComponent<MeshFilter>().sharedMesh;
+                    Object.DestroyImmediate(slab.GetComponent<Collider>());
+                    slab.AddComponent<MeshCollider>().sharedMesh = mesh;
+                }
+                Physics.SyncTransforms();
+                var at = new Vector3(3000f, 0f, 3000f);
+                var region = new Bounds(at + Vector3.up, new Vector3(20f, 6f, 20f));
+                var colliders = ProbeColliderCapture.Capture(slab.scene, region, null, 0);
+                Assert.AreEqual((box ? 1 : 0, box ? 0 : 1), (colliders.Boxes, colliders.Meshes));
+
+                var index = new ProbeGeometryIndex(colliders.Triangles, CancellationToken.None);
+                Assert.IsTrue(index.Ray(at + Vector3.up, Vector3.down, 3f, out var hit));
+                Assert.Greater(hit.normal.y, .99f, "the top looks up");
+                Assert.IsTrue(index.Ray(at + Vector3.down * 2f, Vector3.up, 3f, out var under));
+                Assert.Less(under.normal.y, -.99f, "the underside looks down");
+
+                var surface = ProbeOutdoorSurface.Build(index, new ProbeBox(region.min, region.max), null, null, new ProbeOutdoorSettings(), CancellationToken.None);
+                int span = surface.SpanAt(at + Vector3.up, 2f);
+                Assert.GreaterOrEqual(span, 0, "the player stands on it");
+                Assert.AreEqual(0f, surface.Spans[span].floor, .01f);
+            }
+            finally
+            {
+                Object.DestroyImmediate(slab);
+            }
+        }
+
         private static void AssertExtents(System.Collections.Generic.List<ProbeTriangle> triangles, Vector3 center, Vector3 extents)
         {
             var points = triangles.SelectMany(triangle => new[] { triangle.a, triangle.b, triangle.c }).ToList();

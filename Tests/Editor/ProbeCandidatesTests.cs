@@ -70,6 +70,50 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        // An opening's cells are looked for round its box alone: the same ones, in the same order, as in the whole grid, also in
+        // a turned one and for a box that reaches past the grid.
+        [TestCaseSource(nameof(Worlds))]
+        public void AnOpeningsCellsAreThoseOfTheWholeGridInItsBox(Matrix4x4 world)
+        {
+            var space = Space(ProbeTestGeometry.Rooms(world), false);
+            var grid = space.Grid;
+            Assert.AreEqual(world == Matrix4x4.identity, grid.Aligned);
+            var first = space.Portals[0];
+            var past = new ProbeSpacePortal { zoneA = first.zoneA, zoneB = first.zoneB, localBounds = first.localBounds };
+            past.localBounds.Encapsulate(grid.Origin - Vector3.one);
+            foreach (var portal in space.Portals.Concat(space.ShellPortals).Append(past))
+                foreach (bool closed in new[] { false, true })
+                {
+                    var box = portal.localBounds;
+                    box.Expand(grid.CellSize * 2f);
+                    var zones = closed ? space.ZoneBelow : space.ReachZone;
+                    var whole = Enumerable.Range(0, grid.Count).Where(index => (closed ? space.Shell[index] : space.Has(index, ProbeCellStates.Portal))
+                        && box.Contains(grid.ToLocal(grid.Center(index))) && (zones[index] == portal.zoneA || zones[index] == portal.zoneB)).ToList();
+                    Assert.IsNotEmpty(whole);
+                    CollectionAssert.AreEqual(whole, ProbeCandidateGenerator.PortalCells(space, portal, closed));
+                }
+        }
+
+        // A ground plane beside the rooms is furniture by the rules and has no volume: the limit of cells was worked out from its
+        // volume and held nothing, and a plane of hundreds of metres was measured in cells of 5 cm.
+        [Test]
+        public void AFlatMeshIsNotMeasuredAndAThinOneInFewCells()
+        {
+            var settings = new ProbeCandidateSettings();
+            var corner = new Vector3(100f, 0f, 100f);
+            var plane = new ProbeGeometrySource { group = "Ground", kind = ProbeGeometryClass.Furniture, groupExtents = corner };
+            var triangle = new ProbeTriangle(-corner, new Vector3(-100f, 0f, 100f), corner, Vector3.up, 0, false);
+            ProbeCandidateGenerator.MeasureFurniture(new[] { triangle }, new[] { plane }, settings, CancellationToken.None);
+            Assert.AreEqual((0f, 0f), (plane.groupVolume, plane.groupSeatCover));
+            Assert.IsFalse(ProbeCandidateGenerator.IsLarge(plane, settings));
+
+            var fence = new Vector3(500f, 30f, 0f);
+            float cell = ProbeCandidateGenerator.BodyCell(fence, settings);
+            Assert.Less((fence.x / cell + 2f) * (fence.y / cell + 2f) * 2f, 8f * settings.FurnitureVolumeMaxCells);
+            var sofa = new Vector3(2f, .9f, .8f);
+            Assert.AreEqual(settings.FurnitureVolumeCell, ProbeCandidateGenerator.BodyCell(sofa, settings), "a piece of furniture keeps the fine cell");
+        }
+
         // spec §6.1: a closed door gets pairs on both sides of its leaf; the side that is not analysed (room B) is rejected with a reason.
         [TestCaseSource(nameof(Worlds))]
         // The user's decision: a static door never opens, so for the light it is a wall; no pairs, one rejected record says why.

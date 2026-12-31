@@ -57,7 +57,7 @@ namespace SashaRX.MeshLab.Tests
         public void LoopStartAndWindingDoNotChangeDiagonalEndPositions(int rise, int run)
         {
             var cells = Flight(32, 4, rise, run, 1);
-            var loop = ProbeOutline.Loops(cells.Contains, cells).Single();
+            var loop = ProbeTestLoops.Of(cells.Contains, cells).Single();
             var canonical = new HashSet<Vector2Int>(ProbeOutline.Destair(loop));
             for (int shift = 0; shift < loop.Count; shift++)
             {
@@ -74,7 +74,7 @@ namespace SashaRX.MeshLab.Tests
         {
             var cells = Rectangle(0, 0, 8, 6);
             cells.Remove(new Vector2Int(4, 5));
-            var loop = ProbeOutline.Loops(cells.Contains, cells).Single();
+            var loop = ProbeTestLoops.Of(cells.Contains, cells).Single();
             var corners = ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(loop), .3f), 30f, 1f);
             Assert.AreEqual(8, corners.Count);
             CollectionAssert.AreEquivalent(new[] { new Vector2(4, 5), new Vector2(5, 5) },
@@ -86,7 +86,7 @@ namespace SashaRX.MeshLab.Tests
         {
             var cells = Flight(40, 5, 1, 3, 0);
             cells.Remove(new Vector2Int(16, 9));
-            var loop = ProbeOutline.Loops(cells.Contains, cells).Single();
+            var loop = ProbeTestLoops.Of(cells.Contains, cells).Single();
             var straightened = ProbeOutline.Destair(loop);
             Assert.Contains(new Vector2Int(16, 9), straightened, "The missing cell is a real concavity.");
             var corners = ProbeOutline.Vertices(ProbeOutline.Simplify(straightened, .3f), 30f, 1f);
@@ -103,7 +103,7 @@ namespace SashaRX.MeshLab.Tests
                 for (int dz = 0; dz < 6; dz++)
                     cells.Add(new Vector2Int(x, z + dz));
             }
-            var corners = RoomCorners(ProbeOutline.Loops(cells.Contains, cells).Single());
+            var corners = RoomCorners(ProbeTestLoops.Of(cells.Contains, cells).Single());
             Assert.AreEqual(6, corners.Count, "Four flight ends plus two real bends.");
             Assert.IsTrue(corners.Any(c => Mathf.Abs(c.point.x - 24) <= 1 && c.turn > 30f), "outside bend");
             Assert.IsTrue(corners.Any(c => Mathf.Abs(c.point.x - 24) <= 1 && c.turn < -30f), "inside bend");
@@ -115,7 +115,7 @@ namespace SashaRX.MeshLab.Tests
             var room = Rectangle(0, 0, 36, 34);
             var hole = Flight(24, 4, 2, 3, 0);
             room.ExceptWith(hole.Select(p => new Vector2Int(p.x + 5, p.y + 4)));
-            var loops = ProbeOutline.Loops(room.Contains, room);
+            var loops = ProbeTestLoops.Of(room.Contains, room);
             Assert.AreEqual(2, loops.Count);
             var corners = loops.Select(RoomCorners).ToList();
             var outer = corners.Single(c => c.All(v => !v.hole));
@@ -133,7 +133,7 @@ namespace SashaRX.MeshLab.Tests
             var yard = Rectangle(0, 0, 8, 8);
             bool Wall(Vector2Int a, Vector2Int b) => Mathf.Min(a.x, b.x) == 2 && Mathf.Max(a.x, b.x) == 3
                 && a.y == b.y && a.y >= 2 && a.y <= 5;
-            var loops = ProbeOutline.Loops(yard.Contains, Wall, yard);
+            var loops = ProbeTestLoops.Of(yard.Contains, Wall, yard);
             Assert.AreEqual(2, loops.Count);
             var ends = loops.SelectMany(l => ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(l), .3f), 30f, 1f))
                 .Where(v => v.point.x > 1f && v.point.x < 5f && v.point.y > 1f && v.point.y < 7f).ToList();
@@ -152,7 +152,7 @@ namespace SashaRX.MeshLab.Tests
             for (int x = 0; x < bottom.Length; x++)
                 for (int dz = 0; dz < (x == 0 ? 3 : x == 10 ? 4 : 2); dz++)
                     cells.Add(new Vector2Int(x, bottom[x] + dz));
-            var loop = ProbeOutline.Loops(cells.Contains, cells).Single();
+            var loop = ProbeTestLoops.Of(cells.Contains, cells).Single();
             var polygon = ProbeOutline.Destair(loop);
             Assert.IsFalse(HasCrossing(loop), "The input boundary is simple.");
             Assert.IsFalse(HasCrossing(polygon), "The digital lines must not introduce a self-crossing.");
@@ -225,7 +225,7 @@ namespace SashaRX.MeshLab.Tests
                         if (u >= 0f && u < length && v >= 0f && v < width)
                             cells.Add(new Vector2Int(x, z));
                     }
-                var corners = RoomCorners(ProbeOutline.Loops(cells.Contains, cells).Single());
+                var corners = RoomCorners(ProbeTestLoops.Of(cells.Contains, cells).Single());
                 var expected = new[] { origin, origin + forward * length, origin + across * width,
                     origin + forward * length + across * width };
                 string detail = $"yaw {yaw}, phase {phase}: " + string.Join("; ", corners.Select(c => c.point));
@@ -280,7 +280,7 @@ namespace SashaRX.MeshLab.Tests
         private static void AssertFlight(HashSet<Vector2Int> cells, int length, int width, int rise, int run, int phase, bool swap)
         {
             string detail = $"{rise}:{run}, phase {phase}, width {width}, swap {swap}";
-            var loops = ProbeOutline.Loops(cells.Contains, cells);
+            var loops = ProbeTestLoops.Of(cells.Contains, cells);
             Assert.AreEqual(1, loops.Count, detail);
             var corners = RoomCorners(loops.Single());
             detail += ": " + string.Join("; ", corners.Select(c => c.point));
