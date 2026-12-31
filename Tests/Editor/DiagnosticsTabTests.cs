@@ -5,7 +5,9 @@ using System.Linq;
 using System.Reflection;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 
 namespace SashaRX.MeshLab.Tests
@@ -152,8 +154,104 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(field.GetValue(from), field.GetValue(to), field.Name + " reaches the benchmark");
         }
 
+        [Test]
+        public void ABenchmarkKeepsItsSettingsOnEveryModel()
+        {
+            var first = new GameObject("first");
+            var second = new GameObject("second");
+            var symmetry = SymmetrySplitShells.CurrentThresholdMode;
+            string folder = Path.Combine(Path.GetTempPath(), "meshlab_stage_" + Guid.NewGuid().ToString("N"), "sweep_stage");
+            var stage = new BenchmarkStage(new UvToolContext { AtlasResolution = 777, LodsShareLod0Lightmap = true }, SymmetrySplitShells.ThresholdMode.Adaptive);
+            try
+            {
+                var context = stage.Host.Context;
+                stage.Host.Bind(first.AddComponent<LODGroup>());
+                Assert.IsTrue(context.LodsShareLod0Lightmap, "a model the benchmark comes to does not bring settings of its own");
+                Assert.IsTrue(context.SettingsLent);
+                var host = new Host { context = context };
+                var matrix = new TestSuiteAsset.SweepMatrix
+                    { atlasResolutions = new[] { 256 }, shellPaddingPxVariants = new[] { 2 }, arapIterationsVariants = new[] { 0 } };
+                using (var cells = SweepRunner.Cells(host, matrix, folder, new SweepRunner.InFlight(), null))
+                {
+                    Assert.IsTrue(cells.MoveNext());
+                    host.runs[0].SetResult(true);
+                    RunOut(cells);
+                }
+                Assert.IsTrue(context.SettingsLent, "the benchmark has them until it is over");
+                stage.Host.Bind(null);
+                stage.Host.Bind(second.AddComponent<LODGroup>());
+                Assert.IsTrue(context.LodsShareLod0Lightmap);
+                Assert.AreEqual(777, context.AtlasResolution);
+                Assert.AreEqual(0, context.SourceLodIndex);
+            }
+            finally
+            {
+                stage.Close();
+                SymmetrySplitShells.CurrentThresholdMode = symmetry;
+                Object.DestroyImmediate(first);
+                Object.DestroyImmediate(second);
+                if (Directory.Exists(Path.GetDirectoryName(folder))) Directory.Delete(Path.GetDirectoryName(folder), true);
+            }
+        }
+
         // The model without a LODGroup, found by the names of its fields.
         static bool IsModel(FieldInfo field) => field.Name.StartsWith("Standalone", StringComparison.Ordinal);
+
+        // ── A benchmark's count ──
+
+        sealed class InstantHost : IBenchmarkHost
+        {
+            internal string writes;
+            public UvToolContext Context { get; } = new UvToolContext();
+            public SymmetrySplitShells.ThresholdMode SymmetrySplitMode { get; set; }
+            public void ResetWorkingCopies() { }
+            public void Bind(LODGroup lodGroup) => Context.LodGroup = lodGroup;
+            public Task<bool> RunPipelineAsync(string runLabel)
+            {
+                if (writes != null) NameLastCsv(writes);
+                return Task.FromResult(writes != null);
+            }
+        }
+
+        static void NameLastCsv(string path)
+            => typeof(BenchmarkRecorder).GetProperty(nameof(BenchmarkRecorder.LastWrittenCsvPath)).SetValue(null, path);
+
+        [TestCase(256, true, 1)]
+        [TestCase(256, false, 0)]
+        [TestCase(1, true, 0)]
+        public void ABenchmarkCountsOnlyTheModelsThatGaveAResult(int resolution, bool writes, int counted)
+        {
+            string asset = "Assets/__MeshLabBench_" + Guid.NewGuid().ToString("N") + ".prefab";
+            string folder = Path.Combine(Path.GetTempPath(), "meshlab_bench_" + Guid.NewGuid().ToString("N"));
+            string lastCsv = BenchmarkRecorder.LastWrittenCsvPath;
+            var symmetry = SymmetrySplitShells.CurrentThresholdMode;
+            var model = new GameObject("model", typeof(LODGroup));
+            var suite = ScriptableObject.CreateInstance<TestSuiteAsset>();
+            try
+            {
+                suite.cases.Add(new TestSuiteAsset.TestCase { label = "model", fbxAsset = PrefabUtility.SaveAsPrefabAsset(model, asset) });
+                suite.techniques = new TestSuiteAsset.BenchTechniques { legacyXatlasSweep = true, hierarchicalProbe = false, hierarchicalRepack = false, stageDSweep = false };
+                suite.sweep = new TestSuiteAsset.SweepMatrix
+                    { atlasResolutions = new[] { resolution }, shellPaddingPxVariants = new[] { 2 }, arapIterationsVariants = new[] { 0 } };
+                if (resolution < 64) LogAssert.Expect(LogType.Error, new System.Text.RegularExpressions.Regex("atlas resolution"));
+                Directory.CreateDirectory(folder);
+                string csv = Path.Combine(folder, "cell.csv");
+                File.WriteAllText(csv, "");
+                int gave = -1;
+                using (var cases = BenchmarkRunner.Cases(new InstantHost { writes = writes ? csv : null }, suite, n => gave = n, Path.Combine(folder, "bench")))
+                    RunOut(cases);
+                Assert.AreEqual(counted, gave);
+            }
+            finally
+            {
+                NameLastCsv(lastCsv);
+                SymmetrySplitShells.CurrentThresholdMode = symmetry;
+                Object.DestroyImmediate(model);
+                Object.DestroyImmediate(suite);
+                AssetDatabase.DeleteAsset(asset);
+                if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            }
+        }
 
         // ── The sweep behind another tab ──
 
@@ -169,6 +267,11 @@ namespace SashaRX.MeshLab.Tests
                 runs.Add(new TaskCompletionSource<bool>());
                 return runs[runs.Count - 1].Task;
             }
+        }
+
+        static void RunOut(IEnumerator<float> steps)
+        {
+            while (steps.MoveNext()) System.Threading.Thread.Yield();
         }
 
         [Test]
@@ -209,8 +312,10 @@ namespace SashaRX.MeshLab.Tests
                         host.runs[host.runs.Count - 1].SetResult(true);
                         Assert.IsTrue(cells.MoveNext(), "the end of the cell is a step");
                     }
-                    Assert.IsFalse(cells.MoveNext());
+                    RunOut(cells);
                 }
+                Assert.IsTrue(File.Exists(Path.Combine(folder, "manifest.json")));
+                Assert.IsTrue(File.Exists(Path.Combine(Path.GetDirectoryName(folder), "Archive", "sweep_test.zip")), "the sweep is over with its archive written");
                 Assert.AreEqual(2, host.runs.Count);
                 Assert.AreEqual(0, gave, "neither run wrote a result");
                 Assert.AreEqual(777, context.AtlasResolution, "the settings come back");

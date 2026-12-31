@@ -333,7 +333,10 @@ namespace SashaRX.MeshLab.Tests
             UvtLog.Current = UvtLog.Level.Info; UvtLog.EnabledCategories |= UvtLog.Category.Benchmark;
             var capture = TransferCaseCapture.Begin(context, null, "Write failure fixture");
             try {
-                Directory.CreateDirectory(Path.Combine(capture.Folder, "manifest.json.tmp"));
+                // A folder in the manifest's place: the file can be written, but not take its name.
+                string manifest = Path.Combine(capture.Folder, "manifest.json");
+                File.Delete(manifest);
+                Directory.CreateDirectory(manifest);
                 LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(@"\[TransferCapture\] Cannot finish:"));
                 Assert.DoesNotThrow(() => capture.Finish(true));
                 Assert.AreEqual("capture-failed", capture.Data.status);
@@ -477,6 +480,21 @@ namespace SashaRX.MeshLab.Tests
         [TestCase("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
         public void Replay_RejectsInvalidMeshNames(string name)
             => Assert.Throws<InvalidDataException>(() => TransferCaseReplay.Verify(Path.GetTempPath(), name));
+
+        /// <summary>The replay, Compare Methods and the Reverse UV benchmark take a capture through one reading of its manifest.</summary>
+        [TestCase("{\"schema\":2,\"pairs\":[]}", true)] [TestCase("{\"schema\":1,\"pairs\":[]}", true)]
+        [TestCase("{\"schema\":3,\"pairs\":[]}", false)]
+        public void AManifestOfAnUnknownVersionIsRefused(string json, bool taken)
+        {
+            string file = Path.Combine(Path.GetTempPath(), "meshlab-manifest-" + Guid.NewGuid().ToString("N") + ".json");
+            File.WriteAllText(file, json);
+            try
+            {
+                if (taken) Assert.IsNotNull(TransferCaseReplay.ReadManifest(file).pairs);
+                else Assert.Throws<InvalidDataException>(() => TransferCaseReplay.ReadManifest(file));
+            }
+            finally { File.Delete(file); }
+        }
 
         [TestCase(1e-10f, 1f)] [TestCase(1f, 1f)] [TestCase(1e10f, 1f)]
         [TestCase(1f, 1e-20f)] [TestCase(1f, 1e20f)]
@@ -631,6 +649,44 @@ namespace SashaRX.MeshLab.Tests
                 UnityEngine.Object.DestroyImmediate(go); UnityEngine.Object.DestroyImmediate(material);
                 UnityEngine.Object.DestroyImmediate(other); UnityEngine.Object.DestroyImmediate(texture);
             }
+        }
+
+        [Test]
+        public void Metric_FindsABaseTextureTheShaderDoesNotDeclareAsItsMainOne()
+        {
+            var go = new GameObject("Custom base colour");
+            var texture = new Texture2D(1024, 2048);
+            var material = new Material(Shader.Find("Hidden/MeshLab/Tests/ViewerAlbedoProperties"));
+            try {
+                var renderer = go.AddComponent<MeshRenderer>();
+                material.SetTexture("_BaseColorMap", texture);
+                renderer.sharedMaterial = material;
+                var metric = SourceTextureUvMetric.Resolve(renderer);
+                Assert.IsEmpty(metric.unresolvedMaterials);
+                Assert.AreEqual(Mathf.Sqrt(.5f), metric.uvScale.x, 1e-6f);
+                Assert.AreEqual(Mathf.Sqrt(2f), metric.uvScale.y, 1e-5f);
+            }
+            finally {
+                UnityEngine.Object.DestroyImmediate(go); UnityEngine.Object.DestroyImmediate(material);
+                UnityEngine.Object.DestroyImmediate(texture);
+            }
+        }
+
+        // The second has a colour under a name that is a texture in other shaders.
+        [TestCase("Unlit/Color")] [TestCase("Hidden/MeshLab/Tests/AlbedoColourProperty")]
+        public void Metric_LeavesAShaderWithNoTextureUnresolvedWithoutAnError(string shader)
+        {
+            var go = new GameObject("Plain colour");
+            var material = new Material(Shader.Find(shader)) { name = "Plain" };
+            try {
+                var renderer = go.AddComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                var metric = SourceTextureUvMetric.Resolve(renderer);
+                CollectionAssert.AreEqual(new[] { "Plain" }, metric.unresolvedMaterials);
+                // An error in the log fails the test.
+                Assert.AreEqual(Vector2.one, metric.uvScale);
+            }
+            finally { UnityEngine.Object.DestroyImmediate(go); UnityEngine.Object.DestroyImmediate(material); }
         }
 
         [TestCase(true, 1f, 0)]

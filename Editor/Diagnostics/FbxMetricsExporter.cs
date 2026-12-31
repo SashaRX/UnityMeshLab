@@ -52,65 +52,53 @@ namespace SashaRX.MeshLab
                 return;
             }
 
-            var renderers = new List<Renderer>();
-            foreach (var level in lod.GetLODs())
-                foreach (var r in level.renderers ?? new Renderer[0])
-                    if (r != null) renderers.Add(r);
-
-            string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
-            string outDir = PrepareOutDir(stamp);
-            var rows = new List<Row>();
-            int lodIdx = 0;
-            foreach (var level in lod.GetLODs())
-            {
-                foreach (var r in level.renderers ?? new Renderer[0])
-                {
-                    if (r == null) continue;
-                    var mf = r.GetComponent<MeshFilter>();
-                    if (mf == null || mf.sharedMesh == null) continue;
-                    var row = AnalyzeMesh(lod.name, lod.name, lodIdx, r.name, mf.sharedMesh);
-                    rows.Add(row);
-                    UvPngWriter.Render(Path.Combine(outDir, "png",
-                        $"{Sanitize(lod.name)}_LOD{lodIdx}_{Sanitize(r.name)}_uv0.png"),
-                        mf.sharedMesh, 0);
-                    if (row.hasUv2)
-                        UvPngWriter.Render(Path.Combine(outDir, "png",
-                            $"{Sanitize(lod.name)}_LOD{lodIdx}_{Sanitize(r.name)}_uv2.png"),
-                            mf.sharedMesh, 1);
-                }
-                lodIdx++;
-            }
-            WriteCsv(outDir, stamp, rows);
-            UvtLog.Info(UvtLog.Category.Benchmark,
-                $"FBX metrics: {rows.Count} row(s) → {outDir}");
-            DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Ok, $"FBX metrics of {lod.name}: {Meshes(rows.Count)}.", outDir);
-            EditorUtility.RevealInFinder(outDir);
+            var found = new List<(Renderer r, string group, int lod)>();
+            AddRenderers(lod, found);
+            Run(lod.name, (rows, pngDir) => MeasuringGroup(lod.name, found, rows, pngDir));
         }
 
-        // A job: a renderer a step, never the editor held for every file at once.
-        static void Run(List<string> fbxPaths)
+        static void Run(List<string> fbxPaths) =>
+            Run($"{fbxPaths.Count} FBX {(fbxPaths.Count == 1 ? "file" : "files")}", (rows, pngDir) => Measuring(fbxPaths, rows, pngDir));
+
+        // A job: a renderer a step, never the editor held for all of them at once.
+        static void Run(string subject, Func<List<Row>, string, IEnumerator<float>> measuring)
         {
             if (UiJob.BusyReason is string busy) { UvtLog.Warn("FBX metrics: " + busy); return; }
             string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
             string outDir = PrepareOutDir(stamp);
-            string pngDir = Path.Combine(outDir, "png");
-            Directory.CreateDirectory(pngDir);
 
             var rows = new List<Row>();
-            new UiJob($"Export FBX Metrics ({fbxPaths.Count} files)")
-                .InSlices("Measuring the models", () => Measuring(fbxPaths, rows, pngDir))
+            new UiJob($"Export FBX Metrics ({subject})")
+                .InSlices("Measuring the models", () => measuring(rows, Path.Combine(outDir, "png")))
                 .Then((outcome, error) =>
                 {
                     if (error != null) UvtLog.Error(UvtLog.Category.Benchmark, "FBX metrics: " + error.Message);
                     WriteCsv(outDir, stamp, rows);
                     UvtLog.Info(UvtLog.Category.Benchmark,
-                        $"FBX metrics: {rows.Count} row(s) from {fbxPaths.Count} FBX ({outcome}) → {outDir}");
-                    string words = $"FBX metrics of {fbxPaths.Count} FBX {(fbxPaths.Count == 1 ? "file" : "files")}: {Meshes(rows.Count)}";
+                        $"FBX metrics: {rows.Count} row(s) from {subject} ({outcome}) → {outDir}");
+                    string words = $"FBX metrics of {subject}: {Meshes(rows.Count)}";
                     if (outcome == UiJobOutcome.Done) DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Ok, words + ".", outDir);
                     else DiagnosticResults.Tell(DiagnosticGroup.Reports, UiState.Warning, words + " before it " + (error != null ? "failed." : "was stopped."), outDir);
                     EditorUtility.RevealInFinder(outDir);
                 })
                 .Start();
+        }
+
+        static void AddRenderers(LODGroup group, List<(Renderer r, string group, int lod)> found)
+        {
+            var levels = group.GetLODs();
+            for (int lod = 0; lod < levels.Length; lod++)
+                foreach (var r in levels[lod].renderers ?? Array.Empty<Renderer>())
+                    found.Add((r, group.name, lod));
+        }
+
+        static IEnumerator<float> MeasuringGroup(string model, List<(Renderer r, string group, int lod)> found, List<Row> rows, string pngDir)
+        {
+            for (int k = 0; k < found.Count; k++)
+            {
+                AnalyzeAndDump(found[k].r, model, found[k].group, found[k].lod, rows, pngDir);
+                yield return (k + 1f) / found.Count;
+            }
         }
 
         static string Meshes(int count) => count == 1 ? "1 mesh" : count + " meshes";
@@ -130,27 +118,15 @@ namespace SashaRX.MeshLab
                 var lodGroups = root.GetComponentsInChildren<LODGroup>(true);
                 if (lodGroups != null && lodGroups.Length > 0)
                 {
-                    foreach (var lg in lodGroups)
-                    {
-                        int lodIdx = 0;
-                        foreach (var level in lg.GetLODs())
-                        {
-                            foreach (var r in level.renderers ?? new Renderer[0])
-                                found.Add((r, lg.name, lodIdx));
-                            lodIdx++;
-                        }
-                    }
+                    foreach (var lg in lodGroups) AddRenderers(lg, found);
                 }
                 else
                 {
                     foreach (var r in root.GetComponentsInChildren<Renderer>(true))
                         found.Add((r, root.name, 0));
                 }
-                for (int k = 0; k < found.Count; k++)
-                {
-                    AnalyzeAndDump(found[k].r, modelName, found[k].group, found[k].lod, rows, pngDir);
-                    yield return (i + (k + 1f) / found.Count) / Mathf.Max(1, total);
-                }
+                var measuring = MeasuringGroup(modelName, found, rows, pngDir);
+                while (measuring.MoveNext()) yield return (i + measuring.Current) / Mathf.Max(1, total);
                 yield return (i + 1f) / Mathf.Max(1, total);
             }
         }
@@ -163,7 +139,7 @@ namespace SashaRX.MeshLab
             if (mf == null || mf.sharedMesh == null) return;
 
             var mesh = mf.sharedMesh;
-            var row = AnalyzeMesh(modelName, lodGroupName, lodIdx, r.name, mesh);
+            var row = AnalyzeMesh(modelName, lodGroupName, lodIdx, r, mesh);
             rows.Add(row);
 
             UvPngWriter.Render(Path.Combine(pngDir,
@@ -199,13 +175,13 @@ namespace SashaRX.MeshLab
             public float shellAreaStdDev;
         }
 
-        static Row AnalyzeMesh(string modelName, string lodGroupName, int lodIdx, string rendererName, Mesh mesh)
+        static Row AnalyzeMesh(string modelName, string lodGroupName, int lodIdx, Renderer r, Mesh mesh)
         {
             var row = new Row
             {
                 modelName    = modelName,
                 lodGroupName = lodGroupName,
-                rendererName = rendererName,
+                rendererName = r.name,
                 lodIndex     = lodIdx,
                 vertexCount  = mesh.vertexCount,
                 triangleCount = mesh.triangles.Length / 3,
@@ -215,7 +191,7 @@ namespace SashaRX.MeshLab
 
             var verts = mesh.vertices;
             var tris  = mesh.triangles;
-            row.avgEdgeLengthWorld = AvgEdgeLength(verts, tris);
+            row.avgEdgeLengthWorld = AvgEdgeLength(verts, tris, r.transform.localToWorldMatrix);
             row.disconnectedGeomIslands = CountGeometryIslands(tris, verts.Length);
 
             // UV0 analysis
@@ -266,9 +242,11 @@ namespace SashaRX.MeshLab
             return row;
         }
 
-        static float AvgEdgeLength(Vector3[] v, int[] t)
+        /// <summary>The average length of a triangle's edge with the vertices placed by <paramref name="toWorld"/>; an edge two faces share counts twice.</summary>
+        internal static float AvgEdgeLength(Vector3[] vertices, int[] t, Matrix4x4 toWorld)
         {
-            if (v == null || t == null || t.Length < 3) return 0f;
+            if (vertices == null || t == null || t.Length < 3) return 0f;
+            var v = Array.ConvertAll(vertices, toWorld.MultiplyPoint3x4);
             double sum = 0; long n = 0;
             for (int f = 0; f < t.Length; f += 3)
             {
@@ -354,8 +332,7 @@ namespace SashaRX.MeshLab
 
         static string PrepareOutDir(string stamp)
         {
-            string root = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-            string dir = Path.Combine(root, "BenchmarkReports", $"FbxMetrics_{stamp}");
+            string dir = Path.Combine(SweepRunner.ReportsRoot(), $"FbxMetrics_{stamp}");
             Directory.CreateDirectory(dir);
             Directory.CreateDirectory(Path.Combine(dir, "png"));
             return dir;
@@ -405,14 +382,7 @@ namespace SashaRX.MeshLab
         // escaping covers both RFC 4180 quoting and formula neutralisation.
         static string Csv(string s) => CsvUtil.Escape(s);
 
-        static string Sanitize(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "x";
-            var sb = new StringBuilder(s.Length);
-            foreach (char c in s)
-                sb.Append(char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
-            return sb.ToString();
-        }
+        static string Sanitize(string s) => SweepRunner.SanitizeForPath(s, "x");
 
         // PNG rendering delegated to UvPngWriter.
     }

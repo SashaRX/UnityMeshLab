@@ -63,7 +63,7 @@ The settings of UV2 Transfer are put back at the end. The lightmap UVs of the la
 | **New Suite** | Makes a test suite in the folder selected in the **Project** window, with 24 runs to start from. |
 | **Run Sweep on the Model in Mesh Lab** | Runs UV2 Transfer on the shown model once for each combination of the suite's settings and writes a page that compares them. |
 | **Run Benchmark on the Suite's Models** | Puts each model of the suite in the scene for a moment and runs every technique the suite names on it. The scene stays as it is. |
-| **Rebuild a Report…** | Makes the comparison page again from the files of a run that Unity did not live to finish. |
+| **Rebuild a Report…** | Makes the comparison page again from the files of a run that Unity did not live to finish. From a folder with the runs of several models it takes one model, the one with the most runs; the line under the buttons names it. |
 
 ### Reports
 

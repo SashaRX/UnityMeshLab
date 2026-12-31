@@ -205,7 +205,7 @@ namespace SashaRX.MeshLab
         internal static string Save(Audit audit, int keepLast = 0)
         {
             string directory = BenchmarkRecorder.OutputDirectoryOverride
-                ?? Path.Combine(Path.GetDirectoryName(Application.dataPath), "BenchmarkReports", "ReverseUV");
+                ?? Path.Combine(SweepRunner.ReportsRoot(), "ReverseUV");
             Directory.CreateDirectory(directory);
             string path = Path.Combine(directory, "reverse_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture)
                 + "_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".json");

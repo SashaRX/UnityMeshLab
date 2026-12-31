@@ -103,6 +103,10 @@ Capture records both native packed dimensions and effective lightmap dimensions.
 Border padding is applied after the square-domain conversion, against the requested
 lightmap resolution, so the shorter native axis retains the configured margin.
 
+The texture is the one `Material.mainTexture` gives. Where that is none, it is the
+first of `_BaseMap`, `_MainTex`, `_BaseColorMap`, `_AlbedoMap` and `_Albedo` the shader
+has (`MaterialMainTexture`), since many custom shaders mark no property as the main one.
+
 Meshes with conflicting material texture aspects or missing texture metadata on
 any used material receive no mesh-wide source aspect correction and a warning;
 individual texture dimensions and unresolved materials are still captured. Empty

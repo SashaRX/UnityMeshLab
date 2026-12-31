@@ -341,6 +341,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes: the thresholds of After a Bake no longer read every open scene again: the rooms are read once, by the check itself.
 - Light Probes: Inspect a point answers faster on a large level while the probes stay the same.
 - Light Probes: the list of dark probes, the marks of the Groups step and of the bake's check, Take Result and Remove Duplicates are faster on large levels.
+- UV2 Transfer: Correct for texture shape also finds the texture of shaders that mark none as their main one (`_BaseMap`, `_BaseColorMap`, `_AlbedoMap`, `_Albedo`). A model with such a material and a texture that is not square gets another UV2 layout at its next repack.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -849,6 +850,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes: in the Groups step Inspect a point answers for the scene's probe groups, which that step shows, not for the draft.
 - Light Probes: an edit of the areas is no longer lost when another program holds their file; the tab says so and tries the write again every 2 seconds.
 - Light Probes: a replaced calculation is let go from memory after the debug layer of the air was looked at.
+- UV2 Transfer: a material whose shader has no main texture, or has a colour under a name that is a texture in other shaders, no longer logs red errors in the Console at each repack.
+- UV2 Transfer: with Show Debug UI on, a run no longer ends by holding the editor for the UV pictures of its report.
+- Diagnostics: a benchmark over several models runs each of them with the settings of UV2 Transfer, not with the ones saved with the model.
+- Diagnostics: Run Benchmark no longer counts a model as done when none of its sweep runs gave a result and no other technique did, and the button says why it is off when the suite's settings are not valid.
+- Diagnostics: Rebuild a Report makes the report of one model, and says which folder it was made from.
+- Diagnostics: sweep, capture and comparison reports name the commit of the package, not the project's.
+- Diagnostics: the end of a sweep no longer holds the editor while git is asked and the archive is written, and the report after each run reads only the new results, so a long sweep no longer slows down.
+- Diagnostics: Compare Methods no longer holds the editor while the simpler methods and the quality checks run.
+- Diagnostics: Compare Methods measures a captured transfer with the other meshes of its atlas and the tolerance it had, so a model with several meshes in one atlas no longer shows a difference that is not the method's.
+- Diagnostics: Benchmark Reverse UV can be cancelled, and its progress says which trial runs.
+- Diagnostics: replaying a capture shows its progress and Cancel while its files are checked, and reading them no longer holds the editor.
+- Diagnostics: a capture's manifest is replaced in one step, so an editor that dies in between, or a virus scanner, no longer spoils the capture.
+- Diagnostics: Export FBX Metrics of the Hierarchy Selection shows its progress and can be cancelled, as the export of the Project selection does.
+- Diagnostics: the average edge length in FBX metrics is in world units, with the scale of the model's nodes.
+- Diagnostics: the smoke run writes the share of UV faults with a point on every computer, and a name that begins with = is no formula in the CSVs of the smoke run and the visibility ray benchmark.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.

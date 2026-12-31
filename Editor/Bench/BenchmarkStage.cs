@@ -19,6 +19,8 @@ namespace SashaRX.MeshLab
         internal BenchmarkStage(UvToolContext settings, SymmetrySplitShells.ThresholdMode symmetry)
         {
             CopySettings(settings, context);
+            // Every model runs with these: one with settings of its own in its sidecar does not put them in their place.
+            context.SettingsLent = true;
             canvas.Init();
             workflow.OnActivate(context, canvas);
             workflow.SymmetrySplitMode = symmetry;
@@ -37,33 +39,11 @@ namespace SashaRX.MeshLab
         /// <summary>Every setting of a UV2 run, and nothing of the model shown or of how it is shown.</summary>
         internal static void CopySettings(UvToolContext from, UvToolContext to)
         {
+            UvTransferPipelineSettings.Of(from).ApplyTo(to);
+            // What a model's own settings do not hold.
             to.PipeSettings = from.PipeSettings;
-            to.AtlasResolution = from.AtlasResolution;
-            to.ShellPaddingPx = from.ShellPaddingPx;
-            to.BorderPaddingPx = from.BorderPaddingPx;
-            to.RepackPerMesh = from.RepackPerMesh;
-            to.XatlasMaxChartSize = from.XatlasMaxChartSize;
-            to.XatlasBilinear = from.XatlasBilinear;
-            to.XatlasBlockAlign = from.XatlasBlockAlign;
             to.XatlasBlockSize = from.XatlasBlockSize;
-            to.XatlasTexelsPerUnit = from.XatlasTexelsPerUnit;
-            to.XatlasBruteForce = from.XatlasBruteForce;
-            to.XatlasRotateCharts = from.XatlasRotateCharts;
-            to.XatlasRotateChartsToAxis = from.XatlasRotateChartsToAxis;
-            to.NormalizeTexelDensity = from.NormalizeTexelDensity;
-            to.CorrectSourceTextureAspect = from.CorrectSourceTextureAspect;
-            to.CutNarrowUvJunctions = from.CutNarrowUvJunctions;
-            to.UnfoldMirroredUvShells = from.UnfoldMirroredUvShells;
-            to.SewCutUvShells = from.SewCutUvShells;
-            to.ReparameterizeStretchedShells = from.ReparameterizeStretchedShells;
-            to.StretchThreshold = from.StretchThreshold;
-            to.ArapIterations = from.ArapIterations;
             to.LodsShareLod0Lightmap = from.LodsShareLod0Lightmap;
-            to.PostPackDensityCorrection = from.PostPackDensityCorrection;
-            to.InternalOversample = from.InternalOversample;
-            to.TargetUvCoverage = from.TargetUvCoverage;
-            to.RepackResolutionMode = from.RepackResolutionMode;
-            to.LightmapDensity = from.LightmapDensity;
         }
     }
 }

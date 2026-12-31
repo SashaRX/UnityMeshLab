@@ -1,5 +1,23 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Texture proportions: the base texture of a shader that declares no main one — 2026-12-24
+
+**Correct for texture shape** (on by default) took the texture from
+`Material.mainTexture`. A shader with neither a `[MainTexture]` property nor `_MainTex`
+(custom Shader Graphs with `_BaseColorMap`, `_AlbedoMap`, `_Albedo`, or a `_BaseMap` that
+is not marked) counted as having none, and the whole mesh went without the correction.
+The metric now looks by those names, as the FBX save does for its materials.
+
+What changes: a mesh with such a material and a texture that is not square after tiling
+gets another UV2 layout at its next repack, its islands in the texture's proportions. A
+mesh one of whose materials was unresolved for this reason may now be corrected as a
+whole, or be left alone because its materials' proportions differ. Every material whose
+`mainTexture` gave a texture gives the same one as before, and a square texture gives the
+scale 1.
+
+One test (a 1024x2048 texture under `_BaseColorMap`), which fails without the change. The
+furniture corpus has not been run, and nothing was run in Unity.
+
 ## The weld by position takes -0 and +0 as one coordinate — 2026-12-24
 
 `MeshGeometry.WeldPositions` told -0 from +0 on a small mesh and on any mesh that held a -0, while the weld of the island

@@ -121,7 +121,7 @@ target quality and retained surface coverage independently.
 
 | Method | What it compares |
 |---|---|
-| `grouped` | Current production transfer with captured cross-LOD hints |
+| `grouped` | Current production transfer with the captured cross-LOD hints, boundary tolerance and the other meshes of the source atlas |
 | `grouped-no-hints` | Same algorithm, both hint lists removed |
 | `uv0-nearest` | Global UV0 triangle BVH, barycentric source UV2 interpolation |
 | `surface-nearest` | Global 3D triangle BVH, barycentric source UV2 interpolation |
@@ -131,7 +131,10 @@ target quality and retained surface coverage independently.
 The last four are benchmark baselines, not new production options. They deliberately
 expose UV0 ambiguity, thin-surface errors and limits of a similarity transform.
 All methods receive the same worker coordinate system; no hidden world alignment
-or vertex welding is performed. Timings include BVH construction and transfer,
+or vertex welding is performed. A captured pair whose UV2 came from the source's
+surface (`preparedProjection`) is compared with that projection's result, which its
+description says: a difference there is no error of `grouped`. Corpora frozen before
+the other meshes of the atlas were stored keep the numbers they gave. Timings include BVH construction and transfer,
 exclude source preparation, warmup, quality scans, tracing and file IO.
 
 Seven analytic cases cover corrected and deliberately uncorrected 1024x2048 UVs,

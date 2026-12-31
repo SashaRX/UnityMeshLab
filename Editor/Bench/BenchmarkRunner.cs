@@ -216,12 +216,13 @@ namespace SashaRX.MeshLab
 
             if (tech.legacyXatlasSweep)
             {
+                int gave = 0;
                 Directory.CreateDirectory(legacyDir);
                 string prevOverride = BenchmarkRecorder.OutputDirectoryOverride;
                 BenchmarkRecorder.OutputDirectoryOverride = legacyDir;
                 try
                 {
-                    using var cells = SweepRunner.Cells(host, sweep, legacyDir, inFlight, null);
+                    using var cells = SweepRunner.Cells(host, sweep, legacyDir, inFlight, completed => gave = completed);
                     while (cells.MoveNext()) yield return cells.Current * .7f;
                 }
                 finally
@@ -231,8 +232,12 @@ namespace SashaRX.MeshLab
                         TaskScheduler.FromCurrentSynchronizationContext());
                     else BenchmarkRecorder.OutputDirectoryOverride = prevOverride;
                 }
-                didAnything = true;
-                ran(true);
+                // Told now: a Cancel during the techniques after it keeps what the sweep gave.
+                if (gave > 0)
+                {
+                    didAnything = true;
+                    ran(true);
+                }
             }
             if (tech.hierarchicalProbe)
             {
@@ -320,8 +325,9 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// Rebuilds summary.csv / winner.json / index.html of <paramref name="reportsDir"/>
         /// from the per-cell CSVs still on disk (after a mid-sweep crash). Returns the
-        /// output directory, null when no cell CSV was found; throws on a failed rebuild.
+        /// output directory, null when no cell CSV was found; throws on a failed rebuild. The runs of one folder make
+        /// one report: <paramref name="from"/> names it and says whether others hold runs too.
         /// </summary>
-        internal static string RebuildReport(string reportsDir) => BenchmarkSweep.RebuildFromExistingCsvs(reportsDir);
+        internal static string RebuildReport(string reportsDir, out string from) => BenchmarkSweep.RebuildFromExistingCsvs(reportsDir, out from);
     }
 }

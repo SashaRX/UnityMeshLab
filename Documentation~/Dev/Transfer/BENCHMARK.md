@@ -179,8 +179,11 @@ in place; the zip is non-destructive.
 `manifest.json` records:
 
 - `package.{name, version, gitSha, gitBranch, gitDirty}` — UPM
-  PackageInfo + `git rev-parse` (best-effort; blank when the package was
-  installed via Library/PackageCache without `.git`)
+  PackageInfo and the package's commit. Installed from a git URL: the commit
+  Unity took it from (of the `upm` branch, not of `main`), `gitBranch` the branch
+  or tag in the URL, never dirty. A local or embedded package: what `git` says in
+  its folder, where that repository tracks the package. Blank otherwise (a
+  registry, a tarball, no `git`)
 - `unity.{version, platform}` — `Application.unityVersion` /
   `Application.platform`
 - `host.{user, machine, os, processor}` — `Environment.*` +
@@ -291,7 +294,10 @@ goes on when the tab is left; its progress and **Cancel** are at the bottom of t
 
 The comparison (`summary.csv`, `winner.json`, `index.html`) is rewritten after every cell.
 **Rebuild a Report…** makes it again from the CSVs of a run that Unity did not live to
-finish.
+finish. One report
+is made from the runs of one folder, so of one model: the folder with the most, the newest
+of as many. The line under the button names it and says how many others below the chosen
+folder have runs; choose a model's own folder (`<idx>_<label>/`) for its report.
 
 Concatenate the output for analysis:
 
@@ -314,8 +320,9 @@ Menus (with Show Debug UI on; the same two exports are buttons of the Diagnostic
 Output goes to `<projectRoot>/BenchmarkReports/FbxMetrics_{ts}/`:
 
 - `FbxMetrics_{ts}.csv` — one row per mesh × LOD with vertex/triangle count,
-  bounds size, avg edge length, shell count, UV0 coverage, AABB overlap
-  pairs, OOB verts, estimated mirror pairs, UV2 stats (if present), etc.
+  bounds size (of the mesh as it is, without its node's scale), avg edge
+  length (in world units, with the scale), shell count, UV0 coverage, AABB
+  overlap pairs, OOB verts, estimated mirror pairs, UV2 stats (if present), etc.
 - `png/<model>_<lodGroup>_LOD{N}_<renderer>_uv0.png` — UV0 snapshot with
   per-shell coloring + wire + 0–1 bounding box, range `[-0.1, 1.1]` so OOB
   verts are visible.
