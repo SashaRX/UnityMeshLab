@@ -1,10 +1,12 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.TestTools;
 
 namespace SashaRX.MeshLab.Tests
 {
@@ -281,20 +283,25 @@ namespace SashaRX.MeshLab.Tests
         public void LargeShellOnOneColourOfAPaletteIsCutWithoutLookingAtEveryPair()
         {
             var mesh = StripInOneSpot(100, 100);
+            var level = UvtLog.Current;
             try
             {
                 var shells = Shells(mesh);
-                var clock = System.Diagnostics.Stopwatch.StartNew();
+                // How many faces were asked, not how long it took: a computer at work on other things takes longer.
+                UvtLog.Current = UvtLog.Level.Verbose;
+                LogAssert.Expect(LogType.Log, new Regex("20000 faces, one in [1-9][0-9]+ asked"));
                 Assert.AreEqual(1, SymmetrySplitShells.Split(mesh, shells, out var cuts));
-                // Half a second on .NET, several times that on the editor's Mono; every pair takes 14 seconds on .NET.
-                Assert.Less(clock.Elapsed.TotalSeconds, 10.0, "20,000 faces have 200 million pairs");
                 Assert.AreEqual(2, cuts[0].foldCount);
                 Assert.AreEqual(0, cuts[0].axis);
                 Assert.AreEqual(0f, cuts[0].splitThreshold, .2f, "within half a cell of the fold");
                 Assert.AreEqual(10000, shells[0].faceIndices.Count);
                 Assert.AreEqual(10000, shells[1].faceIndices.Count);
             }
-            finally { Object.DestroyImmediate(mesh); }
+            finally
+            {
+                UvtLog.Current = level;
+                Object.DestroyImmediate(mesh);
+            }
         }
 
         [Test]
