@@ -197,12 +197,11 @@ namespace SashaRX.MeshLab
             groupsLook = null;
         }
 
-        // The tab left, or another scene: a look cut short is made again from the start.
+        // The tab left, or another scene: the next look is made from the start, since nobody follows the hierarchy meanwhile.
         void DropGroupsLook()
         {
-            if (groupsLook == null)
-                return;
-            EndGroupsLook();
+            if (groupsLook != null)
+                EndGroupsLook();
             sceneGroupsOf = default;
         }
 

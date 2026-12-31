@@ -36,6 +36,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(4f, FbxMetricsExporter.AvgEdgeLength(vertices, triangles, Matrix4x4.identity), 1e-5f);
             var node = Matrix4x4.TRS(new Vector3(5, 6, 7), Quaternion.Euler(10, 20, 30), Vector3.one * 100f);
             Assert.AreEqual(400f, FbxMetricsExporter.AvgEdgeLength(vertices, triangles, node), 1e-2f);
+            Assert.AreEqual(4f, FbxMetricsExporter.AvgEdgeLength(vertices, triangles, Matrix4x4.Translate(Vector3.one * 134217728f)), 1e-5f, "far from the origin");
         }
     }
 }

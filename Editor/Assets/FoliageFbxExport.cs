@@ -53,6 +53,8 @@ namespace SashaRX.MeshLab
             internal string[] written = Array.Empty<string>();
             /// <summary>The names of the files a stopped overwrite could not put back: they hold the new normals.</summary>
             internal string[] left = Array.Empty<string>();
+            /// <summary>The names of the new files a stopped save could not delete.</summary>
+            internal string[] created = Array.Empty<string>();
         }
 
         /// <summary>
@@ -237,7 +239,7 @@ namespace SashaRX.MeshLab
             }
             finally
             {
-                try { if (!whole) RemoveFailedOutputs(paths, ownership); }
+                try { if (!whole) outcome.created = RemoveFailedOutputs(paths, ownership); }
                 finally { EditorApplication.UnlockReloadAssemblies(); }
             }
         }
@@ -396,8 +398,10 @@ namespace SashaRX.MeshLab
             nodes.Add(node.name);
         }
 
-        static void RemoveFailedOutputs(List<string> paths, List<FbxSourceDocument.MediaOwnership> ownership)
+        // Deletes the new files of a stopped save, and gives the names of those that could not be.
+        static string[] RemoveFailedOutputs(List<string> paths, List<FbxSourceDocument.MediaOwnership> ownership)
         {
+            var left = new List<string>();
             for (int i = 0; i < paths.Count; i++)
             {
                 string path = paths[i];
@@ -408,11 +412,13 @@ namespace SashaRX.MeshLab
                 catch (Exception error)
                 {
                     UvtLog.Error("[Foliage] Failed export could not be removed: " + path + ". " + error.Message);
+                    left.Add(Path.GetFileName(path));
                     continue; // Its committed FBX still owns its media.
                 }
                 foreach (var error in ownership[i].Rollback())
                     UvtLog.Error("[Foliage] Failed export media could not be removed: " + error.Message);
             }
+            return left.ToArray();
         }
 
         static bool SameSelection(bool[] a, bool[] b)
