@@ -257,16 +257,20 @@ namespace SashaRX.MeshLab.Tests
                 var started = typeof(ProbeRun).GetField("_started", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
                 ((List<System.Threading.Tasks.Task>)started.GetValue(run)).Add(worker.Task);
 
-                run.Cancel();
-                for (int step = 0; step < 5; step++)
-                    Assert.IsTrue(run.Advance(), "the run ended before its worker");
-                Assert.IsTrue(run.Waiting);
-                worker.SetResult(true);
-                Pump(run);
+                try
+                {
+                    run.Cancel();
+                    for (int step = 0; step < 5; step++)
+                        Assert.IsTrue(run.Advance(), "the run ended before its worker");
+                    Assert.IsTrue(run.Waiting);
+                    worker.SetResult(true);
+                    Pump(run);
 
-                Assert.IsTrue(run.Cancelled);
-                Assert.IsNull(run.Error);
-                Assert.IsNull(run.Result);
+                    Assert.IsTrue(run.Cancelled);
+                    Assert.IsNull(run.Error);
+                    Assert.IsNull(run.Result);
+                }
+                finally { worker.TrySetResult(true); }
             }
         }
 
@@ -1032,7 +1036,8 @@ namespace SashaRX.MeshLab.Tests
             var settings = Settings();
             settings.Space.MaxCells = 1_500_000;
             var stages = new HashSet<string>();
-            bool onAWorker = false;
+            int mainThread = Thread.CurrentThread.ManagedThreadId;
+            var measurementThreads = new List<int>();
             ProbeRun run = null;
             ProbeLayout.Tetrahedralizer heldUp = (Vector3[] positions, out int[] indices, out Vector3[] corners) =>
             {
@@ -1047,12 +1052,13 @@ namespace SashaRX.MeshLab.Tests
             };
             using (run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, heldUp))
             {
-                // The second room's: no room after it is read ahead, so what is waited for is its measure.
-                Pump(run, () => onAWorker |= run.Stage == final && run.Waiting && run.Room.StartsWith("final check: room 2", System.StringComparison.Ordinal));
+                run.FinalRoomMeasured = () => measurementThreads.Add(Thread.CurrentThread.ManagedThreadId);
+                Pump(run);
 
                 Assert.IsNull(run.Error, run.Error);
                 CollectionAssert.Contains(stages, "Final check");
-                Assert.IsTrue(onAWorker, "a room's final measure holds no step of the main thread");
+                Assert.AreEqual(2, measurementThreads.Count, "both rooms were measured on the final set");
+                Assert.IsTrue(measurementThreads.All(thread => thread != mainThread), "a room's final measure holds no step of the main thread");
                 string note = run.Result.Layout.Notes.Single(line => line.StartsWith("Time by stage, the rooms", System.StringComparison.Ordinal));
                 var said = System.Text.RegularExpressions.Regex.Match(note, final + @" (\d+)[.,](\d) s");
                 Assert.IsTrue(said.Success, note);

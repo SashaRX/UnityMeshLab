@@ -280,6 +280,8 @@ namespace SashaRX.MeshLab
         // Since Cancel was asked; and the worker part in flight, which the main thread's steps wait for.
         private readonly System.Diagnostics.Stopwatch _sinceCancel = new System.Diagnostics.Stopwatch();
         private Task _work;
+        // Per-run observer for tests of the final measurement's execution thread.
+        internal Action FinalRoomMeasured { get; set; }
         // An open-space run: its settings and the objects whose colliders make the region (none: the scene outside the rooms).
         private ProbeOutdoorSettings _outdoor;
         private Vector3[] _roomProbes = Array.Empty<Vector3>();
@@ -2797,7 +2799,9 @@ namespace SashaRX.MeshLab
                 foreach (string step in OnWorker(() =>
                          {
                              var set = prepared ?? preparing();
-                             return (set, report: ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, set, layoutSettings));
+                             var report = ProbeLayout.MeasureAt(own.Points, geometry, scene.Snapshot.Sources, own.DoorLeaves, set, layoutSettings);
+                             FinalRoomMeasured?.Invoke();
+                             return (set, report);
                          }, measure =>
                          {
                              prepared = measure.set;
