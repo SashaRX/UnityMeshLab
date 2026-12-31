@@ -302,6 +302,35 @@ namespace SashaRX.MeshLab
         private IEnumerator<string> _steps;
         private bool _locked;
         private bool _disposed;
+        private bool _sceneChanged;
+
+        // Reads are sliced and still refer to live Unity objects. Stop once the editor reports an input change.
+        private void SceneChanged(ref ObjectChangeEventStream changes)
+        {
+            if (ProbeSceneChanges.Affects(ref changes, _scene))
+                InvalidateScene();
+            for (int i = 0; i < changes.length; i++)
+            {
+                if (changes.GetEventType(i) != ObjectChangeKind.ChangeAssetObjectProperties) continue;
+                changes.GetChangeAssetObjectPropertiesEvent(i, out var changed);
+                var asset = SessionIds.ToObject(changed.SessionId());
+                // Temporary NavMeshData and other non-input objects are not a scene edit.
+                if (asset == null || asset is Mesh || asset is Material || asset is Texture) InvalidateScene();
+            }
+        }
+
+        private void SceneClosed(Scene scene)
+        {
+            if (scene == _scene) InvalidateScene();
+        }
+
+        // Project changes include reimported meshes/materials, which scene-object events do not cover.
+        private void InvalidateScene()
+        {
+            if (Finished || _disposed) return;
+            _sceneChanged = true;
+            Cancel();
+        }
         // Written by the worker too (stage names), read by the GUI.
         private volatile string _stage;
 
@@ -704,10 +733,22 @@ namespace SashaRX.MeshLab
                 return false;
             try
             {
+                if (_sceneChanged)
+                {
+                    // Do not resume an iterator that may read another live object. Workers own plain captured data.
+                    if (InFlight(out _)) return true;
+                    Result = null;
+                    Error = "The scene or its assets changed during the calculation. Calculate again.";
+                    Finish();
+                    return false;
+                }
                 if (_steps == null)
                 {
                     EditorApplication.LockReloadAssemblies();
                     _locked = true;
+                    ObjectChangeEvents.changesPublished += SceneChanged;
+                    EditorApplication.projectChanged += InvalidateScene;
+                    UnityEditor.SceneManagement.EditorSceneManager.sceneClosed += SceneClosed;
                     _watch.Start();
                     ProbeTimings.Reset();
                     _steps = Steps().GetEnumerator();
@@ -811,8 +852,13 @@ namespace SashaRX.MeshLab
                 return;
             _disposed = true;
             _cancel.Cancel();
-            Finish();
-            _cancel.Dispose();
+            if (!Finished) Cancelled = true;
+            // Direct Dispose is used by callers without the tab's EndRun/Leave handoff too.
+            // Acquire the replacement reload lock before Finish gives this run's lock back.
+            bool left = InFlight(out var running);
+            if (left) UiJob.LeaveBehind("Light probes", _stage ?? "the calculation", running, _cancel);
+            try { Finish(); }
+            finally { if (!left) _cancel.Dispose(); }
         }
 
         private void Finish()
@@ -825,12 +871,18 @@ namespace SashaRX.MeshLab
             CountStage(_stage);
             _stage = null;
             Room = null;
-            if (_steps != null)
-                _steps.Dispose();
-            _objects = null;
-            if (_locked)
-                EditorApplication.UnlockReloadAssemblies();
-            _locked = false;
+            ObjectChangeEvents.changesPublished -= SceneChanged;
+            EditorApplication.projectChanged -= InvalidateScene;
+            UnityEditor.SceneManagement.EditorSceneManager.sceneClosed -= SceneClosed;
+            try { _steps?.Dispose(); }
+            finally
+            {
+                _steps = null;
+                _objects = null;
+                if (_locked) EditorApplication.UnlockReloadAssemblies();
+                _locked = false;
+            }
+            if (_sceneChanged) Result = null;
             // Stopped in the open space after the rooms: the rooms' result stands, cut short.
             if (_openSpacePhase && Result != null && Result.OpenSpace == null)
             {

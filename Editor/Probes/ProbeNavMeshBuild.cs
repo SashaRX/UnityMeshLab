@@ -44,6 +44,7 @@ namespace SashaRX.MeshLab
         AsyncOperation building;
 #endif
         bool disposed;
+        bool started;
 
         static readonly HashSet<ProbeNavMeshBuild> alive = new HashSet<ProbeNavMeshBuild>();
 
@@ -98,12 +99,22 @@ namespace SashaRX.MeshLab
 #if MESHLAB_AI_MODULE
         static void SceneClosed(Scene closed)
         {
+            foreach (var build in new List<ProbeNavMeshBuild>(alive))
+                if (build.scene == closed || build.UsesScene(closed)) build.Dispose();
             for (int i = kept.Count - 1; i >= 0; i--)
             {
                 if (kept[i].scene != closed.path) continue;
                 if (kept[i].data != null) UnityEngine.Object.DestroyImmediate(kept[i].data);
                 kept.RemoveAt(i);
             }
+        }
+
+        bool UsesScene(Scene other)
+        {
+            if (also != null)
+                foreach (var item in also)
+                    if (item == other) return true;
+            return false;
         }
 
         // The build's identity for keeping its data: its scene (and the scenes whose colliders it also takes), its region
@@ -152,7 +163,7 @@ namespace SashaRX.MeshLab
         bool keep;
 #endif
 
-        /// <summary>How many builds hold data now (tests: none after a read, cancelled or not).</summary>
+        /// <summary>How many builds are active, including source collection (tests: none after a read, cancelled or not).</summary>
         internal static int Alive => alive.Count;
 
         internal ProbeNavMeshBuild(Scene scene, Bounds region, ProbeSceneRules rules, ProbeNavMeshCapture.Agent agent,
@@ -206,6 +217,24 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal IEnumerator<float> Run(Func<bool> due)
         {
+            if (disposed || started) throw new InvalidOperationException("A NavMesh build can only run once before disposal.");
+            started = true;
+            alive.Add(this);
+            try
+            {
+                using (var steps = BuildSteps(due))
+                    while (!disposed && steps.MoveNext())
+                        yield return steps.Current;
+            }
+            finally
+            {
+                Free();
+                alive.Remove(this);
+            }
+        }
+
+        private IEnumerator<float> BuildSteps(Func<bool> due)
+        {
 #if MESHLAB_AI_MODULE
             Doing = "gathering the colliders";
             var colliders = new List<NavMeshBuildSource>();
@@ -250,7 +279,6 @@ namespace SashaRX.MeshLab
             data = TakeKept(key);
             bool again = data != null;
             Doing = again ? $"updating the NavMesh from {colliders.Count} colliders (changed tiles only)" : $"building a NavMesh from {colliders.Count} colliders";
-            alive.Add(this);
             if (data == null)
                 data = new NavMeshData(settings.agentTypeID) { position = Vector3.zero, rotation = Quaternion.identity, hideFlags = HideFlags.HideAndDontSave };
             if (inSteps)
@@ -272,6 +300,8 @@ namespace SashaRX.MeshLab
             if (inSteps) yield return 1f;
             Before = Triangulate();
             instance = NavMesh.AddNavMeshData(data);
+            if (!instance.valid)
+                throw new InvalidOperationException("The temporary NavMesh data could not be registered.");
             try
             {
                 After = Triangulate();

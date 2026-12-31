@@ -271,6 +271,99 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void DirectDisposeKeepsEveryWorkerAndItsCancellationSourceUntilCompletion()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize);
+            var first = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            var second = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var source = (CancellationTokenSource)typeof(ProbeRun).GetField("_cancel", flags).GetValue(run);
+            int before = UiJob.LeftBehind;
+            try
+            {
+                Assert.IsTrue(run.Advance());
+                ((List<System.Threading.Tasks.Task>)typeof(ProbeRun).GetField("_started", flags).GetValue(run)).Add(first.Task);
+                typeof(ProbeRun).GetField("_work", flags).SetValue(run, second.Task);
+                run.Dispose();
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsTrue(run.Finished);
+                Assert.IsTrue(source.Token.IsCancellationRequested);
+                Assert.AreEqual(before + 1, UiJob.LeftBehind);
+                run.Dispose();
+                Assert.AreEqual(before + 1, UiJob.LeftBehind, "Dispose is idempotent");
+                first.SetResult(true);
+                UiJob.WatchLeftBehind();
+                Assert.AreEqual(before + 1, UiJob.LeftBehind, "the second worker still owns the token and reload lock");
+                second.SetException(new System.InvalidOperationException("late test failure"));
+            }
+            finally
+            {
+                first.TrySetResult(true);
+                second.TrySetResult(true);
+                run.Dispose();
+                UiJob.WatchLeftBehind();
+            }
+            Assert.AreEqual(before, UiJob.LeftBehind);
+            Assert.Throws<System.ObjectDisposedException>(() => { var token = source.Token; });
+        }
+
+        [Test]
+        public void ASceneEditStopsBeforeReadingAnotherSliceAndWaitsForWorkers()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Assert.IsTrue(run.Advance());
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                var work = new System.Threading.Tasks.TaskCompletionSource<bool>();
+                ((List<System.Threading.Tasks.Task>)typeof(ProbeRun).GetField("_started", flags).GetValue(run)).Add(work.Task);
+                var builder = new ObjectChangeEventStream.Builder(Unity.Collections.Allocator.Temp);
+                try
+                {
+                    var changed = new ChangeSceneEventArgs(scene);
+                    builder.PushChangeSceneEvent(ref changed);
+                    var stream = builder.ToStream(Unity.Collections.Allocator.Temp);
+                    try { typeof(ProbeRun).GetMethod("SceneChanged", flags).Invoke(run, new object[] { stream }); }
+                    finally { stream.Dispose(); }
+                    for (int i = 0; i < 3; i++) Assert.IsTrue(run.Advance(), "a worker still owns the captured data");
+                    Assert.IsNull(run.Result);
+                }
+                finally
+                {
+                    builder.Dispose();
+                    work.TrySetResult(true);
+                }
+                Assert.IsFalse(run.Advance());
+                StringAssert.Contains("changed during", run.Error);
+                Assert.IsNull(run.Result);
+            }
+        }
+
+        [Test]
+        public void DisposingAFailingIteratorStillReleasesTheReloadLock()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize);
+            Assert.IsTrue(run.Advance());
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var steps = typeof(ProbeRun).GetField("_steps", flags);
+            ((System.IDisposable)steps.GetValue(run)).Dispose();
+            IEnumerator<string> FailsOnDispose()
+            {
+                try { yield return null; }
+                finally { throw new System.InvalidOperationException("test iterator cleanup"); }
+            }
+            var failing = FailsOnDispose();
+            Assert.IsTrue(failing.MoveNext());
+            steps.SetValue(run, failing);
+            Assert.Throws<System.InvalidOperationException>(() => run.Dispose());
+            Assert.IsFalse((bool)typeof(ProbeRun).GetField("_locked", flags).GetValue(run));
+            Assert.IsNull(steps.GetValue(run));
+            Assert.DoesNotThrow(() => run.Dispose());
+        }
+
+        [Test]
         public void CancelStopsTheRunWithoutAResult()
         {
             var scene = Spawn(ProbeTestGeometry.Rooms(World));
@@ -1552,6 +1645,9 @@ namespace SashaRX.MeshLab.Tests
                 Assert.Ignore("No AI module in this project.");
             OpenGround(out _);
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            // Deliver the fixture's creation/property events before the run starts observing scene changes.
+            yield return null;
+            yield return null;
             var triangles = new List<int>();
             foreach (bool inSteps in new[] { false, true })
             {

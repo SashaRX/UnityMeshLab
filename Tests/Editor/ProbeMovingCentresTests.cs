@@ -24,6 +24,25 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AnOwnerDeletedAfterFilingItsPartIsNotDereferenced()
+        {
+            var first = Marked("Gone_Test", null);
+            Cube("Body", first, new Vector3(0f, 1f, 0f), Vector3.one);
+            var second = Marked("Kept_Test", null);
+            Cube("Body", second, new Vector3(4f, 1f, 0f), Vector3.one);
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            var centres = new List<ProbeMovingCentre>();
+            int filed = 0;
+            using (var steps = ProbeMovingCentres.FindSteps(SceneManager.GetActiveScene(), rules, .35f, null, () => true, centres))
+                while (steps.MoveNext())
+                    if (steps.Current == .8f && ++filed == 2)
+                        Object.DestroyImmediate(first.gameObject);
+            Assert.GreaterOrEqual(filed, 2, "the first owner was filed before the second owner's slice");
+            Assert.IsFalse(centres.Any(centre => centre.name == "Gone_Test"));
+            Assert.IsTrue(centres.Any(centre => centre.name == "Kept_Test"));
+        }
+
+        [Test]
         public void ACentreServesOnlyThePointsOfItsOwnObject()
         {
             var centre = new ProbeMovingCentre { position = Origin, name = "Door_Test", box = new Bounds(Origin, new Vector3(1f, 2f, .1f)) };

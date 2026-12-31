@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Fixed
+- Light Probes: a scene or project edit stops an in-flight calculation before another slice reads live objects; direct disposal keeps workers and the script reload lock until they end, and temporary NavMesh builds release their data when their iterator ends or their scene closes.
 - Remesh & Bake: saved FBX parts keep their own baked materials when import traversal order changes; ambiguous material links stop the save instead of assigning atlases by position.
 - Remesh & Bake: Cancel during source texture readback ends the wait without waiting for the GPU timeout; late callbacks keep responsibility for cleanup.
 - Collision: importing the model again, refreshing it, returning to the tab or toggling Live Preview rereads meshes even when their counts and bounds have not changed; Generate retires the old preview, and a finished preview for an older plan is not shown. Submesh topology, base vertices and index ranges now invalidate the source cache too.

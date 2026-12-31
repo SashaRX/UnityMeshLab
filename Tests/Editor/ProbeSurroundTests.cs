@@ -44,10 +44,41 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        [Test]
+        public void UnityRoomLayoutComparison([ValueSource(nameof(Worlds))] Matrix4x4 world, [Values] bool around)
+        {
+            var scene = ProbeTestGeometry.Rooms(world);
+            var geometry = scene.Build();
+            var space = ProbeSpaceAnalysis.Run(scene.Triangles, scene.Sources, scene.Triangles, new[] { "Area_A" }, scene.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), CancellationToken.None);
+            var level = Level(scene, space, around);
+            var (global, globalReport, globalSizes) = Refined(space, geometry, scene, level, int.MaxValue, UnityEditor.Lightmapping.Tetrahedralize);
+            var (local, localReport, localSizes) = Refined(space, geometry, scene, level, 1, UnityEditor.Lightmapping.Tetrahedralize);
+            // Both layouts are judged on their complete final set. Alternative diagonals of cospherical points are allowed.
+            var settings = new ProbeLayoutSettings();
+            var globalFinal = ProbeLayout.MeasureAt(globalReport.Points, geometry, scene.Sources, globalReport.DoorLeaves,
+                ProbeLayout.Prepare(global, settings, UnityEditor.Lightmapping.Tetrahedralize), settings);
+            var localFinal = ProbeLayout.MeasureAt(globalReport.Points, geometry, scene.Sources, globalReport.DoorLeaves,
+                ProbeLayout.Prepare(local, settings, UnityEditor.Lightmapping.Tetrahedralize), settings);
+            TestContext.WriteLine($"Unity {Application.unityVersion}; around={around}; world={world}; "
+                + $"global probes={global.Count}, outside={globalFinal.Outside}, leaking={globalFinal.Leaking}, tetra calls={globalSizes.Count}; "
+                + $"local probes={local.Count}, outside={localFinal.Outside}, leaking={localFinal.Leaking}, tetra calls={localSizes.Count}; "
+                + $"same layout={global.Select(Said).SequenceEqual(local.Select(Said))}");
+            Assert.LessOrEqual(localFinal.Outside, globalFinal.Outside, "global final coverage must not regress");
+            Assert.LessOrEqual(localFinal.Leaking, globalFinal.Leaking, "global final isolation must not regress");
+        }
+
         // The rule itself: probes put into the box and taken out of it again and again, and every place of the box stands in the
         // same tetrahedron of the probes round it as of all of them, or in none of both.
         [Test]
         public void WhateverChangesInTheBoxItsPlacesStandInTheSameTetrahedra([Values(0f, 9f, 14f)] float along, [Values(1, 2, 3, 4)] int seed)
+            => CheckChanges(along, seed, Exact);
+
+        [Test]
+        public void UnityLocalAndGlobalTetrahedraAgreeAwayFromFaces([Values(0f, 9f, 14f)] float along, [Values(1, 2)] int seed)
+            => CheckChanges(along, seed, UnityEditor.Lightmapping.Tetrahedralize);
+
+        private static void CheckChanges(float along, int seed, ProbeLayout.Tetrahedralizer tetrahedralize)
         {
             var random = new System.Random(seed);
             float Next(float from, float to) => from + (float)random.NextDouble() * (to - from);
@@ -56,7 +87,7 @@ namespace SashaRX.MeshLab.Tests
             var box = new Bounds(new Vector3(along, 0f, 1f), new Vector3(5f, 7f, 4f));
             Vector3 InBox() => grid.ToWorldDirection(box.min + Vector3.Scale(box.size, new Vector3(Next(0f, 1f), Next(0f, 1f), Next(0f, 1f))));
             var whole = Enumerable.Range(0, 160).Select(_ => Probe(grid.ToWorldDirection(new Vector3(Next(-10f, 10f), Next(-3f, 3f), Next(-10f, 10f))), "Level", ProbeCandidatePurpose.Corner)).ToList();
-            var near = ProbeSurround.Of(ProbeLayout.Hull.Build(whole, Exact), whole, grid, box);
+            var near = ProbeSurround.Of(ProbeLayout.Hull.Build(whole, tetrahedralize), whole, grid, box);
             var part = whole.Where(near.Contains).ToList();
             Assert.Less(part.Count, whole.Count);
 
@@ -75,8 +106,8 @@ namespace SashaRX.MeshLab.Tests
                     whole.Add(put);
                     part.Add(put);
                 }
-                var all = ProbeLayout.Hull.Build(whole, Exact);
-                var few = ProbeLayout.Hull.Build(part, Exact);
+                var all = ProbeLayout.Hull.Build(whole, tetrahedralize);
+                var few = ProbeLayout.Hull.Build(part, tetrahedralize);
                 for (int i = 0; i < 100; i++)
                 {
                     var place = InBox();
@@ -116,7 +147,7 @@ namespace SashaRX.MeshLab.Tests
         private static string Said(ProbeCandidate probe) => $"{probe.zone} {probe.purpose} {probe.position:F5}";
 
         private static (List<ProbeCandidate> probes, ProbeLayoutReport report, List<int> sizes) Refined(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry,
-            ProbeTestGeometry scene, List<ProbeCandidate> level, int surroundFrom)
+            ProbeTestGeometry scene, List<ProbeCandidate> level, int surroundFrom, ProbeLayout.Tetrahedralizer tetrahedralize = null)
         {
             var probes = new List<ProbeCandidate>(level);
             var report = new ProbeLayoutReport();
@@ -125,7 +156,7 @@ namespace SashaRX.MeshLab.Tests
             foreach (string _ in ProbeAssembly.RefineRoom("Area_A", room, probes, new ProbeCandidateSettings(), (Vector3[] positions, out int[] indices, out Vector3[] corners) =>
                      {
                          sizes.Add(positions.Length);
-                         Exact(positions, out indices, out corners);
+                         (tetrahedralize ?? Exact)(positions, out indices, out corners);
                      }, report))
             {
                 // The steps do the work as they are enumerated.

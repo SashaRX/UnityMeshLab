@@ -294,6 +294,14 @@ each room of each pass picks those its box meets. The final pass reads no collid
 coverage, not the space. An open space's NavMesh is built by Unity's asynchronous update, which ends only when the
 editor has frames: a test that advances a run in a loop sets `ProbeRun.NavMeshInSteps` to false.
 
+The object lists are a sliced index of live objects, not an immutable scene snapshot. `ProbeRun` listens for scene
+changes, scene closure and project changes (including asset reimports). A notification cancels its workers and stops
+resuming scene-reading steps; it publishes no result. Project changes are deliberately conservative and can cancel a
+run after an unrelated asset edit. Scripts that mutate data without notifying the editor must explicitly restart the
+calculation. `Dispose` hands unfinished workers and their cancellation source to `UiJob` before releasing its own reload
+lock. Iterator cleanup releases that lock even when cleanup throws. `ProbeNavMeshBuild.Run` is single-use; disposing
+its enumerator releases native data too, and an owner disposed between slices cannot resume allocation.
+
 ## After a bake
 
 The thresholds below are the defaults of the step's **Fine-tuning**.
