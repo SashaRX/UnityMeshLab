@@ -324,6 +324,46 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator AChangeElsewhereInTheSceneLeavesTheViewAsItIsAndOneOfThePlantReplacesItWhole()
+        {
+            using var leaf = new FoliageNormalTransferTests.Fixture(); using var added = new FoliageNormalTransferTests.Fixture();
+            using var preview = new FoliageNormalsPreview(); using var pipeline = new FoliageNormalsPipeline();
+            var settings = new FoliageNormalsSettings();
+            preview.Refresh(leaf.root, settings, pipeline); yield return AwaitPreview(preview);
+            var shown = preview.Sources(0).Single(); var mask = shown.mask; var copy = shown.mesh;
+            Assert.IsTrue(mask);
+            var stranger = new GameObject("Not the plant");
+            try
+            {
+                preview.Refresh(leaf.root, settings, pipeline, true); yield return AwaitPreview(preview);
+                Assert.AreSame(shown, preview.Sources(0).Single(), "Nothing of the plant changed.");
+                Assert.IsTrue(mask); Assert.IsTrue(copy);
+
+                added.root.transform.SetParent(leaf.root.transform, false);
+                preview.Refresh(leaf.root, settings, pipeline, true);
+                double end = EditorApplication.timeSinceStartup + 15;
+                while (preview.IsPending && EditorApplication.timeSinceStartup < end)
+                {
+                    Assert.IsTrue(preview.Sources(0).Any(), "The view is never empty meanwhile.");
+                    Assert.IsTrue(preview.Sources(0).All(source => source.mesh && source.mask));
+                    yield return null;
+                }
+                Assert.AreEqual(2, preview.Sources(0).Count());
+                Assert.IsFalse(mask); Assert.IsFalse(copy);
+
+                shown = preview.Sources(0).First();
+                leaf.root.transform.GetChild(0).localPosition = Vector3.right;
+                preview.Refresh(leaf.root, settings, pipeline, true); yield return AwaitPreview(preview);
+                Assert.AreNotSame(shown, preview.Sources(0).First(), "A part of the plant that was moved is another view.");
+
+                shown = preview.Sources(0).First();
+                preview.Refresh(leaf.root, settings, pipeline); preview.Refresh(leaf.root, settings, pipeline, true); yield return AwaitPreview(preview);
+                Assert.AreNotSame(shown, preview.Sources(0).First(), "A full read in flight is not given up for a look.");
+            }
+            finally { added.root.transform.SetParent(null, false); Object.DestroyImmediate(stranger); }
+        }
+
+        [UnityTest]
         public IEnumerator ARefreshReadsInTheTicksAfterItAndShowsTheSourcesWithTheirMasksTogether()
         {
             using var leaf = new FoliageNormalTransferTests.Fixture();

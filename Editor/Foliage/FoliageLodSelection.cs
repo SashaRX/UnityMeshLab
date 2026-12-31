@@ -77,7 +77,7 @@ namespace SashaRX.MeshLab
                 var mesh = meshFor(renderer);
                 if (!Eligible(renderer, mesh)) continue;
                 var selected = Remap(seed, renderer, settings, meshFor);
-                var mask = Mask(mesh, renderer.sharedMaterials, selected);
+                var mask = Mask(mesh, Materials(renderer), selected);
                 if (!HasTriangles(mesh, mask)) continue;
                 result.Add(new Target { renderer = renderer, settings = selected, submeshes = mask,
                     proxySource = result.Count == 0 || !settings.lod0Only, lodLevel = Level(renderer, mesh) });
@@ -97,14 +97,22 @@ namespace SashaRX.MeshLab
             return group ? group.gameObject : selected;
         }
 
+        /// <summary>The mesh a renderer has in the scene, also while the window's lightmap preview shows a copy in its place.</summary>
         internal static Mesh SharedMesh(MeshRenderer renderer)
         {
             var filter = renderer ? renderer.GetComponent<MeshFilter>() : null;
-            return filter ? filter.sharedMesh : null;
+            return filter ? PreviewMaterials.OriginalMesh(filter.sharedMesh) : null;
         }
 
+        /// <summary>The materials a renderer has in the scene, also under the window's lightmap preview; one assigned since is kept.</summary>
+        internal static Material[] Materials(MeshRenderer renderer) =>
+            PreviewSafetyGuard.HasLightmapPreviewLayers ? PreviewMaterials.Original(renderer, true) : renderer.sharedMaterials;
+
         /// <summary>The mesh a renderer shows, or the model's mesh behind it where Apply to Scene put a copy there.</summary>
-        internal static Mesh ModelMesh(MeshRenderer renderer) => FoliageAppliedMeshes.ModelOf(SharedMesh(renderer));
+        internal static Mesh ModelMesh(MeshRenderer renderer) => ModelMesh(renderer, null);
+
+        internal static Mesh ModelMesh(MeshRenderer renderer, FoliageTargetSnapshot.MeshContents contents) =>
+            FoliageAppliedMeshes.ModelOf(SharedMesh(renderer), contents);
 
         static bool Eligible(MeshRenderer renderer, Mesh mesh) => renderer && renderer.enabled &&
             renderer.gameObject.activeInHierarchy && mesh && !MeshNaming.IsCollision(renderer.name) && !MeshNaming.IsCollision(mesh.name) && HasTriangles(mesh);
@@ -236,7 +244,7 @@ namespace SashaRX.MeshLab
             if (settings.selection != FoliageFaceSelection.SelectedSubmeshIndices || renderer == anchor || meshFor(renderer) == meshFor(anchor))
                 return settings;
             var source = meshFor(anchor);
-            var materials = anchor.sharedMaterials;
+            var materials = Materials(anchor);
             var selected = Mask(source, materials, settings);
             var mapped = settings.Snapshot();
             if (source.subMeshCount == 1 && meshFor(renderer).subMeshCount == 1)
@@ -252,7 +260,7 @@ namespace SashaRX.MeshLab
                     throw new InvalidOperationException($"Cannot match selected submeshes from {anchor.name} to {renderer.name}: selected and excluded faces need distinct material references.");
                 selectedMaterials.Add(material);
             }
-            var targetMaterials = renderer.sharedMaterials;
+            var targetMaterials = Materials(renderer);
             mapped.submeshes = Enumerable.Range(0, meshFor(renderer).subMeshCount)
                 .Where(s => s < targetMaterials.Length && selectedMaterials.Contains(targetMaterials[s])).ToArray();
             return mapped;

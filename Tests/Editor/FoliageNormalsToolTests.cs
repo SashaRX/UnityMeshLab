@@ -401,6 +401,73 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator ALightmapPreviewOverTheResultIsNoChangeOfThePlant()
+        {
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var preferences = new Dictionary<string, string>();
+            foreach (string key in new[] { MeshLabWindowPreferences.Key("Hub"), MeshLabWindowPreferences.Key("Fill.foliage_normals"), "MeshLab.FoliageNormals.Settings" })
+                preferences.Add(key, EditorPrefs.HasKey(key) ? EditorPrefs.GetString(key) : null);
+            var lightmaps = LightmapSettings.lightmaps;
+            var lightmap = new Texture2D(2, 2);
+            var leaves = new Material(Shader.Find("Unlit/Color")) { name = "Leaves" };
+            var other = new Material(Shader.Find("Unlit/Color")) { name = "Bark" };
+            using var fixture = new FoliageNormalTransferTests.Fixture(new[] { Vector3.zero, Vector3.right, Vector3.up });
+            UvToolHub hub = null;
+            try
+            {
+                LightmapSettings.lightmaps = new[] { new LightmapData { lightmapColor = lightmap } };
+                fixture.mesh.uv2 = new[] { Vector2.zero, Vector2.right, Vector2.up };
+                fixture.renderer.sharedMaterial = leaves; fixture.renderer.lightmapIndex = 0;
+                var filter = fixture.root.GetComponent<MeshFilter>();
+                hub = ScriptableObject.CreateInstance<UvToolHub>();
+                typeof(UvToolHub).GetMethod("SelectToolById", flags).Invoke(hub, new object[] { "foliage_normals" });
+                var tool = hub.FindTool<FoliageNormalsTool>();
+                tool.followSelection = false; tool.SetRoot(fixture.root);
+                tool.settings = FoliageSurfaceSamplerTests.Settings(); tool.settings.normalSource = FoliageNormalSource.Sphere;
+                tool.settings.recalculateTangents = false; tool.settings.selection = FoliageFaceSelection.SelectedMaterials; tool.settings.materials = new[] { leaves };
+                var run = tool.pipeline.Run(fixture.root, tool.settings, FoliageNormalsPipeline.Stage.Transfer); yield return Await(run);
+                Assert.IsTrue(run.Result, tool.pipeline.Status);
+                var context = (UvToolContext)typeof(UvToolHub).GetField("ctx", flags).GetValue(hub);
+                void ShowLightmap()
+                {
+                    context.RefreshStandalone(fixture.renderer);
+                    typeof(UvToolHub).GetMethod("ApplyPreviewMode", flags).Invoke(hub, new object[] { UvCanvasView.PreviewMode.Lightmap });
+                    StringAssert.EndsWith("_LmPreview", filter.sharedMesh.name); Assert.AreNotSame(leaves, fixture.renderer.sharedMaterial);
+                }
+
+                ShowLightmap();
+                tool.OnRefresh();
+                Assert.IsTrue(tool.pipeline.Has(FoliageNormalsPipeline.Stage.Transfer), "The plant did not change: a preview stands over it.");
+                Assert.IsTrue(tool.CanApplyPreview);
+                var listed = (Material[])typeof(FoliageNormalsTool).GetField("availableMaterials", flags).GetValue(tool);
+                CollectionAssert.AreEqual(new[] { leaves }, listed, "The preview's material is none of the plant's.");
+                Assert.AreSame(leaves, tool.settings.materials.Single());
+                using (var under = new FoliageTargetSnapshot(fixture.renderer, Matrix4x4.identity, tool.settings, CancellationToken.None))
+                {
+                    Assert.AreSame(fixture.mesh, under.source, "A preview put back while a run reads the plant is not read.");
+                    CollectionAssert.AreEqual(new[] { true }, under.selectedSubmeshes, "The leaves are found by the plant's material.");
+                }
+
+                tool.pipeline.Apply(); Undo.FlushUndoRecordObjects();
+                var applied = filter.sharedMesh;
+                Assert.IsTrue(tool.pipeline.IsApplied); Assert.AreSame(leaves, fixture.renderer.sharedMaterial);
+                Undo.PerformUndo(); Assert.AreSame(fixture.mesh, filter.sharedMesh, "An Undo gives back the plant's mesh, never the preview's.");
+                Undo.ClearAll(); if (applied && applied != fixture.mesh) Object.DestroyImmediate(applied);
+
+                ShowLightmap();
+                fixture.renderer.sharedMaterials = new[] { other };
+                tool.OnRefresh();
+                Assert.IsFalse(tool.pipeline.Has(FoliageNormalsPipeline.Stage.Capture), "Another material given to the plant under the preview is a change.");
+            }
+            finally
+            {
+                if (hub) Object.DestroyImmediate(hub);
+                LightmapSettings.lightmaps = lightmaps; Object.DestroyImmediate(lightmap); Object.DestroyImmediate(leaves); Object.DestroyImmediate(other);
+                foreach (var pair in preferences) { if (pair.Value == null) EditorPrefs.DeleteKey(pair.Key); else EditorPrefs.SetString(pair.Key, pair.Value); }
+            }
+        }
+
+        [UnityTest]
         public IEnumerator HubUndoRedoAndWindowClosePreserveAppliedSceneMesh()
         {
             using var fixture = new FoliageNormalTransferTests.Fixture(new[] {Vector3.zero,Vector3.right,Vector3.up});

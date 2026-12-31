@@ -41,24 +41,22 @@ namespace SashaRX.MeshLab
                 kept.sweepAt = kept.links.Count * 2;
                 kept.byCopy = null;
             }
-            var made = new Link { applied = applied, source = source, content = Content(applied) };
+            var made = new Link { applied = applied, source = source, content = FoliageTargetSnapshot.ContentFingerprint(applied).ToString() };
             kept.links.Add(made);
             kept.ByCopy()[applied.SessionId()] = made;
         }
 
         /// <summary>
         /// Main thread: the model's mesh behind <paramref name="shown"/> when that is a copy Apply to Scene made and
-        /// nobody edited since; any other mesh is itself.
+        /// nobody edited since; any other mesh is itself. <paramref name="contents"/>: the fingerprints of a check of many renderers.
         /// </summary>
-        internal static Mesh ModelOf(Mesh shown)
+        internal static Mesh ModelOf(Mesh shown, FoliageTargetSnapshot.MeshContents contents = null)
         {
             var kept = instance;
             if (kept.links.Count == 0 || !shown || EditorUtility.IsPersistent(shown)) return shown;
             if (!kept.ByCopy().TryGetValue(shown.SessionId(), out var link) || !link.source) return shown;
-            return link.content == Content(shown) ? link.source : shown;
+            return link.content == (contents ?? new FoliageTargetSnapshot.MeshContents()).Of(shown).ToString() ? link.source : shown;
         }
-
-        static string Content(Mesh mesh) => FoliageTargetSnapshot.ContentFingerprint(mesh).ToString();
 
         Dictionary<int, Link> ByCopy()
         {

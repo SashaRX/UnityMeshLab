@@ -200,7 +200,9 @@ meshes are compared with a fingerprint of their streams; after an edit in place 
 The save edits the source FBX document (`FbxChannelWrite`, intent Normals and Tangents), only at the corners of chosen
 faces. Control points, polygons, UV sets, colours, materials and nodes are not touched. **Overwrite FBX** checks every
 file and keeps a copy of each with its `.meta` before it writes the first. When one cannot be written or imported, every
-file of the save is put back from its copy; one that could not be is named in the message. After a save the reimported
+file of the save is put back from its copy; one that could not be is named in the message. A save is a `UiJob`: the
+question comes before it, each FBX is read on a worker, and a Cancel takes effect between two files and puts back those
+written, as an error does. After a save the reimported
 meshes stand on the scene again and the run is dropped: its source has changed. **Export New FBX** writes `<model>_FoliageNormals.fbx` into a folder under Assets you choose, under a free
 name, and leaves the scene as it is. Both need the Unity FBX Exporter package.
 

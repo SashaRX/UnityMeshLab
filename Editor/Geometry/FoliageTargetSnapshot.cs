@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using Unity.Collections;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -28,11 +27,17 @@ namespace SashaRX.MeshLab
         internal readonly MeshTopology[] topology;
         internal readonly bool[] selectedSubmeshes, selectedVertices, excludedVertices;
         internal readonly int[] selectedIndices;
+        readonly Vector2[] uv0;
         readonly Hash128 sourceContent;
         readonly Transform captureRoot;
+        volatile bool prepared;
+        /// <summary><see cref="PrepareArrays"/> is over: positions, capture normals and the selected vertices can be read.</summary>
+        internal bool Prepared => prepared;
+        /// <summary>The arrows the 3D view draws on it, once it has drawn any.</summary>
+        internal FoliageNormalsPreview.Arrows arrows;
 
         internal FoliageTargetSnapshot(MeshRenderer renderer, Matrix4x4 worldToCapture, FoliageNormalsSettings settings, CancellationToken token, bool deferArrayProcessing = false,
-            Transform captureRoot = null)
+            Transform captureRoot = null, MeshContents contents = null)
         {
             if (renderer.additionalVertexStreams)
             {
@@ -42,11 +47,13 @@ namespace SashaRX.MeshLab
             this.renderer = renderer;
             this.captureRoot = captureRoot;
             filter = renderer.GetComponent<MeshFilter>();
-            // A copy an earlier Apply to Scene put there stands for the model's mesh.
-            source = FoliageAppliedMeshes.ModelOf(filter.sharedMesh);
+            // A copy an earlier Apply to Scene put there stands for the model's mesh. The window may put its lightmap preview
+            // back between two renderers' reads: the plant is read from under it, as the plan of the run and its check do.
+            contents ??= new MeshContents();
+            source = FoliageLodSelection.ModelMesh(renderer, contents);
             ValidateReadableChannels(source, !source.isReadable, settings.recalculateTangents);
-            sourceContent = ContentFingerprint(source);
-            materials = renderer.sharedMaterials;
+            sourceContent = contents.Of(source);
+            materials = FoliageLodSelection.Materials(renderer);
             localToWorld = renderer.localToWorldMatrix;
             localToCapture = captureRoot ? PreviewSpace.LocalToRelatedRoot(renderer.transform, captureRoot) : worldToCapture * localToWorld;
             if (localToCapture.determinant == 0 || !Finite(localToCapture.determinant))
@@ -65,6 +72,7 @@ namespace SashaRX.MeshLab
                 original.name = source.name;
                 localPositions = original.vertices;
                 localNormals = original.normals;
+                uv0 = original.uv;
                 if (localNormals.Length != localPositions.Length)
                 {
                     throw new InvalidOperationException("Source requires authored normals at every vertex.");
@@ -134,6 +142,7 @@ namespace SashaRX.MeshLab
         {
             TransformVertices(token);
             MarkFaceUsage(token);
+            prepared = true;
         }
 
         void TransformVertices(CancellationToken token)
@@ -191,10 +200,35 @@ namespace SashaRX.MeshLab
             }
         }
 
-        internal bool IsCurrent(Matrix4x4 worldToCapture) => source && renderer && renderer.enabled && renderer.gameObject.activeInHierarchy && filter && filter.sharedMesh &&
+        internal bool IsCurrent(Matrix4x4 worldToCapture) => SamePlacement(worldToCapture) && SameContent(new MeshContents());
+
+        /// <summary>The renderer stands where it stood, shows a mesh and has its materials: asked before any mesh is read.</summary>
+        internal bool SamePlacement(Matrix4x4 worldToCapture) => source && renderer && renderer.enabled && renderer.gameObject.activeInHierarchy && filter && filter.sharedMesh &&
             localToWorld == renderer.localToWorldMatrix &&
-            localToCapture == (captureRoot ? PreviewSpace.LocalToRelatedRoot(renderer.transform, captureRoot) : worldToCapture * renderer.localToWorldMatrix) && !renderer.additionalVertexStreams && SameMaterials() &&
-            FoliageAppliedMeshes.ModelOf(filter.sharedMesh) == source && ContentFingerprint(source) == sourceContent;
+            localToCapture == (captureRoot ? PreviewSpace.LocalToRelatedRoot(renderer.transform, captureRoot) : worldToCapture * renderer.localToWorldMatrix) && !renderer.additionalVertexStreams && SameMaterials();
+
+        /// <summary>It shows the mesh that was read, and nobody edited it since.</summary>
+        internal bool SameContent(MeshContents contents) =>
+            FoliageLodSelection.ModelMesh(renderer, contents) == source && contents.Of(source) == sourceContent;
+
+        /// <summary>
+        /// The fingerprints of the meshes one check looks at: hundreds of renderers share one mesh, which is hashed once. Kept for
+        /// the length of the check and no longer, since a mesh edited in place keeps its ID.
+        /// </summary>
+        internal sealed class MeshContents
+        {
+            readonly Dictionary<Mesh, Hash128> known = new Dictionary<Mesh, Hash128>();
+
+            internal Hash128 Of(Mesh mesh)
+            {
+                if (!known.TryGetValue(mesh, out var content))
+                {
+                    content = ContentFingerprint(mesh);
+                    known.Add(mesh, content);
+                }
+                return content;
+            }
+        }
 
         internal void SetApplied(Mesh mesh)
         {
@@ -282,7 +316,7 @@ namespace SashaRX.MeshLab
 
         bool SameMaterials()
         {
-            var current = renderer.sharedMaterials;
+            var current = FoliageLodSelection.Materials(renderer);
             if (current.Length != materials.Length)
             {
                 return false;
@@ -299,142 +333,154 @@ namespace SashaRX.MeshLab
             return true;
         }
 
+        /// <summary>What a result mesh is made of beside the source's channels: arrays only, worked out on a worker.</summary>
+        internal sealed class ResultArrays
+        {
+            /// <summary>The source vertex of each vertex of the result, and its indices; null where no vertex is split.</summary>
+            internal List<int> vertices;
+            internal int[][] indices;
+            internal int duplicates;
+            internal Vector3[] normals;
+            internal bool recalculateTangents, usableUv0;
+        }
+
         /// <summary>New result for every transfer; selected corners alone refer to the appended boundary copies.</summary>
         internal Mesh BuildResult(Vector3[] normals, bool recalculateTangents, CancellationToken token, out int duplicates)
         {
-            token.ThrowIfCancellationRequested();
-            ValidateReadableChannels(original, false, recalculateTangents);
-            var map = BoundaryMap(out var selectedMap, out duplicates);
-            var result = duplicates == 0 ? Object.Instantiate(original) : DuplicateChannels(original, map, token);
-            try
-            {
-                result.name = source.name + ResultSuffix;
-                result.hideFlags = HideFlags.HideAndDontSave;
-                if (duplicates > 0) { RemapSubmeshes(result, map.Count, selectedMap); }
-                WriteNormals(result, map, selectedMap, normals);
-                result.bounds = original.bounds;
-                if (recalculateTangents) { RecalculateSelectedTangents(result, map.Count); }
-                token.ThrowIfCancellationRequested();
-                VertexChannels.RaiseChanged(result);
-                return result;
-            }
-            catch { Object.DestroyImmediate(result); throw; }
+            var arrays = PrepareResult(normals, recalculateTangents, token);
+            duplicates = arrays.duplicates;
+            Mesh result = null;
+            using (var steps = BuildResultSteps(arrays, token))
+                while (steps.MoveNext()) result = steps.Current;
+            return result;
         }
 
-        List<int> BoundaryMap(out int[] selectedMap, out int duplicates)
+        /// <summary>The arrays of a result with these normals, one per source vertex. Reads captured arrays only: safe on a worker.</summary>
+        internal ResultArrays PrepareResult(Vector3[] normals, bool recalculateTangents, CancellationToken token)
         {
-            duplicates = 0;
-            var map = new List<int>(localPositions.Length);
-            selectedMap = new int[localPositions.Length];
+            token.ThrowIfCancellationRequested();
+            var arrays = new ResultArrays { recalculateTangents = recalculateTangents };
+            for (int i = 0; i < localPositions.Length; i++)
+                if (selectedVertices[i] && excludedVertices[i]) arrays.duplicates++;
+            var output = new Vector3[localPositions.Length + arrays.duplicates];
+            Array.Copy(localNormals, output, localNormals.Length);
+            if (arrays.duplicates == 0)
+            {
+                for (int i = 0; i < selectedVertices.Length; i++)
+                    if (selectedVertices[i]) output[i] = normals[i];
+            }
+            else SplitBoundary(arrays, normals, output);
+            arrays.normals = output;
+            token.ThrowIfCancellationRequested();
+            arrays.usableUv0 = recalculateTangents && HasValidUv0(uv0, localPositions.Length, selectedIndices);
+            return arrays;
+        }
+
+        // A vertex of both selected and excluded faces stays with the excluded ones; the selected take a copy after the source's vertices.
+        void SplitBoundary(ResultArrays arrays, Vector3[] normals, Vector3[] output)
+        {
+            arrays.vertices = new List<int>(output.Length);
+            var selectedMap = new int[localPositions.Length];
             for (int i = 0; i < localPositions.Length; i++)
             {
-                map.Add(i);
+                arrays.vertices.Add(i);
                 selectedMap[i] = i;
             }
             for (int i = 0; i < localPositions.Length; i++)
             {
-                if (selectedVertices[i] && excludedVertices[i])
+                if (!selectedVertices[i]) continue;
+                if (excludedVertices[i])
                 {
-                    selectedMap[i] = map.Count;
-                    map.Add(i);
-                    duplicates++;
+                    selectedMap[i] = arrays.vertices.Count;
+                    arrays.vertices.Add(i);
                 }
+                output[selectedMap[i]] = normals[i];
             }
-
-            return map;
+            arrays.indices = new int[indices.Length][];
+            for (int s = 0; s < indices.Length; s++)
+                arrays.indices[s] = selectedSubmeshes[s] ? Array.ConvertAll(indices[s], v => selectedMap[v]) : indices[s];
         }
 
-        void RemapSubmeshes(Mesh result, int vertexCount, int[] selectedMap)
+        /// <summary>
+        /// The result mesh made on the main thread in steps, each one or two calls of Unity's; the last step gives the mesh, those
+        /// before it null. Stopped before that (a cancel, an error), the unfinished mesh is destroyed.
+        /// </summary>
+        internal IEnumerator<Mesh> BuildResultSteps(ResultArrays arrays, CancellationToken token)
         {
-            result.indexFormat = vertexCount > 65535 ? IndexFormat.UInt32 : original.indexFormat;
+            token.ThrowIfCancellationRequested();
+            ValidateReadableChannels(original, false, arrays.recalculateTangents);
+            var result = arrays.duplicates == 0 ? Object.Instantiate(original) : DuplicateChannels(original, arrays.vertices, token);
+            bool finished = false;
+            try
+            {
+                result.name = source.name + ResultSuffix;
+                result.hideFlags = HideFlags.HideAndDontSave;
+                yield return null;
+                token.ThrowIfCancellationRequested();
+                if (arrays.duplicates > 0) { RemapSubmeshes(result, arrays); }
+                result.normals = arrays.normals;
+                result.bounds = original.bounds;
+                if (arrays.usableUv0)
+                {
+                    yield return null;
+                    using var tangents = RecalculateSelectedTangents(result);
+                    while (tangents.MoveNext())
+                    {
+                        yield return null;
+                        token.ThrowIfCancellationRequested();
+                    }
+                }
+                else if (arrays.recalculateTangents)
+                {
+                    UvtLog.Warn("[Foliage] UV0 is absent or degenerate; original tangents retained.");
+                }
+                token.ThrowIfCancellationRequested();
+                VertexChannels.RaiseChanged(result);
+                finished = true;
+                yield return result;
+            }
+            finally
+            {
+                if (!finished) { Object.DestroyImmediate(result); }
+            }
+        }
+
+        void RemapSubmeshes(Mesh result, ResultArrays arrays)
+        {
+            result.indexFormat = arrays.vertices.Count > 65535 ? IndexFormat.UInt32 : original.indexFormat;
             result.subMeshCount = indices.Length;
             for (int s = 0; s < indices.Length; s++)
             {
-                var remapped = (int[])indices[s].Clone();
-                if (selectedSubmeshes[s])
-                {
-                    for (int k = 0; k < remapped.Length; k++)
-                    {
-                        remapped[k] = selectedMap[remapped[k]];
-                    }
-                }
-
-                result.SetIndices(remapped, topology[s], s, false);
+                result.SetIndices(arrays.indices[s], topology[s], s, false);
                 var desc = result.GetSubMesh(s);
                 desc.bounds = original.GetSubMesh(s).bounds;
                 result.SetSubMesh(s, desc);
             }
         }
 
-        void WriteNormals(Mesh result, List<int> map, int[] selectedMap, Vector3[] normals)
+        // Unity can convert positions/normals/UV0 to Float32 during tangent
+        // regeneration. Keep those layout changes on an owned scratch mesh.
+        IEnumerator<bool> RecalculateSelectedTangents(Mesh result)
         {
-            var output = new Vector3[map.Count];
-            for (int i = 0; i < map.Count; i++)
+            var scratch = Object.Instantiate(result);
+            try
             {
-                output[i] = localNormals[map[i]];
-            }
-
-            for (int i = 0; i < selectedVertices.Length; i++)
-            {
-                if (selectedVertices[i])
-                {
-                    output[selectedMap[i]] = normals[i];
-                }
-            }
-
-            result.normals = output;
-        }
-
-        void RecalculateSelectedTangents(Mesh result, int vertexCount)
-        {
-            if (HasValidUv0(result, selectedSubmeshes))
-            {
+                yield return true;
+                scratch.RecalculateTangents();
+                yield return true;
                 var before = result.tangents;
+                var after = scratch.tangents;
                 // Excluded faces also retain their tangent frame, even after boundary splitting.
-                var after = RecalculatedTangents(result);
-                foreach (int i in Enumerable.Range(0, localPositions.Length).Where(i => !selectedVertices[i] || excludedVertices[i]))
-                {
-                    after[i] = before.Length == vertexCount ? before[i] : Vector4.zero;
-                }
+                for (int i = 0; i < localPositions.Length; i++)
+                    if (!selectedVertices[i] || excludedVertices[i]) after[i] = before.Length == after.Length ? before[i] : Vector4.zero;
                 result.tangents = after;
             }
-            else
-            {
-                UvtLog.Warn("[Foliage] UV0 is absent or degenerate; original tangents retained.");
-            }
-        }
-
-        static Vector4[] RecalculatedTangents(Mesh mesh)
-        {
-            // Unity can convert positions/normals/UV0 to Float32 during tangent
-            // regeneration. Keep those layout changes on an owned scratch mesh.
-            var scratch = Object.Instantiate(mesh);
-            try { scratch.RecalculateTangents(); return scratch.tangents; }
             finally { Object.DestroyImmediate(scratch); }
         }
 
-        internal static bool HasValidUv0(Mesh mesh, bool[] selection = null)
-        {
-            var uv = mesh.uv;
-            if (uv.Length != mesh.vertexCount)
-            {
-                return false;
-            }
-
-            bool area = false;
-            for (int s = 0; s < mesh.subMeshCount; s++)
-            {
-                if (selection != null && !selection[s])
-                {
-                    continue;
-                }
-
-                var t = MeshFaces.Triangles(mesh, s);
-                if (!ValidUvTriangles(uv, t)) { return false; }
-                area |= t.Length > 0;
-            }
-            return area;
-        }
+        /// <summary>Whether the triangles' UV0 can give tangents: there is one for every vertex, and no triangle is without area in it.</summary>
+        internal static bool HasValidUv0(Vector2[] uv, int vertexCount, int[] triangles) =>
+            uv.Length == vertexCount && triangles.Length > 0 && ValidUvTriangles(uv, triangles);
 
         static bool ValidUvTriangles(Vector2[] uv, int[] t)
         {
@@ -459,103 +505,13 @@ namespace SashaRX.MeshLab
             return true;
         }
 
-        // Raw vertex-stream remapping retains every attribute, its dimension and storage format, including UV0–UV7/HDR colours.
         static Mesh DuplicateChannels(Mesh mesh, List<int> map, CancellationToken token)
         {
             var result = new Mesh { hideFlags = HideFlags.HideAndDontSave };
-            try
-            {
-                result.SetVertexBufferParams(map.Count, mesh.GetVertexAttributes());
-                using (var data = Mesh.AcquireReadOnlyMeshData(mesh))
-                {
-                    for (int stream = 0; stream < mesh.vertexBufferCount; stream++)
-                    {
-                        var src = data[0].GetVertexData<byte>(stream);
-                        int stride = src.Length / mesh.vertexCount;
-                        using (var dst = new NativeArray<byte>(checked(map.Count * stride), Allocator.Temp))
-                        {
-                            for (int i = 0; i < map.Count; i++)
-                            {
-                                if ((i & 4095) == 0)
-                                {
-                                    token.ThrowIfCancellationRequested();
-                                }
-
-                                NativeArray<byte>.Copy(src, map[i] * stride, dst, i * stride, stride);
-                            }
-                            result.SetVertexBufferData(dst, 0, 0, dst.Length, stream, MeshUpdateFlags.DontRecalculateBounds);
-                        }
-                    }
-                }
-                result.bindposes = mesh.bindposes;
-                if (mesh.HasVertexAttribute(VertexAttribute.BlendWeight))
-                {
-                    CopyWeights(mesh, result, map);
-                }
-
-                var dp = new Vector3[mesh.vertexCount];
-                var dn = new Vector3[mesh.vertexCount];
-                var dt = new Vector3[mesh.vertexCount];
-                for (int shape = 0; shape < mesh.blendShapeCount; shape++)
-                {
-                    for (int frame = 0; frame < mesh.GetBlendShapeFrameCount(shape); frame++)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        mesh.GetBlendShapeFrameVertices(shape, frame, dp, dn, dt);
-                        result.AddBlendShapeFrame(mesh.GetBlendShapeName(shape), mesh.GetBlendShapeFrameWeight(shape, frame), Remap(dp, map), Remap(dn, map), Remap(dt, map));
-                    }
-                }
-
-                return result;
-            }
+            try { MeshVertexCopy.Copy(mesh, result, map, token); return result; }
             catch { Object.DestroyImmediate(result); throw; }
         }
 
-        static void CopyWeights(Mesh sourceMesh, Mesh destination, List<int> map)
-        {
-            using (var counts = sourceMesh.GetBonesPerVertex())
-            using (var weights = sourceMesh.GetAllBoneWeights())
-            {
-                var offsets = new int[counts.Length + 1];
-                for (int i = 0; i < counts.Length; i++)
-                {
-                    offsets[i + 1] = offsets[i] + counts[i];
-                }
-
-                int total = 0;
-                foreach (int v in map)
-                {
-                    total = checked(total + counts[v]);
-                }
-
-                var newCounts = new NativeArray<byte>(map.Count, Allocator.Temp);
-                try
-                {
-                    using var newWeights = new NativeArray<BoneWeight1>(total, Allocator.Temp);
-                    int cursor = 0;
-                    for (int i = 0; i < map.Count; i++)
-                    {
-                        int v = map[i];
-                        newCounts[i] = counts[v];
-                        NativeArray<BoneWeight1>.Copy(weights, offsets[v], newWeights, cursor, counts[v]);
-                        cursor += counts[v];
-                    }
-                    destination.SetBoneWeights(newCounts, newWeights);
-                }
-                finally { newCounts.Dispose(); }
-            }
-        }
-
-        static Vector3[] Remap(Vector3[] src, List<int> map)
-        {
-            var dst = new Vector3[map.Count];
-            for (int i = 0; i < dst.Length; i++)
-            {
-                dst[i] = src[map[i]];
-            }
-
-            return dst;
-        }
         internal static void Destroy(Mesh mesh)
         {
             if (mesh)

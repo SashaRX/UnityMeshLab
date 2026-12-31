@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using UnityEngine;
@@ -23,8 +22,8 @@ namespace SashaRX.MeshLab
             var beforeVolumes = FoliageProxyBuilder.ComponentVolumes(input, topology);
             var p = (Vector3[])input.positions.Clone(); var scratch = new Vector3[p.Length];
             var t = (int[])input.indices.Clone();
-            var neighbours = Neighbours(p.Length, t, token);
-            diagnostics = new Diagnostics { beforeBounds = FoliageProxyBuilder.BoundsOf(p), beforeVolume = FoliageProxyBuilder.SignedVolume(p, t) };
+            var neighbours = MeshGeometry.VertexNeighbours(p.Length, t, null, token);
+            diagnostics = new Diagnostics { beforeBounds = FoliageProxyBuilder.BoundsOf(p), beforeVolume = MeshGeometry.SignedVolume(p, t, p[0]) };
             for (int iteration = 0; iteration < settings.smoothingIterations; iteration++)
             {
                 Pass(ref p, ref scratch, neighbours, settings.lambda * settings.smoothingStrength, token);
@@ -33,7 +32,7 @@ namespace SashaRX.MeshLab
             }
             var result = new RemeshNative.IndexedMesh { positions = p, indices = t };
             FoliageProxyBuilder.Validate(result, token, false);
-            diagnostics.afterBounds = FoliageProxyBuilder.BoundsOf(p); diagnostics.afterVolume = FoliageProxyBuilder.SignedVolume(p, t);
+            diagnostics.afterBounds = FoliageProxyBuilder.BoundsOf(p); diagnostics.afterVolume = MeshGeometry.SignedVolume(p, t, p[0]);
             // Smoothing preserves the face indices, so the original component labels
             // remain valid even if a small component loses most of its volume.
             var afterVolumes = FoliageProxyBuilder.ComponentVolumes(result, topology);
@@ -49,21 +48,6 @@ namespace SashaRX.MeshLab
             if (result.normals.Any(n => !FiniteValues.Finite(n) || Math.Abs(n.magnitude - 1) > .001f))
                 throw new InvalidOperationException("Invalid proxy normals.");
             return result;
-        }
-
-        static int[][] Neighbours(int count, int[] t, CancellationToken token)
-        {
-            var adjacency = new HashSet<int>[count];
-            for (int i = 0; i < count; i++) adjacency[i] = new HashSet<int>();
-            for (int k = 0; k < t.Length; k += 3)
-            {
-                if ((k & 4095) == 0) token.ThrowIfCancellationRequested();
-                for (int j = 0; j < 3; j++) { int a = t[k + j], b = t[k + (j + 1) % 3]; adjacency[a].Add(b); adjacency[b].Add(a); }
-            }
-            // Sorted neighbour order guarantees repeated runs produce the same float sums.
-            var neighbours = new int[count][];
-            for (int i = 0; i < count; i++) { neighbours[i] = new int[adjacency[i].Count]; adjacency[i].CopyTo(neighbours[i]); Array.Sort(neighbours[i]); }
-            return neighbours;
         }
 
         static void Pass(ref Vector3[] p, ref Vector3[] scratch, int[][] neighbours, float factor, CancellationToken token)

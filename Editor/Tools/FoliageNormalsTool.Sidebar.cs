@@ -32,20 +32,20 @@ namespace SashaRX.MeshLab
             }
             // A material deleted in the project is gone before the project's change is told.
             if (Event.current.type == EventType.Layout && availableMaterials.Any(material => !material)) RefreshFilters();
-            string busy = pipeline.IsRunning ? RunningBlock : null;
+            string busy = WorkBlock;
             DrawSettings(DrawPlant);
             DrawMake(busy);
-            DrawResult(busy);
+            DrawResult();
             DrawKeep(busy);
             DrawSettings(() => DrawStages(busy));
             DrawView();
             DrawNumbers();
         }
 
-        // What changes the result: off while a run reads it, and a change of it marks the result.
+        // What changes the result: off while a run reads it or a save writes it, and a change of it marks the result.
         void DrawSettings(Action body)
         {
-            using (new EditorGUI.DisabledScope(pipeline.IsRunning))
+            using (new EditorGUI.DisabledScope(pipeline.IsRunning || assetWriteInProgress))
             {
                 EditorGUI.BeginChangeCheck();
                 body();
@@ -238,10 +238,10 @@ namespace SashaRX.MeshLab
             new GUIContent("Side by Side", "Before on the left, after on the right."),
         };
 
-        void DrawResult(string busy)
+        void DrawResult()
         {
             DrawNormalComparison();
-            if (busy != null) return;
+            if (pipeline.IsRunning) return;
             if (pipeline.EnvelopeBudgetExceeded != null) DrawTriangleLimit(pipeline.EnvelopeBudgetExceeded);
             else if (pipeline.Failure != null) UiStatus.Message(UiState.Error, Words.Failure(pipeline.Failure));
             else if (pipeline.WasCancelled) UiStatus.Line(UiState.Skipped, "Cancelled. The stages that were done are kept: the next run goes on from them.");

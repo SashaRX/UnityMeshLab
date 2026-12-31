@@ -1,5 +1,3 @@
-using System;
-using System.Collections.Generic;
 using System.Threading;
 using UnityEngine;
 
@@ -15,7 +13,7 @@ namespace SashaRX.MeshLab
                 settings.normalRelaxStrength == 0 || settings.transferBlend == 0) return;
 
             token.ThrowIfCancellationRequested();
-            var neighbours = Neighbours(target.selectedIndices, transferred, token);
+            var neighbours = MeshGeometry.VertexNeighbours(transferred.Length, target.selectedIndices, transferred, token);
             var current = new Vector3[normals.Length];
             var next = new Vector3[normals.Length];
             for (int v = 0; v < current.Length; v++)
@@ -37,35 +35,6 @@ namespace SashaRX.MeshLab
                 if (neighbours[v].Length > 0)
                     normals[v] = MeshGeometry.UnitDirection(target.normalCaptureToLocal.MultiplyVector(current[v]));
             }
-        }
-
-        static int[][] Neighbours(int[] indices, bool[] transferred, CancellationToken token)
-        {
-            var sets = new HashSet<int>[transferred.Length];
-            for (int t = 0; t < indices.Length; t += 3)
-            {
-                if ((t & 1023) == 0) token.ThrowIfCancellationRequested();
-                int a = indices[t], b = indices[t + 1], c = indices[t + 2];
-                AddEdge(a, b, transferred, sets); AddEdge(b, c, transferred, sets); AddEdge(c, a, transferred, sets);
-            }
-            var neighbours = new int[sets.Length][];
-            for (int v = 0; v < sets.Length; v++)
-            {
-                if ((v & 1023) == 0) token.ThrowIfCancellationRequested();
-                var set = sets[v];
-                if (set == null) { neighbours[v] = Array.Empty<int>(); continue; }
-                neighbours[v] = new int[set.Count];
-                set.CopyTo(neighbours[v]);
-                Array.Sort(neighbours[v]);
-            }
-            return neighbours;
-        }
-
-        static void AddEdge(int a, int b, bool[] transferred, HashSet<int>[] sets)
-        {
-            if (a == b || !transferred[a] || !transferred[b]) return;
-            (sets[a] ??= new HashSet<int>()).Add(b);
-            (sets[b] ??= new HashSet<int>()).Add(a);
         }
 
         static void RelaxPass(Vector3[] current, Vector3[] next, int[][] neighbours, Vector3[] originals,

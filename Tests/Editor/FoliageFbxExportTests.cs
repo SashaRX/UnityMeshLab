@@ -334,6 +334,42 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
+        [TestCase(true)] [TestCase(false)]
+        public void ASaveLeftBetweenTwoFilesTakesBackTheFirst(bool overwrite)
+        {
+            string first = Source(false, true, filename: "first.fbx");
+            string later = Source(false, true, filename: "later.fbx");
+            var before = new[] { first, first + ".meta", later, later + ".meta" }.ToDictionary(path => path, File.ReadAllBytes);
+            var a = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(first));
+            var b = (GameObject)PrefabUtility.InstantiatePrefab(AssetDatabase.LoadAssetAtPath<GameObject>(later));
+            var targets = new List<FoliageTargetSnapshot>();
+            try {
+                targets.Add(ShadingTarget(a.GetComponentInChildren<MeshRenderer>(), a.transform));
+                targets.Add(ShadingTarget(b.GetComponentInChildren<MeshRenderer>(), b.transform));
+                var groups = FoliageFbxExport.BySource(targets);
+                CollectionAssert.AreEqual(new[] { first, later }, groups.Keys);
+                var outcome = new FoliageFbxExport.Outcome();
+                string firstWritten = null;
+                Action<string, ImportAssetOptions> import = (path, options) => { firstWritten ??= path; AssetDatabase.ImportAsset(path, options); };
+                using (var steps = overwrite
+                    ? FoliageFbxExport.OverwriteSteps(groups, import, false, outcome)
+                    : FoliageFbxExport.SaveSteps(groups, folder, import, false, outcome))
+                    while (firstWritten == null) Assert.IsTrue(steps.MoveNext(), "The steps go on after the first file.");
+                if (overwrite) Assert.AreEqual(first, firstWritten);
+                Assert.IsEmpty(outcome.written);
+                Assert.IsEmpty(outcome.left);
+                foreach (var (path, content) in before.Select(file => (file.Key, file.Value)))
+                    CollectionAssert.AreEqual(content, File.ReadAllBytes(path), path);
+                Assert.AreEqual(2, Directory.GetFiles(folder, "*.fbx").Length, "No new file is left.");
+                foreach (var filter in a.GetComponentsInChildren<MeshFilter>())
+                    Assert.AreEqual(first, AssetDatabase.GetAssetPath(filter.sharedMesh), "The scene shows the file's mesh again.");
+            }
+            finally {
+                foreach (var target in targets) target.Dispose();
+                Object.DestroyImmediate(a); Object.DestroyImmediate(b);
+            }
+        }
+
         [Test]
         public void MultipleSourceOverwritePutsTheEarlierFilesBackWhenALaterOneFails()
         {

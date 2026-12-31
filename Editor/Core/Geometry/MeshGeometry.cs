@@ -366,6 +366,39 @@ namespace SashaRX.MeshLab
             faces[key] = n + 1;
         }
 
+        /// <summary>
+        /// The vertices each vertex shares an edge with, lowest first, so that a sum over them comes out the same in every
+        /// run. With <paramref name="taking"/> only edges between vertices it marks count; a vertex without any has an empty array.
+        /// </summary>
+        internal static int[][] VertexNeighbours(int vertexCount, int[] indices, bool[] taking, CancellationToken token)
+        {
+            var sets = new HashSet<int>[vertexCount];
+            for (int t = 0; t + 2 < indices.Length; t += 3)
+            {
+                if ((t & 1023) == 0) token.ThrowIfCancellationRequested();
+                int a = indices[t], b = indices[t + 1], c = indices[t + 2];
+                AddNeighbours(sets, a, b, taking); AddNeighbours(sets, b, c, taking); AddNeighbours(sets, c, a, taking);
+            }
+            var neighbours = new int[vertexCount][];
+            for (int v = 0; v < vertexCount; v++)
+            {
+                if ((v & 1023) == 0) token.ThrowIfCancellationRequested();
+                var set = sets[v];
+                if (set == null) { neighbours[v] = Array.Empty<int>(); continue; }
+                neighbours[v] = new int[set.Count];
+                set.CopyTo(neighbours[v]);
+                Array.Sort(neighbours[v]);
+            }
+            return neighbours;
+        }
+
+        static void AddNeighbours(HashSet<int>[] sets, int a, int b, bool[] taking)
+        {
+            if (a == b || taking != null && !(taking[a] && taking[b])) return;
+            (sets[a] ??= new HashSet<int>()).Add(b);
+            (sets[b] ??= new HashSet<int>()).Add(a);
+        }
+
         /// <summary>Transform an owned collision mesh, preserving outward winding under reflection and each submesh's topology.</summary>
         internal static void TransformCollisionMesh(Mesh mesh, Matrix4x4 matrix)
         {
@@ -450,6 +483,31 @@ namespace SashaRX.MeshLab
         }
 
         /// <summary>
+        /// The volume inside closed triangles, positive where they face outwards. Any origin gives the volume; one on the
+        /// mesh keeps the precision of a mesh far from zero.
+        /// </summary>
+        internal static double SignedVolume(Vector3[] positions, int[] indices, Vector3 origin)
+        {
+            double volume = 0;
+            for (int i = 0; i + 2 < indices.Length; i += 3) volume += SixFaceVolumes(positions, indices, i, origin);
+            return volume / 6;
+        }
+
+        /// <summary>What the face whose corners start at <paramref name="corner"/> adds to the volume: the tetrahedron it makes with the origin.</summary>
+        internal static double FaceVolume(Vector3[] positions, int[] indices, int corner, Vector3 origin) =>
+            SixFaceVolumes(positions, indices, corner, origin) / 6;
+
+        static double SixFaceVolumes(Vector3[] positions, int[] indices, int corner, Vector3 origin)
+        {
+            var a = positions[indices[corner]] - origin;
+            var b = positions[indices[corner + 1]] - origin;
+            var c = positions[indices[corner + 2]] - origin;
+            return a.x * ((double)b.y * c.z - (double)b.z * c.y) +
+                a.y * ((double)b.z * c.x - (double)b.x * c.z) +
+                a.z * ((double)b.x * c.y - (double)b.y * c.x);
+        }
+
+        /// <summary>
         /// How many vertices a face uses. A vertex outside every face (Unity imports an FBX
         /// control point outside every polygon as one) has no surface to carry a UV.
         /// </summary>
@@ -497,24 +555,6 @@ namespace SashaRX.MeshLab
                 indices[i] = slot;
             }
             own = kept.ToArray();
-        }
-
-        /// <summary>
-        /// The volume inside closed triangles that face outwards, below 0 where they face in. The corners are taken from
-        /// <paramref name="origin"/>, a point on or by the mesh: for a small mesh far from the frame's origin the sum
-        /// would else be the small difference of large numbers.
-        /// </summary>
-        internal static double SignedVolume(Vector3[] positions, int[] indices, Vector3 origin)
-        {
-            double volume = 0;
-            for (int i = 0; i + 2 < indices.Length; i += 3)
-            {
-                Vector3 a = positions[indices[i]] - origin, b = positions[indices[i + 1]] - origin, c = positions[indices[i + 2]] - origin;
-                volume += a.x * ((double)b.y * c.z - (double)b.z * c.y)
-                        - a.y * ((double)b.x * c.z - (double)b.z * c.x)
-                        + a.z * ((double)b.x * c.y - (double)b.y * c.x);
-            }
-            return volume / 6;
         }
 
         /// <summary>The axis-aligned box that encloses <paramref name="bounds"/> after <paramref name="matrix"/> (all eight corners carried through).</summary>

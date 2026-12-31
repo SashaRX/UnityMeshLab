@@ -342,6 +342,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Light Probes: Inspect a point answers faster on a large level while the probes stay the same.
 - Light Probes: the list of dark probes, the marks of the Groups step and of the bake's check, Take Result and Remove Duplicates are faster on large levels.
 - UV2 Transfer: Correct for texture shape also finds the texture of shaders that mark none as their main one (`_BaseMap`, `_BaseColorMap`, `_AlbedoMap`, `_Albedo`). A model with such a material and a texture that is not square gets another UV2 layout at its next repack.
+- Foliage Normals: Overwrite FBX and Export New FBX no longer hold the editor for the whole save: the files are checked and written in steps, with progress and Cancel at the bottom of the window. A Cancel, like an error, puts back every file already written.
+- Foliage Normals: a plant of hundreds of objects is read and given its normals in far fewer editor frames, and selecting it or changing the scene takes less time.
+- Foliage Normals: a change elsewhere in the scene no longer builds the tab's 3D view of the plant again, and the view stays until its replacement is ready.
+- Foliage Normals: with Use GPU on, the points that have to be asked again on the processor go over all cores but one.
+- Foliage Normals evens out the shape's triangles a little faster: the vertices are relaxed on all cores but one, with the same result.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -865,6 +870,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Diagnostics: Export FBX Metrics of the Hierarchy Selection shows its progress and can be cancelled, as the export of the Project selection does.
 - Diagnostics: the average edge length in FBX metrics is in world units, with the scale of the model's nodes.
 - Diagnostics: the smoke run writes the share of UV faults with a point on every computer, and a name that begins with = is no formula in the CSVs of the smoke run and the visibility ray benchmark.
+- Foliage Normals: with the Lightmap preview on, a change in the scene or the project no longer drops the new normals that are not saved, and the preview's material is no longer listed as the plant's own.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.

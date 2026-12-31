@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using NUnit.Framework;
 using Unity.Collections;
@@ -348,7 +349,7 @@ namespace SashaRX.MeshLab.Tests
         public void TangentsNeedNondegenerateUv0AndHemisphereIsOptIn()
         {
             using var fixture = new Fixture(new[] {Vector3.zero,Vector3.right,Vector3.up});
-            Assert.IsFalse(FoliageTargetSnapshot.HasValidUv0(fixture.mesh)); fixture.mesh.uv = new[] {Vector2.zero,Vector2.right,Vector2.up}; Assert.IsTrue(FoliageTargetSnapshot.HasValidUv0(fixture.mesh));
+            Assert.IsFalse(FoliageTargetSnapshot.HasValidUv0(fixture.mesh.uv, fixture.mesh.vertexCount, fixture.mesh.triangles)); fixture.mesh.uv = new[] {Vector2.zero,Vector2.right,Vector2.up}; Assert.IsTrue(FoliageTargetSnapshot.HasValidUv0(fixture.mesh.uv, fixture.mesh.vertexCount, fixture.mesh.triangles));
             var s = FoliageSurfaceSamplerTests.Settings(); using var target = new FoliageTargetSnapshot(fixture.renderer,Matrix4x4.identity,s,CancellationToken.None);
             var result = target.BuildResult(new[] {Vector3.up,Vector3.up,Vector3.up},true,CancellationToken.None,out _);
             try { Assert.AreEqual(3,result.tangents.Length); foreach (var t in result.tangents) Assert.That(Vector3.Dot((Vector3)t,Vector3.up),Is.EqualTo(0).Within(1e-5)); }
@@ -466,6 +467,75 @@ namespace SashaRX.MeshLab.Tests
             var bad = new TriangleBvh.HitResult {triangleIndex = 0,distSq = float.NaN,point = Vector3.zero,barycentric = Vector3.right};
             var resolved = FoliageNormalTransfer.Resolve(target,Plane(),new[] {0,1,2},new[] {bad,bad,bad},s,1,CancellationToken.None);
             Assert.AreEqual(3,resolved.diagnostics.invalidHits); Assert.AreEqual(3,resolved.diagnostics.misses); CollectionAssert.AreEqual(fixture.mesh.normals,resolved.normals);
+        }
+
+        [UnityTest]
+        public IEnumerator TargetsTransferredTogetherGetTheNormalsEachGetsAlone()
+        {
+            using var first = new Fixture(); using var second = new Fixture(new[] { Vector3.zero, Vector3.right * 2, Vector3.up * 3 });
+            var settings = FoliageSurfaceSamplerTests.Settings(); settings.recalculateTangents = false;
+            var proxy = Plane(); proxy.normals = new[] { Vector3.up, Vector3.right, new Vector3(1, 1, 1).normalized };
+            var tree = new TriangleBvh(proxy.positions, proxy.indices);
+            using var a = new FoliageTargetSnapshot(first.renderer, Matrix4x4.identity, settings, CancellationToken.None);
+            using var b = new FoliageTargetSnapshot(second.renderer, Matrix4x4.identity, settings, CancellationToken.None);
+            var targets = new[] { a, b };
+            var task = FoliageNormalTransfer.Transfer(targets, proxy, tree, null, settings, 5, CancellationToken.None);
+            yield return FoliageNormalsToolTests.Await(task);
+            for (int i = 0; i < targets.Length; i++)
+            {
+                var selected = Enumerable.Range(0, targets[i].positions.Length).Where(v => targets[i].selectedVertices[v]).ToArray();
+                var hits = FoliageNormalTransfer.QueryCpu(tree, selected.Select(v => targets[i].positions[v]).ToArray(), 5, CancellationToken.None);
+                var alone = FoliageNormalTransfer.Resolve(targets[i], proxy, selected, hits, settings, 5, CancellationToken.None);
+                CollectionAssert.AreEqual(alone.normals, task.Result[i].normals);
+                Assert.AreEqual(alone.diagnostics.transferred, task.Result[i].diagnostics.transferred);
+            }
+        }
+
+        [Test]
+        public void AResultStoppedBetweenItsStepsLeavesNoMesh()
+        {
+            using var fixture = new Fixture();
+            fixture.mesh.uv = new[] { Vector2.zero, Vector2.right, Vector2.up, Vector2.one };
+            var settings = FoliageSurfaceSamplerTests.Settings();
+            using var target = new FoliageTargetSnapshot(fixture.renderer, Matrix4x4.identity, settings, CancellationToken.None);
+            var arrays = target.PrepareResult(target.localNormals, true, CancellationToken.None);
+            int before = Resources.FindObjectsOfTypeAll<Mesh>().Length;
+            for (int stop = 1; stop <= 3; stop++)
+            {
+                using (var steps = target.BuildResultSteps(arrays, CancellationToken.None))
+                    for (int i = 0; i < stop; i++)
+                    {
+                        Assert.IsTrue(steps.MoveNext());
+                        Assert.IsFalse(steps.Current, "The mesh is given once it is whole.");
+                    }
+                Assert.AreEqual(before, Resources.FindObjectsOfTypeAll<Mesh>().Length, "stopped after step " + stop);
+            }
+        }
+
+        [Test]
+        public void EdgeHitsAndMissesOfTheGpuAreAskedAgainAndTheRestIsTaken()
+        {
+            var proxy = FoliageProxyBuilderTests.Spheres(Vector3.zero);
+            var tree = new TriangleBvh(proxy.positions, proxy.indices);
+            const float reach = 2;
+            var directions = MeshGeometry.SphereDirections(3000);
+            var points = Enumerable.Range(0, directions.Length).Select(i => i % 3 == 1 ? proxy.positions[i % proxy.positions.Length] * 1.1f
+                : directions[i] * (i % 3 == 0 ? 1.1f : 10)).ToArray();
+            var exact = FoliageNormalTransfer.QueryCpu(tree, points, reach, CancellationToken.None);
+            // The graphics card's answer as it may be: a neighbour's triangle on an edge, its own rounding inside a face.
+            var hits = Array.ConvertAll(exact, hit => new GpuBvh.NearestHit { tri = hit.triangleIndex, distSq = hit.distSq + 1e-6f, point = hit.point, bary = hit.barycentric });
+            bool Ambiguous(int i) => hits[i].tri < 0 || Mathf.Min(hits[i].bary.x, Mathf.Min(hits[i].bary.y, hits[i].bary.z)) <= .0001f;
+            int ambiguous = Enumerable.Range(0, points.Length).Count(Ambiguous);
+            Assert.Greater(ambiguous, 1000); Assert.Less(ambiguous, points.Length);
+            for (int i = 0; i < hits.Length; i++) if (hits[i].tri >= 0 && Ambiguous(i)) hits[i].tri = 0;
+            var result = new TriangleBvh.HitResult[points.Length];
+            Assert.AreEqual(ambiguous, FoliageNormalTransfer.Canonicalize(hits, tree, points, reach, result, CancellationToken.None));
+            for (int i = 0; i < points.Length; i++)
+            {
+                Assert.AreEqual(exact[i].triangleIndex, result[i].triangleIndex, "point " + i);
+                Assert.AreEqual(Ambiguous(i) ? exact[i].distSq : hits[i].distSq, result[i].distSq, "point " + i);
+            }
+            Assert.Catch<OperationCanceledException>(() => FoliageNormalTransfer.Canonicalize(hits, tree, points, reach, result, new CancellationToken(true)));
         }
 
         [UnityTest]

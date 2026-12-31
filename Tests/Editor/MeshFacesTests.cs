@@ -103,7 +103,7 @@ namespace SashaRX.MeshLab.Tests
             {
                 fixture.root.GetComponent<MeshFilter>().sharedMesh = mesh;
                 Assert.IsTrue(FoliageLodSelection.HasEligibleRenderer(fixture.root));
-                Assert.IsTrue(FoliageTargetSnapshot.HasValidUv0(mesh, new[] { true, false }));
+                Assert.IsTrue(FoliageTargetSnapshot.HasValidUv0(mesh.uv, mesh.vertexCount, QuadTriangles));
                 var settings = FoliageSurfaceSamplerTests.Settings();
                 settings.selection = FoliageFaceSelection.SelectedSubmeshIndices; settings.submeshes = new[] { 0 };
                 using var target = new FoliageTargetSnapshot(fixture.renderer, Matrix4x4.identity, settings, CancellationToken.None);

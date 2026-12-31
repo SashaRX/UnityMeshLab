@@ -111,7 +111,7 @@ namespace SashaRX.MeshLab
                 int root = topology.components.Find(f);
                 volumes.TryGetValue(root, out double volume);
                 var origin = mesh.positions[mesh.indices[root * 3]];
-                volumes[root] = volume + FaceVolume(mesh.positions, mesh.indices, f * 3, origin);
+                volumes[root] = volume + MeshGeometry.FaceVolume(mesh.positions, mesh.indices, f * 3, origin);
             }
             return volumes;
         }
@@ -131,25 +131,6 @@ namespace SashaRX.MeshLab
                     (mesh.indices[k + 1], mesh.indices[k + 2]) = (mesh.indices[k + 2], mesh.indices[k + 1]);
                 }
             }
-        }
-
-        internal static double SignedVolume(Vector3[] p, int[] t)
-        {
-            double volume = 0;
-            for (int i = 0; i < t.Length; i += 3)
-            {
-                volume += FaceVolume(p, t, i, p[0]);
-            }
-
-            return volume;
-        }
-        internal static double FaceVolume(Vector3[] p, int[] t, int k, Vector3 origin)
-        {
-            var a = p[t[k]] - origin;
-            var b = p[t[k + 1]] - origin;
-            var c = p[t[k + 2]] - origin;
-            return ((double)a.x * ((double)b.y * c.z - (double)b.z * c.y) +
-                (double)a.y * ((double)b.z * c.x - (double)b.x * c.z) + (double)a.z * ((double)b.x * c.y - (double)b.y * c.x)) / 6;
         }
     }
 }

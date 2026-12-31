@@ -130,14 +130,16 @@ namespace SashaRX.MeshLab
         }
 
         internal bool Has(Stage stage) => keys[(int)stage] != null;
-        internal bool CanApply => !IsRunning && Has(Stage.Transfer) && TransferDiagnostics?.transferred > 0 && CaptureCurrent();
+        /// <summary>There are new normals, whether or not the plant is still the one they were made for (<see cref="CanApply"/>).</summary>
+        internal bool HasNormals => !IsRunning && Has(Stage.Transfer) && TransferDiagnostics?.transferred > 0;
+        internal bool CanApply => HasNormals && CaptureCurrent();
         internal bool InPrefabMode => CapturedRoot && PrefabStageUtility.GetPrefabStage(CapturedRoot) != null;
         internal bool CanApplyToScene => CanApply && !InPrefabMode;
         // The result Apply put into the scene: a run after it makes another one.
         FoliageNormalTransfer.Diagnostics appliedDiagnostics;
         /// <summary>The scene shows this result on copies <see cref="Apply"/> put there: an Undo of it takes them away again.</summary>
         internal bool IsApplied => TransferDiagnostics != null && ReferenceEquals(appliedDiagnostics, TransferDiagnostics) &&
-            targets.All(t => t.applied && t.filter && t.filter.sharedMesh == t.applied);
+            targets.All(t => t.applied && FoliageLodSelection.SharedMesh(t.renderer) == t.applied);
         internal bool CaptureCurrent()
         {
             if (!CapturedRoot || CapturedRoot.transform.localToWorldMatrix != rootToWorld)
@@ -145,7 +147,15 @@ namespace SashaRX.MeshLab
                 return false;
             }
 
-            if (targets.Any(t => !t.IsCurrent(CapturedRoot.transform.worldToLocalMatrix)))
+            // The cheap questions first, of every renderer; then each distinct mesh is hashed once for the whole check.
+            var worldToRoot = CapturedRoot.transform.worldToLocalMatrix;
+            if (targets.Any(t => !t.SamePlacement(worldToRoot)))
+            {
+                return false;
+            }
+
+            var contents = new FoliageTargetSnapshot.MeshContents();
+            if (targets.Any(t => !t.SameContent(contents)))
             {
                 return false;
             }
@@ -153,7 +163,7 @@ namespace SashaRX.MeshLab
             List<FoliageLodSelection.Target> current;
             try
             {
-                current = FoliageLodSelection.Resolve(CapturedRoot, captureSettings, CancellationToken.None);
+                current = FoliageLodSelection.Resolve(CapturedRoot, captureSettings, CancellationToken.None, renderer => FoliageLodSelection.ModelMesh(renderer, contents));
             }
             catch (InvalidOperationException) { return false; }
             if (current.Count != targets.Count)
@@ -217,14 +227,16 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Drops every result when the object or its meshes are no longer what was read: it fits nothing any more. Why the
-        /// last run stopped still stands: a change of the source is often the reason.
+        /// last run stopped still stands: a change of the source is often the reason. True when it was looked at and the
+        /// results still fit it.
         /// </summary>
-        internal void DropChangedSource(GameObject root)
+        internal bool DropChangedSource(GameObject root)
         {
-            if (IsRunning || !Has(Stage.Capture)) return;
-            if (CapturedRoot == root && CaptureCurrent()) return;
+            if (IsRunning || !Has(Stage.Capture)) return false;
+            if (CapturedRoot == root && CaptureCurrent()) return true;
             ClearFromCore(Stage.Capture);
             Changed?.Invoke();
+            return false;
         }
 
         /// <summary>A shape refused for its triangles is offered to be built again only for the settings it was refused with.</summary>
@@ -503,16 +515,24 @@ namespace SashaRX.MeshLab
             rootToWorld = root.transform.localToWorldMatrix;
 
             captureSettings = options.Snapshot();
-            capturePlan.AddRange(FoliageLodSelection.Resolve(root, options, token));
+            var slices = new Slices();
+            // A mesh edited while the plant is read has another fingerprint in the check at the end, which hashes afresh.
+            var contents = new FoliageTargetSnapshot.MeshContents();
+            using (var resolving = FoliageLodSelection.ResolveSteps(root, options, token, renderer => FoliageLodSelection.ModelMesh(renderer, contents), capturePlan).GetEnumerator())
+                while (resolving.MoveNext()) await slices.Next(token);
             LodLevels = capturePlan.Select(t => t.lodLevel).Where(level => level >= 0).Distinct().OrderBy(level => level).ToArray();
             foreach (var target in capturePlan)
             {
-                token.ThrowIfCancellationRequested();
-                var snapshot = new FoliageTargetSnapshot(target.renderer, Matrix4x4.identity, target.settings, token, true, root.transform);
-                targets.Add(snapshot);
-                await Task.Run(() => snapshot.PrepareArrays(token), token);
+                await slices.Next(token);
+                // Deleted in a tick between two reads.
+                if (!target.renderer) throw new InvalidOperationException("Source changed during capture. Recapture.");
+                targets.Add(new FoliageTargetSnapshot(target.renderer, Matrix4x4.identity, target.settings, token, true, root.transform, contents));
             }
-            var geometry = await Task.Run(() => CaptureGeometry(token), token);
+            var geometry = await Task.Run(() =>
+            {
+                foreach (var snapshot in targets) snapshot.PrepareArrays(token);
+                return CaptureGeometry(token);
+            }, token);
             capturePositions = geometry.positions;
             captureIndices = geometry.indices;
             CaptureBounds = geometry.bounds;
@@ -520,6 +540,29 @@ namespace SashaRX.MeshLab
             if (!CaptureCurrent())
             {
                 throw new InvalidOperationException("Source changed during capture. Recapture.");
+            }
+        }
+
+        // The run's main-thread work a few ms an editor tick: a wait for every renderer took a tick each, minutes of them for
+        // a level's thousands, and no wait at all would hold the editor.
+        sealed class Slices
+        {
+            long until = End();
+
+            static long End() => Stopwatch.GetTimestamp() + (long)(UiJob.SliceSeconds * Stopwatch.Frequency);
+
+            /// <summary>Before the next step: goes on at once, or in the next tick when this one's share is used up.</summary>
+            internal Task Next(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                return Stopwatch.GetTimestamp() < until ? Task.CompletedTask : Rest(token);
+            }
+
+            async Task Rest(CancellationToken token)
+            {
+                await Task.Yield();
+                token.ThrowIfCancellationRequested();
+                until = End();
             }
         }
 
@@ -583,13 +626,19 @@ namespace SashaRX.MeshLab
                 try
                 {
                     float reach = TransferReach(options);
-                    foreach (var target in targets)
+                    var results = await FoliageNormalTransfer.Transfer(targets, Remeshed, bvh, gpu, options, reach, token);
+                    var slices = new Slices();
+                    for (int i = 0; i < results.Length; i++)
                     {
-                        token.ThrowIfCancellationRequested();
-                        var result = await FoliageNormalTransfer.Transfer(target, Remeshed, bvh, gpu, options, reach, token);
-                        outputs.Add(target.BuildResult(result.normals, options.recalculateTangents, token, out int duplicated));
-                        result.diagnostics.duplicated = duplicated;
-                        diagnostics.Add(result.diagnostics);
+                        using (var steps = targets[i].BuildResultSteps(results[i].arrays, token))
+                            while (steps.MoveNext())
+                            {
+                                if (steps.Current) outputs.Add(steps.Current);
+                                await slices.Next(token);
+                            }
+                        diagnostics.Add(results[i].diagnostics);
+                        // Its arrays are in the mesh now.
+                        results[i] = null;
                     }
                     token.ThrowIfCancellationRequested();
                     if (!CaptureCurrent())
@@ -651,6 +700,8 @@ namespace SashaRX.MeshLab
                 throw new InvalidOperationException("Apply to Scene is unavailable in Prefab Mode. Open the object in a scene to apply the result.");
             }
 
+            // An Undo of the Apply would bring back the lightmap preview's copy and not the plant's mesh.
+            if (PreviewSafetyGuard.HasLightmapPreviewLayers) PreviewSafetyGuard.RestoreAll();
             Undo.IncrementCurrentGroup();
             int group = Undo.GetCurrentGroup();
             Undo.SetCurrentGroupName("Apply Foliage Normals");
@@ -675,32 +726,64 @@ namespace SashaRX.MeshLab
             finally { Undo.CollapseUndoOperations(group); }
         }
 
-        internal string[] OverwriteFbx(Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)
+        /// <summary>
+        /// The result by the FBX files a save writes it into, or takes it from. Throws when there is none of the plant as
+        /// it is, or one that cannot be saved.
+        /// </summary>
+        internal Dictionary<string, List<FoliageTargetSnapshot>> ResultBySource()
         {
             if (!CanApply) throw new InvalidOperationException("Build and transfer a current result first.");
+            return FoliageFbxExport.BySource(targets);
+        }
+
+        internal string[] OverwriteFbx(Func<IReadOnlyList<string>, bool> confirm, Action<string, ImportAssetOptions> importAsset = null)
+        {
+            var groups = ResultBySource();
+            if (confirm == null || !confirm(groups.Keys.ToArray())) return Array.Empty<string>();
+            var outcome = new FoliageFbxExport.Outcome();
+            FoliageFbxExport.Drain(OverwriteFbxSteps(groups, false, outcome, importAsset));
+            return outcome.written;
+        }
+
+        /// <summary>
+        /// Writes the result over the FBX files of <see cref="ResultBySource"/>, in steps
+        /// (<see cref="FoliageFbxExport.OverwriteSteps"/>). Once a file was written the result goes, however the save ends:
+        /// the meshes it was made from were imported again.
+        /// </summary>
+        internal IEnumerator<float> OverwriteFbxSteps(Dictionary<string, List<FoliageTargetSnapshot>> groups, bool sliced,
+            FoliageFbxExport.Outcome outcome, Action<string, ImportAssetOptions> importAsset = null)
+        {
             bool sourceCommitted = false;
             var importer = importAsset ?? AssetDatabase.ImportAsset;
             try
             {
-                return FoliageFbxExport.Overwrite(targets, confirm, (path, options) =>
+                using var steps = FoliageFbxExport.OverwriteSteps(groups, (path, options) =>
                 {
                     sourceCommitted = true; // The channel writer calls import only after committing the file.
                     importer(path, options);
-                });
+                }, sliced, outcome);
+                while (true)
+                {
+                    bool more;
+                    try { more = steps.MoveNext(); }
+                    catch (InvalidOperationException e) when (sourceCommitted) { throw new InvalidOperationException(FoliageNormalsWords.ResultDropped(e.Message), e); }
+                    if (!more) break;
+                    yield return steps.Current;
+                }
             }
-            catch (InvalidOperationException e) when (sourceCommitted) { throw new InvalidOperationException(FoliageNormalsWords.ResultDropped(e.Message), e); }
             finally { if (sourceCommitted) ClearFrom(Stage.Capture); }
         }
 
         internal string[] SaveFbx(string folder)
         {
-            if (!CanApply)
-            {
-                throw new InvalidOperationException("Build and transfer a current result first.");
-            }
-
-            return FoliageFbxExport.Save(targets, folder);
+            var outcome = new FoliageFbxExport.Outcome();
+            FoliageFbxExport.Drain(SaveFbxSteps(folder, false, outcome));
+            return outcome.written;
         }
+
+        /// <summary>Writes the result into new FBX files in <paramref name="folder"/>, in steps (<see cref="FoliageFbxExport.SaveSteps"/>).</summary>
+        internal IEnumerator<float> SaveFbxSteps(string folder, bool sliced, FoliageFbxExport.Outcome outcome) =>
+            FoliageFbxExport.SaveSteps(ResultBySource(), folder, null, sliced, outcome);
 
         internal void ClearFrom(Stage stage)
         {

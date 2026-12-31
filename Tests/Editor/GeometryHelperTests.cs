@@ -17,6 +17,31 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void SignedVolumeIsTheEnclosedVolumeFromAnyOriginAndNegativeInsideOut()
+        {
+            var far = new Vector3(500, -300, 200);
+            var positions = new[] { far, far + Vector3.right * 2, far + Vector3.up * 3, far + Vector3.forward * 4 };
+            var outwards = new[] { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 };
+            var inwards = new[] { 0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2 };
+            Assert.That(MeshGeometry.SignedVolume(positions, outwards, positions[0]), Is.EqualTo(4).Within(1e-9));
+            Assert.That(MeshGeometry.SignedVolume(positions, outwards, Vector3.zero), Is.EqualTo(4).Within(1e-6));
+            Assert.That(MeshGeometry.SignedVolume(positions, inwards, positions[0]), Is.EqualTo(-4).Within(1e-9));
+            Assert.That(MeshGeometry.FaceVolume(positions, outwards, 9, positions[0]), Is.EqualTo(4).Within(1e-9), "the one face away from the origin");
+        }
+
+        [Test]
+        public void VertexNeighboursAreSortedOnceEachAndOnlyBetweenTheVerticesThatTakePart()
+        {
+            // Two triangles over the edge 1-3, one repeated, a face without area on 0 and a vertex no face uses.
+            var indices = new[] { 3, 1, 0, 1, 3, 2, 1, 3, 2, 0, 0, 0 };
+            var all = MeshGeometry.VertexNeighbours(5, indices, null, System.Threading.CancellationToken.None);
+            CollectionAssert.AreEqual(new[] { new[] { 1, 3 }, new[] { 0, 2, 3 }, new[] { 1, 3 }, new[] { 0, 1, 2 }, new int[0] }, all);
+            var some = MeshGeometry.VertexNeighbours(5, indices, new[] { true, true, false, true, true }, System.Threading.CancellationToken.None);
+            CollectionAssert.AreEqual(new[] { new[] { 1, 3 }, new[] { 0, 3 }, new int[0], new[] { 0, 1 }, new int[0] }, some);
+            Assert.Throws<System.OperationCanceledException>(() => MeshGeometry.VertexNeighbours(5, indices, null, new System.Threading.CancellationToken(true)));
+        }
+
+        [Test]
         public void ASubmeshHasTheVerticesItsTrianglesUse_InTheOrderOfFirstUse()
         {
             var positions = new[] { Vector3.zero, Vector3.right, Vector3.up, Vector3.forward, Vector3.one };

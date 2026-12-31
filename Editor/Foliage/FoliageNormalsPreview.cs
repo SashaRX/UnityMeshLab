@@ -79,7 +79,7 @@ namespace SashaRX.MeshLab
         readonly PreviewWork<List<Paint>> work = new PreviewWork<List<Paint>>("[Foliage] Selection preview");
         internal int[] Levels { get; private set; } = Array.Empty<int>();
         internal string Error { get; private set; }
-        internal bool IsPending => building != null || work.IsPending;
+        internal bool IsPending => building != null || work.IsPending || retired.Count > 0;
         internal Action Repaint;
         /// <summary>The preview's own copies are being announced as gone: none is a mesh the tab reads.</summary>
         internal bool Clearing { get; private set; }
@@ -98,8 +98,18 @@ namespace SashaRX.MeshLab
             internal List<Paint> paints;
             internal bool painted;
             internal IEnumerator<bool> steps;
+            /// <summary>What the scene had of the plant when the read began, and why no leaves could be told apart in it.</summary>
+            internal Hash128 state;
+            internal string error;
+            /// <summary>Asked by an event that may have nothing to do with the plant: with the state of the sources shown it ends there.</summary>
+            internal bool onlyIfChanged, unchanged;
         }
         Build building;
+        // The state and the plant of the sources shown; no state while there are none.
+        Hash128? shownState;
+        GameObject shownRoot;
+        // The meshes of the sources shown before, destroyed in the ticks after their replacement.
+        readonly List<Mesh> retired = new List<Mesh>();
         UiPreviewScheduler.Work previewTicks;
 
         internal IEnumerable<Source> Sources(int lod)
@@ -108,13 +118,24 @@ namespace SashaRX.MeshLab
             return sources.Where(s => s.renderer && (s.lod < 0 || s.lod == lod));
         }
 
-        internal void Refresh(GameObject root, FoliageNormalsSettings settings, FoliageNormalsPipeline pipeline)
+        /// <summary>
+        /// Reads the plant again in the ticks after this one. The sources shown stand until the new ones are whole; those of
+        /// another plant go at once. <paramref name="onlyIfChanged"/>: only when its objects, meshes, materials or places are
+        /// others than those shown (a mesh edited in place is not seen: its own event reads the plant without this).
+        /// </summary>
+        internal void Refresh(GameObject root, FoliageNormalsSettings settings, FoliageNormalsPipeline pipeline, bool onlyIfChanged = false)
         {
+            // A full read in flight was asked for something this event does not know of.
+            bool maySkip = onlyIfChanged && shownState.HasValue && (building == null || building.onlyIfChanged);
             StopBuild();
-            ClearMeshes();
-            Error = null;
+            if (!root || root != shownRoot)
+            {
+                ClearMeshes();
+                Error = null;
+            }
+            shownRoot = root;
             var options = settings.Snapshot();
-            var next = new Build();
+            var next = new Build { onlyIfChanged = maySkip };
             next.steps = Steps(next, root, options, pipeline);
             building = next;
             previewTicks ??= new UiPreviewScheduler.Work(Advance);
@@ -138,6 +159,13 @@ namespace SashaRX.MeshLab
 
         UiPreviewScheduler.Result Advance(long until)
         {
+            while (retired.Count > 0 && System.Diagnostics.Stopwatch.GetTimestamp() < until)
+            {
+                var old = retired[retired.Count - 1];
+                retired.RemoveAt(retired.Count - 1);
+                if (old) UnityEngine.Object.DestroyImmediate(old);
+            }
+            if (retired.Count > 0) return UiPreviewScheduler.Result.Continue;
             var build = building;
             if (build == null) return UiPreviewScheduler.Result.Done;
             bool more;
@@ -151,6 +179,9 @@ namespace SashaRX.MeshLab
                 if (building != build) return UiPreviewScheduler.Result.Continue;
                 UvtLog.Error("[Foliage] Selection preview: " + exception.Message);
                 StopBuild();
+                // What is shown is of a plant that is no longer so, and nothing takes its place.
+                ClearMeshes();
+                Error = null;
                 Repaint?.Invoke();
                 return UiPreviewScheduler.Result.Done;
             }
@@ -158,11 +189,19 @@ namespace SashaRX.MeshLab
             if (more) return build.steps.Current ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Wait;
             build.steps.Dispose();
             building = null;
+            Error = build.error;
+            if (!build.unchanged) Show(build);
+            Repaint?.Invoke();
+            return retired.Count > 0 ? UiPreviewScheduler.Result.Continue : UiPreviewScheduler.Result.Done;
+        }
+
+        void Show(Build build)
+        {
+            Retire();
             owned.AddRange(build.copies);
             sources.AddRange(build.sources);
             Levels = sources.Select(s => s.lod).Where(lod => lod >= 0).Distinct().OrderBy(lod => lod).ToArray();
-            Repaint?.Invoke();
-            return UiPreviewScheduler.Result.Done;
+            shownState = build.state;
         }
 
         // A step returns true to go on in the same tick, false to wait for the next.
@@ -173,8 +212,9 @@ namespace SashaRX.MeshLab
             var originals = new Dictionary<MeshRenderer, Mesh>();
             foreach (var target in pipeline.Targets)
                 if (target.renderer && !originals.ContainsKey(target.renderer)) originals.Add(target.renderer, target.original);
+            var contents = new FoliageTargetSnapshot.MeshContents();
             Mesh MeshFor(MeshRenderer renderer) => (originals.TryGetValue(renderer, out var original) ? original : null)
-                ?? FoliageLodSelection.ModelMesh(renderer);
+                ?? FoliageLodSelection.ModelMesh(renderer, contents);
             var plan = new List<FoliageLodSelection.Target>();
             using (var resolving = FoliageLodSelection.ResolveSteps(root, options, CancellationToken.None, MeshFor, plan).GetEnumerator())
             {
@@ -182,7 +222,7 @@ namespace SashaRX.MeshLab
                 {
                     bool more;
                     try { more = resolving.MoveNext(); }
-                    catch (InvalidOperationException e) { Error = e.Message; plan.Clear(); more = false; }
+                    catch (InvalidOperationException e) { build.error = e.Message; plan.Clear(); more = false; }
                     if (!more) break;
                     yield return true;
                 }
@@ -192,6 +232,21 @@ namespace SashaRX.MeshLab
                 if (target.renderer && !targets.ContainsKey(target.renderer)) targets.Add(target.renderer, target);
             var renderers = root.GetComponentsInChildren<MeshRenderer>().Concat(plan.Select(t => t.renderer)).Distinct().ToList();
             yield return true;
+            var state = new Hash128();
+            state.Append(build.error ?? "");
+            foreach (var renderer in renderers)
+            {
+                if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                targets.TryGetValue(renderer, out var target);
+                AppendState(ref state, renderer, MeshFor(renderer), target, root.transform);
+                yield return true;
+            }
+            build.state = state;
+            if (build.onlyIfChanged && state == shownState)
+            {
+                build.unchanged = true;
+                yield break;
+            }
             foreach (var renderer in renderers)
             {
                 if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
@@ -214,7 +269,7 @@ namespace SashaRX.MeshLab
                 }
                 targets.TryGetValue(renderer, out var target);
                 var matrix = PreviewSpace.LocalToRelatedRoot(renderer.transform, root.transform);
-                build.sources.Add(new Source { renderer = renderer, mesh = geometry.mesh, materials = renderer.sharedMaterials,
+                build.sources.Add(new Source { renderer = renderer, mesh = geometry.mesh, materials = FoliageLodSelection.Materials(renderer),
                     matrix = matrix,
                     lod = FoliageLodSelection.Level(renderer, mesh) });
                 build.inputs.Add(new Input { geometry = geometry, matrix = matrix,
@@ -249,6 +304,22 @@ namespace SashaRX.MeshLab
                 yield return true;
             }
             build.paints = null;
+        }
+
+        // All that the sources are made of, but for the contents of the meshes.
+        static void AppendState(ref Hash128 state, MeshRenderer renderer, Mesh mesh, FoliageLodSelection.Target target, Transform root)
+        {
+            var shown = FoliageLodSelection.SharedMesh(renderer);
+            state.Append(renderer.SessionId());
+            state.Append(shown ? shown.SessionId() : 0);
+            state.Append(mesh ? mesh.SessionId() : 0);
+            state.Append(FoliageLodSelection.Level(renderer, mesh));
+            var matrix = PreviewSpace.LocalToRelatedRoot(renderer.transform, root);
+            state.Append(ref matrix);
+            foreach (var material in FoliageLodSelection.Materials(renderer)) state.Append(material ? material.SessionId() : 0);
+            if (target == null) return;
+            state.Append(target.proxySource ? 1 : 2);
+            foreach (bool selected in target.submeshes) state.Append(selected ? 1 : 0);
         }
 
         // A read given up: its copies were never shown.
@@ -396,12 +467,21 @@ namespace SashaRX.MeshLab
 
         void ClearMeshes()
         {
+            Retire();
+            foreach (var mesh in retired) if (mesh) UiDestroyLater.Destroy(mesh);
+            retired.Clear();
+            shownState = null;
+        }
+
+        // The sources shown are out of use, their meshes still to be destroyed.
+        void Retire()
+        {
             // Announced together, destroyed a few a tick: a level's 31,824 copies announced one by one held a
             // selection change for minutes, destroyed at once the tab's leaving 570 ms.
             Clearing = true;
             try { VertexChannels.RaiseChanged(owned); }
             finally { Clearing = false; }
-            foreach (var mesh in owned) if (mesh) UiDestroyLater.Destroy(mesh);
+            retired.AddRange(owned);
             owned.Clear(); sources.Clear(); Levels = Array.Empty<int>();
         }
 
@@ -412,21 +492,62 @@ namespace SashaRX.MeshLab
             ClearMeshes();
         }
 
+        /// <summary>
+        /// A target's direction arrows, picked once: at most 256 of its selected vertices, and the result's directions there.
+        /// Drawing them copied every normal of the result and went over all its vertices at each repaint.
+        /// </summary>
+        internal sealed class Arrows
+        {
+            readonly int[] vertices;
+            // Where the result has the normal of each: a vertex of a boundary takes it from its copy.
+            readonly int[] resultVertices;
+            Mesh result;
+            Vector3[] resultDirections;
+
+            internal Arrows(FoliageTargetSnapshot target)
+            {
+                int count = 0;
+                foreach (bool selected in target.selectedVertices) if (selected) count++;
+                int stride = Math.Max(1, (count + 255) / 256);
+                vertices = new int[(count + stride - 1) / stride];
+                resultVertices = new int[vertices.Length];
+                int nextDuplicate = target.localPositions.Length, ordinal = 0, next = 0;
+                for (int i = 0; i < target.selectedVertices.Length; i++)
+                {
+                    if (!target.selectedVertices[i]) continue;
+                    int v = target.excludedVertices[i] ? nextDuplicate++ : i;
+                    if (ordinal++ % stride != 0) continue;
+                    vertices[next] = i;
+                    resultVertices[next++] = v;
+                }
+            }
+
+            internal void Append(FoliageTargetSnapshot target, bool after, Vector3 offset, float length, List<Vector3> lines)
+            {
+                bool ofResult = after && target.working;
+                if (ofResult && result != target.working) ReadResult(target);
+                for (int k = 0; k < vertices.Length; k++)
+                {
+                    int i = vertices[k];
+                    var start = target.positions[i] + offset;
+                    lines.Add(start); lines.Add(start + (ofResult ? resultDirections[k] : target.captureNormals[i]) * length);
+                }
+            }
+
+            void ReadResult(FoliageTargetSnapshot target)
+            {
+                var normals = target.working.normals;
+                resultDirections = Array.ConvertAll(resultVertices, v => MeshGeometry.UnitDirection(target.normalLocalToCapture.MultiplyVector(normals[v])));
+                result = target.working;
+            }
+        }
+
         internal static void AppendNormalLines(FoliageTargetSnapshot target, bool after, Vector3 offset, float length, List<Vector3> lines)
         {
-            var normals = after && target.working ? target.working.normals : target.localNormals;
-            int stride = Math.Max(1, (target.selectedVertices.Count(selected => selected) + 255) / 256);
-            int nextDuplicate = target.localPositions.Length, selectedOrdinal = 0;
-            for (int i = 0; i < target.positions.Length; i++)
-            {
-                if (!target.selectedVertices[i]) continue;
-                int v = target.excludedVertices[i] && target.working ? nextDuplicate++ : i;
-                if (selectedOrdinal++ % stride != 0) continue;
-                var start = target.positions[i] + offset;
-                var direction = after && target.working ? MeshGeometry.UnitDirection(target.normalLocalToCapture.MultiplyVector(normals[v]))
-                    : target.captureNormals[i];
-                lines.Add(start); lines.Add(start + direction * length);
-            }
+            // Its vertices are still being read on a worker.
+            if (!target.Prepared) return;
+            target.arrows ??= new Arrows(target);
+            target.arrows.Append(target, after, offset, length, lines);
         }
     }
 }
