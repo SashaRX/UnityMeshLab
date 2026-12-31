@@ -597,11 +597,10 @@ namespace SashaRX.MeshLab
                 ? "The group and the draft belong to different scenes." : null;
         }
 
-        // Other active groups of the scene with probes inside the area: an old set left on top of the new one. Never removed
-        // silently; the tab names them.
-        public static List<LightProbeGroup> Overlapping(Scene scene, Bounds area, LightProbeGroup except) =>
-            scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LightProbeGroup>(true))
-                .Where(group => group != except && group.enabled && group.gameObject.activeInHierarchy
+        // The active ones of a scene's groups, but the one written to, with probes inside the area: an old set left on top of the
+        // new one. Never removed silently; the tab names them.
+        public static List<LightProbeGroup> Overlapping(IEnumerable<LightProbeGroup> groups, Bounds area, LightProbeGroup except) =>
+            groups.Where(group => group != null && group != except && ProbeGroupsOverview.IsActive(group)
                     && group.probePositions.Any(local => area.Contains(group.transform.TransformPoint(local))))
                 .ToList();
 

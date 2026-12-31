@@ -99,6 +99,7 @@ namespace SashaRX.MeshLab
             groupsScene = scene;
             groupInfos = read;
             groupCopies = copies;
+            FollowInspectedGroups();
             SceneView.RepaintAll();
             RequestRepaint?.Invoke();
         }
@@ -342,19 +343,24 @@ namespace SashaRX.MeshLab
         // them out of their groups, Undo puts them back.
         void DrawDuplicates(bool running)
         {
-            int count = groupCopies.Values.Sum(list => list.Count);
+            var copies = StandingCopies(groupCopies);
+            int count = copies.Sum(copy => copy.count);
             if (count == 0)
                 return;
             using (new EditorGUILayout.HorizontalScope())
             {
                 UiStatus.Line(UiState.Warning, $"Duplicates: {MeshValidation.Plural(count, Probe, Probes)} stand on an earlier probe closer than "
-                    + $"{UiNumber.Of(ProbeGroupsOverview.DuplicateDistance, "0.##")} m ({string.Join(", ", groupCopies.Select(pair => $"{pair.Key.group.name} {pair.Value.Count}").Take(5))}"
-                    + $"{(groupCopies.Count > 5 ? ", …" : "")}). They add nothing to the bake.");
+                    + $"{UiNumber.Of(ProbeGroupsOverview.DuplicateDistance, "0.##")} m ({string.Join(", ", copies.Select(copy => $"{copy.name} {copy.count}").Take(5))}"
+                    + $"{(copies.Count > 5 ? ", …" : "")}). They add nothing to the bake.");
                 if (UiActions.Button("Remove Duplicates", "Take the copies out of their groups; Undo puts them back", UiRole.Danger,
                         running ? RunningReason : null, GUILayout.ExpandWidth(false)))
-                    Later(() => RemoveDuplicates(count, groupCopies.Count));
+                    Later(() => RemoveDuplicates(count, copies.Count));
             }
         }
+
+        // The groups that hold copies and how many: a group deleted since the list was read has none any more.
+        internal static List<(string name, int count)> StandingCopies(Dictionary<ProbeGroupInfo, List<int>> copies) =>
+            copies.Where(pair => pair.Key.group != null).Select(pair => (pair.Key.name, pair.Value.Count)).ToList();
 
         // Asked once the frame is drawn: a dialog never opens in the middle of a row.
         void RemoveDuplicates(int count, int inGroups)
@@ -362,9 +368,10 @@ namespace SashaRX.MeshLab
             if (!UiDialogs.Ask("Remove duplicate probes", $"{MeshValidation.Plural(count, Probe, Probes)} are taken out of "
                     + $"{inGroups} groups; the first probe of each place stays. Undo puts them back.", "Remove", "Cancel"))
                 return;
-            // Read afresh: the cached list may be a second and a half old (a group just switched off).
-            var read = ProbeGroupsOverview.Read(SceneManager.GetActiveScene(),
-                Zones().Select(pair => (room: pair.Key, box: (ProbeTurnedBox)pair.Value)).ToList());
+            // Read afresh: the cached list may be a second and a half old (a group just switched off). The groups' probes alone:
+            // a copy is one in whatever room it stands, and the scene's rooms are a walk of their own.
+            List<ProbeGroupInfo> read = null;
+            ProbeSceneStructureReader.RunToEnd(ProbeGroupsOverview.GroupsSteps(SceneManager.GetActiveScene(), groups => read = groups));
             int removed = ProbeGroupsOverview.RemoveDuplicates(read);
             // The tab's own writes: a result still describes the scene.
             foreach (var info in read.Where(info => info.group != null && info.group.probePositions.Length < info.Count))
@@ -562,43 +569,39 @@ namespace SashaRX.MeshLab
 
         internal void EditGroup(ProbeGroupInfo info, Func<string, string, string, string, bool> confirm)
         {
+            if (info.group == null)
+                return;
             if (DraftHoldsWork && !confirm("Open the group in the draft", ReplacedByGroup(info.group), "Open", "Cancel"))
                 return;
-            Undo.RecordObject(draft, "Open a probe group in the draft");
-            draft.Import(info.group);
-            draftSelection.Clear();
-            state.showDraft = true;
+            LoadGroup(info.group);
             editDraft = true;
             focusedGroup = info.group;
             state.step = (int)Step.Draft;
-            SetDraftMessage($"{MeshValidation.Plural(draft.probes.Count, Probe, Probes)} opened from {info.group.name}; Write puts them back into it. "
-                + "A later Take Result replaces them, except the ones you pin.", false);
-            DraftChanged();
-            DraftIsWritten();
             if (info.Count > 0)
                 FrameAll(info.positions);
         }
 
         // Every active group's probes in its colour, the focused one larger with its box and name; while the Groups step is shown.
-        void DrawGroupsScene()
+        void DrawGroupsScene(SceneView sv)
         {
             if ((Step)state.step != Step.Groups || Event.current.type != EventType.Repaint || groupInfos == null)
                 return;
+            var view = InView.Of(sv);
             for (int i = 0; i < groupInfos.Count; i++)
             {
                 var info = groupInfos[i];
                 if (info.group != null && info.active)
-                    DrawGroupMarks(info, ProbePalette.Group(i));
+                    DrawGroupMarks(info, ProbePalette.Group(i), view);
             }
         }
 
-        void DrawGroupMarks(ProbeGroupInfo info, Color color)
+        void DrawGroupMarks(ProbeGroupInfo info, Color color, InView view)
         {
             bool focused = info.group == focusedGroup;
             Handles.color = focusedGroup == null || focused ? color : ProbePalette.Dimmed(color);
             float scale = focused ? .1f : .06f;
             foreach (var position in info.positions)
-                Handles.SphereHandleCap(0, position, Quaternion.identity, HandleUtility.GetHandleSize(position) * scale, EventType.Repaint);
+                DrawSphere(position, scale, view);
             if (!focused || info.Count == 0)
                 return;
             Handles.DrawWireCube(info.bounds.center, info.bounds.size);

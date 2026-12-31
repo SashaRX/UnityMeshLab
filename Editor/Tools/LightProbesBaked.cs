@@ -144,6 +144,7 @@ namespace SashaRX.MeshLab
             var positions = probes.positions;
             var baked = probes.bakedProbes;
             List<BakedProbeCheck.Finding> found = null;
+            List<(BakedProbeCheck.Room room, Bounds bounds)> rooms = null;
             int[] indices = null;
             Vector3[] output = null;
             bakedError = null;
@@ -154,7 +155,8 @@ namespace SashaRX.MeshLab
                 .OnWorker("Dark probes: measuring the baked probes", worker =>
                     found = BakedProbeCheck.Measure(positions, baked, BakedProbeCheck.Given(indices, output)))
                 .InSlices("Dark probes: finding their groups", () => BakedProbeCheck.MapToGroupsSteps(found))
-                .InSlices("Dark probes: finding their rooms", () => MapToRooms(found))
+                .InSlices("Dark probes: reading the rooms", () => BakedRoomsSteps(read => rooms = read))
+                .OnWorker("Dark probes: finding their rooms", worker => BakedProbeCheck.MapToZones(found, rooms))
                 .Then((outcome, error) => DarkFound(found, outcome, error));
             StartBakeCheck(job, "The check could not start.");
         }
@@ -171,12 +173,6 @@ namespace SashaRX.MeshLab
                 UiJob.Doing("the tetrahedra taken");
             }
             take((indices, output));
-            yield return 1f;
-        }
-
-        IEnumerator<float> MapToRooms(List<BakedProbeCheck.Finding> found)
-        {
-            BakedProbeCheck.MapToZones(found, DarkZoneBoxes());
             yield return 1f;
         }
 
@@ -306,7 +302,9 @@ namespace SashaRX.MeshLab
             UiStatus.Line(UiState.Warning, $"{MeshValidation.Plural(shown.Count, "dark probe", "dark probes")}{(darkRoom != null ? " in " + darkRoom.Value.label : "")} "
                 + $"of {measured.Count} baked. After moving or deleting one, bake the probes again.");
             DrawDarkMarks();
-            foreach (var finding in shown.Take(DarkShown).ToList())
+            var rows = shown.Take(DarkShown).ToList();
+            ReadTakeable(rows);
+            foreach (var finding in rows)
                 DrawDarkRow(finding);
             if (shown.Count > DarkShown)
                 UiStatus.Note($"and {shown.Count - DarkShown} more{(state.showDark ? ", all marked in the Scene view" : "")}");
@@ -370,6 +368,43 @@ namespace SashaRX.MeshLab
             Frame(finding.position);
         }
 
+        // The dark probes of the rows drawn that the draft can take (CanTakeFinding), and what they were looked for with.
+        HashSet<BakedProbeCheck.Finding> takeable = new HashSet<BakedProbeCheck.Finding>();
+        (object dark, ProbeDraft draft, int undo, int? room, BakedProbeCheck.Darkness? kind) takeableFor;
+        double takeableAt;
+
+        // Looked for when the tab is laid out, once a change of what the rows go by and a second apart at most: a row asks
+        // every probe of its group, thousands of them in a level's.
+        void ReadTakeable(List<BakedProbeCheck.Finding> rows)
+        {
+            if (Event.current.type != EventType.Layout)
+                return;
+            var asked = ((object)dark, draft, Undo.GetCurrentGroup(), darkRoom?.id, darkKind);
+            double now = EditorApplication.timeSinceStartup;
+            if (takeableFor.Equals(asked) && now < takeableAt + GroupsCountSeconds)
+                return;
+            takeableFor = asked;
+            takeableAt = now;
+            takeable = Takeable(rows);
+        }
+
+        // CanTakeFinding of several findings, each group's probes read once.
+        internal HashSet<BakedProbeCheck.Finding> Takeable(IEnumerable<BakedProbeCheck.Finding> rows)
+        {
+            var found = new HashSet<BakedProbeCheck.Finding>();
+            if (draft == null)
+                return found;
+            foreach (var ofGroup in rows.Where(finding => finding.group != null).GroupBy(finding => finding.group))
+            {
+                if (TargetError(ofGroup.Key) != null)
+                    continue;
+                var transform = ofGroup.Key.transform;
+                var places = ofGroup.Key.probePositions.Select(transform.TransformPoint).ToArray();
+                found.UnionWith(ofGroup.Where(finding => NearestIndex(places, finding.position) >= 0));
+            }
+            return found;
+        }
+
         void DrawDarkRow(BakedProbeCheck.Finding finding)
         {
             using (new EditorGUILayout.HorizontalScope())
@@ -384,7 +419,7 @@ namespace SashaRX.MeshLab
                     ShowDark(finding);
                 if (UiActions.Row("To Draft", "Select the probe in the draft, to move or delete it and write the group back. A draft that does not hold the probe "
                         + "is replaced by the probe's group (asked first).",
-                        UiTheme.RowWideButtonWidth, UiRole.Neutral, CanTakeFinding(finding) ? null : "The probe's group cannot be opened in the draft: it is gone, "
+                        UiTheme.RowWideButtonWidth, UiRole.Neutral, takeable.Contains(finding) ? null : "The probe's group cannot be opened in the draft: it is gone, "
                         + "in another scene than the draft's, or the probe is no longer in it."))
                     Later(() =>
                     {

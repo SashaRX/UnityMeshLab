@@ -335,6 +335,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Remesh & Bake: large atlases bake faster, and a bake the graphics card cannot take no longer waits for the editor at every band of the atlas.
 - Remesh & Bake: UV islands that fold over themselves are cut apart much faster, with the same cuts.
 - Remesh & Bake: Cancel no longer waits for the topology check written to the log, and the remesh of a dense model does that check once less.
+- Light Probes: Measure the Draft's Coverage runs in the background, with its progress and Cancel at the bottom of the window.
+- Light Probes: dragging a probe of a large draft no longer stutters: the draft's file is written, and the whole draft checked, once the handle is let go.
+- Light Probes: the Draft step no longer looks through the whole scene for other probe groups every second and at every move of a dragged probe.
+- Light Probes: the thresholds of After a Bake no longer read every open scene again: the rooms are read once, by the check itself.
+- Light Probes: Inspect a point answers faster on a large level while the probes stay the same.
+- Light Probes: the list of dark probes, the marks of the Groups step and of the bake's check, Take Result and Remove Duplicates are faster on large levels.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -836,6 +842,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Remesh & Bake, Lit look: a reflection probe reflects at its intensity, also on platforms that encode reflections, and rough surfaces reflect as blurred as in the scene.
 - Remesh & Bake: starting a single stage on a model of many thousand objects no longer holds the editor while the model is checked for changes.
 - Remesh & Bake: a model or a LOD group deleted while the model is read no longer ends in an error of Unity's; Read Model says that the model was deleted.
+- Light Probes: an Undo of something else in the scene no longer drops the measured coverage of the draft.
+- Light Probes: deleting a Light Probe Group named under Duplicates no longer breaks the Groups step and fills the Console with errors.
+- Light Probes: what Inspect a point shows goes when the probes it was read from change, with a new result, another step or another scene; the old tetrahedron and weights stayed on screen as if they were current.
+- Light Probes: Inspect a point says on screen that fewer than 4 probes light nothing between them; the click showed nothing.
+- Light Probes: in the Groups step Inspect a point answers for the scene's probe groups, which that step shows, not for the draft.
+- Light Probes: an edit of the areas is no longer lost when another program holds their file; the tab says so and tries the write again every 2 seconds.
+- Light Probes: a replaced calculation is let go from memory after the debug layer of the air was looked at.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.
