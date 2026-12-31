@@ -337,6 +337,42 @@ namespace SashaRX.MeshLab.Tests
             finally { Object.DestroyImmediate(group.gameObject); }
         }
 
+        // The rooms a check of the bake files its probes under: of every open scene, each by its own areas, read in steps, and
+        // with an object destroyed on the way no room.
+        [Test]
+        public void TheRoomsOfTheBakedProbesAreReadInStepsFromEveryOpenScene()
+        {
+            void Room(Scene scene, string name, Vector3 at)
+            {
+                var room = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                room.name = name;
+                room.transform.position = at;
+                SceneManager.MoveGameObjectToScene(room, scene);
+            }
+            Activate(b);
+            tool.Areas().areas.Add(new ProbeArea { kind = ProbeAreaKind.Rooms, namePrefix = "ProbeRoom_" });
+            CallTool("AreasChanged", "Add an area");
+            Room(b, "ProbeRoom_Here", Vector3.zero);
+            Room(b, "ProbeRoom_Gone", Vector3.right * 9f);
+            Room(b, "Crate", Vector3.right * 3f);
+            Room(a, "ProbeRoom_NotByItsAreas", Vector3.right * 6f);
+
+            List<(BakedProbeCheck.Room room, Bounds bounds)> rooms = null;
+            using (var steps = (IEnumerator<float>)CallTool("BakedRoomsSteps", (System.Action<List<(BakedProbeCheck.Room room, Bounds bounds)>>)(read => rooms = read)))
+            {
+                float last = 0f;
+                while (steps.MoveNext())
+                {
+                    last = steps.Current;
+                    if (last > .9f && GameObject.Find("ProbeRoom_Gone") is GameObject gone)
+                        Object.DestroyImmediate(gone);
+                }
+                Assert.That(last, Is.InRange(0f, 1.0001f));
+            }
+            CollectionAssert.AreEqual(new[] { "ProbeRoom_Here" }, rooms.Select(entry => entry.room.label));
+            Assert.AreEqual("ProbeRoom_Here", BakedProbeCheck.RoomAt(Vector3.zero, rooms).label);
+        }
+
         // A dark probe the draft holds already is selected in it: the draft keeps what it knows of every probe. One it does not
         // hold replaces the draft by its group only when the user says so.
         [Test]
@@ -369,6 +405,33 @@ namespace SashaRX.MeshLab.Tests
             finally { Object.DestroyImmediate(group.gameObject); }
         }
 
+        // The rows' look at many findings at once answers as the click's own look at one does: a probe still in its group, one
+        // gone from it, a group gone and a group of another scene.
+        [Test]
+        public void TheRowsOfDarkProbesKnowWhichOnesTheDraftCanTake()
+        {
+            Select(b);
+            var group = Group("Source", Vector3.right);
+            group.transform.position = Vector3.up;
+            group.transform.localScale = Vector3.one * 2f;
+            group.probePositions = new[] { Vector3.right, Vector3.forward };
+            var other = Group("Elsewhere", Vector3.right);
+            SceneManager.MoveGameObjectToScene(other.gameObject, a);
+            var gone = Group("Gone", Vector3.right);
+            BakedProbeCheck.Finding Finding(LightProbeGroup of, Vector3 at) => new BakedProbeCheck.Finding { group = of, position = at };
+            var rows = new List<BakedProbeCheck.Finding>
+            {
+                Finding(group, new Vector3(2f, 1f, 0f)), Finding(group, new Vector3(0f, 1f, 2f)), Finding(group, Vector3.right),
+                Finding(other, Vector3.right), Finding(gone, Vector3.right), Finding(null, Vector3.right),
+            };
+            Object.DestroyImmediate(gone.gameObject);
+
+            var takeable = tool.Takeable(rows);
+            CollectionAssert.AreEquivalent(rows.Take(2), takeable);
+            foreach (var finding in rows)
+                Assert.AreEqual((bool)CallTool("CanTakeFinding", finding), takeable.Contains(finding));
+        }
+
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         System.WeakReference[] TakeCalculation()
         {
@@ -384,6 +447,8 @@ namespace SashaRX.MeshLab.Tests
             tool.SetRunOutcome(b, value, 1, false, null);
             tool.TakeResultIntoDraft();
             Undo.FlushUndoRecordObjects();
+            // As once the Debug fold's layer of the air was drawn.
+            SetToolField("airOf", value);
             return new[] { new System.WeakReference(value), new System.WeakReference(value.Analysis),
                 new System.WeakReference(value.Geometry), new System.WeakReference(value.Colliders) };
         }
@@ -489,6 +554,54 @@ namespace SashaRX.MeshLab.Tests
             tool.DraftChanged();
             updateIssues.Invoke(tool, null);
             Assert.IsNull(measured.GetValue(tool));
+        }
+
+        // The rooms' own check of the draft, as a job: the report is what the measure in one call gives, and one of a draft edited
+        // while it was measured is not taken.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void TheDraftsCoverageIsMeasuredInAJob(bool edited)
+        {
+            Assume.That(UiJob.BusyReason, Is.Null, "No other operation holds the progress strip");
+            var draft = Select(b);
+            var rooms = ProbeTestGeometry.Rooms(Matrix4x4.identity);
+            var value = Calculation();
+            var none = System.Threading.CancellationToken.None;
+            value.Analysis = ProbeSpaceAnalysis.Run(rooms.Triangles, rooms.Sources, rooms.Triangles, new[] { "Area_A" }, rooms.WorldBounds(.3f), ProbeSpaceSettings.Prone(), none);
+            value.Geometry = new ProbeGeometryIndex(rooms.Triangles, none);
+            value.Sources = rooms.Sources;
+            tool.SetRunOutcome(b, value, 1, false, null);
+            foreach (var position in new[] { new Vector3(.5f, .3f, .5f), new Vector3(3f, .3f, .5f), new Vector3(.5f, .3f, 2.5f), new Vector3(1.5f, 2.2f, 1.5f), new Vector3(3f, 2.2f, 2.5f) })
+                draft.Add(position, "Area_A");
+            tool.DraftChanged();
+            CallTool("UpdateIssues");
+            var expected = ProbeLayout.Measure(value.Analysis, value.Geometry, value.Sources, ProbeDraftChecks.AsCandidates(draft.probes, value.Candidates),
+                new ProbeLayoutSettings { GlassIsolates = value.GlassIsolates }, Lightmapping.Tetrahedralize);
+            Assert.IsNotEmpty(expected.Points, "the fixture");
+
+            CallTool("MeasureDraft");
+            var job = UiJob.Current;
+            Assert.IsNotNull(job, "the measure is a job of the tab");
+            Assert.IsNull(ReadToolField<object>("draftReport"), "nothing is measured in the button");
+            if (edited)
+            {
+                draft.Add(Vector3.one, "Area_A");
+                tool.DraftChanged();
+            }
+            CollisionGenerateJobTests.Pump(job);
+            var report = ReadToolField<ProbeLayoutReport>("draftReport");
+            if (edited)
+            {
+                Assert.IsNull(report, "of the probes as they were");
+                return;
+            }
+            Assert.AreEqual(expected.Tetrahedra, report.Tetrahedra);
+            Assert.AreEqual(expected.EdgesThroughWalls, report.EdgesThroughWalls);
+            Assert.AreEqual(expected.Outside, report.Outside);
+            CollectionAssert.AreEqual(expected.Edges, report.Edges);
+            CollectionAssert.AreEqual(expected.Points.Select(point => (point.position, point.inside, point.leak)),
+                report.Points.Select(point => (point.position, point.inside, point.leak)));
+            Assert.IsNotNull(ReadToolField<object>("draftProblems"));
         }
 
         // After a bake: the draft refined in one job of the tab from the bake's measurement the tab holds (here one written by
@@ -788,6 +901,64 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(draft == null, "The draft goes with the window");
         }
 
+        // Ctrl+Z after something else was moved: what was measured of the draft, its checks and its message are of its version.
+        [Test]
+        public void AnUndoOfSomethingElseLeavesTheDraftAsItWasMeasured()
+        {
+            var draft = Select(b);
+            var lamp = new GameObject("Lamp");
+            draft.Add(Vector3.right, "Room");
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(draft, "Add a probe");
+            draft.Add(Vector3.left, "Room");
+            tool.DraftChanged();
+            EndClick();
+            Undo.RecordObject(lamp.transform, "Move the lamp");
+            lamp.transform.position = Vector3.up;
+            EndClick();
+            CallTool("UpdateIssues");
+            var quality = new ProbeQualityReport();
+            SetToolField("draftQuality", quality);
+            int version = draft.version;
+
+            Undo.PerformUndo();
+            Assert.AreEqual(Vector3.zero, lamp.transform.position);
+            Assert.AreEqual(version, draft.version, "the lamp's step");
+            Assert.IsFalse(tool.TakeUndo(), "the lamp's step is the model's, not the draft's");
+            CallTool("UpdateIssues");
+            Assert.AreSame(quality, ReadToolField<object>("draftQuality"));
+
+            Undo.PerformUndo();
+            Assert.AreEqual(1, draft.probes.Count);
+            Assert.Greater(draft.version, version, "the draft's step");
+            Assert.IsTrue(tool.TakeUndo(), "the window hears of the step the tab followed first");
+            Assert.IsFalse(tool.TakeUndo(), "answered once a step");
+            CallTool("UpdateIssues");
+            Assert.IsNull(ReadToolField<object>("draftQuality"));
+        }
+
+        // A step of the group alone, made before the draft held its probes: the draft is as it was, the group is not.
+        [Test]
+        public void AnUndoOfTheGroupAloneLeavesTheDraftToBeWritten()
+        {
+            var draft = Select(b);
+            var group = Group("Edited by hand", Vector3.right);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(group, "Edit the group");
+            group.probePositions = new[] { Vector3.up };
+            EndClick();
+            draft.Import(group);
+            CallTool("DraftIsWritten");
+            int version = draft.version;
+
+            Undo.PerformUndo();
+            CollectionAssert.AreEqual(new[] { Vector3.right }, group.probePositions);
+            Assert.AreEqual(version, draft.version, "the group's step");
+            Assert.IsTrue((bool)CallTool("DraftUnwritten"), "the group holds other probes now");
+            Undo.PerformRedo();
+            Assert.IsFalse((bool)CallTool("DraftUnwritten"), "and the draft's again");
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public void UndoBringsADeletedAreaBackAfterTheTabWasLeft(bool returned)
@@ -818,6 +989,46 @@ namespace SashaRX.MeshLab.Tests
                 LeaveTheTab(false);
             Assert.IsTrue(EditorSceneManager.SaveScene(b, PathB));
             Assert.AreEqual("Market", ProbeAreaSet.Load(PathB).areas.Single().name);
+        }
+
+        // The file held by another program: an edit neither throws out of the tab's drawing nor is lost.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void AreasWhoseFileCannotBeWrittenAreWrittenByALaterTry(bool closeTheWindow)
+        {
+            Select(a);
+            string file = ProbeDraft.PathFor(ProbeAreaSet.Folder, PathA);
+            var areas = tool.Areas();
+            LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("The areas of .* were not saved"));
+            // A folder in the file's place.
+            Directory.CreateDirectory(file);
+            try
+            {
+                areas.areas.Add(new ProbeArea { name = "Market" });
+                CallTool("AreasChanged", "Add an area");
+                StringAssert.Contains("were not saved", ReadToolField<string>("status"));
+                areas.areas.Add(new ProbeArea { name = "Yard" });
+                CallTool("AreasChanged", "Add an area");
+                // Another scene and back: the edits wait in memory, not in the file.
+                Select(b);
+                tool.Areas();
+                Select(a);
+                CollectionAssert.AreEqual(new[] { "Market", "Yard" }, tool.Areas().areas.Select(area => area.name));
+            }
+            finally { Directory.Delete(file); }
+
+            if (closeTheWindow)
+            {
+                LeaveTheTab(false);
+                tool.OnWindowClosing();
+            }
+            else
+            {
+                SetToolField("areasRetryAt", 0.0);
+                CallTool("RetryAreas");
+                StringAssert.DoesNotContain("were not saved", ReadToolField<string>("status"));
+            }
+            CollectionAssert.AreEqual(new[] { "Market", "Yard" }, ProbeAreaSet.Load(PathA).areas.Select(area => area.name));
         }
 
         void LeaveTheTab(bool andReturn)
@@ -1860,6 +2071,202 @@ namespace SashaRX.MeshLab.Tests
             var loaded = ProbeDraft.Load(PathA);
             try { CollectionAssert.AreEqual(new[] { Vector3.right, Vector3.up, Vector3.back }, loaded.probes.Select(probe => probe.position)); }
             finally { Object.DestroyImmediate(loaded); }
+        }
+
+        // A probe dragged by its handle changes the draft with every move of the mouse: its file is written once, on release.
+        [Test]
+        public void ADraggedProbeIsWrittenOnceItIsLetGo()
+        {
+            var draft = Select(a);
+            draft.Add(Vector3.right, "Room");
+            int held = GUIUtility.hotControl;
+            try
+            {
+                GUIUtility.hotControl = 7;
+                for (int move = 0; move < 3; move++)
+                {
+                    draft.Move(new[] { 0 }, Vector3.up);
+                    tool.DraftChanged();
+                    UiLater.Tick();
+                    Assert.IsFalse(draft.BeingWritten, "written while the handle is held");
+                }
+                GUIUtility.hotControl = 0;
+                UiLater.Tick();
+                Assert.IsTrue(draft.BeingWritten, "let go: written");
+            }
+            finally { GUIUtility.hotControl = held; }
+        }
+
+        // The other groups in the draft's place are looked for in the editor's ticks, not in the drawing, and compared with the
+        // draft once a dragged probe is let go.
+        [Test]
+        public void TheGroupsInTheDraftsPlaceAreFoundBehindTheDrawingAndNotWhileAProbeIsDragged()
+        {
+            LightProbeGroup Group(string name, Vector3 at)
+            {
+                var group = new GameObject(name).AddComponent<LightProbeGroup>();
+                group.transform.position = at;
+                group.probePositions = new[] { Vector3.zero };
+                return group;
+            }
+            void Compare() => CallTool("CompareWithGroups", new object[] { null });
+            List<LightProbeGroup> Overlapping() => ReadToolField<List<LightProbeGroup>>("overlapping");
+
+            var draft = Select(b);
+            var near = Group("Near", Vector3.right);
+            var far = Group("Far", Vector3.right * 100f);
+            draft.Add(Vector3.right, "Room");
+            Compare();
+            Assert.IsEmpty(Overlapping(), "the drawing only asks");
+            for (int tick = 0; tick < 100 && ReadToolField<object>("groupsLook") != null; tick++)
+                CallTool("LookForGroups");
+            Assert.IsNull(ReadToolField<object>("groupsLook"), "the look ended");
+            Compare();
+            CollectionAssert.AreEqual(new[] { near }, Overlapping());
+
+            int held = GUIUtility.hotControl;
+            try
+            {
+                GUIUtility.hotControl = 7;
+                draft.Move(new[] { 0 }, Vector3.right * 99f);
+                Compare();
+                CollectionAssert.AreEqual(new[] { near }, Overlapping(), "not compared while the handle is held");
+                GUIUtility.hotControl = 0;
+                Compare();
+                CollectionAssert.AreEqual(new[] { far }, Overlapping(), "let go");
+            }
+            finally { GUIUtility.hotControl = held; }
+        }
+
+        // While it is dragged only the probe itself is checked against the walls; the whole draft, its duplicates too, on release.
+        [Test]
+        public void ADraggedProbesRemarkFollowsItAndTheWholeCheckWaitsForTheRelease()
+        {
+            var draft = Select(b);
+            var rooms = ProbeTestGeometry.Rooms(Matrix4x4.identity);
+            var value = Calculation();
+            value.Analysis = ProbeSpaceAnalysis.Run(rooms.Triangles, rooms.Sources, rooms.Triangles, new[] { "Area_A" }, rooms.WorldBounds(.3f),
+                ProbeSpaceSettings.Prone(), System.Threading.CancellationToken.None);
+            value.Geometry = new ProbeGeometryIndex(rooms.Triangles, System.Threading.CancellationToken.None);
+            tool.SetRunOutcome(b, value, 1, false, null);
+            Vector3 free = new Vector3(2.8f, 1.2f, 1.6f), wardrobe = new Vector3(3.5f, 1f, .55f), byTheWall = new Vector3(.02f, 1.2f, 1.5f);
+            foreach (var position in new[] { wardrobe, free, byTheWall })
+                draft.Add(position, "Room");
+            tool.DraftChanged();
+            CallTool("UpdateIssues");
+            Dictionary<int, ProbeDraftIssue> Issues() => ReadToolField<Dictionary<int, ProbeDraftIssue>>("draftIssues");
+            CollectionAssert.AreEquivalent(new[] { 0, 2 }, Issues().Keys, "the fixture: one in the wardrobe, one by the wall");
+
+            ReadToolField<List<int>>("draftSelection").Add(0);
+            int held = GUIUtility.hotControl;
+            try
+            {
+                GUIUtility.hotControl = 7;
+                draft.Move(new[] { 0 }, free + Vector3.up * .3f - wardrobe);
+                tool.DraftChanged();
+                CallTool("UpdateIssues");
+                CollectionAssert.AreEquivalent(new[] { 2 }, Issues().Keys, "dragged out of the wardrobe");
+                draft.Move(new[] { 0 }, Vector3.down * .3f);
+                tool.DraftChanged();
+                CallTool("UpdateIssues");
+                CollectionAssert.AreEquivalent(new[] { 2 }, Issues().Keys, "on top of another: not asked while it is held");
+                GUIUtility.hotControl = 0;
+                CallTool("UpdateIssues");
+                CollectionAssert.AreEquivalent(new[] { 1, 2 }, Issues().Keys, "let go: the whole draft is checked");
+                Assert.AreEqual(ProbeDraftIssueKind.Duplicate, Issues()[1].kind);
+            }
+            finally { GUIUtility.hotControl = held; }
+        }
+
+        // The corners of a room's worth of probes, the point between them.
+        static readonly Vector3[] Around = { Vector3.zero, new Vector3(4f, 0f, 0f), new Vector3(0f, 4f, 0f), new Vector3(0f, 0f, 4f), new Vector3(4f, 4f, 4f) };
+
+        void InspectAround() => CallTool("Inspect", new Vector3(1f, 1f, 1f));
+
+        string InspectedWords() => string.Join("\n", ReadToolField<List<string>>("inspectedLines") ?? new List<string>());
+
+        void ShowStep(string name)
+        {
+            var state = ReadToolField<object>("state");
+            var step = typeof(LightProbesTool).GetNestedType("Step", System.Reflection.BindingFlags.NonPublic);
+            state.GetType().GetField("step").SetValue(state, System.Convert.ToInt32(System.Enum.Parse(step, name)));
+        }
+
+        // What the inspector says of a point is of the probes as they were at the click: gone once they are others.
+        [TestCase("a probe moved")]
+        [TestCase("a new result")]
+        [TestCase("another scene")]
+        [TestCase("the tab left")]
+        public void AnInspectedPointIsForgottenWithTheProbesItWasReadFrom(string change)
+        {
+            var draft = Select(b);
+            foreach (var position in Around)
+                draft.Add(position, "Room");
+            tool.DraftChanged();
+            InspectAround();
+            StringAssert.Contains("the draft, 5", InspectedWords());
+            Assert.IsNotNull(ReadToolField<object>("inspected"));
+
+            if (change == "a probe moved")
+            {
+                draft.Move(new[] { 0 }, Vector3.up);
+                tool.DraftChanged();
+            }
+            else if (change == "a new result")
+                tool.SetRunOutcome(b, Calculation(Vector3.right), 1, false, null);
+            else if (change == "another scene")
+                Select(a);
+            else
+                LeaveTheTab(false);
+            Assert.IsNull(ReadToolField<object>("inspected"), change);
+            Assert.IsEmpty(InspectedWords(), change);
+        }
+
+        [Test]
+        public void TheInspectorJoinsAnUnchangedSetOfProbesOnce()
+        {
+            var draft = Select(b);
+            foreach (var position in Around)
+                draft.Add(position, "Room");
+            InspectAround();
+            var hull = ReadToolField<object>("inspectedHull");
+            Assert.IsNotNull(hull);
+            InspectAround();
+            Assert.AreSame(hull, ReadToolField<object>("inspectedHull"), "the same probes");
+            // Changed behind the tab's back: the positions tell.
+            draft.Move(new[] { 0 }, Vector3.down);
+            InspectAround();
+            Assert.AreNotSame(hull, ReadToolField<object>("inspectedHull"), "a probe moved");
+        }
+
+        // Too few probes for a tetrahedron: said in words, with nothing to mark.
+        [Test]
+        public void AnInspectedPointOfAFewProbesHasItsAnswer()
+        {
+            Select(b).Add(Vector3.zero, "Room");
+            InspectAround();
+            Assert.IsNull(ReadToolField<object>("inspected"));
+            StringAssert.Contains("the draft: fewer than 4 probes", InspectedWords());
+        }
+
+        // The Groups step shows the scene's groups alone: the inspector answers for them, not for the draft out of sight.
+        [Test]
+        public void InTheGroupsStepTheInspectorAnswersForTheGroups()
+        {
+            var draft = Select(b);
+            foreach (var position in Around)
+                draft.Add(position, "Room");
+            var group = new GameObject("Probes").AddComponent<LightProbeGroup>();
+            group.probePositions = Around.Take(4).ToArray();
+            ShowStep("Groups");
+            InspectAround();
+            StringAssert.Contains("the scene's Light Probe Groups, 4", InspectedWords());
+
+            tool.TakeGroups(b, new List<ProbeGroupInfo>(), new Dictionary<ProbeGroupInfo, List<int>>());
+            Assert.IsNotEmpty(InspectedWords(), "read again as they were");
+            group.probePositions = Around;
+            tool.TakeGroups(b, new List<ProbeGroupInfo>(), new Dictionary<ProbeGroupInfo, List<int>>());
+            Assert.IsEmpty(InspectedWords(), "a group changed");
         }
 
         // What takes the draft away while a worker writes it (another scene, Save As, the window's end) finds the last edits in

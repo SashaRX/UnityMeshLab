@@ -52,7 +52,7 @@ namespace SashaRX.MeshLab.Tests
             var topology = FoliageProxyBuilder.Validate(result, CancellationToken.None, false);
             Assert.IsTrue(topology.Valid); Assert.AreEqual(0, topology.boundary.Count); Assert.AreEqual(components, topology.euler.Count);
             foreach (int e in topology.euler) Assert.AreEqual(2, e, "Each connected sphere union has a single outer shell without overlap interiors");
-            Assert.Greater(FoliageProxyBuilder.SignedVolume(result.positions, result.indices), 0);
+            Assert.Greater(MeshGeometry.SignedVolume(result.positions, result.indices, result.positions[0]), 0);
             var expected = new Bounds(Vector3.zero, new Vector3(separation + 2, 2, 2));
             var actual = FoliageProxyBuilder.BoundsOf(result.positions); float tolerance = (separation + 2) / 64 * 1.5f;
             for (int k = 0; k < 3; k++) { Assert.That(actual.min[k], Is.EqualTo(expected.min[k]).Within(tolerance)); Assert.That(actual.max[k], Is.EqualTo(expected.max[k]).Within(tolerance)); }

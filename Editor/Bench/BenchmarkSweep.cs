@@ -10,13 +10,17 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
+using System.Net;
 using System.Text;
+using System.Threading.Tasks;
 using UnityEngine;
 using UnityEditor;
 // Disambiguate types both namespaces expose so the file compiles cleanly:
 //   UnityEditor.PackageInfo (legacy Asset Store metadata) vs UnityEditor.PackageManager.PackageInfo (UPM)
 //   UnityEngine.CompressionLevel (texture compression) vs System.IO.Compression.CompressionLevel (zip)
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
+using PackageSource = UnityEditor.PackageManager.PackageSource;
 using CompressionLevel = System.IO.Compression.CompressionLevel;
 
 namespace SashaRX.MeshLab
@@ -105,9 +109,12 @@ namespace SashaRX.MeshLab
         /// sweep_&lt;timestamp&gt;/ folder is created under BenchmarkReports/
         /// (legacy behavior). The minimum-2-cells gate is bypassed when an
         /// explicit sweepDir is provided so incremental writes work from the
-        /// very first completed cell.
+        /// very first completed cell. <paramref name="read"/>, kept by the caller
+        /// from one call to the next, holds the CSVs read so far: a finished cell's
+        /// file does not change, so only the new one is read.
         /// </summary>
-        internal static void WriteAggregateReport(List<string> csvPaths, List<CellConfig> configs, string sweepDir)
+        internal static void WriteAggregateReport(List<string> csvPaths, List<CellConfig> configs, string sweepDir,
+            Dictionary<string, RunSummary> read = null)
         {
             if (csvPaths == null || configs == null) return;
             int n = Math.Min(csvPaths.Count, configs.Count);
@@ -120,13 +127,10 @@ namespace SashaRX.MeshLab
             }
             if (n < 1) return;
 
-            string projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-            string defaultReportsDir = Path.Combine(projectRoot, "BenchmarkReports");
             if (!explicitDir)
             {
-                Directory.CreateDirectory(defaultReportsDir);
                 string sweepStamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture);
-                sweepDir = Path.Combine(defaultReportsDir, $"sweep_{sweepStamp}");
+                sweepDir = Path.Combine(SweepRunner.ReportsRoot(), $"sweep_{sweepStamp}");
             }
             Directory.CreateDirectory(sweepDir);
             // PNG thumbnails live in the short shared uv2_png/ directory
@@ -146,6 +150,10 @@ namespace SashaRX.MeshLab
                 {
                     summary.hadFailure = true;
                 }
+                else if (read != null && read.TryGetValue(csvPath, out var known))
+                {
+                    summary = known;
+                }
                 else
                 {
                     summary.csvPath  = csvPath;
@@ -153,6 +161,7 @@ namespace SashaRX.MeshLab
                     try
                     {
                         summary = AggregateRun(csvPath, configs[i]);
+                        if (read != null) read[csvPath] = summary;
                     }
                     catch (Exception ex)
                     {
@@ -502,7 +511,7 @@ namespace SashaRX.MeshLab
             sb.Append("    \"arapIterations\": ").Append(w.config.arapIterations.ToString(inv)).Append(",\n");
             sb.Append("    \"stretchThreshold\": ").Append(w.config.stretchThreshold.ToString("R", inv)).Append(",\n");
             sb.Append("    \"internalOversample\": ").Append(w.config.internalOversample.ToString(inv)).Append(",\n");
-            sb.Append("    \"symSplitMode\": ").Append(JsonString(w.config.symSplitMode.ToString())).Append(",\n");
+            sb.Append("    \"symSplitMode\": ").Append(ReportJson.Quote(w.config.symSplitMode.ToString())).Append(",\n");
             sb.Append("    \"score\": ").Append(JsonFloat(w.score, inv)).Append(",\n");
             sb.Append("    \"totalSlivers\": ").Append(w.totalSlivers.ToString(inv)).Append(",\n");
             sb.Append("    \"overlapShellPairs\": ").Append(w.overlapShellPairs.ToString(inv)).Append(",\n");
@@ -512,10 +521,10 @@ namespace SashaRX.MeshLab
             sb.Append("    \"severeMismatchCount\": ").Append(w.severeMismatchCount.ToString(inv)).Append(",\n");
             sb.Append("    \"meanAtlasUtilization\": ").Append(JsonFloat(w.meanAtlasUtilization, inv)).Append(",\n");
             sb.Append("    \"totalMs\": ").Append(w.totalMs.ToString(inv)).Append(",\n");
-            sb.Append("    \"csvPath\": ").Append(JsonString(w.csvPath ?? "")).Append("\n");
+            sb.Append("    \"csvPath\": ").Append(ReportJson.Quote(w.csvPath ?? "")).Append("\n");
             sb.Append("  },\n");
 
-            sb.Append("  \"recommendation\": ").Append(JsonString(BuildRecommendation(runs, bestIdx))).Append(",\n");
+            sb.Append("  \"recommendation\": ").Append(ReportJson.Quote(BuildRecommendation(runs, bestIdx))).Append(",\n");
 
             sb.Append("  \"scoring\": {\n");
             sb.Append("    \"atlasUtilizationWeight\": ").Append(kWeightUtilization.ToString("R", inv)).Append(",\n");
@@ -541,7 +550,7 @@ namespace SashaRX.MeshLab
                 sb.Append("\"arapIterations\": ").Append(r.config.arapIterations.ToString(inv)).Append(", ");
                 sb.Append("\"stretchThreshold\": ").Append(r.config.stretchThreshold.ToString("R", inv)).Append(", ");
                 sb.Append("\"internalOversample\": ").Append(r.config.internalOversample.ToString(inv)).Append(", ");
-                sb.Append("\"symSplitMode\": ").Append(JsonString(r.config.symSplitMode.ToString())).Append(", ");
+                sb.Append("\"symSplitMode\": ").Append(ReportJson.Quote(r.config.symSplitMode.ToString())).Append(", ");
                 sb.Append("\"totalSlivers\": ").Append(r.totalSlivers.ToString(inv)).Append(", ");
                 sb.Append("\"overlapShellPairs\": ").Append(r.overlapShellPairs.ToString(inv)).Append(", ");
                 sb.Append("\"uv2DuplicatePairs\": ").Append(r.uv2DuplicatePairs.ToString(inv)).Append(", ");
@@ -552,7 +561,7 @@ namespace SashaRX.MeshLab
                 sb.Append("\"totalMs\": ").Append(r.totalMs.ToString(inv)).Append(", ");
                 sb.Append("\"score\": ").Append(JsonFloat(r.score, inv)).Append(", ");
                 sb.Append("\"hadFailure\": ").Append(r.hadFailure ? "true" : "false").Append(", ");
-                sb.Append("\"csvPath\": ").Append(JsonString(r.csvPath ?? ""));
+                sb.Append("\"csvPath\": ").Append(ReportJson.Quote(r.csvPath ?? ""));
                 sb.Append("}");
                 if (i < runs.Count - 1) sb.Append(',');
                 sb.Append('\n');
@@ -594,7 +603,7 @@ namespace SashaRX.MeshLab
             sb.Append("<!DOCTYPE html>\n");
             sb.Append("<html>\n<head>\n");
             sb.Append("  <meta charset=\"utf-8\">\n");
-            sb.Append("  <title>Sweep: ").Append(HtmlEscape(sweepName))
+            sb.Append("  <title>Sweep: ").Append(WebUtility.HtmlEncode(sweepName))
               .Append(" (").Append(runs.Count.ToString(inv)).Append(" cells)</title>\n");
             sb.Append("  <style>\n");
             sb.Append("    body { font-family: sans-serif; margin: 16px; background: #1e1e1e; color: #ddd; }\n");
@@ -611,14 +620,14 @@ namespace SashaRX.MeshLab
             sb.Append("    .thumb-label { font-size: 10px; text-align: center; color: #888; }\n");
             sb.Append("  </style>\n");
             sb.Append("</head>\n<body>\n");
-            sb.Append("  <h1>Sweep: ").Append(HtmlEscape(sweepName)).Append("</h1>\n");
-            sb.Append("  <p>Generated: ").Append(HtmlEscape(isoStamp))
+            sb.Append("  <h1>Sweep: ").Append(WebUtility.HtmlEncode(sweepName)).Append("</h1>\n");
+            sb.Append("  <p>Generated: ").Append(WebUtility.HtmlEncode(isoStamp))
               .Append(". Runs: ").Append(runs.Count.ToString(inv))
-              .Append(". Best: ").Append(HtmlEscape(winnerLabel))
-              .Append(" (score ").Append(HtmlEscape(winnerScore)).Append(").</p>\n");
+              .Append(". Best: ").Append(WebUtility.HtmlEncode(winnerLabel))
+              .Append(" (score ").Append(WebUtility.HtmlEncode(winnerScore)).Append(").</p>\n");
 
             sb.Append("  <h2>Recommendation</h2>\n");
-            sb.Append("  <p>").Append(HtmlEscape(recommendation ?? "")).Append("</p>\n");
+            sb.Append("  <p>").Append(WebUtility.HtmlEncode(recommendation ?? "")).Append("</p>\n");
 
             sb.Append("  <h2>Per-run metrics</h2>\n");
             sb.Append("  <table id=\"runs\">\n");
@@ -647,6 +656,8 @@ namespace SashaRX.MeshLab
             sb.Append("    </thead>\n");
             sb.Append("    <tbody>\n");
 
+            // The cells of a sweep share one folder of pictures.
+            var thumbs = new Dictionary<string, string>(StringComparer.Ordinal);
             for (int i = 0; i < runs.Count; i++)
             {
                 var r = runs[i];
@@ -660,7 +671,7 @@ namespace SashaRX.MeshLab
                 sb.Append("        <td>").Append(r.config.arapIterations.ToString(inv)).Append("</td>\n");
                 sb.Append("        <td>").Append(r.config.stretchThreshold.ToString("F2", inv)).Append("</td>\n");
                 sb.Append("        <td>").Append(r.config.internalOversample.ToString(inv)).Append("</td>\n");
-                sb.Append("        <td>").Append(HtmlEscape(r.config.symSplitMode.ToString())).Append("</td>\n");
+                sb.Append("        <td>").Append(WebUtility.HtmlEncode(r.config.symSplitMode.ToString())).Append("</td>\n");
                 sb.Append("        <td>").Append(r.totalSlivers.ToString(inv)).Append("</td>\n");
                 sb.Append("        <td>").Append(r.overlapShellPairs.ToString(inv)).Append("</td>\n");
                 sb.Append("        <td>").Append(r.uv2DuplicatePairs.ToString(inv)).Append("</td>\n");
@@ -672,7 +683,7 @@ namespace SashaRX.MeshLab
                 sb.Append("        <td>").Append(r.score.ToString("F2", inv)).Append("</td>\n");
                 // PNG sibling-of-CSV; link path is relative to index.html.
                 string indexDir = Path.GetDirectoryName(path) ?? benchmarkReportsRoot;
-                sb.Append("        <td class=\"label\">").Append(BuildThumbsCell(r.csvPath, indexDir)).Append("</td>\n");
+                sb.Append("        <td class=\"label\">").Append(BuildThumbsCell(r.csvPath, indexDir, thumbs)).Append("</td>\n");
                 sb.Append("      </tr>\n");
             }
 
@@ -712,8 +723,10 @@ namespace SashaRX.MeshLab
         /// gallery works both during a forward sweep (index.html lives next
         /// to PNG dirs) and during rebuild (index.html lives in a separate
         /// sweep_recovered_* folder, PNGs stay beside the original CSVs).
+        /// <paramref name="made"/> holds the cells of this one page by picture
+        /// folder; a later page looks again, since later cells replace pictures.
         /// </summary>
-        static string BuildThumbsCell(string csvPath, string indexDir)
+        static string BuildThumbsCell(string csvPath, string indexDir, Dictionary<string, string> made)
         {
             if (string.IsNullOrEmpty(csvPath)) return "<em>(no PNG)</em>";
             string csvBase = Path.GetFileNameWithoutExtension(csvPath);
@@ -733,6 +746,13 @@ namespace SashaRX.MeshLab
                 if (!Directory.Exists(pngDirAbs)) return "<em>(no PNG)</em>";
             }
 
+            if (!made.TryGetValue(pngDirAbs, out string cell))
+                made[pngDirAbs] = cell = ThumbsOf(pngDirAbs, indexDir);
+            return cell;
+        }
+
+        static string ThumbsOf(string pngDirAbs, string indexDir)
+        {
             string[] pngs;
             try { pngs = Directory.GetFiles(pngDirAbs, "*.png"); }
             catch { return "<em>(no PNG)</em>"; }
@@ -748,11 +768,11 @@ namespace SashaRX.MeshLab
                 string rel = MakeRelativePath(indexDir, pngAbs);
                 string label = ExtractLodLabel(fileName);
                 sb.Append("<div class=\"thumb\">");
-                sb.Append("<a href=\"").Append(HtmlEscape(rel)).Append("\" target=\"_blank\">");
-                sb.Append("<img src=\"").Append(HtmlEscape(rel)).Append("\" alt=\"")
-                  .Append(HtmlEscape(fileName)).Append("\">");
+                sb.Append("<a href=\"").Append(WebUtility.HtmlEncode(rel)).Append("\" target=\"_blank\">");
+                sb.Append("<img src=\"").Append(WebUtility.HtmlEncode(rel)).Append("\" alt=\"")
+                  .Append(WebUtility.HtmlEncode(fileName)).Append("\">");
                 sb.Append("</a>");
-                sb.Append("<div class=\"thumb-label\">").Append(HtmlEscape(label)).Append("</div>");
+                sb.Append("<div class=\"thumb-label\">").Append(WebUtility.HtmlEncode(label)).Append("</div>");
                 sb.Append("</div>");
             }
             sb.Append("</div>");
@@ -873,22 +893,26 @@ namespace SashaRX.MeshLab
         /// <c>BenchmarkReports/</c> directory after a mid-sweep Unity crash
         /// destroyed the in-memory aligned lists. The method:
         /// <list type="number">
-        /// <item>scans non-recursively for <c>*.csv</c> files at the root,</item>
+        /// <item>looks for <c>*.csv</c> files in the folder and everything below it,</item>
         /// <item>parses <c>res{R}_pad{S}_bdr{B}_psa{P}_arap{A}</c> tokens from
         ///   each filename and skips any CSV that doesn't match (so existing
         ///   sweep_*/summary.csv files are ignored),</item>
-        /// <item>clusters the matched CSVs by file mtime — each cluster has
-        ///   gaps no larger than <c>kRecoveryGapSeconds</c> between adjacent
-        ///   files when sorted by time,</item>
-        /// <item>picks the largest cluster as the crashed sweep,</item>
+        /// <item>takes the CSVs of each folder on their own, since a benchmark
+        ///   writes every model into a folder of its own, and clusters them by
+        ///   file mtime — each cluster has gaps no larger than
+        ///   <c>kRecoveryGapSeconds</c> between adjacent files when sorted by time,</item>
+        /// <item>picks the largest cluster as the crashed sweep, the newest of
+        ///   equal ones,</item>
         /// <item>writes summary.csv / winner.json / index.html into a new
         ///   <c>sweep_recovered_&lt;UTCstamp&gt;/</c> sibling folder.</item>
         /// </list>
         /// Returns the absolute path of the created sweep folder, or null on
-        /// failure (no matching CSVs, I/O error, etc.).
+        /// failure (no matching CSVs, I/O error, etc.); <paramref name="from"/> says
+        /// which folder the runs are from and how many others hold runs too.
         /// </summary>
-        internal static string RebuildFromExistingCsvs(string benchmarkReportsRoot)
+        internal static string RebuildFromExistingCsvs(string benchmarkReportsRoot, out string from)
         {
+            from = null;
             if (string.IsNullOrEmpty(benchmarkReportsRoot) || !Directory.Exists(benchmarkReportsRoot))
             {
                 UvtLog.Warn(UvtLog.Category.Benchmark,
@@ -980,29 +1004,11 @@ namespace SashaRX.MeshLab
                 return null;
             }
 
-            // Cluster by mtime gaps. Files belonging to a single sweep are
-            // written back-to-back; a gap larger than kRecoveryGapSeconds is
-            // treated as a sweep boundary.
-            matched.Sort((a, b) => a.mtime.CompareTo(b.mtime));
-            var clusters = new List<List<(string path, CellConfig cfg, DateTime mtime)>>();
-            var current  = new List<(string path, CellConfig cfg, DateTime mtime)> { matched[0] };
-            for (int i = 1; i < matched.Count; i++)
-            {
-                double gap = (matched[i].mtime - matched[i - 1].mtime).TotalSeconds;
-                if (gap > kRecoveryGapSeconds)
-                {
-                    clusters.Add(current);
-                    current = new List<(string path, CellConfig cfg, DateTime mtime)>();
-                }
-                current.Add(matched[i]);
-            }
-            clusters.Add(current);
-
-            // Largest cluster = the sweep the user wants to recover.
-            int bestC = 0;
-            for (int i = 1; i < clusters.Count; i++)
-                if (clusters[i].Count > clusters[bestC].Count) bestC = i;
-            var chosen = clusters[bestC];
+            var chosen = LargestRun(matched, out int folders);
+            string folder = Path.GetDirectoryName(chosen[0].path);
+            from = Path.GetFileName(folder) == "legacy" ? Path.Combine(Path.GetFileName(Path.GetDirectoryName(folder)), "legacy") : Path.GetFileName(folder);
+            if (folders > 1)
+                from += folders == 2 ? "; one more folder there has runs, choose it for its own report" : $"; {folders - 1} more folders there have runs, choose one for its own report";
 
             var csvPaths = new List<string>(chosen.Count);
             var configs  = new List<CellConfig>(chosen.Count);
@@ -1019,8 +1025,7 @@ namespace SashaRX.MeshLab
             }
 
             UvtLog.Info(UvtLog.Category.Benchmark,
-                $"[Sweep] Recovery: rebuilding {chosen.Count} cells (from {clusters.Count} cluster(s), " +
-                $"largest selected) into {sweepDir}");
+                $"[Sweep] Recovery: rebuilding {chosen.Count} cells of {from} into {sweepDir}");
 
             try
             {
@@ -1035,6 +1040,34 @@ namespace SashaRX.MeshLab
             return sweepDir;
         }
 
+        // The runs of one folder written one after another: the most, the newest of as many.
+        static List<(string path, CellConfig cfg, DateTime mtime)> LargestRun(List<(string path, CellConfig cfg, DateTime mtime)> runs, out int folders)
+        {
+            var byFolder = runs.GroupBy(r => Path.GetDirectoryName(r.path), StringComparer.Ordinal).ToList();
+            folders = byFolder.Count;
+            List<(string path, CellConfig cfg, DateTime mtime)> largest = null;
+            void Take(List<(string path, CellConfig cfg, DateTime mtime)> cluster)
+            {
+                if (largest == null || cluster.Count > largest.Count
+                    || cluster.Count == largest.Count && cluster[cluster.Count - 1].mtime > largest[largest.Count - 1].mtime) largest = cluster;
+            }
+            foreach (var folder in byFolder)
+            {
+                var current = new List<(string path, CellConfig cfg, DateTime mtime)>();
+                foreach (var run in folder.OrderBy(r => r.mtime))
+                {
+                    if (current.Count > 0 && (run.mtime - current[current.Count - 1].mtime).TotalSeconds > kRecoveryGapSeconds)
+                    {
+                        Take(current);
+                        current = new List<(string path, CellConfig cfg, DateTime mtime)>();
+                    }
+                    current.Add(run);
+                }
+                Take(current);
+            }
+            return largest;
+        }
+
         // Files belonging to a single sweep are written back-to-back by the
         // pipeline. 5 minutes is generous: even a slow cell finishes well under
         // that, but it's large enough to absorb GC pauses, AssetDatabase
@@ -1047,31 +1080,6 @@ namespace SashaRX.MeshLab
         static string Csv(string s) => CsvUtil.Escape(s);
 
         /// <summary>
-        /// Minimal HTML escape covering the four characters that can break
-        /// attribute values or text content in our generated index.html
-        /// (<c>&amp;</c>, <c>&lt;</c>, <c>&gt;</c>, <c>"</c>). Sufficient because
-        /// the gallery is self-contained and we never embed user-supplied
-        /// scripts.
-        /// </summary>
-        static string HtmlEscape(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            var sb = new StringBuilder(s.Length);
-            foreach (char c in s)
-            {
-                switch (c)
-                {
-                    case '&': sb.Append("&amp;");  break;
-                    case '<': sb.Append("&lt;");   break;
-                    case '>': sb.Append("&gt;");   break;
-                    case '"': sb.Append("&quot;"); break;
-                    default:  sb.Append(c);        break;
-                }
-            }
-            return sb.ToString();
-        }
-
-        /// <summary>
         /// Format a float for JSON output. <c>NaN</c> / <c>±Infinity</c> are
         /// not valid JSON numbers, so emit <c>"null"</c> for those cases —
         /// failed sweep runs land on <c>float.NegativeInfinity</c> via
@@ -1079,29 +1087,6 @@ namespace SashaRX.MeshLab
         /// </summary>
         static string JsonFloat(float v, CultureInfo inv)
             => (float.IsNaN(v) || float.IsInfinity(v)) ? "null" : v.ToString("R", inv);
-
-        static string JsonString(string s)
-        {
-            var sb = new StringBuilder();
-            sb.Append('"');
-            foreach (char c in s)
-            {
-                switch (c)
-                {
-                    case '"':  sb.Append("\\\""); break;
-                    case '\\': sb.Append("\\\\"); break;
-                    case '\n': sb.Append("\\n");  break;
-                    case '\r': sb.Append("\\r");  break;
-                    case '\t': sb.Append("\\t");  break;
-                    default:
-                        if (c < 0x20) sb.Append($"\\u{(int)c:X4}");
-                        else sb.Append(c);
-                        break;
-                }
-            }
-            sb.Append('"');
-            return sb.ToString();
-        }
 
         // ─────────────────────────────────────────────────────────────
         //  Provenance manifest + ZIP archive
@@ -1114,13 +1099,8 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal struct SweepManifest
         {
-            public string sweepDir;          // absolute path
             public string sweepStamp;        // 20260514_113158_083 — matches dir name
-            public string packageName;
-            public string packageVersion;
-            public string gitSha;
-            public string gitBranch;
-            public bool   gitDirty;
+            public Provenance package;
             public string unityVersion;
             public string platform;
             public string hostUser;
@@ -1129,9 +1109,8 @@ namespace SashaRX.MeshLab
             public string processor;
             public int    cellCount;
             public int    caseCount;
-            public string sweepLabel;        // single-model lodGroup name OR multi-case suite name
+            public string sweepLabel;        // the LODGroup's name
             public TestSuiteAsset.SweepMatrix matrix;
-            public List<string> caseLabels;  // null for single-model run
         }
 
         /// <summary>
@@ -1145,43 +1124,33 @@ namespace SashaRX.MeshLab
             var inv = CultureInfo.InvariantCulture;
             var sb = new StringBuilder();
             sb.Append("{\n");
-            sb.Append("  \"sweepStamp\": ").Append(JsonString(m.sweepStamp ?? "")).Append(",\n");
-            sb.Append("  \"sweepLabel\": ").Append(JsonString(m.sweepLabel ?? "")).Append(",\n");
-            sb.Append("  \"createdUtc\": ").Append(JsonString(DateTime.UtcNow.ToString("o", inv))).Append(",\n");
+            sb.Append("  \"sweepStamp\": ").Append(ReportJson.Quote(m.sweepStamp ?? "")).Append(",\n");
+            sb.Append("  \"sweepLabel\": ").Append(ReportJson.Quote(m.sweepLabel ?? "")).Append(",\n");
+            sb.Append("  \"createdUtc\": ").Append(ReportJson.Quote(DateTime.UtcNow.ToString("o", inv))).Append(",\n");
 
             sb.Append("  \"package\": {\n");
-            sb.Append("    \"name\": ").Append(JsonString(m.packageName ?? "")).Append(",\n");
-            sb.Append("    \"version\": ").Append(JsonString(m.packageVersion ?? "")).Append(",\n");
-            sb.Append("    \"gitSha\": ").Append(JsonString(m.gitSha ?? "")).Append(",\n");
-            sb.Append("    \"gitBranch\": ").Append(JsonString(m.gitBranch ?? "")).Append(",\n");
-            sb.Append("    \"gitDirty\": ").Append(m.gitDirty ? "true" : "false").Append("\n");
+            sb.Append("    \"name\": ").Append(ReportJson.Quote(m.package.pkgName ?? "")).Append(",\n");
+            sb.Append("    \"version\": ").Append(ReportJson.Quote(m.package.pkgVersion ?? "")).Append(",\n");
+            sb.Append("    \"gitSha\": ").Append(ReportJson.Quote(m.package.gitSha ?? "")).Append(",\n");
+            sb.Append("    \"gitBranch\": ").Append(ReportJson.Quote(m.package.gitBranch ?? "")).Append(",\n");
+            sb.Append("    \"gitDirty\": ").Append(m.package.gitDirty ? "true" : "false").Append("\n");
             sb.Append("  },\n");
 
             sb.Append("  \"unity\": {\n");
-            sb.Append("    \"version\": ").Append(JsonString(m.unityVersion ?? "")).Append(",\n");
-            sb.Append("    \"platform\": ").Append(JsonString(m.platform ?? "")).Append("\n");
+            sb.Append("    \"version\": ").Append(ReportJson.Quote(m.unityVersion ?? "")).Append(",\n");
+            sb.Append("    \"platform\": ").Append(ReportJson.Quote(m.platform ?? "")).Append("\n");
             sb.Append("  },\n");
 
             sb.Append("  \"host\": {\n");
-            sb.Append("    \"user\": ").Append(JsonString(m.hostUser ?? "")).Append(",\n");
-            sb.Append("    \"machine\": ").Append(JsonString(m.hostMachine ?? "")).Append(",\n");
-            sb.Append("    \"os\": ").Append(JsonString(m.hostOs ?? "")).Append(",\n");
-            sb.Append("    \"processor\": ").Append(JsonString(m.processor ?? "")).Append("\n");
+            sb.Append("    \"user\": ").Append(ReportJson.Quote(m.hostUser ?? "")).Append(",\n");
+            sb.Append("    \"machine\": ").Append(ReportJson.Quote(m.hostMachine ?? "")).Append(",\n");
+            sb.Append("    \"os\": ").Append(ReportJson.Quote(m.hostOs ?? "")).Append(",\n");
+            sb.Append("    \"processor\": ").Append(ReportJson.Quote(m.processor ?? "")).Append("\n");
             sb.Append("  },\n");
 
             sb.Append("  \"sweep\": {\n");
             sb.Append("    \"cellCount\": ").Append(m.cellCount.ToString(inv)).Append(",\n");
             sb.Append("    \"caseCount\": ").Append(m.caseCount.ToString(inv));
-            if (m.caseLabels != null && m.caseLabels.Count > 0)
-            {
-                sb.Append(",\n    \"caseLabels\": [");
-                for (int i = 0; i < m.caseLabels.Count; i++)
-                {
-                    if (i > 0) sb.Append(", ");
-                    sb.Append(JsonString(m.caseLabels[i] ?? ""));
-                }
-                sb.Append("]");
-            }
             if (m.matrix != null)
             {
                 sb.Append(",\n    \"matrix\": {\n");
@@ -1197,7 +1166,7 @@ namespace SashaRX.MeshLab
                     for (int i = 0; i < m.matrix.symSplitThresholdModeVariants.Length; i++)
                     {
                         if (i > 0) sb.Append(", ");
-                        sb.Append(JsonString(m.matrix.symSplitThresholdModeVariants[i].ToString()));
+                        sb.Append(ReportJson.Quote(m.matrix.symSplitThresholdModeVariants[i].ToString()));
                     }
                 }
                 sb.Append("]\n    }");
@@ -1257,59 +1226,92 @@ namespace SashaRX.MeshLab
             sb.Append("]");
         }
 
-        /// <summary>
-        /// Resolve UPM package + git provenance for the current build. Falls
-        /// back gracefully when git is unavailable (e.g. asset-store install or
-        /// CI runner without .git) so sweep continues to write a manifest with
-        /// whatever fields could be determined.
-        /// </summary>
-        internal static (string pkgName, string pkgVersion, string gitSha, string gitBranch, bool gitDirty)
-            ResolvePackageProvenance()
+        /// <summary>Which package made a report, and which commit it was; a field that could not be found is empty.</summary>
+        internal readonly struct Provenance
         {
-            string pkgName = "", pkgVersion = "";
+            public readonly string pkgName, pkgVersion, gitSha, gitBranch;
+            public readonly bool gitDirty;
+
+            internal Provenance(in InstalledPackage package, string gitSha, string gitBranch, bool gitDirty)
+            {
+                pkgName = package.name ?? ""; pkgVersion = package.version ?? "";
+                this.gitSha = gitSha ?? ""; this.gitBranch = gitBranch ?? ""; this.gitDirty = gitDirty;
+            }
+        }
+
+        /// <summary>What Unity knows of the package as it is installed: read on the main thread, plain data from there on.</summary>
+        internal struct InstalledPackage
+        {
+            public string name, version, folder;
+            public PackageSource source;
+            /// <summary>The commit and the branch or tag Unity took a git URL install from.</summary>
+            public string commit, revision;
+        }
+
+        /// <summary>Main thread. The package this code was compiled from; code that lies under Assets has no package, only the project's folder.</summary>
+        internal static InstalledPackage ReadPackage()
+        {
+            var package = new InstalledPackage
+            {
+                source = PackageSource.Unknown,
+                folder = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath,
+            };
             try
             {
                 var info = PackageInfo.FindForAssembly(typeof(BenchmarkSweep).Assembly);
-                if (info != null) { pkgName = info.name ?? ""; pkgVersion = info.version ?? ""; }
+                if (info == null) return package;
+                package.name = info.name; package.version = info.version; package.source = info.source;
+                if (!string.IsNullOrEmpty(info.resolvedPath)) package.folder = info.resolvedPath;
+                package.commit = info.git?.hash; package.revision = info.git?.revision;
             }
             catch (Exception ex)
             {
                 UvtLog.Verbose(UvtLog.Category.Benchmark, $"[Sweep] PackageInfo failed: {ex.Message}");
             }
-
-            // Best-effort git provenance. Runs `git rev-parse HEAD` etc. via
-            // System.Diagnostics.Process. Anything that throws → blank field;
-            // we never want manifest writing to take down a sweep.
-            string sha = TryRunGit(GitProbe.Head);
-            string branch = TryRunGit(GitProbe.Branch);
-            string status = TryRunGit(GitProbe.Status);
-            bool dirty = !string.IsNullOrEmpty(status);
-
-            return (pkgName, pkgVersion, sha, branch, dirty);
+            return package;
         }
 
-        enum GitProbe { Head, Branch, Status }
+        /// <summary>
+        /// Main thread. The package read now, its commit asked of git on a worker: git may take seconds on a large
+        /// repository. The task never fails.
+        /// </summary>
+        internal static Task<Provenance> ProvenanceAsync()
+        {
+            var package = ReadPackage();
+            return Task.Run(() => ResolveProvenance(package));
+        }
 
-        static string TryRunGit(GitProbe probe)
+        /// <summary>
+        /// The commit <paramref name="package"/> stands at. Waits for git, so on a worker. Best-effort: without git, or
+        /// where the commit cannot be known, the fields stay empty and the report is written all the same.
+        /// </summary>
+        internal static Provenance ResolveProvenance(in InstalledPackage package)
+        {
+            switch (package.source)
+            {
+                case PackageSource.Git:
+                    // Unity names the commit it took. git asked in Library/PackageCache would answer for the project around it.
+                    return new Provenance(package, package.commit, package.revision, false);
+                case PackageSource.Embedded:
+                case PackageSource.Local:
+                    // A repository around a package it does not track has a commit of its own, not the package's.
+                    if (RunGit(package.folder, GitProbe.Tracked).Length == 0) return new Provenance(package, "", "", false);
+                    break;
+                case PackageSource.Unknown:
+                    break;
+                default:
+                    return new Provenance(package, "", "", false);
+            }
+            return new Provenance(package, RunGit(package.folder, GitProbe.Head), RunGit(package.folder, GitProbe.Branch),
+                RunGit(package.folder, GitProbe.Status).Length > 0);
+        }
+
+        enum GitProbe { Tracked, Head, Branch, Status }
+
+        static string RunGit(string workDir, GitProbe probe)
         {
             try
             {
-                string repoRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-                // Resolve the package's actual source dir — manifests should
-                // reflect the package commit, not the consuming project. For
-                // local file: installs this is the package folder; for git URL
-                // installs Library/PackageCache/<name>@<hash> doesn't have .git
-                // so commands return blank, which is fine.
-                string pkgDir = null;
-                try
-                {
-                    var info = PackageInfo.FindForAssembly(typeof(BenchmarkSweep).Assembly);
-                    if (info != null && !string.IsNullOrEmpty(info.resolvedPath))
-                        pkgDir = info.resolvedPath;
-                }
-                catch { /* fall through */ }
-                string workDir = !string.IsNullOrEmpty(pkgDir) ? pkgDir : repoRoot;
-
                 var process = new System.Diagnostics.Process
                 {
                     StartInfo = new System.Diagnostics.ProcessStartInfo("git")
@@ -1326,6 +1328,10 @@ namespace SashaRX.MeshLab
                 // inject.
                 switch (probe)
                 {
+                    case GitProbe.Tracked:
+                        process.StartInfo.ArgumentList.Add("ls-files");
+                        process.StartInfo.ArgumentList.Add("package.json");
+                        break;
                     case GitProbe.Head:
                         process.StartInfo.ArgumentList.Add("rev-parse");
                         process.StartInfo.ArgumentList.Add("HEAD");

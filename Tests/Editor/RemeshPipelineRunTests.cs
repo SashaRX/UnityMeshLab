@@ -166,8 +166,9 @@ namespace SashaRX.MeshLab.Tests.Editor
             for (int i = 0; i < 2; ++i) {
                 var material = new Material(Shader.Find("Standard")); made.Add(material);
                 material.mainTexture = texture;
-                material.mainTextureScale = Vector2.zero;
-                material.mainTextureOffset = new Vector2(i == 0 ? .25f : .75f, .5f);
+                // At u = 1 the first part reads the red texel and the second the green one; without the scale, each the other's.
+                material.mainTextureScale = new Vector2(i == 0 ? .5f : 1.5f, 1);
+                material.mainTextureOffset = new Vector2(i == 0 ? -.25f : -.75f, .5f);
                 material.color = i == 0 ? Color.white : new Color(.5f, .5f, .5f);
                 root.transform.GetChild(i).GetComponent<Renderer>().sharedMaterial = material;
             }
@@ -179,8 +180,8 @@ namespace SashaRX.MeshLab.Tests.Editor
             var a = pipeline.Nodes[0].source.materials[0]; var b = pipeline.Nodes[1].source.materials[0];
             Assert.AreSame(a.color.image, b.color.image);
             Assert.AreNotSame(a.color, b.color);
-            var red = a.color.Sample(Vector2.zero, Color.black) * a.tint;
-            var green = b.color.Sample(Vector2.zero, Color.black) * b.tint;
+            var red = a.color.Sample(Vector2.right, Color.black) * a.tint;
+            var green = b.color.Sample(Vector2.right, Color.black) * b.tint;
             Assert.That(red.r, Is.EqualTo(1).Within(.01f)); Assert.That(red.g, Is.LessThan(.01f));
             Assert.That(green.g, Is.EqualTo(Mathf.GammaToLinearSpace(.5f)).Within(.01f)); Assert.That(green.r, Is.LessThan(.01f));
         }

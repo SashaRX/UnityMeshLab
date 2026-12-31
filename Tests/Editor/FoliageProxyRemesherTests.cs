@@ -51,6 +51,22 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void VerticesRelaxedOnTheCoresGiveTheSameSurfaceAndCountsEveryTime()
+        {
+            var input = FoliageProxyBuilderTests.Spheres(Vector3.zero, Vector3.right * 2.1f);
+            var settings = new FoliageNormalsSettings { remeshEdgeLength = .1f };
+            var first = new FoliageProxyRemesher().Remesh(input, settings, CancellationToken.None);
+            Assert.Greater(first.mesh.positions.Length, 1000, "too few vertices to be shared out");
+            Assert.Greater(first.diagnostics.rejected, 0, "nothing was turned down, or this says nothing of the count");
+            for (int run = 0; run < 3; run++)
+            {
+                var again = new FoliageProxyRemesher().Remesh(input, settings, CancellationToken.None);
+                CollectionAssert.AreEqual(first.mesh.positions, again.mesh.positions); CollectionAssert.AreEqual(first.mesh.indices, again.mesh.indices);
+                Assert.AreEqual(first.diagnostics.rejected, again.diagnostics.rejected);
+            }
+        }
+
+        [Test]
         public void DisconnectedComponentsStayClosedAndDoNotProjectOntoNeighbours()
         {
             var input = VoxelSphere(Vector3.left * 1.2f, Vector3.right * 1.2f);

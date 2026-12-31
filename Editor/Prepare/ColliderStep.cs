@@ -618,7 +618,7 @@ namespace SashaRX.MeshLab
         {
             double box = BoundsVolume(bounds);
             if (!MeshGeometry.IsClosed(positions, triangles)) return box;
-            double enclosed = Math.Abs(FoliageProxyBuilder.SignedVolume(positions, triangles));
+            double enclosed = Math.Abs(MeshGeometry.SignedVolume(positions, triangles, positions[0]));
             return enclosed > 1e-6 * box ? enclosed : box;
         }
 

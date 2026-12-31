@@ -43,7 +43,7 @@ namespace SashaRX.MeshLab
         // The tab was left: its model preview is let go until it is shown again (a run may go on meanwhile).
         bool away;
         internal bool showSamplePoints;
-        public bool CanExportFbx => FoliageFbxExport.Available && saveProblem == null && CanApplyPreview;
+        public bool CanExportFbx => FoliageFbxExport.Available && saveProblem == null && SaveWaitsFor == null && CanApplyPreview;
         internal bool showProxyEdges = true, showProxySurface = true;
         internal float proxyOpacity = .25f;
 
@@ -104,6 +104,18 @@ namespace SashaRX.MeshLab
         const string Fold = "FoliageNormals.";
         const string RunningBlock = "Foliage Normals is running: wait, or Cancel it in the strip at the bottom.";
 
+        // Why nothing of the plant can be made or changed now: a run or a save of the tab is in flight; null when it can.
+        string WorkBlock
+        {
+            get
+            {
+                if (pipeline.IsRunning) return RunningBlock;
+                return assetWriteInProgress ? JobBlockedBy : null;
+            }
+        }
+        // A save is a job, and waits for another tab's too.
+        string SaveWaitsFor => WorkBlock ?? JobBlockedBy;
+
         static FoliageNormalsSettings Defaults() => new FoliageNormalsSettings { sampleByCount = true, maximumPrimitiveCount = 2000 };
 
         public FoliageNormalsTool()
@@ -130,7 +142,8 @@ namespace SashaRX.MeshLab
             if (!pipeline.IsRunning)
             {
                 cancelling = false;
-                if (dropWhenIdle)
+                // A save clears the result itself where it has to, and drops the rest at its end (SaveEnded).
+                if (dropWhenIdle && !assetWriteInProgress)
                 {
                     dropWhenIdle = false;
                     DropResult();
@@ -200,7 +213,7 @@ namespace SashaRX.MeshLab
             FollowWaitingSelection();
             // The result was kept while the tab was away; a plant changed in the scene meanwhile drops it.
             ResultChanged();
-            if (!pipeline.IsRunning)
+            if (!pipeline.IsRunning && !assetWriteInProgress)
             {
                 RefreshFilters();
                 DropChangedPlant();
@@ -281,7 +294,7 @@ namespace SashaRX.MeshLab
         }
         void Tick()
         {
-            if (heldBack && !pipeline.IsRunning && Unsaved == null)
+            if (heldBack && !pipeline.IsRunning && !assetWriteInProgress && Unsaved == null)
             {
                 heldBack = false;
                 lastSelection = null;
@@ -327,14 +340,16 @@ namespace SashaRX.MeshLab
             RefreshFilters();
             DropChangedPlant();
             ReadSaveProblem();
-            RefreshSourcePreview();
+            // Most changes of a scene are of other objects: the view is read again only when the plant's own changed.
+            RefreshSourcePreview(true);
         }
 
         // A plant that was edited, moved or given other materials is no longer the one that was read: said, never silent.
         void DropChangedPlant()
         {
             bool made = pipeline.Has(FoliageNormalsPipeline.Stage.Transfer);
-            pipeline.DropChangedSource(root);
+            // The look just taken answers whether the result can be applied, too: the same event does not hash the meshes again.
+            if (pipeline.DropChangedSource(root)) currentResult = pipeline.HasNormals;
             if (made && !pipeline.Has(FoliageNormalsPipeline.Stage.Transfer))
                 Tell(UiState.Warning, $"The plant changed, so its new normals no longer fit it and were dropped. Press {FoliageNormalsWords.MakeNormals} again.");
         }
@@ -400,7 +415,7 @@ namespace SashaRX.MeshLab
             if (!next) return;
             if (next == root) return;
             // Selecting is a look at something: it never costs a result. The window says what is held and offers the choice.
-            if (pipeline.IsRunning || Unsaved != null)
+            if (pipeline.IsRunning || assetWriteInProgress || Unsaved != null)
             {
                 heldBack = true;
                 return;
@@ -448,13 +463,14 @@ namespace SashaRX.MeshLab
 
         public void DropUnsaved()
         {
-            if (!pipeline.IsRunning)
+            if (!pipeline.IsRunning && !assetWriteInProgress)
             {
                 DropResult();
                 return;
             }
             dropWhenIdle = true;
-            CancelOwnWork();
+            if (assetWriteInProgress) CancelJob();
+            else CancelOwnWork();
         }
 
         void DropResult()
@@ -466,15 +482,15 @@ namespace SashaRX.MeshLab
             FollowSelection();
         }
 
-        void RefreshSourcePreview()
+        void RefreshSourcePreview(bool onlyIfChanged = false)
         {
             shownLeaves = LeavesKey;
-            sourcePreview.Refresh(root, settings, pipeline);
+            sourcePreview.Refresh(root, settings, pipeline, onlyIfChanged);
         }
 
         internal void SetRoot(GameObject source)
         {
-            if (pipeline.IsRunning)
+            if (pipeline.IsRunning || assetWriteInProgress)
             {
                 return;
             }
@@ -514,9 +530,11 @@ namespace SashaRX.MeshLab
             var materials = new List<Material>();
             var listed = new HashSet<Material>();
             var submeshes = new List<List<string>>();
+            // A level's renderers share a few materials: the name of each is read once a submesh, a string of Unity's each time.
+            var named = new List<HashSet<Material>>();
             foreach (var r in availableRenderers)
             {
-                var slots = r.sharedMaterials;
+                var slots = FoliageLodSelection.Materials(r);
                 foreach (var m in slots)
                 {
                     if (m && listed.Add(m)) materials.Add(m);
@@ -524,9 +542,18 @@ namespace SashaRX.MeshLab
 
                 var mesh = FoliageLodSelection.SharedMesh(r);
                 if (!mesh) continue;
-                while (submeshes.Count < mesh.subMeshCount) submeshes.Add(new List<string>());
-                for (int i = 0; i < mesh.subMeshCount && i < slots.Length; i++)
-                    if (slots[i] && !submeshes[i].Contains(slots[i].name)) submeshes[i].Add(slots[i].name);
+                int count = mesh.subMeshCount;
+                while (submeshes.Count < count)
+                {
+                    submeshes.Add(new List<string>());
+                    named.Add(new HashSet<Material>());
+                }
+                for (int i = 0; i < count && i < slots.Length; i++)
+                {
+                    if (!slots[i] || !named[i].Add(slots[i])) continue;
+                    string name = slots[i].name;
+                    if (!submeshes[i].Contains(name)) submeshes[i].Add(name);
+                }
             }
             availableMaterials = materials.ToArray();
             likelyLeaves = FoliageLeafMaterials.Guess(availableMaterials);
@@ -544,10 +571,11 @@ namespace SashaRX.MeshLab
             saveProblem = null;
             if (!root || !FoliageFbxExport.Available) return;
             var read = new HashSet<string>();
+            var asked = new HashSet<Mesh>();
             foreach (var mesh in LeafMeshes())
             {
                 // A copy shown by a preview for a moment is not what a run reads.
-                if (!mesh || (mesh.hideFlags & HideFlags.DontSave) != 0) continue;
+                if (!mesh || !asked.Add(mesh) || (mesh.hideFlags & HideFlags.DontSave) != 0) continue;
                 string path = AssetDatabase.GetAssetPath(mesh);
                 if (!read.Add(path)) continue;
                 saveProblem = FoliageFbxExport.Problem(mesh, settings.recalculateTangents);
@@ -568,7 +596,7 @@ namespace SashaRX.MeshLab
             if (!renderer || !renderer.enabled || MeshNaming.IsCollision(renderer.name)) return false;
             if (settings.filterRenderers && Array.IndexOf(settings.renderers, renderer) < 0) return false;
             return settings.selection != FoliageFaceSelection.SelectedMaterials ||
-                renderer.sharedMaterials.Any(material => Array.IndexOf(settings.materials, material) >= 0);
+                FoliageLodSelection.Materials(renderer).Any(material => Array.IndexOf(settings.materials, material) >= 0);
         }
 
         const string PressAgain = "The plant changed: press " + FoliageNormalsWords.MakeNormals + " again.";
@@ -580,7 +608,7 @@ namespace SashaRX.MeshLab
         {
             get
             {
-                if (pipeline.IsRunning) return RunningBlock;
+                if (SaveWaitsFor is string wait) return wait;
                 if (!root) return "Select a plant first.";
                 if (saveProblem != null) return saveProblem;
                 if (!pipeline.Has(FoliageNormalsPipeline.Stage.Transfer)) return "No result yet: press " + FoliageNormalsWords.MakeNormals + ".";
@@ -659,48 +687,95 @@ namespace SashaRX.MeshLab
         }
         public void ExportFbx(bool overwriteSource)
         {
-            if (!overwriteSource) { SaveFbx(); return; }
-            assetWriteInProgress = true;
-            string levels = ResultLevels;
             try
             {
                 RequireCurrentSettings();
-                // The foliage result is written and released as a whole: every file or none (no Save Selected).
-                var saved = pipeline.OverwriteFbx(sources => FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
-                    "the leaves' new normals and tangents, in every LOD", sources.Select(path => (path, -1)),
-                    partial: false, changes: FbxSaveChanges.Channels(FbxExportIntent.Normals | FbxExportIntent.Tangents) + " of the leaves").Count > 0);
-                if (saved.Length > 0)
-                {
-                    UvtLog.Info("[Foliage] Overwritten FBX: " + string.Join(", ", saved));
-                    Tell(UiState.Ok, $"Written into {FileNames(saved)}: the leaf normals of {levels}. Every scene and prefab that uses the model shows them.");
-                }
+                if (overwriteSource) OverwriteFbx();
+                else SaveFbx();
             }
             catch (Exception e) { TellFailure(e); }
-            finally
+            Repaint();
+        }
+
+        void OverwriteFbx()
+        {
+            var groups = pipeline.ResultBySource();
+            // The foliage result is written and released as a whole: every file or none (no Save Selected).
+            bool agreed = FbxOverwritePrompt.Ask(FbxOverwritePrompt.Title,
+                "the leaves' new normals and tangents, in every LOD", groups.Keys.Select(path => (path, -1)),
+                partial: false, changes: FbxSaveChanges.Channels(FbxExportIntent.Normals | FbxExportIntent.Tangents) + " of the leaves").Count > 0;
+            if (!agreed) return;
+            string levels = ResultLevels;
+            var save = new FoliageFbxExport.Outcome();
+            StartSave("Overwrite FBX", pipeline.OverwriteFbxSteps(groups, true, save), save, () =>
             {
-                assetWriteInProgress = false;
-                OnRefresh();
-                Repaint();
-            }
+                UvtLog.Info("[Foliage] Overwritten FBX: " + string.Join(", ", save.written));
+                Tell(UiState.Ok, $"Written into {FileNames(save.written)}: the leaf normals of {levels}. Every scene and prefab that uses the model shows them.");
+            });
         }
 
         void SaveFbx()
         {
             string folder = UiDialogs.OpenFolder("Folder for the new FBX, under Assets", Application.dataPath, "");
-            if (string.IsNullOrEmpty(folder))
+            if (string.IsNullOrEmpty(folder)) return;
+            string levels = ResultLevels;
+            var save = new FoliageFbxExport.Outcome();
+            var steps = pipeline.SaveFbxSteps(FileUtil.GetProjectRelativePath(folder), true, save);
+            StartSave("Export New FBX", steps, save, () =>
             {
-                return;
-            }
+                UvtLog.Info("[Foliage] Saved separate FBX: " + string.Join(", ", save.written));
+                keptResult = pipeline.TransferDiagnostics;
+                Tell(UiState.Ok, $"Saved as {FileNames(save.written)}, with the leaf normals of {levels}. The scene still shows the old model: put the new file into it.");
+            });
+        }
 
+        // Runs a save as the tab's job. The plant and its result stand still until it is over: what the imports change
+        // in the scene is read once, at the end.
+        void StartSave(string title, IEnumerator<float> steps, FoliageFbxExport.Outcome save, Action saved)
+        {
+            outcome = null;
+            assetWriteInProgress = true;
+            bool hadResult = pipeline.Has(FoliageNormalsPipeline.Stage.Transfer);
+            var job = new UiJob(title)
+                .InSlices("Writing the leaf normals", () => UnderNoPreview(steps))
+                .Then((_, error) => SaveEnded(error, save, saved, hadResult));
+            if (Run(job)) return;
+            assetWriteInProgress = false;
+            Tell(UiState.Warning, JobBlockedBy ?? "The save could not start: try again.");
+        }
+
+        // The window's previews are off the scene while its meshes are read and imported, and on again after it.
+        IEnumerator<float> UnderNoPreview(IEnumerator<float> steps)
+        {
+            var assets = Context?.Assets;
+            assets?.BeforeWrite?.Invoke();
             try
             {
-                RequireCurrentSettings();
-                var saved = pipeline.SaveFbx(FileUtil.GetProjectRelativePath(folder));
-                UvtLog.Info("[Foliage] Saved separate FBX: " + string.Join(", ", saved));
-                keptResult = pipeline.TransferDiagnostics;
-                Tell(UiState.Ok, $"Saved as {FileNames(saved)}, with the leaf normals of {ResultLevels}. The scene still shows the old model: put the new file into it.");
+                using (steps)
+                    while (steps.MoveNext()) yield return steps.Current;
             }
-            catch (Exception e) { TellFailure(e); }
+            finally { assets?.WriteFinished?.Invoke(); }
+        }
+
+        void SaveEnded(Exception error, FoliageFbxExport.Outcome save, Action saved, bool hadResult)
+        {
+            assetWriteInProgress = false;
+            // A Cancel that came with the last file written is too late: the save is whole.
+            if (save.written.Length > 0) saved();
+            else if (error != null) Tell(UiState.Error, FoliageNormalsWords.Failure(error.Message));
+            else
+            {
+                string cancelled = FoliageNormalsWords.SaveCancelled(save.left);
+                if (save.left.Length > 0) UvtLog.Warn("[Foliage] " + cancelled);
+                bool dropped = hadResult && !pipeline.Has(FoliageNormalsPipeline.Stage.Transfer);
+                Tell(save.left.Length > 0 ? UiState.Warning : UiState.Skipped, dropped ? FoliageNormalsWords.ResultDropped(cancelled) : cancelled);
+            }
+            if (dropWhenIdle)
+            {
+                dropWhenIdle = false;
+                DropResult();
+            }
+            OnRefresh();
             Repaint();
         }
 

@@ -61,7 +61,7 @@ namespace SashaRX.MeshLab
 
         static void Fail(string output, string error)
         {
-            try { VisibilityWalkingBench.Write(System.IO.Path.Combine(output, "report.json"), "{\"error\":" + VisibilityWalkingBench.Quote(error) + "}"); }
+            try { VisibilityWalkingBench.Write(System.IO.Path.Combine(output, "report.json"), "{\"error\":" + ReportJson.Quote(error) + "}"); }
             catch (Exception write) { UvtLog.Error("[Visibility ray bench] " + write.Message); }
             UvtLog.Error("[Visibility ray bench] " + error);
             EditorApplication.Exit(1);
@@ -290,10 +290,10 @@ namespace SashaRX.MeshLab
                 var measured = runs.Where(r => r.round >= 0).ToList();
                 bool valid = runs.All(r => r.invalid == null);
                 var json = new StringBuilder("{");
-                json.Append("\"unity\":").Append(VisibilityWalkingBench.Quote(Application.unityVersion));
+                json.Append("\"unity\":").Append(ReportJson.Quote(Application.unityVersion));
                 json.Append(",\"valid\":").Append(valid ? "true" : "false");
                 json.Append(",\"scenes\":[").Append(string.Join(",", Enumerable.Range(0, UnityEngine.SceneManagement.SceneManager.sceneCount)
-                    .Select(i => VisibilityWalkingBench.Quote(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).path)))).Append("]");
+                    .Select(i => ReportJson.Quote(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).path)))).Append("]");
                 json.Append(",\"settings\":").Append(JsonUtility.ToJson(settings));
                 json.Append(",\"scene\":{\"captureMs\":").Append(Num(captureMs))
                     .Append(",\"triangles\":").Append(scene.occluders.Length / 3)
@@ -301,12 +301,12 @@ namespace SashaRX.MeshLab
                     .Append(",\"objects\":").Append(scene.targets.Count)
                     .Append(",\"eyes\":").Append(scene.eyes?.Length ?? 0).Append("}");
                 json.Append(",\"runs\":[").Append(string.Join(",", runs.Select(RunJson))).Append("]");
-                json.Append(",\"paths\":{").Append(string.Join(",", paths.Select(p => VisibilityWalkingBench.Quote(p.ToString()) + ":" + Summary(measured.Where(r => r.path == p && r.invalid == null).ToList())))).Append("}");
+                json.Append(",\"paths\":{").Append(string.Join(",", paths.Select(p => ReportJson.Quote(p.ToString()) + ":" + Summary(measured.Where(r => r.path == p && r.invalid == null).ToList())))).Append("}");
                 var first = paths.ToDictionary(p => p, p => measured.FirstOrDefault(r => r.path == p && r.invalid == null));
                 var csvPaths = paths.Where(p => first[p] != null).ToArray();
                 var pairs = Pairs(first);
                 json.Append(",\"comparisons\":[").Append(string.Join(",", pairs)).Append("]");
-                json.Append(",\"repeatable\":{").Append(string.Join(",", paths.Select(p => VisibilityWalkingBench.Quote(p.ToString()) + ":" + Repeatable(measured.Where(r => r.path == p && r.invalid == null).ToList())))).Append("}");
+                json.Append(",\"repeatable\":{").Append(string.Join(",", paths.Select(p => ReportJson.Quote(p.ToString()) + ":" + Repeatable(measured.Where(r => r.path == p && r.invalid == null).ToList())))).Append("}");
                 json.Append("}");
                 VisibilityWalkingBench.Write(System.IO.Path.Combine(output, "report.json"), json.ToString());
                 VisibilityWalkingBench.Write(System.IO.Path.Combine(output, "objects.csv"), Csv(csvPaths, first));
@@ -328,7 +328,7 @@ namespace SashaRX.MeshLab
                 "{\"path\":\"" + r.path + "\",\"round\":" + r.round + ",\"totalMs\":" + Num(r.totalMs) + ",\"buildMs\":" + Num(r.buildMs) +
                 ",\"castMs\":" + Num(r.castMs) + ",\"rays\":" + r.rays +
                 ",\"peakPrivateMB\":" + Num((r.peakPrivate - r.basePrivate) / 1048576.0) + ",\"peakManagedMB\":" + Num((r.peakManaged - r.baseManaged) / 1048576.0) +
-                ",\"invalid\":" + (r.invalid == null ? "null" : VisibilityWalkingBench.Quote(r.invalid)) + "}";
+                ",\"invalid\":" + (r.invalid == null ? "null" : ReportJson.Quote(r.invalid)) + "}";
 
             static string Summary(List<Run> list)
             {
@@ -340,7 +340,7 @@ namespace SashaRX.MeshLab
                 }
                 var results = list.FirstOrDefault(r => r.results != null)?.results;
                 string classes = results == null ? "{}" : "{" + string.Join(",", results.GroupBy(Class).OrderBy(g => g.Key)
-                    .Select(g => VisibilityWalkingBench.Quote(g.Key) + ":" + g.Count())) + "}";
+                    .Select(g => ReportJson.Quote(g.Key) + ":" + g.Count())) + "}";
                 return "{\"medianTotalMs\":" + Num(Median(r => r.totalMs)) + ",\"medianBuildMs\":" + Num(Median(r => r.buildMs)) +
                     ",\"medianCastMs\":" + Num(Median(r => r.castMs)) + ",\"medianPeakPrivateMB\":" + Num(Median(r => (r.peakPrivate - r.basePrivate) / 1048576.0)) +
                     ",\"rays\":" + list[0].rays + ",\"classes\":" + classes + "}";
@@ -359,8 +359,8 @@ namespace SashaRX.MeshLab
                     else if (cb == "Never seen" && ra[i].state != VisibilityState.Hidden) bNever++;
                     else other++;
                     if (lines.Count < 500)
-                        lines.Add("{\"object\":" + VisibilityWalkingBench.Quote(ra[i].target.path) + ",\"" + a + "\":" + VisibilityWalkingBench.Quote(ca) +
-                            ",\"" + b + "\":" + VisibilityWalkingBench.Quote(cb) + ",\"seen\":[" + ra[i].seen + "," + rb[i].seen + "],\"samples\":" + ra[i].samples + "}");
+                        lines.Add("{\"object\":" + ReportJson.Quote(ra[i].target.path) + ",\"" + a + "\":" + ReportJson.Quote(ca) +
+                            ",\"" + b + "\":" + ReportJson.Quote(cb) + ",\"seen\":[" + ra[i].seen + "," + rb[i].seen + "],\"samples\":" + ra[i].samples + "}");
                 }
                 return "{\"a\":\"" + a + "\",\"b\":\"" + b + "\",\"same\":" + same + ",\"differ\":" + (ra.Count - same) +
                     ",\"falseNeverSeenIn" + a + "\":" + aNever + ",\"falseNeverSeenIn" + b + "\":" + bNever + ",\"otherDifferences\":" + other +
@@ -386,7 +386,7 @@ namespace SashaRX.MeshLab
                 for (int i = 0; i < scene.targets.Count; i++)
                 {
                     var target = scene.targets[i];
-                    csv.Append(CsvField(target.path)).Append(',').Append(target.triangleCount);
+                    csv.Append(CsvUtil.Escape(target.path)).Append(',').Append(target.triangleCount);
                     foreach (var p in csvPaths)
                     {
                         var r = first[p].results[i];
@@ -396,8 +396,6 @@ namespace SashaRX.MeshLab
                 }
                 return csv.ToString();
             }
-
-            static string CsvField(string text) => "\"" + (text ?? "").Replace("\"", "\"\"") + "\"";
 
             static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
         }

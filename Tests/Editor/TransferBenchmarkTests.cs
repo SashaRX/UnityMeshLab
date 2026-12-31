@@ -30,8 +30,8 @@ namespace SashaRX.MeshLab.Tests
 
         // A caller blocking the editor thread (as the corpus tests do) must not wait for a
         // continuation queued to that thread. The context here runs nothing until drained.
-        [TestCase("grouped")] [TestCase("grouped-no-hints")]
-        public void GroupedMethodsCompleteWhileTheCallingThreadBlocks(string method)
+        [TestCaseSource(nameof(MethodNames))]
+        public void MethodsCompleteWhileTheCallingThreadBlocks(string method)
         {
             var previous = System.Threading.SynchronizationContext.Current;
             var blocked = new QueuedContext();
@@ -47,6 +47,8 @@ namespace SashaRX.MeshLab.Tests
                 blocked.Drain();
             }
         }
+
+        static string[] MethodNames() => TransferBenchmarkMethods.Names;
 
         sealed class QueuedContext : System.Threading.SynchronizationContext
         {
@@ -115,6 +117,35 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [UnityTest]
+        public IEnumerator CapturedAtlasNeighboursAndToleranceGoIntoTheFrozenCorpus()
+        {
+            string capture = Capture(2), folder = Path.GetDirectoryName(capture);
+            var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(capture));
+            using (var other = TransferBenchmarkFixtures.Create("nonlinear-uv2"))
+                manifest.pairs[0].atlasNeighbourMeshes = new[] { Store(folder, other.source) };
+            manifest.pairs[0].hasBoundaryTolerance = true; manifest.pairs[0].boundaryToleranceTexels = .5f;
+            manifest.pairs[0].preparedProjection = true;
+            File.WriteAllText(capture, JsonUtility.ToJson(manifest));
+            string corpus = capture;
+            for (int pass = 0; pass < 2; ++pass) {
+                var task = TransferBenchmark.Run(new TransferBenchmark.Config { outputRoot = root, repetitions = 2, warmup = 0, includeSynthetic = false,
+                    captures = new[] { corpus }, methods = new[] { "grouped" } });
+                while (!task.IsCompleted) yield return null;
+                var report = task.GetAwaiter().GetResult();
+                Assert.IsTrue(report.complete, JsonUtility.ToJson(report));
+                if (pass == 0) StringAssert.Contains("surface projection", report.rows[0].description);
+                string frozen = Path.Combine(report.folder, "manifest.json");
+                var pair = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(frozen)).pairs[0];
+                CollectionAssert.AreEqual(manifest.pairs[0].atlasNeighbourMeshes, pair.atlasNeighbourMeshes);
+                Assert.AreEqual(.5f, pair.BoundaryToleranceTexels);
+                Assert.IsTrue(File.Exists(Path.Combine(report.folder, "meshes", pair.atlasNeighbourMeshes[0] + ".bin")));
+                // The frozen corpus stands on its own.
+                if (pass == 0) Directory.Delete(folder, true);
+                corpus = frozen;
+            }
+        }
+
+        [UnityTest]
         public IEnumerator CapturedSourceQualityUsesItsOwnScaleAndRetainsLegacyIdentity()
         {
             string current=Capture(2),legacy=Capture(1);
@@ -163,6 +194,21 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(report.complete); Assert.AreEqual(8, report.rows.Count);
             Assert.IsTrue(report.rows[7].error.Contains("checksum"));
             Assert.IsTrue(File.Exists(Path.Combine(report.folder, "comparison.json"))); Assert.IsFalse(UvProgress.IsActive);
+        }
+
+        [UnityTest]
+        public IEnumerator Replay_ChecksTheCaptureUnderTheStripAndLeavesNothingOfABrokenOne()
+        {
+            string capture = Capture(2), folder = Path.GetDirectoryName(capture);
+            var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(capture));
+            string mesh = Path.Combine(folder, "meshes", manifest.pairs[0].outputMesh + ".bin");
+            byte[] bytes = File.ReadAllBytes(mesh); bytes[bytes.Length - 1] ^= 1; File.WriteAllBytes(mesh, bytes);
+            var task = TransferCaseReplay.Replay(capture);
+            while (!task.IsCompleted) yield return null;
+            Assert.IsInstanceOf<InvalidDataException>(task.Exception?.GetBaseException());
+            Assert.IsFalse(UvProgress.IsActive);
+            Assert.AreEqual("Replay transfer capture", UvProgress.Last.title, "the check stands in the strip");
+            Assert.IsEmpty(Directory.GetDirectories(folder, "replay_*"));
         }
 
         [UnityTest]
@@ -248,6 +294,21 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual("aborted", corpus.status);
             }
             finally { UvProgress.OnChanged -= cancel; }
+        }
+
+        [UnityTest]
+        public IEnumerator ReverseBenchmark_CancelStopsItBeforeTheNextTrial()
+        {
+            string capture = Capture(2), output = Path.Combine(root, "reverse");
+            UvProgress.Begin("Reverse benchmark fixture", cancelable: true);
+            try {
+                UvProgress.RequestCancel();
+                var task = ReverseUvBenchmark.Run(capture, output);
+                while (!task.IsCompleted) yield return null;
+                Assert.IsTrue(task.IsCanceled, task.Exception?.ToString() ?? "a cancelled benchmark ran its trials");
+                Assert.IsFalse(File.Exists(Path.Combine(output, "summary.json")));
+            }
+            finally { UvProgress.Cancel(); }
         }
 
         [UnityTest]

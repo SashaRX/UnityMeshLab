@@ -3,7 +3,7 @@
 // source-FBX baselines and by BenchmarkRecorder for per-cell result dumps.
 
 using System.Collections.Generic;
-using System.IO;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -53,29 +53,60 @@ namespace SashaRX.MeshLab
         /// </summary>
         public static bool Render(string path, Vector2[] uv, int[] tris, int size = DefaultSize)
         {
-            // tris.Length % 3: an index list that is not a whole number of
-            // triangles is malformed input. Every consumer here (shell
-            // extraction, the fill pass, the wire pass) silently truncates it
-            // with tris.Length / 3, so the PNG would misrepresent the mesh it
-            // claims to diagnose. Reject it like the other sanity limits.
-            if (string.IsNullOrEmpty(path) || uv == null || tris == null ||
-                uv.Length > MaxUvCount || tris.Length < 3 || tris.Length % 3 != 0 ||
-                tris.Length > MaxTriangleIndexCount || size <= 0 || size > MaxSize)
-                return false;
-            var mat = GetMat();
-            if (mat == null) return false;
+            if (!CanRender(path, uv, tris, size)) return false;
+            var pixels = Draw(uv, tris, ShellOfFaces(uv, tris), size);
+            if (pixels == null) return false;
+            TextureAssets.WriteFile(path, TextureAssets.EncodePng(pixels, size, size));
+            return true;
+        }
 
-            // Shell coloring is stable across multiple dumps of the same mesh.
-            int[] faceToShell = null;
+        /// <summary>
+        /// <see cref="Render(string, Vector2[], int[], int)"/> with only the drawing on the main thread, for a caller that
+        /// draws many: the editor has a frame between two pictures.
+        /// </summary>
+        internal static async Task<bool> RenderAsync(string path, Vector2[] uv, int[] tris, int size = DefaultSize)
+        {
+            if (!CanRender(path, uv, tris, size)) return false;
+            var faceToShell = await Task.Run(() => ShellOfFaces(uv, tris));
+            var pixels = Draw(uv, tris, faceToShell, size);
+            if (pixels == null) return false;
+            await Task.Run(() => TextureAssets.WriteFile(path, TextureAssets.EncodePng(pixels, size, size)));
+            return true;
+        }
+
+        // tris.Length % 3: an index list that is not a whole number of
+        // triangles is malformed input. Every consumer here (shell
+        // extraction, the fill pass, the wire pass) silently truncates it
+        // with tris.Length / 3, so the PNG would misrepresent the mesh it
+        // claims to diagnose. Reject it like the other sanity limits.
+        static bool CanRender(string path, Vector2[] uv, int[] tris, int size)
+            => !string.IsNullOrEmpty(path) && uv != null && tris != null &&
+               uv.Length <= MaxUvCount && tris.Length >= 3 && tris.Length % 3 == 0 &&
+               tris.Length <= MaxTriangleIndexCount && size > 0 && size <= MaxSize;
+
+        // Shell coloring is stable across multiple dumps of the same mesh. Null (one color) where the shells cannot be told.
+        static int[] ShellOfFaces(Vector2[] uv, int[] tris)
+        {
             try
             {
-                var shells = UvShellExtractor.Extract(uv, tris);
-                faceToShell = new int[tris.Length / 3];
-                foreach (var sh in shells)
+                var faceToShell = new int[tris.Length / 3];
+                foreach (var sh in UvShellExtractor.Extract(uv, tris))
                     foreach (var fi in sh.faceIndices)
                         if (fi >= 0 && fi < faceToShell.Length) faceToShell[fi] = sh.shellId;
+                return faceToShell;
             }
-            catch { }
+            catch (System.Exception ex)
+            {
+                UvtLog.Verbose(UvtLog.Category.Benchmark, "UV picture without island colors: " + ex.Message);
+                return null;
+            }
+        }
+
+        // The picture's pixels, bottom row first; null without the shader.
+        static Color32[] Draw(Vector2[] uv, int[] tris, int[] faceToShell, int size)
+        {
+            var mat = GetMat();
+            if (mat == null) return null;
 
             var rt = RenderTexture.GetTemporary(size, size, 0, RenderTextureFormat.ARGB32);
             var prev = RenderTexture.active;
@@ -131,8 +162,7 @@ namespace SashaRX.MeshLab
                 try
                 {
                     tex.ReadPixels(new Rect(0, 0, size, size), 0, 0, false);
-                    tex.Apply();
-                    TextureAssets.WriteFile(path, tex.EncodeToPNG());
+                    return tex.GetPixels32();
                 }
                 finally { Object.DestroyImmediate(tex); }
             }
@@ -141,7 +171,6 @@ namespace SashaRX.MeshLab
                 RenderTexture.active = prev;
                 RenderTexture.ReleaseTemporary(rt);
             }
-            return true;
         }
 
         /// <summary>Convenience: pull UV channel from mesh and call Render.</summary>

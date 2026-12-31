@@ -184,5 +184,21 @@ namespace SashaRX.MeshLab.Tests
             rows.Sort((a, b) => LightProbesTool.CompareGroups(a, b, default));
             CollectionAssert.AreEqual(new[] { 0, 1, 2 }, rows.Select(row => row.index), "Not ordered: as the scene has them");
         }
+
+        // The Groups step names the groups that hold copies from the list it read: one deleted since is left out, not asked.
+        [Test]
+        public void AGroupDeletedSinceTheListWasReadHoldsNoCopies()
+        {
+            var stands = new GameObject("Stands").AddComponent<LightProbeGroup>();
+            var deleted = new GameObject("Deleted").AddComponent<LightProbeGroup>();
+            var copies = new Dictionary<ProbeGroupInfo, List<int>>
+            {
+                [new ProbeGroupInfo { group = deleted, name = "Deleted" }] = new List<int> { 0 },
+                [new ProbeGroupInfo { group = stands, name = "Stands" }] = new List<int> { 1, 2 },
+            };
+            Object.DestroyImmediate(deleted.gameObject);
+            try { CollectionAssert.AreEqual(new[] { ("Stands", 2) }, LightProbesTool.StandingCopies(copies)); }
+            finally { Object.DestroyImmediate(stands.gameObject); }
+        }
     }
 }

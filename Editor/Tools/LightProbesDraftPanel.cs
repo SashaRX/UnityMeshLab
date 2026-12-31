@@ -110,12 +110,25 @@ namespace SashaRX.MeshLab
                     newGroupName = DefaultGroupName();
                 newGroupName = UiFields.Text("New group's name", "The name of the group created at the root of the scene", newGroupName);
             }
-            // Another group may be moved or switched on meanwhile: looked for again every second, not only when the draft changes.
-            bool stale = Event.current.type == EventType.Layout && EditorApplication.timeSinceStartup > overlapAt + OverlapSeconds;
-            if (overlapping == null || overlapVersion != draft.version || overlapTarget != writeTarget || stale)
+            if (Event.current.type == EventType.Layout)
+                CompareWithGroups(writeTarget);
+            DrawWriteLoss(writeLossTarget);
+            DrawOverlapping();
+        }
+
+        // What stands under the group's field: the other groups in the draft's place and what a write takes out of its target.
+        // Another group may be moved or switched on meanwhile: compared again every second, not only when the draft changes. A
+        // probe dragged by its handle changes the draft with every move of the mouse: compared once it is let go.
+        void CompareWithGroups(LightProbeGroup writeTarget)
+        {
+            if (GUIUtility.hotControl != 0)
+                return;
+            AskForSceneGroups();
+            bool stale = EditorApplication.timeSinceStartup > overlapAt + OverlapSeconds;
+            if (overlapVersion != draft.version || overlapTarget != writeTarget || stale)
             {
                 overlapAt = EditorApplication.timeSinceStartup;
-                overlapping = ProbeDraft.Overlapping(SceneManager.GetActiveScene(), draft.Area(), writeTarget);
+                overlapping = ProbeDraft.Overlapping(sceneGroups, draft.Area(), writeTarget);
                 overlapVersion = draft.version;
                 overlapTarget = writeTarget;
             }
@@ -126,8 +139,71 @@ namespace SashaRX.MeshLab
                 writeLossVersion = draft.version;
                 writeLossTarget = writeTarget;
             }
-            DrawWriteLoss(writeTarget);
-            DrawOverlapping();
+        }
+
+        // The scene's probe groups, on or off, as the last look through it found them; the look is a walk over every object of the
+        // level, so it goes a few milliseconds a tick of the editor (LookForGroups), never in the drawing.
+        List<LightProbeGroup> sceneGroups = new List<LightProbeGroup>();
+        Scene sceneGroupsOf;
+        // Since the last look the hierarchy changed; the Undo step it was made at: a group added to an object is such a step.
+        bool sceneGroupsStale;
+        int sceneGroupsVersion = -1;
+        double sceneGroupsAt;
+        IEnumerator<float> groupsLook;
+
+        const double GroupsLookSeconds = .004;
+
+        // Looks again after such a change, at most once per ZonesRereadSeconds, like the Groups step's list.
+        void AskForSceneGroups()
+        {
+            var scene = SceneManager.GetActiveScene();
+            bool ofScene = sceneGroupsOf == scene;
+            if (!ofScene)
+            {
+                DropGroupsLook();
+                sceneGroups = new List<LightProbeGroup>();
+            }
+            double now = EditorApplication.timeSinceStartup;
+            int version = Undo.GetCurrentGroup();
+            if (groupsLook != null || !ZonesNeedReading(ofScene, sceneGroupsStale || sceneGroupsVersion != version, now, sceneGroupsAt))
+                return;
+            sceneGroupsOf = scene;
+            sceneGroupsStale = false;
+            sceneGroupsVersion = version;
+            sceneGroupsAt = now;
+            groupsLook = ProbeGroupsOverview.GroupsSteps(scene, found =>
+            {
+                sceneGroups = found.Select(info => info.group).ToList();
+                // Compared at the next layout.
+                overlapVersion = -1;
+            });
+            Updates(LookForGroups, true);
+        }
+
+        void LookForGroups()
+        {
+            double until = EditorApplication.timeSinceStartup + GroupsLookSeconds;
+            while (groupsLook != null && groupsLook.MoveNext())
+                if (EditorApplication.timeSinceStartup > until)
+                    return;
+            EndGroupsLook();
+            RequestRepaint?.Invoke();
+        }
+
+        void EndGroupsLook()
+        {
+            Updates(LookForGroups, false);
+            groupsLook?.Dispose();
+            groupsLook = null;
+        }
+
+        // The tab left, or another scene: a look cut short is made again from the start.
+        void DropGroupsLook()
+        {
+            if (groupsLook == null)
+                return;
+            EndGroupsLook();
+            sceneGroupsOf = default;
         }
 
         // A write replaces the group's probes: the ones the draft does not hold are said before, with the two ways to keep them.
@@ -372,7 +448,7 @@ namespace SashaRX.MeshLab
                         + "light from behind a wall mixed in. Measured against the geometry of the last Calculate; nothing is added or removed. After a "
                         + "Calculate with the open ground, the draft is also measured as a whole by the common measure: the same places of the player, "
                         + "objects and walls as the calculation's own set, so the two compare.",
-                        UiRole.Check, null, GUILayout.ExpandWidth(false)))
+                        UiRole.Check, JobBlockedBy, GUILayout.ExpandWidth(false)))
                     Later(MeasureDraft);
                 GUILayout.FlexibleSpace();
             }

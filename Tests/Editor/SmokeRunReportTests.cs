@@ -113,8 +113,21 @@ namespace SashaRX.MeshLab.Tests
                 StringAssert.Contains("1.50", lines[1]);
                 StringAssert.Contains("0.0500", lines[2], "the UV fault share: 5 of 100 faces");
                 Assert.AreEqual(SmokeReport.Columns.Length, Cells(lines[2]));
+                StringAssert.Contains("UV faults 5.0", report.Markdown());
             }
             finally { System.Threading.Thread.CurrentThread.CurrentCulture = culture; }
+        }
+
+        [Test]
+        public void Csv_KeepsAStageOnOneLine_AndANameNoFormula()
+        {
+            var report = Report();
+            report.stages[0].model = "=1+1.fbx";
+            report.stages[0].note = "first\nsecond";
+            var lines = report.Csv().TrimEnd('\n').Split('\n');
+            Assert.AreEqual(3, lines.Length);
+            StringAssert.StartsWith("'=1+1.fbx,", lines[1]);
+            StringAssert.Contains(",first second,", lines[1]);
         }
 
         [Test]

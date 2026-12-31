@@ -75,9 +75,16 @@ namespace SashaRX.MeshLab
                 // Extra renderer materials render the last submesh. Empty submeshes contribute no UVs.
                 if (mesh != null && (mesh.subMeshCount == 0 || mesh.GetIndexCount(Math.Min(slot, mesh.subMeshCount - 1)) == 0)) continue;
                 var material = slot < materials.Length ? materials[slot] : null;
-                if (material == null || !Add(material.mainTexture, material.mainTextureScale, material.name))
+                if (material == null || !AddMainTexture(material))
                     unresolvedMaterials.Add(material ? material.name : "Missing material at slot " + slot);
             }
+        }
+
+        bool AddMainTexture(Material material)
+        {
+            string name = MaterialMainTexture.UnityProperty(material);
+            if (name == null || !material.GetTexture(name)) name = MaterialMainTexture.Property(material);
+            return name != null && Add(material.GetTexture(name), material.GetTextureScale(name), material.name);
         }
 
         bool Add(Texture texture, Vector2 tiling, string material)

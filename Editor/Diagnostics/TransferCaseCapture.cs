@@ -86,6 +86,9 @@ namespace SashaRX.MeshLab
         internal readonly string Folder;
         internal readonly Manifest Data;
         readonly UvToolContext context;
+        // git is asked for the package's commit while the run goes on; the first save after its answer writes it.
+        readonly System.Threading.Tasks.Task<BenchmarkSweep.Provenance> package;
+        bool packageNamed;
         bool failed;
         /// <summary>The manifest of the last capture made in this project, "" for none; Replay Last Capture opens it. A test puts back the one it found.</summary>
         internal static string LastManifest
@@ -101,12 +104,10 @@ namespace SashaRX.MeshLab
                 + "_" + Guid.NewGuid().ToString("N").Substring(0, 8));
             Directory.CreateDirectory(Path.Combine(Folder, "meshes"));
             Directory.CreateDirectory(Path.Combine(Folder, "details"));
-            var provenance = BenchmarkSweep.ResolvePackageProvenance();
+            package = BenchmarkSweep.ProvenanceAsync();
             var info = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(TransferCaseCapture).Assembly);
             Data = new Manifest { createdUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
-                unityVersion = Application.unityVersion, run = run, packageName = provenance.pkgName,
-                packageVersion = provenance.pkgVersion, gitSha = provenance.gitSha, gitBranch = provenance.gitBranch,
-                gitDirty = provenance.gitDirty, packagePath = info?.resolvedPath ?? "" };
+                unityVersion = Application.unityVersion, run = run, packagePath = info?.resolvedPath ?? "" };
             Save();
             LastManifest = Path.Combine(Folder, "manifest.json");
         }
@@ -237,7 +238,10 @@ namespace SashaRX.MeshLab
             if (failed) Data.status = "capture-failed";
             else if (complete) Data.status = "complete";
             else Data.status = "aborted";
-            try { Save(); }
+            try {
+                Save();
+                if (!packageNamed) _ = SaveOncePackageIsKnown();
+            }
             catch (Exception error) {
                 failed = true; Data.status = "capture-failed"; Data.error = error.ToString();
                 UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] Cannot finish: " + error.Message);
@@ -245,6 +249,14 @@ namespace SashaRX.MeshLab
             finally { if (context.DiagnosticCapture == this) context.DiagnosticCapture = null; }
             var (state, words) = Told(Data);
             DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, Path.Combine(Folder, "manifest.json"));
+        }
+
+        async System.Threading.Tasks.Task SaveOncePackageIsKnown()
+        {
+            await package;
+            if (!Directory.Exists(Folder)) return;
+            try { Save(); }
+            catch (Exception error) { UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] The manifest does not name the package's commit: " + error.Message); }
         }
 
         /// <summary>How a capture ended, for the Diagnostics tab.</summary>
@@ -298,7 +310,12 @@ namespace SashaRX.MeshLab
 
         void Save()
         {
-            string path = Path.Combine(Folder, "manifest.json"), temp = path + ".tmp";
+            if (!packageNamed && package.IsCompleted) {
+                var known = package.Result;
+                packageNamed = true;
+                Data.packageName = known.pkgName; Data.packageVersion = known.pkgVersion;
+                Data.gitSha = known.gitSha; Data.gitBranch = known.gitBranch; Data.gitDirty = known.gitDirty;
+            }
             // Keep metadata bounded independently of vertex/face counts and pipeline attempts.
             var compact = new Manifest { schema = Data.schema, createdUtc = Data.createdUtc,
                 unityVersion = Data.unityVersion, packageName = Data.packageName, packageVersion = Data.packageVersion,
@@ -315,9 +332,7 @@ namespace SashaRX.MeshLab
                 details = pair.details, trace = null });
             byte[] bytes = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(compact, true));
             if (bytes.LongLength > MaxManifestBytes) throw new InvalidDataException("Transfer manifest exceeds the replay size limit.");
-            File.WriteAllBytes(temp, bytes);
-            if (File.Exists(path)) File.Delete(path);
-            File.Move(temp, path);
+            WholeFile.WriteAllBytes(Path.Combine(Folder, "manifest.json"), bytes);
         }
 
         void StorePairDetails(Pair pair)
@@ -363,7 +378,8 @@ namespace SashaRX.MeshLab
             readonly Dictionary<Type,FieldInfo[]> fields=new Dictionary<Type,FieldInfo[]>();
             readonly Dictionary<Type,long> fixedSizes=new Dictionary<Type,long>();
             readonly HashSet<object> visiting=new HashSet<object>();
-            readonly Dictionary<Type,FieldInfo[]> serializedPrivateFields=TypeCache.GetFieldsWithAttribute<SerializeField>()
+            // Every loaded assembly's fields: read once, they change only with a domain reload.
+            static readonly Dictionary<Type,FieldInfo[]> serializedPrivateFields=TypeCache.GetFieldsWithAttribute<SerializeField>()
                 .Concat(TypeCache.GetFieldsWithAttribute<SerializeReference>()).Distinct()
                 .Where(f=>!f.IsPublic && !f.IsStatic && !f.IsDefined(typeof(NonSerializedAttribute),true))
                 .GroupBy(f=>f.DeclaringType).ToDictionary(g=>g.Key,g=>g.ToArray());

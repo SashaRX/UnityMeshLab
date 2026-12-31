@@ -227,7 +227,7 @@ Useful ones: **Sphere size** larger, when the crown falls apart into lumps; **Bl
 
 - **Make Leaf Normals** keeps its result in memory. It is lost when Unity or the window closes, when scripts compile, when Play mode starts, when another scene is opened, and when the plant is moved or edited. Unity asks before the window closes with it.
 - **Apply to Scene** changes this object in the open scene. Undo takes it back. Save the scene to keep it.
-- **Overwrite FBX** writes the normals of the leaves, and their tangents, into the plant's own FBX. A plant made of several files is saved whole, not one file of it: if one of them cannot be written, the others are put back as they were. Undo does not bring the old files back. The box Keep the Result then goes: the model has the new normals itself.
+- **Overwrite FBX** writes the normals of the leaves, and their tangents, into the plant's own FBX. A plant made of several files is saved whole, not one file of it: if one of them cannot be written, or you press Cancel in the strip at the bottom, the others are put back as they were. Undo does not bring the old files back. The box Keep the Result then goes: the model has the new normals itself.
 - **Export New FBX** asks for a folder inside Assets and writes a copy that ends in `_FoliageNormals`; the next one gets a number. The scene still shows the old model: put the new file into it.
 - The settings of the sliders are kept for you, in all projects. The ticks of materials and objects are not.
 

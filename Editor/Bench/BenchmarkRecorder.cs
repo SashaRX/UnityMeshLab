@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -304,26 +305,64 @@ namespace SashaRX.MeshLab
         public void Dispose()
         {
             if (Current != this) return; // already finalized
-            wallClock.Stop();
             try
             {
-                WriteArtefacts();
+                int pictures = 0;
+                if (WriteArtefacts(out string pictureDir, out string csvPath))
+                {
+                    foreach (var r in records)
+                        if (HasPicture(r) && UvPngWriter.Render(PicturePath(pictureDir, r), r.uv2Snapshot, r.trianglesSnapshot)) pictures++;
+                    Told(pictures, csvPath);
+                }
             }
             catch (Exception ex)
             {
                 UvtLog.Error(UvtLog.Category.Benchmark, $"Failed to write report: {ex.Message}");
             }
-            finally
+        }
+
+        /// <summary>
+        /// Ends <paramref name="session"/> as its Dispose does, for a run the editor draws in: the CSV and the JSON are
+        /// written in this call, the pictures one an editor frame, encoded and written on a worker. The task ends with the
+        /// last picture. Nothing happens for a scope that is not the session that records.
+        /// </summary>
+        internal static async Task FinishAsync(IDisposable session)
+        {
+            if (!(session is BenchmarkRecorder recorder) || Current != recorder) return;
+            try
             {
-                Current = null;
+                int pictures = 0;
+                if (!recorder.WriteArtefacts(out string pictureDir, out string csvPath)) return;
+                foreach (var r in recorder.records)
+                    if (HasPicture(r) && await UvPngWriter.RenderAsync(PicturePath(pictureDir, r), r.uv2Snapshot, r.trianglesSnapshot)) pictures++;
+                recorder.Told(pictures, csvPath);
+            }
+            catch (Exception ex)
+            {
+                UvtLog.Error(UvtLog.Category.Benchmark, $"Failed to write report: {ex.Message}");
             }
         }
 
-        void WriteArtefacts()
+        static bool HasPicture(RunRecord r) => r.uv2Snapshot != null && r.trianglesSnapshot != null;
+
+        static string PicturePath(string dir, RunRecord r) => Path.Combine(dir, Sanitize(r.rendererName) + $"_LOD{r.lodIndex}_uv2.png");
+
+        void Told(int pictures, string csvPath)
         {
+            UvtLog.Info(UvtLog.Category.Benchmark,
+                $"saved {records.Count} rec(s){(pictures > 0 ? $" + {pictures} PNG" : "")}" +
+                $"{(pngSnapshotsSkipped > 0 ? $" ({pngSnapshotsSkipped} PNG skipped by safety limits)" : "")} → {csvPath}");
+        }
+
+        // The session is over with this, whatever becomes of its files: another run may record while its pictures are drawn.
+        bool WriteArtefacts(out string pictureDir, out string csvPath)
+        {
+            pictureDir = csvPath = null;
+            wallClock.Stop();
+            Current = null;
             // Only emit artefacts for runs that produced per-mesh data.
             // Bare repack/transfer runs without RecordMesh calls aren't worth a file.
-            if (records.Count == 0) return;
+            if (records.Count == 0) return false;
 
             string dir;
             if (!string.IsNullOrEmpty(OutputDirectoryOverride))
@@ -341,10 +380,9 @@ namespace SashaRX.MeshLab
                 // the same directory. One subfolder per BenchmarkRecorder
                 // session, named by the session start time, keeps the top
                 // level clean.
-                string projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
                 string sessionStamp = startedAtUtc.ToString("yyyy-MM-dd_HH-mm-ss",
                     System.Globalization.CultureInfo.InvariantCulture);
-                dir = Path.Combine(projectRoot, "BenchmarkReports", $"run_{sessionStamp}");
+                dir = Path.Combine(SweepRunner.ReportsRoot(), $"run_{sessionStamp}");
             }
             Directory.CreateDirectory(dir);
 
@@ -354,7 +392,7 @@ namespace SashaRX.MeshLab
             // to its own file even at sub-second cadence.
             string stamp = startedAtUtc.ToString("yyyyMMdd_HHmmss_fff");
             string fileBase = $"{stamp}_{lodGroupName}_{runLabel}_{Sanitize(modeTag)}";
-            string csvPath = Path.Combine(dir, fileBase + ".csv");
+            csvPath = Path.Combine(dir, fileBase + ".csv");
             string jsonPath = Path.Combine(dir, fileBase + ".json");
 
             File.WriteAllText(csvPath,  BuildCsv(),  Encoding.UTF8);
@@ -370,21 +408,9 @@ namespace SashaRX.MeshLab
             // 02_Wooden_Box_Long/legacy/{long}_png/{file}.png =
             // ≈290 chars and OS rejects). Sweep cells currently share this
             // directory and replace matching renderer/LOD snapshot names.
-            int pngCount = 0;
-            string pngDir = Path.Combine(dir, "uv2_png");
-            Directory.CreateDirectory(pngDir);
-            foreach (var r in records)
-            {
-                if (r.uv2Snapshot == null || r.trianglesSnapshot == null) continue;
-                string pngName = Sanitize(r.rendererName) + $"_LOD{r.lodIndex}_uv2.png";
-                if (UvPngWriter.Render(Path.Combine(pngDir, pngName),
-                        r.uv2Snapshot, r.trianglesSnapshot))
-                    pngCount++;
-            }
-
-            UvtLog.Info(UvtLog.Category.Benchmark,
-                $"saved {records.Count} rec(s){(pngCount > 0 ? $" + {pngCount} PNG" : "")}" +
-                $"{(pngSnapshotsSkipped > 0 ? $" ({pngSnapshotsSkipped} PNG skipped by safety limits)" : "")} → {csvPath}");
+            pictureDir = Path.Combine(dir, "uv2_png");
+            Directory.CreateDirectory(pictureDir);
+            return true;
         }
 
         string BuildCsv()
@@ -553,45 +579,18 @@ namespace SashaRX.MeshLab
         static void AppendJsonKv(StringBuilder sb, string k, string v)
         {
             sb.Append('"').Append(k).Append("\": ");
-            if (v == null) sb.Append("null");
-            else { sb.Append('"'); AppendJsonString(sb, v); sb.Append('"'); }
+            sb.Append(v == null ? "null" : ReportJson.Quote(v));
         }
         static void AppendJsonKv(StringBuilder sb, string k, int v)    { sb.Append('"').Append(k).Append("\": ").Append(v.ToString(CultureInfo.InvariantCulture)); }
         static void AppendJsonKv(StringBuilder sb, string k, long v)   { sb.Append('"').Append(k).Append("\": ").Append(v.ToString(CultureInfo.InvariantCulture)); }
         static void AppendJsonKv(StringBuilder sb, string k, float v)  { sb.Append('"').Append(k).Append("\": ").Append(v.ToString("R", CultureInfo.InvariantCulture)); }
         static void AppendJsonKv(StringBuilder sb, string k, bool v)   { sb.Append('"').Append(k).Append("\": ").Append(v ? "true" : "false"); }
 
-        static void AppendJsonString(StringBuilder sb, string s)
-        {
-            foreach (char c in s)
-            {
-                switch (c)
-                {
-                    case '"':  sb.Append("\\\""); break;
-                    case '\\': sb.Append("\\\\"); break;
-                    case '\n': sb.Append("\\n");  break;
-                    case '\r': sb.Append("\\r");  break;
-                    case '\t': sb.Append("\\t");  break;
-                    default:
-                        if (c < 0x20) sb.Append($"\\u{(int)c:X4}");
-                        else sb.Append(c);
-                        break;
-                }
-            }
-        }
-
         // Imported asset names are user-controlled, so escaping covers both
         // RFC 4180 quoting and spreadsheet formula neutralisation.
         static string Csv(string s) => CsvUtil.Escape(s);
 
-        static string Sanitize(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "unnamed";
-            var sb = new StringBuilder(s.Length);
-            foreach (char c in s)
-                sb.Append(char.IsLetterOrDigit(c) || c == '-' || c == '_' ? c : '_');
-            return sb.ToString();
-        }
+        static string Sanitize(string s) => SweepRunner.SanitizeForPath(s, "unnamed");
 
         // ── Record struct ──
         public class RunRecord

@@ -97,5 +97,12 @@ namespace SashaRX.MeshLab.Tests
         [TestCase(null, "case")]
         public void PathSlugsKeepLettersDigitsDashAndUnderscore(string input, string slug)
             => Assert.AreEqual(slug, SweepRunner.SanitizeForPath(input));
+
+        [Test]
+        public void AnEmptyNameTakesTheCallersWord()
+        {
+            Assert.AreEqual("unnamed", SweepRunner.SanitizeForPath("", "unnamed"));
+            Assert.AreEqual("Chair_A", SweepRunner.SanitizeForPath("Chair A", "unnamed"));
+        }
     }
 }

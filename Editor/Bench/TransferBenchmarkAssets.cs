@@ -119,7 +119,8 @@ namespace SashaRX.MeshLab
                 }
                 finally { saved.Restore(input.source); }
                 // A comparison baseline, explicitly not independent correspondence truth.
-                var result = GroupedShellTransfer.Transfer(input.target, input.source, null, null, input.atlasWidth, input.atlasHeight);
+                var result = inline ? GroupedShellTransfer.Transfer(input.target, input.source, null, null, input.atlasWidth, input.atlasHeight)
+                    : await GroupedShellTransfer.TransferAsyncWithDiagnostics(input.target, input.source, null, null, input.atlasWidth, input.atlasHeight, null);
                 if (result.uv2 == null) throw new InvalidDataException("Baseline transfer failed for prepared asset.");
                 input.reference = result.uv2; XatlasRepack.ClampUvsToUnit(input.reference);
                 return input;

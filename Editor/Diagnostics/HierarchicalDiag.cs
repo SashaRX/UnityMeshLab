@@ -422,7 +422,7 @@ namespace SashaRX.MeshLab
             // own dated subfolder, matching the unified benchmark layout.
             string stamp = System.DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fff", CultureInfo.InvariantCulture);
             return Path.Combine(SweepRunner.ReportsRoot(), $"hierdiag_{stamp}",
-                $"hierdiag_{stamp}_{SweepRunner.SanitizeForPath(string.IsNullOrEmpty(lgName) ? "unnamed" : lgName)}.csv");
+                $"hierdiag_{stamp}_{SweepRunner.SanitizeForPath(lgName, "unnamed")}.csv");
         }
 
         static void WriteReport(string path, List<FaceProbeRecord> records, CancellationToken token)

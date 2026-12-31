@@ -654,14 +654,14 @@ namespace SashaRX.MeshLab.Tests
         {
             var inside = Group("Probes_Inside", new Vector3(7001f, 0f, 0f), new[] { Vector3.zero });
             var target = Group("Probes_Target", new Vector3(7001f, 0f, 0f), new[] { Vector3.zero });
-            Group("Probes_Far", new Vector3(7100f, 0f, 0f), new[] { Vector3.zero });
+            var far = Group("Probes_Far", new Vector3(7100f, 0f, 0f), new[] { Vector3.zero });
             var switchedOff = Group("Probes_Off", new Vector3(7001f, 0f, 0f), new[] { Vector3.zero });
             switchedOff.gameObject.SetActive(false);
 
             var draft = Draft();
             draft.TakeResult(new[] { new ProbeCandidate { position = new Vector3(7000f, 0f, 0f) }, new ProbeCandidate { position = new Vector3(7002f, 0f, 0f) } });
 
-            var found = ProbeDraft.Overlapping(SceneManager.GetActiveScene(), draft.Area(), target);
+            var found = ProbeDraft.Overlapping(new[] { inside, target, far, switchedOff, null }, draft.Area(), target);
             CollectionAssert.AreEqual(new[] { inside }, found);
         }
 

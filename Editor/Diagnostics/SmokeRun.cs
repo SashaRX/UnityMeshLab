@@ -538,7 +538,7 @@ namespace SashaRX.MeshLab
                 yield return () => measured.IsCompleted;
                 if (measured.IsFaulted) throw measured.Exception.GetBaseException();
                 s.uv = quality;
-                s.note = quality.meshes == 0 ? "the pipeline made no UV2 mesh" : $"{quality.meshes} meshes, faults {quality.FaultShare:P1}";
+                s.note = quality.meshes == 0 ? "the pipeline made no UV2 mesh" : $"{quality.meshes} meshes, faults {UiNumber.Of(quality.FaultShare, "P1")}";
                 if (quality.meshes == 0) s.status = SmokeStatus.Failed;
             }
 

@@ -60,7 +60,7 @@ namespace SashaRX.MeshLab
             }
             catch (Exception error)
             {
-                TryWrite(output, "{\"error\":" + Quote(error.ToString()) + "}");
+                TryWrite(output, "{\"error\":" + ReportJson.Quote(error.ToString()) + "}");
                 EditorApplication.Exit(1);
             }
         }
@@ -107,8 +107,6 @@ namespace SashaRX.MeshLab
             WholeFile.WriteAllText(path, text);
         }
 
-        internal static string Quote(string text) => "\"" + (text ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n").Replace("\r", "") + "\"";
-
         static string Num(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
 
         // One bench, advanced from the editor update: whole, steps, cancel, steps again.
@@ -145,9 +143,9 @@ namespace SashaRX.MeshLab
             {
                 dataBefore = NavMeshDataCount();
                 navMeshBefore = ProbeNavMeshCapture.Triangulate().TriangleCount;
-                json.Append("\"unity\":").Append(Quote(Application.unityVersion));
+                json.Append("\"unity\":").Append(ReportJson.Quote(Application.unityVersion));
                 json.Append(",\"scenes\":[").Append(string.Join(",", Enumerable.Range(0, UnityEngine.SceneManagement.SceneManager.sceneCount)
-                    .Select(i => Quote(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).path)))).Append("]");
+                    .Select(i => ReportJson.Quote(UnityEngine.SceneManagement.SceneManager.GetSceneAt(i).path)))).Append("]");
                 json.Append(",\"settings\":").Append(JsonUtility.ToJson(settings));
                 Whole();
                 Updates(Step, true);
@@ -163,7 +161,7 @@ namespace SashaRX.MeshLab
                 whole = once.Walking;
                 if (whole == null) failed = "The read in one call gave no walking: " + once.Error;
                 json.Append(",\"whole\":{\"totalMs\":").Append(Num(ms)).Append(",\"longestHoldMs\":").Append(Num(ms))
-                    .Append(",\"error\":").Append(Quote(once.Error)).Append(",\"triangles\":").Append(whole == null ? 0 : whole.indices.Length / 3)
+                    .Append(",\"error\":").Append(ReportJson.Quote(once.Error)).Append(",\"triangles\":").Append(whole == null ? 0 : whole.indices.Length / 3)
                     .Append(",\"parts\":").Append(Parts(once.Timings)).Append("}");
                 UvtLog.Info("[Visibility bench] Before (one call): " + once.Timings.Report("whole"));
             }
@@ -224,7 +222,7 @@ namespace SashaRX.MeshLab
                         case 3:
                             if (!over) break;
                             double answered = now - cancelAt;
-                            json.Append(",\"cancel\":{\"atMs\":").Append(Num(cancelAt)).Append(",\"doing\":").Append(Quote(read.Doing))
+                            json.Append(",\"cancel\":{\"atMs\":").Append(Num(cancelAt)).Append(",\"doing\":").Append(ReportJson.Quote(read.Doing))
                                 .Append(",\"answeredMs\":").Append(Num(answered)).Append(",\"walkingGiven\":").Append(read.Walking != null ? "true" : "false")
                                 .Append(",\"buildsAlive\":").Append(ProbeNavMeshBuild.Alive)
                                 .Append(",\"navMeshDataLeft\":").Append(NavMeshDataCount() - dataBefore)
@@ -242,7 +240,7 @@ namespace SashaRX.MeshLab
                 }
                 catch (Exception error)
                 {
-                    json.Append(",\"error\":").Append(Quote(error.ToString()));
+                    json.Append(",\"error\":").Append(ReportJson.Quote(error.ToString()));
                     Finish(1);
                 }
             }
@@ -253,7 +251,7 @@ namespace SashaRX.MeshLab
                 var t = read.Timings;
                 var gaps = frames.ToList();
                 json.Append(",\"").Append(key).Append("\":{\"totalMs\":").Append(Num(clock.Elapsed.TotalMilliseconds))
-                    .Append(",\"error\":").Append(Quote(read.Error))
+                    .Append(",\"error\":").Append(ReportJson.Quote(read.Error))
                     .Append(",\"mainMs\":").Append(Num(t.MainTotal)).Append(",\"mainRuns\":").Append(t.Runs.Count)
                     .Append(",\"mainRunP95Ms\":").Append(Num(t.P95Run)).Append(",\"mainRunMaxMs\":").Append(Num(t.LongestRun))
                     .Append(",\"editorFrames\":").Append(gaps.Count)
@@ -279,7 +277,7 @@ namespace SashaRX.MeshLab
             {
                 Updates(Step, false);
                 if (job != null && job.IsRunning) job.Cancel();
-                if (failed != null) json.Append(",\"failed\":").Append(Quote(failed));
+                if (failed != null) json.Append(",\"failed\":").Append(ReportJson.Quote(failed));
                 json.Append(",\"buildsAliveAtEnd\":").Append(ProbeNavMeshBuild.Alive)
                     .Append(",\"navMeshDataLeftAtEnd\":").Append(NavMeshDataCount() - dataBefore).Append("}");
                 bool written = TryWrite(output, json.ToString());
@@ -304,7 +302,7 @@ namespace SashaRX.MeshLab
         }
 
         static string Parts(VisibilityReadTimings timings) =>
-            "[" + string.Join(",", timings.Parts.Select(p => "{\"scene\":" + Quote(p.scene) + ",\"part\":" + Quote(p.name) + ",\"wallMs\":" + Num(p.wall)
+            "[" + string.Join(",", timings.Parts.Select(p => "{\"scene\":" + ReportJson.Quote(p.scene) + ",\"part\":" + ReportJson.Quote(p.name) + ",\"wallMs\":" + Num(p.wall)
                 + ",\"mainMs\":" + Num(p.main) + ",\"steps\":" + p.steps + ",\"longestStepMs\":" + Num(p.longest) + ",\"workerMs\":" + Num(p.worker) + "}")) + "]";
 
         // The two walkings' triangles as multisets (exact corners), their notes, and the places a run lays out on each.
