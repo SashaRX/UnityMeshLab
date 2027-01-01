@@ -401,7 +401,7 @@ namespace SashaRX.MeshLab
             source = null;
             edit = MeshEdit.InPlace;
             if (entry == null) return false;
-            source = entry.originalMesh ?? entry.fbxMesh;
+            source = entry.InputMesh;
             if (source == null) return false;
 
             // A scene edit another renderer shows too (the object was duplicated with it on) is

@@ -157,8 +157,7 @@ namespace SashaRX.MeshLab
                 var local = center + Vector3.Scale(size * .5f, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
                 corners[i] = matrix.MultiplyPoint3x4(local);
             }
-            int[][] faces = { new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 } };
-            foreach (var face in faces)
+            foreach (var face in ProbeGeometrySnapshot.BoxFaces)
             {
                 Add(result, corners[face[0]], corners[face[1]], corners[face[2]], mirrored);
                 Add(result, corners[face[0]], corners[face[2]], corners[face[3]], mirrored);

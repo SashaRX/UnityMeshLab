@@ -151,10 +151,10 @@ namespace SashaRX.MeshLab
             => new Vector2((float)(((double)p.x - min.x) / width * r.rasterWidth),
                 (float)(((double)p.y - min.y) / height * r.rasterHeight));
 
-        static bool Contains(Vector2 a, Vector2 b, Vector2 c, Vector2 p)
+        static bool Contains(Vector2 u, Vector2 v, Vector2 w, Vector2 p)
         {
-            double x = Cross(a, b, p), y = Cross(b, c, p), z = Cross(c, a, p);
-            return Cross(a, b, c) != 0 && ((x >= 0 && y >= 0 && z >= 0) || (x <= 0 && y <= 0 && z <= 0));
+            double x = MeshGeometry.DoubledUvArea(u, v, p), y = MeshGeometry.DoubledUvArea(v, w, p), z = MeshGeometry.DoubledUvArea(w, u, p);
+            return MeshGeometry.DoubledUvArea(u, v, w) != 0 && ((x >= 0 && y >= 0 && z >= 0) || (x <= 0 && y <= 0 && z <= 0));
         }
 
         static int EmptyRectangle(byte[] cells, int width, int height)
@@ -337,7 +337,5 @@ namespace SashaRX.MeshLab
             return TransferUvQuality.WorldFrame(positions[a], positions[b], positions[c],
                 part.metricPositions == null ? Matrix4x4.identity : part.metricToWorld);
         }
-        static double Cross(Vector2 origin, Vector2 edge, Vector2 point) => ((double)edge.x - origin.x) * ((double)point.y - origin.y)
-            - ((double)edge.y - origin.y) * ((double)point.x - origin.x);
     }
 }

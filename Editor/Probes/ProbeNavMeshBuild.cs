@@ -49,8 +49,9 @@ namespace SashaRX.MeshLab
         static readonly HashSet<ProbeNavMeshBuild> alive = new HashSet<ProbeNavMeshBuild>();
 
 #if MESHLAB_AI_MODULE
-        // Data of builds that ended well, by KeyOf, the oldest first: taken by the next build of the same key.
-        static readonly List<(string key, string scene, NavMeshData data)> kept = new List<(string key, string scene, NavMeshData data)>();
+        // Data of builds that ended well, by KeyOf, the oldest first: taken by the next build of the same key. With it the
+        // scenes whose colliders are in it: it goes when one of them is closed.
+        static readonly List<(string key, Scene[] scenes, NavMeshData data)> kept = new List<(string key, Scene[] scenes, NavMeshData data)>();
         // How many builds' data is kept at most: a level and its additive scenes, each with its rooms build.
         const int KeptMost = 8;
 #endif
@@ -103,7 +104,7 @@ namespace SashaRX.MeshLab
                 if (build.scene == closed || build.UsesScene(closed)) build.Dispose();
             for (int i = kept.Count - 1; i >= 0; i--)
             {
-                if (kept[i].scene != closed.path) continue;
+                if (Array.IndexOf(kept[i].scenes, closed) < 0) continue;
                 if (kept[i].data != null) UnityEngine.Object.DestroyImmediate(kept[i].data);
                 kept.RemoveAt(i);
             }
@@ -149,9 +150,9 @@ namespace SashaRX.MeshLab
         }
 
         // A build's data, after it ended well, kept for the next build of its key; the oldest go past KeptMost.
-        static void Keep(string key, string scene, NavMeshData data)
+        static void Keep(string key, Scene[] scenes, NavMeshData data)
         {
-            kept.Add((key, scene, data));
+            kept.Add((key, scenes, data));
             while (kept.Count > KeptMost)
             {
                 if (kept[0].data != null) UnityEngine.Object.DestroyImmediate(kept[0].data);
@@ -338,7 +339,7 @@ namespace SashaRX.MeshLab
                 // A build that ended well leaves its data for the next one; one given up or failed may hold half an update.
                 if (data != null)
                 {
-                    if (keep && key != null) Keep(key, scene.path, data);
+                    if (keep && key != null) Keep(key, new List<Scene>(also ?? Array.Empty<Scene>()) { scene }.ToArray(), data);
                     else UnityEngine.Object.DestroyImmediate(data);
                 }
                 keep = false;

@@ -139,20 +139,12 @@ namespace SashaRX.MeshLab
         public bool XatlasBilinear = true;
 
         /// <summary>
-        /// xatlas blockAlign — snap chart placement to 4×4 texel blocks.
-        /// Required for compressed (BC1/DXT) lightmaps to avoid color bleed
-        /// across block boundaries. Costs some packing efficiency (typically
-        /// 3-8%). Default OFF since Unity progressive lightmaps usually run
-        /// uncompressed; flip to ON when shipping BC-compressed lightmaps.
+        /// xatlas blockAlign: charts placed on steps of 4 texels of the packer's own finer grid. For scripts only, and of no
+        /// use to a compressed lightmap: the layout is scaled after the pack, so no chart stands on a block of the texture.
         /// </summary>
         public bool XatlasBlockAlign = false;
 
-        /// <summary>
-        /// Compression block size in texels. xatlas's blockAlign snaps to 4×4
-        /// (BC1/BC3/BC5/BC7/ETC2/DXT*). Set to 5/6/8/10/12 for ASTC variants
-        /// — surfaces the intent but the actual post-pack snap to non-4 grids
-        /// is a follow-up; at 4 behaviour matches xatlas exactly.
-        /// </summary>
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public int XatlasBlockSize = 4;
 
         /// <summary>
@@ -333,6 +325,7 @@ namespace SashaRX.MeshLab
         internal int PreviewCacheVersion;
         [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public bool ShellColorKeyCacheDirty = true;
+        [Obsolete("Nothing in Mesh Lab uses it; it goes in a later version.")]
         public bool PostResetColoring;
 
         // ── Pipeline state ──

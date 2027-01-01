@@ -91,7 +91,6 @@ namespace SashaRX.MeshLab
             public bool remapped;             // true if position remap was used
             public bool replayUsed;           // true if deterministic replay was used
             public bool legacyUsed;           // true if legacy path was used
-            public int unmatchedVerts;        // vertices with zero UV2 after remap
             public int nearestFallbackCount;  // nearest-unused fallback count
             public int nearestAnyReuseCount;  // nearest-ANY reuse fallback count
             public bool stale;                // fingerprint mismatch detected
@@ -579,7 +578,6 @@ namespace SashaRX.MeshLab
             stats.remapped = primary.remapped;
             stats.nearestFallbackCount = primary.nearestFallbackCount;
             stats.nearestAnyReuseCount = primary.nearestAnyReuseCount;
-            stats.unmatchedVerts = primary.unmatchedCount;
             // A partially resolved remap is worse than no remap: it would flatten
             // the untouched tail of the channel to (0,0). RemapUvSetIfNeeded has
             // already logged the reason.
@@ -1505,7 +1503,6 @@ namespace SashaRX.MeshLab
                     UvtLog.Warn($"[UV2 Postprocess] '{meshName}': {remap.nearestAnyReuseCount} {channelLabel} vertices used nearest-ANY fallback (reuse). {severity}");
                 }
             }
-
             remap.unmatchedCount = count - matched;
 
             // Running out of comparison budget leaves the tail of `result` at

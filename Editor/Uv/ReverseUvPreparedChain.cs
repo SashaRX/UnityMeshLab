@@ -204,7 +204,7 @@ namespace SashaRX.MeshLab
             // Rebuild only the failed shell, using native chart parameterization.
             // The original triangle count and corner identities must survive.
             XatlasRepack.AcquireNativeSessionForRequiredWork("Reverse shell parameterization",token);
-            bool created=false;
+            XatlasAtlas atlas=null;
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -215,11 +215,13 @@ namespace SashaRX.MeshLab
                 double nativeScale=1024/Math.Max(span,1e-20);
                 var positions=vertices.SelectMany(p=>new[] {(float)(((double)p.x-origin.x)*nativeScale),
                     (float)(((double)p.y-origin.y)*nativeScale),(float)(((double)p.z-origin.z)*nativeScale)}).ToArray();
-                XatlasNative.xatlasCreate();created=true;
+                atlas=new XatlasAtlas(token);
                 if(XatlasNative.xatlasAddMesh(positions,null,(uint)vertices.Count,indices,(uint)indices.Length)!=0)
                     throw new InvalidOperationException("Connected reverse input shell could not be parameterized.");
                 XatlasNative.xatlasComputeCharts();
                 XatlasNative.xatlasPackCharts(0,(uint)options.padding,0,512,1,0,0,0,0);
+                // A pack a Cancel stopped has no result to check.
+                token.ThrowIfCancellationRequested();
                 int count=XatlasNative.xatlasGetOutputVertexCount(0);
                 if(count<=0 || XatlasNative.xatlasGetOutputIndexCount(0)!=indices.Length)
                     throw new InvalidOperationException("Reverse shell parameterization changed the triangle count.");
@@ -250,7 +252,7 @@ namespace SashaRX.MeshLab
                 if(valid(relaxed)) {trace?.Keep(ReverseUvShellRepairTrace.NativeRelaxed,ShellPieces(corners,relaxed).Length);return relaxed;}
                 throw new InvalidOperationException("Connected reverse shell repair failed its metric/contact audit: "+refusal()+"; no triangle-island fallback was published.");
             }
-            finally {try {if(created) XatlasNative.xatlasDestroy();} finally {XatlasRepack.ReleaseNativeSession();}}
+            finally {try {atlas?.Dispose();} finally {XatlasRepack.ReleaseNativeSession();}}
         }
 
         static uint[] PreparedNativeIndices(Vector3[] corners,out List<Vector3> vertices)

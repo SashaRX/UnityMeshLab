@@ -2445,7 +2445,6 @@ namespace SashaRX.MeshLab
                 if (ActiveTool is UvTransferWorkflow workflow) workflow.AfterSavedUv2Removed();
                 else ActiveTool?.OnRefresh();
                 InvalidateViewportCaches();
-                ctx.PostResetColoring = true;
             }
             UpdateSelectedSidecar();
             Repaint();

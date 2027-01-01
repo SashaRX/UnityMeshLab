@@ -72,7 +72,7 @@ namespace SashaRX.MeshLab
             bool urp = shader == "Universal Render Pipeline/Lit";
             bool standard = shader == "Standard" || shader == "Standard (Specular setup)";
             bool specular = shader == "Standard (Specular setup)" || (urp && Value(material, 1, "_WorkflowMode") == 0);
-            string albedo = Property(material, "_BaseMap", MainTextureProperty, "_BaseColorMap", "_AlbedoMap", "_Albedo");
+            string albedo = Property(material, MaterialMainTexture.BaseColourNames);
             string property = null;
             switch (mode) {
                 case MeshViewport3D.Shading.Albedo:

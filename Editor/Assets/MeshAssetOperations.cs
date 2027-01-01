@@ -1528,7 +1528,7 @@ namespace SashaRX.MeshLab
                 }
                 else
                 {
-                    var outcome = FbxExport.WriteChannelsOutcome(
+                    var outcome = FbxExport.WriteChannels(
                         sourceFbxPath, list, intent, outputFbxPathOverride,
                         isVariantExport || !refreshContext ? null : ctx?.LodGroup);
                     exported = outcome == FbxWriteOutcome.Written;
@@ -1951,7 +1951,7 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static Mesh WorkingMesh(MeshEntry e) => e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh;
+        static Mesh WorkingMesh(MeshEntry e) => e.repackedMesh ?? e.transferredMesh ?? e.InputMesh;
 
         /// <summary>
         /// The entries of one file's save, each a copy with its result as its mesh. The group has decided what is saved: a
@@ -2021,8 +2021,7 @@ namespace SashaRX.MeshLab
                         if (filter.sharedMesh != edit) continue;
                         Undo.RecordObject(filter, SaveFbxTitle);
                         filter.sharedMesh = fresh;
-                        if (PrefabUtility.IsPartOfPrefabInstance(filter))
-                            PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
+                        MeshHygieneUtility.RecordOverride(filter);
                         SceneEditRegistry.Register(filter, fresh, edit);
                     }
                     SceneEditRegistry.Register(entry.meshFilter, fresh, edit);
@@ -2044,7 +2043,8 @@ namespace SashaRX.MeshLab
         {
             var edit = e?.sceneEditMesh;
             intent &= FbxExportIntent.AnyUv | FbxExportIntent.VertexColors | FbxExportIntent.Normals | FbxExportIntent.Tangents;
-            if (edit == null || written == null || written == edit || intent == FbxExportIntent.None) return;
+            // The file's own mesh is no result: its channels would take the edit's unsaved ones away.
+            if (edit == null || written == null || written == edit || written == e.fbxMesh || intent == FbxExportIntent.None) return;
             if (!SameVertices(written, edit))
             {
                 UvtLog.Warn($"[{label}] '{edit.name}': the scene edit keeps its vertex channels; the ones written were made for other vertices (the file has them). Save the FBX document to write the edited faces with them.");

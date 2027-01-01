@@ -124,20 +124,12 @@ namespace SashaRX.MeshLab
         static List<string> Selected()
         {
             var selected = Selection.assetGUIDs.Select(AssetDatabase.GUIDToAssetPath)
-                .Concat(Selection.gameObjects.Where(o => o.scene.IsValid()).Select(o => CommandTargets.ScenePrefix + PathOf(o.transform))).ToList();
+                .Concat(Selection.gameObjects.Where(o => o.scene.IsValid()).Select(o => CommandTargets.ScenePrefix + HierarchyPath.Of(o.transform))).ToList();
             if (selected.Count <= SelectionShown) return selected;
             int more = selected.Count - SelectionShown;
             selected.RemoveRange(SelectionShown, more);
             selected.Add($"and {more} more");
             return selected;
-        }
-
-        internal static string PathOf(Transform node)
-        {
-            var names = new List<string>();
-            for (var t = node; t != null; t = t.parent) names.Add(t.name);
-            names.Reverse();
-            return string.Join("/", names);
         }
 
         // ── guide.read ──

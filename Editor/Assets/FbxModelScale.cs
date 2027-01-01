@@ -621,7 +621,7 @@ namespace SashaRX.MeshLab
                     child.localPosition *= k;
                     child.localScale *= k;
                     // An added prefab instance keeps its values as overrides: recorded, or the reload would bring the old ones back.
-                    if (PrefabUtility.IsPartOfPrefabInstance(child)) PrefabUtility.RecordPrefabInstancePropertyModifications(child);
+                    MeshHygieneUtility.RecordOverride(child);
                     continue;
                 }
                 RescaleBelow(child, k, warnings, undo);

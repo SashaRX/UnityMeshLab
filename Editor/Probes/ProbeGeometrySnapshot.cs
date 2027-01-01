@@ -590,7 +590,8 @@ namespace SashaRX.MeshLab
             return result.ToArray();
         }
 
-        private static readonly int[][] BoxFaces =
+        // The corners of each side of a box, a corner's index one bit an axis (x, y, z), wound to look outwards.
+        internal static readonly int[][] BoxFaces =
         {
             new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 },
             new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 },

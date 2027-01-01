@@ -97,7 +97,7 @@ namespace SashaRX.MeshLab
 
         static bool Stands(Pending one)
         {
-            var now = one.Entry.originalMesh ?? one.Entry.fbxMesh;
+            var now = one.Entry.InputMesh;
             if (now != null && now == one.Source && EditorUtility.GetDirtyCount(one.Source) == one.Changes
                 && PreviewMeshSwaps.StillShows(one.Entry, one.Shown)) return true;
             UvtLog.Warn($"[Cleanup] '{one.Copy.name}' was changed while the fix ran and stays as it is now. Run the fix again.");

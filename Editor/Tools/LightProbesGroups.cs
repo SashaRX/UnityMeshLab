@@ -510,10 +510,8 @@ namespace SashaRX.MeshLab
             // Off is the component only: the GameObject may hold other components and children. On also wakes a GameObject left off.
             if (on)
                 gameObject.SetActive(true);
-            if (PrefabUtility.IsPartOfPrefabInstance(gameObject))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(gameObject);
-            if (PrefabUtility.IsPartOfPrefabInstance(group))
-                PrefabUtility.RecordPrefabInstancePropertyModifications(group);
+            MeshHygieneUtility.RecordOverride(gameObject);
+            MeshHygieneUtility.RecordOverride(group);
             groupsStale = true;
             SceneView.RepaintAll();
         }

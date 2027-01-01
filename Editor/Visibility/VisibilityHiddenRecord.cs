@@ -62,7 +62,7 @@ namespace SashaRX.MeshLab
         VisibilityHiddenRecord(string scenePath) { this.scenePath = scenePath ?? ""; }
 
         /// <summary>Records are editor data, not assets: under Library/, one file per scene.</summary>
-        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/VisibilityHidden"));
+        public static string Folder => ProjectFolders.Library("VisibilityHidden");
 
         internal static string PathFor(string folder, string scenePath) => ProbeDraft.PathFor(folder, scenePath);
 

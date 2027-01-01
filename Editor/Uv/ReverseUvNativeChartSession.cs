@@ -14,7 +14,10 @@ namespace SashaRX.MeshLab
         float[] coordinates;
         uint[] indices, materials;
         PreparedInput resident;
-        bool acquired, created, disposed;
+        bool acquired, disposed;
+        // Stopped by a Cancel of the token it was made with, also in the middle of a pack.
+        XatlasAtlas atlas;
+        CancellationToken atlasToken;
         long hits, misses;
 
         internal ReverseUvNativeChartSession(TransferPerformanceProfile performance = null)
@@ -49,7 +52,7 @@ namespace SashaRX.MeshLab
             token.ThrowIfCancellationRequested();
             // FootprintCache owns immutable masks for this operation. Its
             // identity key avoids rebuilding every flat/index/material buffer.
-            if(resident!=null && resident.hulls.Length==hulls.Length
+            if(resident!=null && atlasToken==token && resident.hulls.Length==hulls.Length
                 && Enumerable.Range(0,hulls.Length).All(i=>ReferenceEquals(resident.hulls[i],hulls[i])))
             {++hits;return resident;}
             var input=BuildInput(hulls,token);
@@ -78,12 +81,12 @@ namespace SashaRX.MeshLab
             if (!acquired) throw new InvalidOperationException("Native chart preparation requires its atlas lease.");
             token.ThrowIfCancellationRequested();
             resident=null;
-            if (Equal(coordinates, uv) && Equal(indices, triangles) && Equal(materials, faceMaterials))
+            if (atlasToken == token && Equal(coordinates, uv) && Equal(indices, triangles) && Equal(materials, faceMaterials))
             { ++hits; return 0; }
             ClearAtlas();
             ++misses;
-            XatlasNative.xatlasCreate();
-            created = true;
+            atlas = new XatlasAtlas(token);
+            atlasToken = token;
             int result = XatlasNative.xatlasAddUvMesh(uv, (uint)(uv.Length / 2), triangles,
                 (uint)triangles.Length, faceMaterials, (uint)faceMaterials.Length);
             if (result != 0) return result;
@@ -114,9 +117,9 @@ namespace SashaRX.MeshLab
         void ClearAtlas()
         {
             coordinates = null; indices = null; materials = null; resident=null;
-            if (!created) return;
-            created = false;
-            XatlasNative.xatlasDestroy();
+            var old = atlas;
+            atlas = null;
+            old?.Dispose();
         }
 
         public void Dispose()

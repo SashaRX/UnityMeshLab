@@ -459,7 +459,7 @@ namespace SashaRX.MeshLab
                         ctx.SewCutUvShells, ctx.CorrectSourceTextureAspect, ctx.NormalizeTexelDensity, ctx.ReparameterizeStretchedShells,
                         ctx.StretchThreshold.ToString(c), ctx.ArapIterations, ctx.TargetUvCoverage.ToString(c), ctx.XatlasBruteForce,
                         ctx.XatlasRotateCharts, ctx.XatlasRotateChartsToAxis, ctx.InternalOversample, ctx.XatlasMaxChartSize,
-                        ctx.XatlasBilinear, ctx.XatlasBlockSize, ctx.PostPackDensityCorrection,
+                        ctx.XatlasBilinear, ctx.PostPackDensityCorrection,
                         ctx.XatlasTexelsPerUnit.ToString(c));
                 case 5:
                     return string.Join("|", TransferSettings(), TargetMeshesKey(), StageSettings(4));

@@ -313,6 +313,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Vertex AO: a mesh that many objects show is baked once, so a level that repeats its props bakes many times faster and is no longer refused for vertices counted once per object. The result is the same.
 - Texture AO, Texture Lighting: a bake into many meshes prepares the source once instead of once per mesh, which saves seconds per mesh on a heavy model.
 - Vertex AO on the GPU: a model of many small meshes bakes without waiting for the editor between them.
+- Vertex AO on the GPU: a result the graphics card failed to give back is asked for once more, so one hiccup no longer throws the whole bake away.
+- Reverse UV: Cancel is heard while the charts are found and packed, not only after it.
+- Cleanup: a fix stops, and says so, when an object's mesh component was taken away while it ran.
+- Cleanup: Merge Selected keeps every object's geometry also when one's working mesh is gone; the file's mesh is taken for it.
+- Light Probes: closing one of several open scenes drops the NavMesh kept from it, so the next Calculate does not take a scene that is closed.
 - Vertex Colors: a Lighting fill reads the lightmaps only when a layer uses them.
 - Export Variants: the shadows of a Lighting fill are worked out once for all variants, not again for each.
 - Vertex Colors: the shadows a model casts on itself in a Lighting fill are worked out with the fast ray queries (Embree); a vertex right at the edge of a shadow may come out different.

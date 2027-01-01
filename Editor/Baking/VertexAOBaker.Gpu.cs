@@ -520,11 +520,17 @@ namespace SashaRX.MeshLab
             }
 
             // Unity keeps what a readback brought for one frame, and those of one bake may end frames apart: each is copied
-            // as it comes. One that failed leaves its place empty.
-            void TakeAnswer(int mesh, AsyncGPUReadbackRequest request)
+            // as it comes. One that failed is asked once more, the traced answers still being in its buffer; failed again,
+            // it leaves its place empty.
+            void TakeAnswer(int mesh, AsyncGPUReadbackRequest request, bool again = false)
             {
                 // After a cancel or a stall nobody waits for it.
                 if (phase != Phase.ReadingBack) return;
+                if (request.hasError && !again)
+                {
+                    readbackRequests[mesh] = AsyncGPUReadback.Request(slots[mesh].resultBuf, second => TakeAnswer(mesh, second, true));
+                    return;
+                }
                 unanswered--;
                 if (!request.hasError) answers[mesh] = request.GetData<float>().ToArray();
             }

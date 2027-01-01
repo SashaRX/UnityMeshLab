@@ -105,7 +105,6 @@ namespace SashaRX.MeshLab
         {
             public MeshEntry entry;
             public string meshName;
-            public int vertexCount;
             public bool hasNormals, hasTangents, hasColors;
             public bool[] hasUv; // [8]
         }
@@ -651,13 +650,13 @@ namespace SashaRX.MeshLab
 
             // Null when the mesh is another one by now: the weld finds its vertices itself.
             internal Dictionary<int, int> For(MeshEntry entry)
-                => source != null && (entry.originalMesh ?? entry.fbxMesh) == source && EditorUtility.GetDirtyCount(source) == changes ? map : null;
+                => source != null && entry.InputMesh == source && EditorUtility.GetDirtyCount(source) == changes ? map : null;
         }
 
         static IEnumerator<float> FindWeld(MeshEntry entry, WeldMode mode, float progress, Action<WeldFound> take)
         {
             take(null);
-            var source = entry.originalMesh ?? entry.fbxMesh;
+            var source = entry.InputMesh;
             if (source == null || !source.isReadable) return Enumerable.Empty<float>().GetEnumerator();
             int changes = EditorUtility.GetDirtyCount(source);
             var search = Uv0Analyzer.ReadWeldMap(source, mode);
@@ -761,7 +760,7 @@ namespace SashaRX.MeshLab
 
         static bool KeptFromOptimizer(MeshEntry entry)
         {
-            var mesh = entry.originalMesh ?? entry.fbxMesh;
+            var mesh = entry.InputMesh;
             if (mesh == null) return false;
             string why = MeshAccess.IsDeformed(mesh) ? "is skinned or has blend shapes"
                 : HasSubmesh(mesh, topology => topology != MeshTopology.Triangles && topology != MeshTopology.Quads) ? "has a submesh of lines or points"
@@ -933,7 +932,7 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < LinesShown(SplitKeys, splitCandidates.Count); i++)
             {
                 var sc = splitCandidates[i];
-                if (sc.entry.renderer == null || (sc.entry.originalMesh ?? sc.entry.fbxMesh) == null) continue;
+                if (sc.entry.renderer == null || sc.entry.InputMesh == null) continue;
                 using (var scope = new EditorGUILayout.HorizontalScope())
                 {
                     if (UiList.Pressed(SplitKeys, scope.rect)) splitFocus = i;

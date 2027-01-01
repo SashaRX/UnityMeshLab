@@ -194,7 +194,7 @@ namespace SashaRX.MeshLab
             Add(c.LodGroup ? c.LodGroup.SessionId() : 0); Add(c.SourceLodIndex);
             Add(c.AtlasResolution); Add(c.ShellPaddingPx); Add(c.BorderPaddingPx); Add(c.RepackPerMesh);
             Add(c.RepackResolutionMode); Add(c.LightmapDensity); Add(c.XatlasMaxChartSize); Add(c.XatlasBilinear);
-            Add(c.XatlasBlockAlign); Add(c.XatlasBlockSize); Add(c.XatlasTexelsPerUnit); Add(c.XatlasBruteForce);
+            Add(c.XatlasBlockAlign); Add(c.XatlasTexelsPerUnit); Add(c.XatlasBruteForce);
             Add(c.XatlasRotateCharts); Add(c.XatlasRotateChartsToAxis); Add(c.NormalizeTexelDensity);
             Add(c.CorrectSourceTextureAspect); Add(c.CutNarrowUvJunctions); Add(c.UnfoldMirroredUvShells); Add(c.SewCutUvShells); Add(c.ReparameterizeStretchedShells);
             Add(c.StretchThreshold); Add(c.ArapIterations); Add(c.PostPackDensityCorrection);
@@ -315,23 +315,13 @@ namespace SashaRX.MeshLab
             return node;
         }
 
-        static UvToolContext CopyReversePreparationSettings(UvToolContext ctx) => new UvToolContext {
-            LodGroup=ctx.LodGroup, AtlasResolution=ctx.AtlasResolution,
-            ShellPaddingPx=ctx.ShellPaddingPx, BorderPaddingPx=ctx.BorderPaddingPx,
-            RepackPerMesh=false, // Every LOD must share one atlas coordinate system.
-            RepackResolutionMode=ctx.RepackResolutionMode, LightmapDensity=ctx.LightmapDensity,
-            XatlasMaxChartSize=ctx.XatlasMaxChartSize, XatlasBilinear=ctx.XatlasBilinear,
-            XatlasBlockAlign=ctx.XatlasBlockAlign, XatlasBlockSize=ctx.XatlasBlockSize,
-            XatlasTexelsPerUnit=ctx.XatlasTexelsPerUnit, XatlasBruteForce=ctx.XatlasBruteForce,
-            XatlasRotateCharts=ctx.XatlasRotateCharts, XatlasRotateChartsToAxis=ctx.XatlasRotateChartsToAxis,
-            NormalizeTexelDensity=ctx.NormalizeTexelDensity, CorrectSourceTextureAspect=ctx.CorrectSourceTextureAspect,
-            CutNarrowUvJunctions=ctx.CutNarrowUvJunctions, UnfoldMirroredUvShells=ctx.UnfoldMirroredUvShells, SewCutUvShells=ctx.SewCutUvShells,
-            ReparameterizeStretchedShells=ctx.ReparameterizeStretchedShells,
-            StretchThreshold=ctx.StretchThreshold, ArapIterations=ctx.ArapIterations,
-            PostPackDensityCorrection=ctx.PostPackDensityCorrection,
-            InternalOversample=ctx.InternalOversample, TargetUvCoverage=ctx.TargetUvCoverage,
-            LodsShareLod0Lightmap=ctx.LodsShareLod0Lightmap,
-            PipeSettings=new UvTransferPipeline.PipelineSettings { saveNewMeshAssets=false }
-        };
+        static UvToolContext CopyReversePreparationSettings(UvToolContext ctx)
+        {
+            var copy = new UvToolContext { LodGroup = ctx.LodGroup, LodsShareLod0Lightmap = ctx.LodsShareLod0Lightmap };
+            UvTransferPipelineSettings.Of(ctx).ApplyTo(copy);
+            copy.RepackPerMesh = false; // Every LOD must share one atlas coordinate system.
+            copy.PipeSettings = new UvTransferPipeline.PipelineSettings { saveNewMeshAssets = false };
+            return copy;
+        }
     }
 }

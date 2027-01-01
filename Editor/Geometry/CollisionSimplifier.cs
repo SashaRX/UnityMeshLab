@@ -48,7 +48,7 @@ namespace SashaRX.MeshLab
             internal int sourceTriangles;
             /// <summary>meshoptimizer's own estimate, model units.</summary>
             internal float resultError;
-            internal int shapeEdges, regions;
+            internal int regions;
             /// <summary>Flat regions rebuilt, vertices taken out of them, edges flipped.</summary>
             internal CollisionPlanarRegions.Stats flat;
             /// <summary>The branch each piece took before the simplification.</summary>
@@ -121,7 +121,7 @@ namespace SashaRX.MeshLab
             var result = new Result
             {
                 sourceTriangles = prepared.sourceTriangles, repair = repair.pieces, repairedPositions = welded, repairedIndices = repair.indices,
-                shapeEdges = regions.shapeEdgeCount, regions = regions.regionCount,
+                regions = regions.regionCount,
             };
             if (regions.indices.Length == 0) { result.error = "Mesh has no faces with area"; return result; }
 
