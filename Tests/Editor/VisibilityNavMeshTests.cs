@@ -477,6 +477,30 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void TheKeptDataGoesWithAnySceneThatIsInItAndWithNoOther()
+        {
+            ProbeNavMeshBuild.ForgetKept();
+            var scene = AddScene("KeptMain");
+            var added = AddScene("KeptAdded");
+            var other = AddScene("KeptOther");
+            Floor(scene, Origin);
+            Physics.SyncTransforms();
+            var region = new Bounds(Origin, new Vector3(16f, 20f, 16f));
+            using (var build = new ProbeNavMeshBuild(scene, region, Rules().ForScene(scene), Agent(), null, new[] { added }, inSteps: false))
+            using (var steps = build.Run(null))
+                while (steps.MoveNext())
+                {
+                    // Built in one call.
+                }
+            Assert.AreEqual(1, ProbeNavMeshBuild.Kept);
+
+            UnityEditor.SceneManagement.EditorSceneManager.CloseScene(other, true);
+            Assert.AreEqual(1, ProbeNavMeshBuild.Kept, "The scene closed is not in it.");
+            UnityEditor.SceneManagement.EditorSceneManager.CloseScene(added, true);
+            Assert.AreEqual(0, ProbeNavMeshBuild.Kept, "The colliders of the scene closed are in it.");
+        }
+
+        [Test]
         public void ASecondBuildOfTheSameSceneTakesTheKeptDataAndGivesTheSameFloor()
         {
             ProbeNavMeshBuild.ForgetKept();
