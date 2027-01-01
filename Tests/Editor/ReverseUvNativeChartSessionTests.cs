@@ -81,6 +81,33 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(XatlasRepack.TryAcquireNativeSession());XatlasRepack.ReleaseNativeSession();
         }
 
+        /// <summary>A Cancel while the library works on the kept charts reaches it, and no atlas of a later session is stopped by it.</summary>
+        [TestCase(false)] [TestCase(true)]
+        public void ACancelStopsTheLibraryDuringChartsAndDuringAPack(bool duringCharts)
+        {
+            int creates=0,destroys=0,stops=0;
+            using var cancel=new CancellationTokenSource();
+            var api=new XatlasNative.Api {create=()=>++creates,destroy=()=>++destroys,requestStop=()=>++stops,
+                addUvMesh=(uv,v,indices,i,materials,f)=>0,computeCharts=()=>{if(duringCharts) cancel.Cancel();}};
+            using var binding=XatlasNative.UseForTests(api);
+            var hull=new[] {Vector2.zero,Vector2.right,Vector2.up};
+            using(var session=new ReverseUvNativeChartSession())
+            {
+                session.Acquire(cancel.Token);
+                if(duringCharts) Assert.Throws<OperationCanceledException>(()=>session.Input(new[] {hull},cancel.Token));
+                else
+                {
+                    session.Input(new[] {hull},cancel.Token);
+                    // As in a pack over the charts kept.
+                    cancel.Cancel();
+                }
+                Assert.AreEqual(1,stops);
+                Assert.Throws<OperationCanceledException>(()=>session.Input(new[] {hull},cancel.Token));
+            }
+            Assert.AreEqual(2,creates,"A new atlas takes the stop back.");
+            Assert.AreEqual(1,destroys);
+        }
+
         /// <summary>The editor thread reports a busy session instead of blocking, and never releases another owner's lease.</summary>
         [Test]
         public void BusySessionDoesNotReleaseAnotherOwnersLease()

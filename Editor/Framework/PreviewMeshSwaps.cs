@@ -42,7 +42,8 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal static bool StillShows(MeshEntry entry, Mesh shown)
         {
-            if (entry == null || !entry.meshFilter) return !shown;
+            // A mesh that was shown and is destroyed is no mesh that never was: only the reference tells them apart.
+            if (entry == null || !entry.meshFilter) return ReferenceEquals(shown, null);
             var now = entry.meshFilter.sharedMesh;
             return now == shown || (now && (SavedNowhere(now) || IsOwn(entry, now)));
         }

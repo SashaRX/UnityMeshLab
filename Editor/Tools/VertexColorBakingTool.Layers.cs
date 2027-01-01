@@ -898,7 +898,11 @@ namespace SashaRX.MeshLab
         bool IsLayerTarget(MeshEntry e) => e != null && e.include && e.renderer != null && e.meshFilter != null && LayerSourceMesh(e) != null &&
                                            !MeshNaming.IsCollision(e.renderer.name);
 
-        Mesh LayerSourceMesh(MeshEntry e) => ctx?.Assets?.GetResultMesh(e) ?? e.InputMesh;
+        Mesh LayerSourceMesh(MeshEntry e)
+        {
+            var result = ctx?.Assets?.GetResultMesh(e);
+            return result != null ? result : e.InputMesh;
+        }
 
         // A mesh, its revision, its renderer and where it stands in the model: a move, turn or scale within
         // the model changes the positions the fields read, so the model is read again. A hash of them all.
