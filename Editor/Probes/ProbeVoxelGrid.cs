@@ -119,6 +119,8 @@ namespace SashaRX.MeshLab
     internal static class ProbeVoxelizer
     {
         private const float BoxPadding = 1e-4f;
+        // From so many cells in a triangle's box on, asking its plane per row costs less than the box tests it saves.
+        private const int NarrowedCells = 512;
 
         public static void Rasterize(ProbeVoxelGrid grid, ProbeTriangle[] triangles, IReadOnlyList<ProbeGeometrySource> sources, IReadOnlyList<short> sourceZones, CancellationToken cancel) =>
             ForEachCell(grid, triangles, cancel, (triangle, index) =>
@@ -211,14 +213,71 @@ namespace SashaRX.MeshLab
             int y0 = Math.Max(yFrom, Clamp(CellOf(grid, bounds.min.y, 1) - 1, grid.SizeY)), y1 = Math.Min(yTo, Clamp(CellOf(grid, bounds.max.y, 1) + 1, grid.SizeY));
             int z0 = Clamp(CellOf(grid, bounds.min.z, 2) - 1, grid.SizeZ), z1 = Clamp(CellOf(grid, bounds.max.z, 2) + 1, grid.SizeZ);
             float half = grid.CellSize * .5f + BoxPadding;
+            bool large = (long)(x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) >= NarrowedCells;
+            var plane = large ? new RowPlane(grid, triangle, half) : default;
 
             for (int y = y0; y <= y1; y++)
                 for (int z = z0; z <= z1; z++)
-                    for (int x = x0; x <= x1; x++)
+                {
+                    int from = x0, to = x1;
+                    if (large)
+                        (from, to) = plane.Narrow(grid.LocalCenter(x0, y, z), x0, x1);
+                    for (int x = from; x <= to; x++)
                     {
                         if (TriangleOverlapsBox(grid.LocalCenter(x, y, z), half, triangle.a, triangle.b, triangle.c))
                             visit(triangleIndex, grid.Index(x, y, z));
                     }
+                }
+        }
+
+        // Where a triangle's plane passes a row of cells along x. A large slanted triangle (a roof, a ramp) touches a thin
+        // layer of its bounding box; the cells of a row the plane stays clear of need no box test, which rejects each of them
+        // by its own plane test.
+        private readonly struct RowPlane
+        {
+            // The row's cells are taken this much wider than the box test needs, in cells: more than its rounding can add.
+            private const double Slack = .25;
+
+            private readonly Vector3 _on;
+            private readonly double _x, _y, _z, _reach, _step;
+            private readonly bool _usable;
+
+            public RowPlane(ProbeVoxelGrid grid, in ProbeTriangle triangle, float half)
+            {
+                _on = triangle.a;
+                double ux = (double)triangle.b.x - _on.x, uy = (double)triangle.b.y - _on.y, uz = (double)triangle.b.z - _on.z;
+                double vx = (double)triangle.c.x - _on.x, vy = (double)triangle.c.y - _on.y, vz = (double)triangle.c.z - _on.z;
+                _x = uy * vz - uz * vy;
+                _y = uz * vx - ux * vz;
+                _z = ux * vy - uy * vx;
+                double normal = Math.Abs(_x) + Math.Abs(_y) + Math.Abs(_z);
+                _reach = (half + Slack * grid.CellSize) * normal;
+                _step = _x * grid.CellSize;
+
+                // The box test takes the normal from floats, at each cell anew. On a sliver of a triangle that normal is mostly
+                // rounding and may accept a cell away from the plane: there every cell is asked, as the box test alone would.
+                var bounds = triangle.Bounds;
+                double extent = Largest(bounds.max - bounds.min) + 2.0 * grid.CellSize;
+                double far = Math.Max(Largest(bounds.min), Largest(bounds.max)) + extent;
+                _usable = 1e-5 * extent * extent * extent + 1e-6 * far * normal < Slack * grid.CellSize * normal;
+            }
+
+            // Of the cells first..last those the plane can touch (none: the end before the start); centre is the first one's.
+            public (int from, int to) Narrow(Vector3 centre, int first, int last)
+            {
+                if (!_usable)
+                    return (first, last);
+                double away = _x * ((double)centre.x - _on.x) + _y * ((double)centre.y - _on.y) + _z * ((double)centre.z - _on.z);
+                // The plane runs along the row: all of it or nothing.
+                if (Math.Abs(_step) <= 1e-9 * _reach)
+                    return Math.Abs(away) > _reach ? (first, first - 1) : (first, last);
+                double one = (-_reach - away) / _step, other = (_reach - away) / _step;
+                double from = Math.Max(0.0, Math.Ceiling(Math.Min(one, other)));
+                double to = Math.Min(last - first, Math.Floor(Math.Max(one, other)));
+                return from > to ? (first, first - 1) : (first + (int)from, first + (int)to);
+            }
+
+            private static double Largest(Vector3 v) => Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z)));
         }
 
         private static int CellOf(ProbeVoxelGrid grid, float value, int axis) => Mathf.FloorToInt((value - grid.Origin[axis]) / grid.CellSize);

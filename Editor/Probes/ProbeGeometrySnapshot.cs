@@ -81,6 +81,8 @@ namespace SashaRX.MeshLab
             public int Mesh;
             public Matrix4x4 Matrix;
             public int FirstSource;
+            // The box round its vertices in the world, from the first time it is asked for (WorldBounds).
+            public Bounds? Box;
         }
 
         private readonly List<MeshCopy> _meshes = new List<MeshCopy>();
@@ -93,9 +95,11 @@ namespace SashaRX.MeshLab
         private (string room, ProbeTurnedBox box)[] _areaBoxes;
         // Each box's room, as an index: a room of any shape is given by several boxes, and its copy of a source is one.
         private int[] _areaRooms;
+        private int _areaRoomCount;
         // Per room box, the other rooms' boxes inside it (HoldsInside), found once in AssignAreas.
         private int[][] _innerBoxes;
-        private readonly Dictionary<(int source, int room), int> _areaSources = new Dictionary<(int source, int room), int>();
+        // The rooms' copies of a source (their indices by room, -1: none); a source no room's box takes a part of has no entry.
+        private readonly Dictionary<int, int[]> _areaSources = new Dictionary<int, int[]>();
         // How far a triangle's middle may stand outside a room's box and still be the room's: a floor or a ceiling on its face.
         public const float AreaBoxMargin = .05f;
         // A piece under no room at least this long on some side is a shell piece of a room given by a box (a wall, a floor
@@ -103,7 +107,6 @@ namespace SashaRX.MeshLab
         public const float ShellMinSize = 2.5f;
 
         public IReadOnlyList<ProbeGeometrySource> Sources => _sources;
-        public int InstanceCount => _instances.Count;
         public long TriangleCount => _triangleCount;
 
         public int AddMesh(Vector3[] vertices, int[][] submeshes)
@@ -136,8 +139,8 @@ namespace SashaRX.MeshLab
 
         // Rooms given by boxes, a room by as many as its shape takes (a name given more than once): the geometry under no room
         // that reaches into one is filed under it, triangle by triangle, when the triangles are built; a triangle in two rooms'
-        // boxes (by a wall between them) goes to the room it is deepest in. On the main thread, after the geometry is added: the
-        // sources' copies are made here, so building triangles on a worker changes nothing.
+        // boxes (by a wall between them) goes to the room it is deepest in. After the geometry is added, before the triangles are
+        // built (the sources' copies are made here, so building them changes nothing); plain data, safe on a worker.
         public void AssignAreas(IReadOnlyList<(string room, ProbeTurnedBox box)> rooms)
         {
             _areaSources.Clear();
@@ -156,14 +159,16 @@ namespace SashaRX.MeshLab
                     roomIndex.Add(rooms[i].room, room = roomIndex.Count);
                 _areaRooms[i] = room;
             }
+            _areaRoomCount = roomIndex.Count;
             _innerBoxes = new int[rooms.Count][];
             for (int i = 0; i < rooms.Count; i++)
                 _innerBoxes[i] = Enumerable.Range(0, rooms.Count)
                     .Where(other => _areaRooms[other] != _areaRooms[i] && HoldsInside(_areaBoxes[i].box, _areaBoxes[other].box)).ToArray();
-            foreach (var instance in _instances)
+            for (int i = 0; i < _instances.Count; i++)
             {
+                var instance = _instances[i];
                 var mesh = _meshes[instance.Mesh];
-                var bounds = WorldBounds(mesh.Vertices, instance.Matrix);
+                var bounds = WorldBounds(i);
                 bool shell = Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) >= ShellMinSize;
                 for (int submesh = 0; submesh < mesh.Submeshes.Length; submesh++)
                     CopyForRooms(instance.FirstSource + submesh, bounds, shell);
@@ -178,7 +183,7 @@ namespace SashaRX.MeshLab
         // under StaticProps) has rooms with no architecture, and the calculation of such a room has nothing to stand on. A room
         // found in the geometry is found by its walls, and a named room is given its shell the same way, by what the pieces are:
         // first its own large static pieces (OwnShells), then, for a room still bare, the large static pieces under no room
-        // that make its box (BareRooms). On the main thread, after the geometry is added, before AssignAreas.
+        // that make its box (BareRooms). After the geometry is added, before AssignAreas; plain data, safe on a worker.
 
         // A static opaque piece at least this long on some side is a wall or a slab, not furniture (as ShellMinSize for a room
         // given by a box). The rooms of `rooms` with no architecture of their own get theirs: every such piece filed under the
@@ -190,10 +195,11 @@ namespace SashaRX.MeshLab
             var given = new HashSet<string>();
             if (wanted.Count == 0)
                 return new List<string>();
-            foreach (var instance in _instances)
+            for (int i = 0; i < _instances.Count; i++)
             {
+                var instance = _instances[i];
                 var mesh = _meshes[instance.Mesh];
-                var bounds = WorldBounds(mesh.Vertices, instance.Matrix);
+                var bounds = WorldBounds(i);
                 if (Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) < ShellMinSize)
                     continue;
                 for (int submesh = 0; submesh < mesh.Submeshes.Length; submesh++)
@@ -229,8 +235,9 @@ namespace SashaRX.MeshLab
             if (wanted.Count == 0)
                 return bare;
             var pieces = new List<Bounds>();
-            foreach (var instance in _instances)
+            for (int i = 0; i < _instances.Count; i++)
             {
+                var instance = _instances[i];
                 var mesh = _meshes[instance.Mesh];
                 bool free = true;
                 for (int submesh = 0; submesh < mesh.Submeshes.Length && free; submesh++)
@@ -240,7 +247,7 @@ namespace SashaRX.MeshLab
                 }
                 if (!free)
                     continue;
-                var bounds = WorldBounds(mesh.Vertices, instance.Matrix);
+                var bounds = WorldBounds(i);
                 if (Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z)) >= ShellMinSize)
                     pieces.Add(bounds);
             }
@@ -274,6 +281,13 @@ namespace SashaRX.MeshLab
             return bare;
         }
 
+        // Whether some of the rooms have no architecture of their own: only then is there a shell to look for (OwnShells, BareRooms).
+        public bool AnyWithoutShell(IEnumerable<string> rooms)
+        {
+            var shelled = Shelled();
+            return rooms.Any(room => !shelled.Contains(room));
+        }
+
         private HashSet<string> Shelled() => new HashSet<string>(_sources
             .Where(source => source.kind == ProbeGeometryClass.Architecture && source.area != null).Select(source => source.area));
 
@@ -299,11 +313,28 @@ namespace SashaRX.MeshLab
             for (int box = 0; box < _areaBoxes.Length; box++)
             {
                 int room = _areaRooms[box];
-                if (!_areaBoxes[box].box.Intersects(bounds) || _areaSources.ContainsKey((source, room)))
+                if (!_areaBoxes[box].box.Intersects(bounds))
+                    continue;
+                if (!_areaSources.TryGetValue(source, out var copies))
+                    _areaSources[source] = copies = Enumerable.Repeat(-1, _areaRoomCount).ToArray();
+                if (copies[room] >= 0)
                     continue;
                 _sources.Add(_sources[source].WithArea(_areaBoxes[box].room, shell));
-                _areaSources[(source, room)] = _sources.Count - 1;
+                copies[room] = _sources.Count - 1;
             }
+        }
+
+        // The box round an instance's vertices in the world, worked out once: up to three questions of a room's read ask for it.
+        // Tighter than the renderer's bounds where the object is turned, and the sizes and shares above are held against it.
+        private Bounds WorldBounds(int index)
+        {
+            var instance = _instances[index];
+            if (instance.Box == null)
+            {
+                instance.Box = WorldBounds(_meshes[instance.Mesh].Vertices, instance.Matrix);
+                _instances[index] = instance;
+            }
+            return instance.Box.Value;
         }
 
         private static Bounds WorldBounds(Vector3[] vertices, Matrix4x4 matrix)
@@ -333,10 +364,11 @@ namespace SashaRX.MeshLab
         // (a piece in the middle of a wall), the room whose name comes first, whatever order the rooms were given in. A box that
         // holds the whole of another room's box holding the point too (a closet drawn inside a hall's box) gives way to it: the
         // shared part is the inner room's, however much deeper the point stands in the outer box.
-        private int AreaSource(int source, Vector3 middle, out int filedRoom)
+        // copies: the rooms' copies of the source (_areaSources); null: no room takes a part of it.
+        private int AreaSource(int source, int[] copies, Vector3 middle, out int filedRoom)
         {
             filedRoom = -1;
-            if (_areaBoxes == null)
+            if (copies == null)
                 return source;
             int best = source;
             float bestDepth = float.MinValue;
@@ -344,7 +376,8 @@ namespace SashaRX.MeshLab
             {
                 var bounds = _areaBoxes[box].box;
                 int room = _areaRooms[box];
-                if (!bounds.Contains(middle) || !_areaSources.TryGetValue((source, room), out int copy) || HoldsInner(box, source, middle))
+                int copy = copies[room];
+                if (copy < 0 || !bounds.Contains(middle) || HoldsInner(box, copies, middle))
                     continue;
                 float depth = Depth(bounds, middle);
                 if (depth > bestDepth + DepthTie
@@ -361,11 +394,11 @@ namespace SashaRX.MeshLab
         private const float DepthTie = 1e-4f;
 
         // Whether another room's box holding the point lies inside this box.
-        private bool HoldsInner(int box, int source, Vector3 middle)
+        private bool HoldsInner(int box, int[] copies, Vector3 middle)
         {
             foreach (int other in _innerBoxes[box])
             {
-                if (_areaBoxes[other].box.Contains(middle) && _areaSources.ContainsKey((source, _areaRooms[other])))
+                if (copies[_areaRooms[other]] >= 0 && _areaBoxes[other].box.Contains(middle))
                     return true;
             }
             return false;
@@ -411,9 +444,9 @@ namespace SashaRX.MeshLab
         private const float ShareInset = .5f;
 
         // Whether a piece reaches into another room's boxes than the one it is filed under (-1: none), past the walls.
-        private bool ReachesOtherRoom(int source, int filedRoom, Vector3 a, Vector3 b, Vector3 c)
+        private bool ReachesOtherRoom(int[] copies, int filedRoom, Vector3 a, Vector3 b, Vector3 c)
         {
-            if (_areaBoxes == null)
+            if (copies == null)
                 return false;
             // A piece inside one of its own room's boxes is that room's, whatever other box holds it too. A piece whose middle
             // is in no room (a slab under a U, its middle between the arms) is shared out to every room it reaches.
@@ -424,7 +457,7 @@ namespace SashaRX.MeshLab
                     return false;
             }
             for (int box = 0; box < _areaBoxes.Length; box++)
-                if (_areaRooms[box] != filedRoom && _areaSources.ContainsKey((source, _areaRooms[box])) && Overlaps(box, a, b, c))
+                if (_areaRooms[box] != filedRoom && copies[_areaRooms[box]] >= 0 && Overlaps(box, a, b, c))
                     return true;
             return false;
         }
@@ -445,16 +478,19 @@ namespace SashaRX.MeshLab
 
         // The parts of a large piece in each room's boxes, filed under the rooms (where two boxes overlap, by a wall or where
         // one room's boxes meet, the part is in both).
-        private void AddParts(List<ProbeTriangle> result, int source, Vector3 a, Vector3 b, Vector3 c, Vector3 normal)
+        private void AddParts(List<ProbeTriangle> result, int[] copies, Vector3 a, Vector3 b, Vector3 c, Vector3 normal)
         {
             for (int box = 0; box < _areaBoxes.Length; box++)
             {
+                int copy = copies[_areaRooms[box]];
+                if (copy < 0)
+                    continue;
                 // In the box's own frame, back to the world after the cut.
                 var frame = _areaBoxes[box].box;
                 var half = frame.Extents;
                 Vector3 la = frame.Local(a), lb = frame.Local(b), lc = frame.Local(c);
                 float minY = Mathf.Min(la.y, Mathf.Min(lb.y, lc.y)), maxY = Mathf.Max(la.y, Mathf.Max(lb.y, lc.y));
-                if (maxY < -half.y || minY > half.y || !_areaSources.TryGetValue((source, _areaRooms[box]), out int copy))
+                if (maxY < -half.y || minY > half.y)
                     continue;
                 // Cut to the box up and down too: a piece through two storeys gives each room only its own storey's part.
                 var piece = ClipY(ClipXZ(new List<Vector3> { la, lb, lc }, new Vector4(-half.x, half.x, -half.z, half.z)), -half.y, half.y);
@@ -522,6 +558,7 @@ namespace SashaRX.MeshLab
                 for (int submesh = 0; submesh < mesh.Submeshes.Length; submesh++)
                 {
                     int source = instance.FirstSource + submesh;
+                    _areaSources.TryGetValue(source, out var copies);
                     var indices = mesh.Submeshes[submesh];
                     for (int i = 0; i < indices.Length; i += 3)
                     {
@@ -532,12 +569,12 @@ namespace SashaRX.MeshLab
                         float length = cross.magnitude;
                         if (length < 1e-10f)
                             continue;
-                        int filed = AreaSource(source, (a + b + c) / 3f, out int filedRoom);
+                        int filed = AreaSource(source, copies, (a + b + c) / 3f, out int filedRoom);
                         var normal = cross * (side / length);
-                        if (ReachesOtherRoom(source, filedRoom, a, b, c))
+                        if (ReachesOtherRoom(copies, filedRoom, a, b, c))
                         {
                             result.Add(new ProbeTriangle(a, b, c, normal, source, _sources[source].architecture));
-                            AddParts(result, source, a, b, c, normal);
+                            AddParts(result, copies, a, b, c, normal);
                         }
                         else
                             result.Add(new ProbeTriangle(a, b, c, normal, filed, _sources[filed].architecture));
@@ -546,7 +583,8 @@ namespace SashaRX.MeshLab
             }
             foreach (var (bounds, source) in _boxes)
             {
-                int filed = AreaSource(source, bounds.center, out _);
+                _areaSources.TryGetValue(source, out var copies);
+                int filed = AreaSource(source, copies, bounds.center, out _);
                 AddBoxTriangles(result, bounds, filed, _sources[filed].architecture);
             }
             return result.ToArray();

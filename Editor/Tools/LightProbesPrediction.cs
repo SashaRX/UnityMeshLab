@@ -291,8 +291,10 @@ namespace SashaRX.MeshLab
                 .InSlices("Missing and unneeded: Unity joins the baked probes", () => Tetrahedralize(positions, t => (indices, output) = t))
                 .OnWorker("Missing and unneeded: finding the dark probes", worker =>
                 {
-                    predictionRun.dark = BakedProbeCheck.Run(positions, baked, BakedProbeCheck.Given(indices, output)).ToDictionary(finding => finding.index, finding => finding.kind);
-                    predictionRun.measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, new HashSet<int>(predictionRun.dark.Keys), Lightmapping.Tetrahedralize, sunChannel);
+                    var neighbours = BakedProbeCheck.Neighbours(positions, BakedProbeCheck.Given(indices, output));
+                    predictionRun.dark = BakedProbeCheck.Judge(BakedProbeCheck.Measure(positions, baked, neighbours)).ToDictionary(finding => finding.index, finding => finding.kind);
+                    predictionRun.measuring = new ProbeBakedPrediction.Measuring(positions, baked, occlusion, new HashSet<int>(predictionRun.dark.Keys), Lightmapping.Tetrahedralize,
+                        sunChannel, neighbours);
                 })
                 .InSlices("Missing and unneeded: each probe against the others", () => predictionRun.measuring.Steps())
                 .InSlices("Missing and unneeded: reading the rooms", () => BakedRoomsSteps(read => predictionRun.rooms = read))

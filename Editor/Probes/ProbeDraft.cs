@@ -618,7 +618,7 @@ namespace SashaRX.MeshLab
         public string FilePath => PathFor(Folder, scenePath);
 
         // Drafts are editor data, not assets: under Library/, one file per scene.
-        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeDrafts"));
+        public static string Folder => ProjectFolders.Library("ProbeDrafts");
 
         internal static string PathFor(string folder, string scenePath)
         {

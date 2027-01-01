@@ -907,8 +907,6 @@ namespace SashaRX.MeshLab
         // for, here or in another tab, does not change the ground asked for.
         List<Transform> selectedAtStart = new List<Transform>();
 
-        void StartRun() => StartRun(state.zones);
-
         // The rooms named, those of them in the open scene; the right click of a room calculates it alone.
         void StartRun(IEnumerable<string> asked)
         {

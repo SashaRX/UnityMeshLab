@@ -886,8 +886,9 @@ namespace SashaRX.MeshLab
             {
                 cancel.ThrowIfCancellationRequested();
                 var first = sources[members[0]];
-                var own = members.SelectMany(s => bySource[s]).ToArray();
                 float seat = 0f;
+                // One too low to be large whatever its body (IsLarge) is not measured: a ground plane, a decal.
+                var own = first.groupExtents.y * 2f < settings.FurnitureMinHeight ? Array.Empty<ProbeTriangle>() : members.SelectMany(s => bySource[s]).ToArray();
                 float volume = own.Length == 0 ? 0f : BodyVolume(own, first.groupCenter, first.groupRotation, first.groupExtents, settings, cancel, out seat);
                 foreach (int s in members)
                 {
@@ -895,6 +896,15 @@ namespace SashaRX.MeshLab
                     sources[s].groupSeatCover = seat;
                 }
             }
+        }
+
+        // The cell a body of this size is measured in: coarser where the fine one makes more than about FurnitureVolumeMaxCells.
+        // A side thinner than a cell still takes one: a long fence is not a body of no volume.
+        internal static float BodyCell(Vector3 size, ProbeCandidateSettings settings)
+        {
+            float fine = settings.FurnitureVolumeCell;
+            float volume = Mathf.Max(size.x, fine) * Mathf.Max(size.y, fine) * Mathf.Max(size.z, fine);
+            return Mathf.Max(fine, Mathf.Pow(volume / settings.FurnitureVolumeMaxCells, 1f / 3f));
         }
 
         private static float BodyVolume(ProbeTriangle[] triangles, Vector3 center, Quaternion rotation, Vector3 extents, ProbeCandidateSettings settings, CancellationToken cancel,
@@ -905,7 +915,7 @@ namespace SashaRX.MeshLab
             var local = triangles.Select(triangle => new ProbeTriangle(Local(triangle.a), Local(triangle.b), Local(triangle.c), inverse * triangle.normal,
                 triangle.source, triangle.architecture)).ToArray();
             var size = extents * 2f;
-            float cell = Mathf.Max(settings.FurnitureVolumeCell, Mathf.Pow(size.x * size.y * size.z / settings.FurnitureVolumeMaxCells, 1f / 3f));
+            float cell = BodyCell(size, settings);
             var grid = new ProbeVoxelGrid(new Bounds(Vector3.zero, size + Vector3.one * cell), cell, long.MaxValue);
             var mask = new byte[grid.Count];
             ProbeVoxelizer.RasterizeMask(grid, local, mask, cancel);
@@ -1650,24 +1660,31 @@ namespace SashaRX.MeshLab
         }
 
         // A walkable portal is its Portal cells; a closed one is the architecture-enclosed space of its two zones inside its bounds.
-        private static List<int> PortalCells(ProbeSpaceAnalysis space, ProbeSpacePortal portal, bool closed)
+        internal static List<int> PortalCells(ProbeSpaceAnalysis space, ProbeSpacePortal portal, bool closed)
         {
             var grid = space.Grid;
             var bounds = portal.localBounds;
             bounds.Expand(grid.CellSize * 2f);
+            // Only the cells round the box, in the order of the grid's index.
+            var min = (bounds.min - grid.Origin) / grid.CellSize;
+            var max = (bounds.max - grid.Origin) / grid.CellSize;
+            int fromX = Mathf.Max(0, Mathf.FloorToInt(min.x) - 1), toX = Mathf.Min(grid.SizeX - 1, Mathf.FloorToInt(max.x) + 1);
+            int fromY = Mathf.Max(0, Mathf.FloorToInt(min.y) - 1), toY = Mathf.Min(grid.SizeY - 1, Mathf.FloorToInt(max.y) + 1);
+            int fromZ = Mathf.Max(0, Mathf.FloorToInt(min.z) - 1), toZ = Mathf.Min(grid.SizeZ - 1, Mathf.FloorToInt(max.z) + 1);
             var cells = new List<int>();
-            if (!grid.TryCell(grid.Aligned ? bounds.min : grid.Rotation * bounds.min, out int from))
-                from = 0;
-            for (int index = from; index < grid.Count; index++)
-            {
-                if (closed ? !space.Shell[index] : !space.Has(index, ProbeCellStates.Portal))
-                    continue;
-                if (!bounds.Contains(grid.ToLocal(grid.Center(index))))
-                    continue;
-                int zone = closed ? space.ZoneBelow[index] : space.ReachZone[index];
-                if (zone == portal.zoneA || zone == portal.zoneB)
-                    cells.Add(index);
-            }
+            for (int y = fromY; y <= toY; y++)
+                for (int z = fromZ; z <= toZ; z++)
+                    for (int x = fromX; x <= toX; x++)
+                    {
+                        int index = grid.Index(x, y, z);
+                        if (closed ? !space.Shell[index] : !space.Has(index, ProbeCellStates.Portal))
+                            continue;
+                        if (!bounds.Contains(grid.ToLocal(grid.Center(index))))
+                            continue;
+                        int zone = closed ? space.ZoneBelow[index] : space.ReachZone[index];
+                        if (zone == portal.zoneA || zone == portal.zoneB)
+                            cells.Add(index);
+                    }
             return cells;
         }
 

@@ -6,6 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 ## [Unreleased]
 
 ### Fixed
+- Light Probes: a scene or project edit stops an in-flight calculation before another slice reads live objects; direct disposal keeps workers and the script reload lock until they end, and temporary NavMesh builds release their data when their iterator ends or their scene closes.
 - Remesh & Bake: saved FBX parts keep their own baked materials when import traversal order changes; ambiguous material links stop the save instead of assigning atlases by position.
 - Remesh & Bake: Cancel during source texture readback ends the wait without waiting for the GPU timeout; late callbacks keep responsibility for cleanup.
 - Collision: importing the model again, refreshing it, returning to the tab or toggling Live Preview rereads meshes even when their counts and bounds have not changed; Generate retires the old preview, and a finished preview for an older plan is not shown. Submesh topology, base vertices and index ranges now invalidate the source cache too.
@@ -347,6 +348,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Foliage Normals: a change elsewhere in the scene no longer builds the tab's 3D view of the plant again, and the view stays until its replacement is ready.
 - Foliage Normals: with Use GPU on, the points that have to be asked again on the processor go over all cores but one.
 - Foliage Normals evens out the shape's triangles a little faster: the vertices are relaxed on all cores but one, with the same result.
+- Light Probes: a Calculate with Placement By structure casts fewer rays, since it no longer reads the sun's shadow and the light at the player's places that only the placement by rounds uses; the probes stay the same.
+- Light Probes: the open ground's floors, covers, kinds of places and air are read on every core; the result is the same.
+- Light Probes: the second pass over the rooms of a level joins only the probes round each room instead of the whole level's, the measure of a whole level finds the probes round each place much faster, and openings, small NavMesh pieces and the geometry of found rooms are gone through with less work.
+- Light Probes: large slanted surfaces (a roof, a ramp, a hill) over a room are read into the room's grid faster, with the same result.
+- Light Probes: Calculate does less work in scenes with room areas or with Probe at Centre components, and casts fewer rays while placing; the probes stay the same.
 - Collision: By Planes of Cut into Convex Pieces cuts with code of Mesh Lab's own where CoACD brought two parts under other licences (GNU LGPL, MPL). It works as before; a shape may differ a little.
 - The rays of Baking, Remesh & Bake, Light Probes and Visibility are cast by code of Mesh Lab's own in place of the Intel Embree library, whose licence the Unity Asset Store does not take. The package is some 30 MB smaller. Casting rays takes 1.2 to 2 times as long as with Embree, finding the nearest point less time than before; both stay many times faster than without the library. On macOS, where Embree was missing, they are fast now too.
 
@@ -873,6 +879,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Foliage Normals: with the Lightmap preview on, a change in the scene or the project no longer drops the new normals that are not saved, and the preview's material is no longer listed as the plant's own.
 - Cleanup, False seams: the border between two materials is no longer counted and joined. Unity and the mesh optimizer give each material vertices of its own, so the fix said it had joined them, the mesh kept every vertex and the row found the same meshes again. The log names the vertex count the mesh ends with. LOD Setup, UV2 Transfer and Prepare count false seams the same way.
 - Cleanup, False seams: the fix looks for the vertices to join on a worker and optimizes the mesh in a step of its own, instead of all of it in one step of the main thread.
+- Light Probes: a Calculate of the open ground no longer holds the editor while it reads a large level: the NavMesh or A* graph, the geometry, the colliders and the moving objects are read a little at a time, a NavMesh the level lacks is built in the background, and Cancel answers meanwhile.
+- Light Probes: calculating many rooms no longer holds the editor while each room is read. The scene is read once, in short steps, instead of again for every room and every pass.
+- Light Probes: measuring the probes during a Calculate holds the editor only for Unity's own tetrahedra call; before, every measure of the whole set and the last check of each room ran on the main thread.
+- Light Probes: the second pass over the rooms and putting the rooms together hold the editor less on a large level.
+- Light Probes: measuring Missing and Unneeded holds the editor less: the baked probes are joined once instead of twice, and the search runs in the background.
+- Light Probes: dragging the thresholds of Missing and Unneeded stutters less on a level with many probes.
+- Light Probes: the ground of a mirrored building or kit piece (a negative scale) is found as ground, so the open space and the rooms found from the geometry no longer miss it.
+- Light Probes: with Glass blocks light off, a result of the open ground alone no longer says that a probe behind glass stands behind a wall.
+- Light Probes: a link through the wall two rooms share is counted once in the number of links through walls.
+- Light Probes: the time by stage in a result's notes stands at the stage that took it.
+- Light Probes: Calculate no longer holds the editor at the start of each room's layout while the places of the player are worked out, nor while it reads the objects lit by the probes.
+- Light Probes: the editor no longer stands still while the thinning of a room predicts the probes it may take out, and Cancel answers between them; the large checks of a room go on beside the editor.
+- Light Probes: a ground plane or a long fence filed among a room's furniture is no longer measured in cells of 5 cm, which could take a very long time and a lot of memory.
+- Light Probes: a result of several rooms no longer keeps the tetrahedra of every room's last check in memory.
+- Light Probes: a room with fewer than four probes says so once, and only when it ends with that few; the number of rounds in a report was one short.
+- Light Probes: Export Light Debug no longer holds the editor while it reads the scene's geometry, and Cancel stops it there.
+- Light Probes: in a room turned to the world's axes, the report and the debug view name the place where a probe was found, not a place turned away from it.
+- Light Probes: the numbers in the notes, the probes' reasons and checks, the saved report, the debug lines and the inspector's lines about a point are written the same on every computer, "0.35" and "2,480", also on a system with a decimal comma.
+- Light Probes: refining the draft from the bake no longer holds the editor while a large mesh collider is read.
+- Light Probes: Cancel during the check of one large room ends the calculation once the check has stopped, not while it still runs.
+- Light Probes: a room's second pass keeps every probe around it that Unity may join to its own, also where four probes stand at one height on one circle.
+
 - Export New FBX over a file made before: the new file no longer shows the old one's lightmap UVs from the sidecar beside it when its own are those of the source.
 
 ### Added

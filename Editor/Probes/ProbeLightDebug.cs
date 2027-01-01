@@ -200,9 +200,18 @@ namespace SashaRX.MeshLab
                 var probesBox = new Bounds(positions[0], Vector3.zero);
                 foreach (var at in positions)
                     probesBox.Encapsulate(at);
-                float rayLength = RayLength, sunLength = SunLength;
-                var (snapshot, region) = CaptureReach(scene, rules, probesBox, toSun, ref rayLength, ref sunLength);
-                var index = new ProbeGeometryIndex(snapshot.BuildTriangles(CancellationToken.None), CancellationToken.None);
+                float rayLength = 0f, sunLength = 0f;
+                var region = default(Bounds);
+                ProbeGeometrySnapshot snapshot = null;
+                using (var capture = CaptureReach(scene, rules, probesBox, toSun, read => (snapshot, region, rayLength, sunLength) = read))
+                    while (capture.MoveNext())
+                        yield return .15f;
+                stepped?.Invoke("the rays' index");
+                yield return .17f;
+                ProbeGeometryIndex index = null;
+                using (var wait = UiJob.Wait("The rays' index", token => new ProbeGeometryIndex(snapshot.BuildTriangles(token), token), built => index = built, .17f))
+                    while (wait.MoveNext())
+                        yield return wait.Current;
                 var sources = snapshot.Sources;
                 // What the bake sees: a moving object (no Contribute GI) and glass are not in its way; the sun's and the lamps'
                 // light also passes what casts no shadows.
@@ -258,12 +267,7 @@ namespace SashaRX.MeshLab
                             best = i;
                     return best;
                 }
-                var directions = new Vector3[Rays];
-                for (int i = 0; i < Rays; i++)
-                {
-                    float y = 1f - (i + .5f) * 2f / Rays, radius = Mathf.Sqrt(1f - y * y), phi = i * Mathf.PI * (3f - Mathf.Sqrt(5f));
-                    directions[i] = new Vector3(Mathf.Cos(phi) * radius, y, Mathf.Sin(phi) * radius);
-                }
+                var directions = MeshGeometry.SphereDirections(Rays);
 
                 var rows = new StringBuilder("x\ty\tz\tl0\tr\tg\tb\tl1\tsky\tsun\talbedo\talbedo_down\talbedo_up\thits\tdistance\t"
                     + "lamps_baked_seen\tlamps_baked_near\tlamps_mixed_seen\tlamps_mixed_near\treflection\tzone\n");
@@ -342,22 +346,51 @@ namespace SashaRX.MeshLab
         }
 
         // The render geometry over the box that holds every ray from the probes, the lengths halved while it is past the
-        // snapshot's limit.
-        private static (ProbeGeometrySnapshot snapshot, Bounds region) CaptureReach(Scene scene, ProbeSceneRules rules, Bounds probes, Vector3 toSun,
-            ref float rayLength, ref float sunLength)
+        // snapshot's limit: to take, with the box and the lengths. In steps, each a slice of a frame.
+        private static IEnumerator<float> CaptureReach(Scene scene, ProbeSceneRules rules, Bounds probes, Vector3 toSun,
+            Action<(ProbeGeometrySnapshot snapshot, Bounds region, float rayLength, float sunLength)> take)
         {
-            while (true)
+            var slice = System.Diagnostics.Stopwatch.StartNew();
+            bool Due() => slice.Elapsed.TotalSeconds >= UiJob.SliceSeconds;
+            ProbeSceneObjects objects = null;
+            using (var walk = ProbeSceneObjects.ReadSteps(scene, Due, read => objects = read))
+                while (walk.MoveNext())
+                {
+                    yield return 0f;
+                    slice.Restart();
+                }
+            float rayLength = RayLength, sunLength = SunLength;
+            ProbeGeometrySnapshot snapshot = null;
+            while (snapshot == null)
             {
                 var region = Reach(probes, toSun, rayLength, sunLength);
-                try
+                using (var capture = ProbeSceneCapture.CaptureSteps(objects, region, rules, 0f, Due, read => snapshot = read))
+                    while (MoreFits(capture, rayLength > MinReach || sunLength > MinReach))
+                    {
+                        yield return 0f;
+                        slice.Restart();
+                    }
+                if (snapshot != null)
                 {
-                    return (ProbeSceneCapture.Capture(scene, region, rules), region);
+                    take((snapshot, region, rayLength, sunLength));
+                    yield break;
                 }
-                catch (ProbeSnapshotTooLargeException) when (rayLength > MinReach || sunLength > MinReach)
-                {
-                    rayLength = Mathf.Max(MinReach, rayLength * .5f);
-                    sunLength = Mathf.Max(MinReach, sunLength * .5f);
-                }
+                rayLength = Mathf.Max(MinReach, rayLength * .5f);
+                sunLength = Mathf.Max(MinReach, sunLength * .5f);
+            }
+        }
+
+        // The next step of a capture; false when it is over, and when its geometry is past the snapshot's limit and may still
+        // be read over less (shorter): nothing was taken then.
+        private static bool MoreFits(IEnumerator<float> capture, bool shorter)
+        {
+            try
+            {
+                return capture.MoveNext();
+            }
+            catch (ProbeSnapshotTooLargeException) when (shorter)
+            {
+                return false;
             }
         }
 

@@ -38,26 +38,44 @@ namespace SashaRX.MeshLab
         // are not Walkable), each with the source Unwalkable: no player walks there, so no walk is let into them.
         public static List<ProbeTriangle> CaptureLevel(Scene scene, out string source, List<ProbeTriangle> unwalkable)
         {
-            if (SceneManager.sceneCount > 1)
-            {
-                var astar = ProbeAstarCapture.Capture(scene, out source, unwalkable);
-                if (astar.Count > 0)
-                    return astar;
-            }
+            var level = new List<ProbeTriangle>();
+            string named = null;
+            ProbeHierarchyWalk.Drain(LevelSteps(scene, level, unwalkable, found => named = found, null));
+            source = level.Count > 0 ? named : null;
+            return level;
+        }
+
+        // The whole of the level's NavMesh, wherever it lies.
+        private static readonly Bounds Everywhere = new Bounds(Vector3.zero, Vector3.one * 1e7f);
+
+        // CaptureLevel in steps, the triangles into level, what they were read from to source: Unity's triangulation is the one
+        // call it is, its triangles are made on a worker, an A* graph is read in the steps of ProbeAstarCapture.Capturing (its
+        // cache on a worker). due says when a step's time is up; null: all in one call, on this thread. The read looks at
+        // cancel itself and ends by it once its worker has seen it.
+        internal static IEnumerator<float> LevelSteps(Scene scene, List<ProbeTriangle> level, List<ProbeTriangle> unwalkable, Action<string> source,
+            Func<bool> due, CancellationToken cancel = default)
+        {
             // Unity's triangulation is of every open scene together and says no triangle's scene: with others open it is not
             // taken (the run builds the walking from this scene's colliders instead).
-            if (SceneManager.sceneCount > 1)
+            if (SceneManager.sceneCount <= 1)
             {
-                source = null;
-                return new List<ProbeTriangle>();
+                var mesh = Triangulate();
+                if (due == null)
+                    level.AddRange(FromTriangulation(mesh, Everywhere));
+                else
+                    using (var made = UiJob.Wait("Reading the level's NavMesh", _ => FromTriangulation(mesh, Everywhere), level.AddRange, .2f))
+                        while (made.MoveNext())
+                            yield return made.Current;
+                cancel.ThrowIfCancellationRequested();
+                if (level.Count > 0)
+                {
+                    source("Unity's baked NavMesh");
+                    yield break;
+                }
             }
-            var unity = Capture(new Bounds(Vector3.zero, Vector3.one * 1e7f));
-            if (unity.Count > 0)
-            {
-                source = SceneManager.sceneCount > 1 ? "Unity's baked NavMesh of the open scenes" : "Unity's baked NavMesh";
-                return unity;
-            }
-            return ProbeAstarCapture.Capture(scene, out source, unwalkable);
+            using (var graph = ProbeAstarCapture.Capturing(scene, ProbeAstarCapture.AstarType(), level, unwalkable, source, due, cancel: cancel))
+                while (graph.MoveNext())
+                    yield return graph.Current;
         }
 
         // The source of a triangle of the NavMesh its author made unwalkable (CaptureLevel's unwalkable).
@@ -118,27 +136,6 @@ namespace SashaRX.MeshLab
                 return build.Built ? Added(build.Before, build.After, region) : new List<ProbeTriangle>();
             }
         }
-
-#if MESHLAB_AI_MODULE
-        // Owns the built data from this point, including if registering or reading it throws. Unity exposes only a global
-        // triangulation, so subtract the prior triangles before KeepGround can mistake another scene's NavMesh for ours.
-        // Both snapshots are synchronous on the main thread; existing data is never removed or registered again.
-        internal static List<ProbeTriangle> CaptureBuiltData(NavMeshData data, Bounds region, Func<Bounds, List<ProbeTriangle>> capture)
-        {
-            NavMeshDataInstance instance = default;
-            try
-            {
-                var existing = capture(region);
-                instance = NavMesh.AddNavMeshData(data);
-                return WithoutExisting(capture(region), existing);
-            }
-            finally
-            {
-                instance.Remove();
-                UnityEngine.Object.DestroyImmediate(data);
-            }
-        }
-#endif
 
         // A multiset difference: two data objects can contain identical triangles, and the built copy must survive. Match
         // exact positions and area (Vector3.Equals, not its approximate ==), independent of vertex indices or winding.
@@ -279,19 +276,20 @@ namespace SashaRX.MeshLab
             var raised = new bool[count];
             if (maxRaise > 0f)
             {
-                var groundTriangles = triangles.Where((_, i) => labels[i] == ground).ToList();
-                float groundTop = groundTriangles.Max(triangle => triangle.Bounds.max.y);
+                var groundBoxes = triangles.Where((_, i) => labels[i] == ground).Select(triangle => triangle.Bounds).ToArray();
+                float groundTop = groundBoxes.Max(bounds => bounds.max.y);
                 for (int piece = 0; piece < count; piece++)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    if (piece == ground)
+                    // A piece its area drops needs no look at its height: most are, thousands of box tops and ledges to a
+                    // ground of tens of thousands of triangles.
+                    if (piece == ground || area[piece] < least)
                         continue;
                     // The ground's highest point under and around the piece: a hillside street rises, a roof stands over it.
                     var around = box[piece];
                     float near = float.NegativeInfinity;
-                    foreach (var triangle in groundTriangles)
+                    foreach (var bounds in groundBoxes)
                     {
-                        var bounds = triangle.Bounds;
                         if (bounds.max.x >= around.min.x - NearGround && bounds.min.x <= around.max.x + NearGround
                             && bounds.max.z >= around.min.z - NearGround && bounds.min.z <= around.max.z + NearGround)
                             near = Mathf.Max(near, bounds.max.y);
@@ -368,7 +366,12 @@ namespace SashaRX.MeshLab
                 astar = found;
                 return true;
             }, due);
-            while (find.MoveNext()) yield return 0f;
+            using (find)
+                while (find.MoveNext())
+                {
+                    yield return 0f;
+                    cancel.ThrowIfCancellationRequested();
+                }
             var data = astar != null ? Member(astar, "data") : null;
             if (data == null)
                 yield break;
@@ -399,7 +402,8 @@ namespace SashaRX.MeshLab
                             using (var both = CancellationTokenSource.CreateLinkedTokenSource(token, cancel))
                                 return Timed(both.Token);
                         }, graphs => read = graphs, 0f);
-                        while (wait.MoveNext()) yield return wait.Current;
+                        using (wait)
+                            while (wait.MoveNext()) yield return wait.Current;
                     }
                     worker?.Invoke(took);
                 }
@@ -434,7 +438,9 @@ namespace SashaRX.MeshLab
                         walking.Add(tiles[t].graph);
                         break;
                     }
-                    if (due != null && due()) yield return 0f;
+                    if (due == null || !due()) continue;
+                    yield return 0f;
+                    cancel.ThrowIfCancellationRequested();
                 }
             }
             int silent = tiles.Select(tile => tile.graph).Distinct().Count(graph => !walking.Contains(graph));
@@ -445,7 +451,9 @@ namespace SashaRX.MeshLab
                 for (int n = 0; n < nodes.Length; n++)
                 {
                     Add(nodes.GetValue(n), result, into);
-                    if (due != null && due()) yield return (t + n / (float)Math.Max(1, nodes.Length)) / tiles.Count;
+                    if (due == null || !due()) continue;
+                    yield return (t + n / (float)Math.Max(1, nodes.Length)) / tiles.Count;
+                    cancel.ThrowIfCancellationRequested();
                 }
             }
             if (silent > 0 && unwalkable != null)

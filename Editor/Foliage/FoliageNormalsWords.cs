@@ -153,9 +153,13 @@ namespace SashaRX.MeshLab
             return $"the save could not be taken back from {string.Join(", ", left)}. {they} the new normals: reimport {them} once the cause is fixed.";
         }
 
-        /// <summary>What a cancelled save left on disk. <paramref name="left"/>: the files that could not be put back.</summary>
-        internal static string SaveCancelled(IReadOnlyCollection<string> left) =>
-            left.Count == 0 ? "The save was cancelled: every file is as it was before." : "The save was cancelled, but " + NotTakenBack(left);
+        /// <summary>What a cancelled save left on disk. <paramref name="left"/>: the files that could not be put back; <paramref name="created"/>: the new ones that could not be deleted.</summary>
+        internal static string SaveCancelled(IReadOnlyCollection<string> left, IReadOnlyCollection<string> created)
+        {
+            if (left.Count > 0) return "The save was cancelled, but " + NotTakenBack(left);
+            if (created.Count == 0) return "The save was cancelled: every file is as it was before.";
+            return $"The save was cancelled, but {string.Join(", ", created)} could not be deleted (the Console says why): delete {(created.Count == 1 ? "it" : "them")} by hand.";
+        }
 
         /// <summary>A save that stopped after a file was imported: its message, and that the result went with it.</summary>
         internal static string ResultDropped(string stopped) => $"{stopped} The result was dropped: press {MakeNormals} again before the next save.";

@@ -19,11 +19,9 @@ namespace SashaRX.MeshLab
 
         // Reports are editor data, not assets: under Library/, one file per scene path, the last one saved (scenes not yet saved
         // share one file; the first line of a report names its scene).
-        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/ProbeReports"));
+        public static string Folder => ProjectFolders.Library("ProbeReports");
 
         public static string PathFor(string folder, string scenePath) => Path.ChangeExtension(ProbeDraft.PathFor(folder, scenePath), ".txt");
-
-        public static string Write(ProbeRunResult result, IEnumerable<string> lines) => Write(Folder, string.IsNullOrEmpty(result.ScenePath) ? "unsaved scene" : result.ScenePath, lines);
 
         // The file a result's report is written to (the project's folder is asked on the main thread): what a job reads
         // before its worker writes the lines there.
@@ -48,14 +46,18 @@ namespace SashaRX.MeshLab
 
         // The lines with the scene's part read before (ReadNear; null: left out). No Unity object in it: safe on a worker,
         // whose sign of life `alive` is (asked at each place whose colliders are looked for through the run's triangles).
+        // The numbers are written the same on every computer: reports are sent and compared.
         public static List<string> LinesWith(ProbeRunResult result, ProbeRunSettings settings, Near near, bool stale = false, Action alive = null)
         {
-            var lines = Lines(result, settings, near, stale, true, alive);
-            // The whole set by the common measure, under the first line (the time and the scene): the numbers a run is compared
-            // with another by come before the thousands of lines of its probes.
-            if (result.Quality != null)
-                lines.InsertRange(1, QualityLines(result.Quality, result.QualityCheck?.Sources));
-            return lines;
+            using (UiNumber.Invariant())
+            {
+                var lines = Lines(result, settings, near, stale, true, alive);
+                // The whole set by the common measure, under the first line (the time and the scene): the numbers a run is compared
+                // with another by come before the thousands of lines of its probes.
+                if (result.Quality != null)
+                    lines.InsertRange(1, QualityLines(result.Quality, result.QualityCheck?.Sources));
+                return lines;
+            }
         }
 
         // How many objects with a problem the whole set's measure lists.

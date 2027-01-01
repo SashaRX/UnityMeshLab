@@ -25,8 +25,6 @@ namespace SashaRX.MeshLab
                 File(index);
         }
 
-        public int Count => _boxes.Count;
-
         private static int Cell(float value) => Mathf.FloorToInt(value / CellSize);
 
         private void File(int index)

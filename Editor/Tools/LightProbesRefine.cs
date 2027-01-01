@@ -246,10 +246,18 @@ namespace SashaRX.MeshLab
             ProbeBakedRefine.Plan plan = null;
             using (var planning = ProbeBakedRefine.MakeSteps(measurement, predictionDarkKinds, of, at, ShownGaps().ToList(), inRoom,
                 place => inCollider(place) || geometry != null && !geometry.IsFree(place, ProbeRun.ClearanceRadius),
-                path.Blocked, place => BakedProbeCheck.RoomAt(place, zoneBoxes).id, null, made => plan = made, path.ExitBlocked))
+                path.Blocked, place => BakedProbeCheck.RoomAt(place, zoneBoxes).id, null, made => plan = made, path.ExitBlockedOnceRead, () => path.Waits))
                 // MakeSteps holds draft indices across yields: validate before it reads one, not only before applying the plan.
                 while (Current() && of.version == planned && planning.MoveNext())
-                    yield return .1f + planning.Current * .8f;
+                {
+                    float share = .1f + planning.Current * .8f;
+                    // A mesh a dark probe stands in is read once, its triangles gone through on a worker.
+                    if (path.Waits)
+                        using (var reading = path.ReadWanted())
+                            while (Current() && of.version == planned && reading.MoveNext())
+                                yield return share;
+                    yield return share;
+                }
             // The window stays live between the slices: a draft edited or a bake's findings dropped meanwhile takes no plan made
             // for what was there.
             if (!Current())

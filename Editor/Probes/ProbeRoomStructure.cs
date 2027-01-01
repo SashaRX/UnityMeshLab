@@ -30,7 +30,7 @@ namespace SashaRX.MeshLab
             SunReach = 40f, SunFetch = 40f,
         };
 
-        public static ProbeAirSettings Air() => new ProbeAirSettings { CellSize = .5f, LayerStep = .25f, Height = 3f, SkyReach = 12f, MinVolume = .5f };
+        public static ProbeAirSettings Air() => new ProbeAirSettings { CellSize = .5f, LayerStep = .25f, Height = 3f, MinVolume = .5f };
 
         // A room's corner probe stands this far from its walls: no further than the places the room's check reads the light
         // at (ProbeLayoutSettings.UseClearance), so the corners' probes hold those places between them, and off the wall by
@@ -90,7 +90,10 @@ namespace SashaRX.MeshLab
             var outcome = ProbeStructurePlacement.Place(air, local, localLight, Structure(settings.FillSpacing), cancel);
             if (!grid.Aligned)
                 foreach (var probe in outcome.Candidates)
+                {
                     probe.position = grid.Rotation * probe.position;
+                    probe.found = grid.Rotation * probe.found;
+                }
             notes?.AddRange(outcome.Notes.Select(note => NotePrefix + note));
 
             // The openings first, as the generator's: the pair across a door between rooms and a window's pair on both its faces

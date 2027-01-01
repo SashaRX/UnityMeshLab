@@ -765,10 +765,11 @@ namespace SashaRX.MeshLab
             else if (error != null) Tell(UiState.Error, FoliageNormalsWords.Failure(error.Message));
             else
             {
-                string cancelled = FoliageNormalsWords.SaveCancelled(save.left);
-                if (save.left.Length > 0) UvtLog.Warn("[Foliage] " + cancelled);
+                string cancelled = FoliageNormalsWords.SaveCancelled(save.left, save.created);
+                bool remains = save.left.Length + save.created.Length > 0;
+                if (remains) UvtLog.Warn("[Foliage] " + cancelled);
                 bool dropped = hadResult && !pipeline.Has(FoliageNormalsPipeline.Stage.Transfer);
-                Tell(save.left.Length > 0 ? UiState.Warning : UiState.Skipped, dropped ? FoliageNormalsWords.ResultDropped(cancelled) : cancelled);
+                Tell(remains ? UiState.Warning : UiState.Skipped, dropped ? FoliageNormalsWords.ResultDropped(cancelled) : cancelled);
             }
             if (dropWhenIdle)
             {

@@ -141,7 +141,7 @@ namespace SashaRX.MeshLab
         internal string Name => SceneObject != null ? SceneObject.name : placeName ?? Path.GetFileNameWithoutExtension(AssetPath);
 
         /// <summary>The asset's path, or the scene object's path in its scene (its name alone when it is gone).</summary>
-        internal string Display => SceneObject != null ? ScenePath(SceneObject.transform) : placeName ?? AssetPath;
+        internal string Display => SceneObject != null ? HierarchyPath.Of(SceneObject.transform) : placeName ?? AssetPath;
 
         /// <summary>
         /// The model the target is made from: a model's own path; a prefab's or a scene object's
@@ -228,14 +228,6 @@ namespace SashaRX.MeshLab
         {
             var root = PrefabUtility.GetNearestPrefabInstanceRoot(sceneObject);
             return root != null ? root : sceneObject;
-        }
-
-        static string ScenePath(Transform node)
-        {
-            var names = new List<string>();
-            for (var t = node; t != null; t = t.parent) names.Add(t.name);
-            names.Reverse();
-            return string.Join('/', names);
         }
     }
 

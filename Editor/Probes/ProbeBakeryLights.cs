@@ -19,25 +19,21 @@ namespace SashaRX.MeshLab
         private static bool IsSourceName(string name) =>
             name == PointType || name == DirectType || name == MeshType || name == SkyType;
 
-        // Whether the scene has an active Bakery source at all: a run reads them room by room only where it has.
-        internal static bool InScene(Scene scene) => Sources(scene).Any();
-
         internal static bool HasSourceBelow(GameObject root) => root.GetComponentsInChildren<MonoBehaviour>(true).Any(IsSource);
 
-        private static IEnumerable<MonoBehaviour> Sources(Scene scene)
-        {
-            foreach (var root in scene.GetRootGameObjects())
-                foreach (var component in root.GetComponentsInChildren<MonoBehaviour>(false))
-                    if (component != null && component.isActiveAndEnabled && IsSource(component))
-                        yield return component;
-        }
+        private static IEnumerable<MonoBehaviour> Sources(Scene scene) =>
+            Active(scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<MonoBehaviour>(false)));
 
-        // All local sources of the opted-in baker, at their real position or emitting mesh's area-weighted centre.
-        internal static List<(Transform owner, ProbeLamp lamp)> Local(Scene scene, Bounds region, ProbeSceneRules rules)
+        private static IEnumerable<MonoBehaviour> Active(IEnumerable<MonoBehaviour> components) =>
+            components.Where(component => component != null && component.isActiveAndEnabled && IsSource(component));
+
+        // All local sources of the opted-in baker, at their real position or emitting mesh's area-weighted centre. known: the
+        // scene's sources read before (ProbeSceneObjects); null: the scene is walked for them.
+        internal static List<(Transform owner, ProbeLamp lamp)> Local(Scene scene, Bounds region, ProbeSceneRules rules, IEnumerable<MonoBehaviour> known = null)
         {
             var lamps = new List<(Transform owner, ProbeLamp lamp)>();
             var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
-            foreach (var component in Sources(scene))
+            foreach (var component in known != null ? Active(known) : Sources(scene))
             {
                 var transform = component.transform;
                 if ((reference != null && transform.IsChildOf(reference)) || rules.IsIgnored(transform))

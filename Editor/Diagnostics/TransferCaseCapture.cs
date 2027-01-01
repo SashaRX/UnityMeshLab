@@ -109,7 +109,7 @@ namespace SashaRX.MeshLab
             Data = new Manifest { createdUtc = DateTime.UtcNow.ToString("O", CultureInfo.InvariantCulture),
                 unityVersion = Application.unityVersion, run = run, packagePath = info?.resolvedPath ?? "" };
             Save();
-            LastManifest = Path.Combine(Folder, "manifest.json");
+            LastManifest = ManifestPath;
         }
 
         internal static TransferCaseCapture Begin(UvToolContext ctx, object workflow, string run)
@@ -238,25 +238,41 @@ namespace SashaRX.MeshLab
             if (failed) Data.status = "capture-failed";
             else if (complete) Data.status = "complete";
             else Data.status = "aborted";
-            try {
-                Save();
-                if (!packageNamed) _ = SaveOncePackageIsKnown();
-            }
-            catch (Exception error) {
-                failed = true; Data.status = "capture-failed"; Data.error = error.ToString();
-                UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] Cannot finish: " + error.Message);
-            }
+            bool whole = false;
+            try { whole = Save() && packageNamed; }
+            catch (Exception error) { CannotFinish(error); whole = true; }
             finally { if (context.DiagnosticCapture == this) context.DiagnosticCapture = null; }
-            var (state, words) = Told(Data);
-            DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, Path.Combine(Folder, "manifest.json"));
+            if (whole) TellResult();
+            else _ = FinishLater();
         }
 
-        async System.Threading.Tasks.Task SaveOncePackageIsKnown()
+        // The package's commit is not known yet, or another program holds the manifest: the capture is said to be there once
+        // its manifest is whole.
+        async System.Threading.Tasks.Task FinishLater()
         {
             await package;
             if (!Directory.Exists(Folder)) return;
-            try { Save(); }
-            catch (Exception error) { UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] The manifest does not name the package's commit: " + error.Message); }
+            try
+            {
+                byte[] bytes = ManifestBytes();
+                await System.Threading.Tasks.Task.Run(() => WholeFile.WriteAllBytes(ManifestPath, bytes));
+            }
+            catch (Exception error) { CannotFinish(error); }
+            TellResult();
+        }
+
+        void CannotFinish(Exception error)
+        {
+            failed = true; Data.status = "capture-failed"; Data.error = error.ToString();
+            UvtLog.Warn(UvtLog.Category.Benchmark, "[TransferCapture] Cannot finish: " + error.Message);
+        }
+
+        // Only of the last capture, the one Replay Last Capture opens: one that ends after a newer one was started tells nothing.
+        void TellResult()
+        {
+            if (LastManifest != ManifestPath) return;
+            var (state, words) = Told(Data);
+            DiagnosticResults.Tell(DiagnosticGroup.Capture, state, words, ManifestPath);
         }
 
         /// <summary>How a capture ended, for the Diagnostics tab.</summary>
@@ -308,7 +324,18 @@ namespace SashaRX.MeshLab
             }
         }
 
-        void Save()
+        string ManifestPath => Path.Combine(Folder, "manifest.json");
+
+        // False when another program holds the manifest: it stays as it was, and the next save writes it. No waiting for that
+        // program here, on the main thread.
+        bool Save()
+        {
+            byte[] bytes = ManifestBytes();
+            try { return WholeFile.Write(ManifestPath, temporary => File.WriteAllBytes(temporary, bytes), giveUp: () => true); }
+            catch (IOException) when (File.Exists(ManifestPath)) { return false; }
+        }
+
+        byte[] ManifestBytes()
         {
             if (!packageNamed && package.IsCompleted) {
                 var known = package.Result;
@@ -332,7 +359,7 @@ namespace SashaRX.MeshLab
                 details = pair.details, trace = null });
             byte[] bytes = System.Text.Encoding.UTF8.GetBytes(JsonUtility.ToJson(compact, true));
             if (bytes.LongLength > MaxManifestBytes) throw new InvalidDataException("Transfer manifest exceeds the replay size limit.");
-            WholeFile.WriteAllBytes(Path.Combine(Folder, "manifest.json"), bytes);
+            return bytes;
         }
 
         void StorePairDetails(Pair pair)

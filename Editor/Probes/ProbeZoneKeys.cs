@@ -66,6 +66,9 @@ namespace SashaRX.MeshLab
 
         private ProbeZoneKeys() { }
 
+        // The rooms the keys were read of; one destroyed since is null among them.
+        public IEnumerable<Transform> Zones => keys.Keys;
+
         public string this[Transform zone] => keys.TryGetValue(zone, out var key) ? key : zone.name;
 
         // Selection needs an exact object from this scene's read, never another room with the same bare name.

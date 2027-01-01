@@ -120,7 +120,7 @@ namespace SashaRX.MeshLab
         // the share of the dark probes looked at.
         private static IEnumerator<float> PlanDarkSteps(ProbeBakedPrediction.Measurement measurement, IReadOnlyDictionary<int, BakedProbeCheck.Darkness> dark,
             Func<int, bool> keep, Func<Vector3, bool> solid, Func<Vector3, Vector3, bool> blocked, Func<Vector3, int> roomAt, Settings settings, List<DarkStep> steps,
-            List<Vector3?> places, int[] draftAt, Func<Vector3, Vector3, bool> exitBlocked)
+            List<Vector3?> places, int[] draftAt, Func<Vector3, Vector3, bool> exitBlocked, Func<bool> waits = null)
         {
             var moves = settings ?? new Settings();
             if (dark == null)
@@ -134,7 +134,15 @@ namespace SashaRX.MeshLab
                 int placeIndex = draftAt == null ? index : draftAt[index];
                 if (placeIndex >= 0 && places[placeIndex].HasValue && (keep == null || !keep(index)))
                 {
-                    var step = PlanOne(measurement, dark, index, placeIndex, places, solid, blocked, roomAt, moves, exitBlocked);
+                    DarkStep step;
+                    bool again;
+                    do
+                    {
+                        step = PlanOne(measurement, dark, index, placeIndex, places, solid, blocked, roomAt, moves, exitBlocked);
+                        again = waits != null && waits();
+                        if (again)
+                            yield return (float)i / indices.Count;
+                    } while (again);
                     if (step != null)
                     {
                         steps.Add(step);
@@ -249,11 +257,13 @@ namespace SashaRX.MeshLab
             return plan;
         }
 
-        // The same in steps for a job's slices: yields its progress and hands the plan to `take` at the end.
+        // The same in steps for a job's slices: yields its progress and hands the plan to `take` at the end. `waits`: whether an
+        // answer of exitBlocked was none yet, since what it needs is still to be read: the caller reads it before the next
+        // step, and the same dark probe is planned again.
         internal static IEnumerator<float> MakeSteps(ProbeBakedPrediction.Measurement measurement, IReadOnlyDictionary<int, BakedProbeCheck.Darkness> dark,
             ProbeDraft draft, int[] draftAt, IEnumerable<ProbeBakedPrediction.Gap> gaps, Func<int, bool> inRoom, Func<Vector3, bool> solid,
             Func<Vector3, Vector3, bool> blocked, Func<Vector3, int> roomAt, Settings settings, Action<Plan> take,
-            Func<Vector3, Vector3, bool> exitBlocked = null)
+            Func<Vector3, Vector3, bool> exitBlocked = null, Func<bool> waits = null)
         {
             bool same = draft.predictionId == measurement.id;
             // A moving object's centre probe stands in its model on purpose (ProbeMovingCentres): dark there by the bake or
@@ -267,7 +277,7 @@ namespace SashaRX.MeshLab
             // A dark probe this measurement already moved has its step behind it, wherever the probe is now.
             var settled = new HashSet<int>(same ? draft.predictionTakenOut : Enumerable.Empty<int>());
             var planning = PlanDarkSteps(measurement, dark, index => Stays(index) || settled.Contains(index), solid, blocked, roomAt, settings, plan.dark,
-                places, draftAt, exitBlocked);
+                places, draftAt, exitBlocked, waits);
             while (planning.MoveNext())
                 yield return planning.Current * .9f;
             // A probe beside a dark one that moves or goes was measured with it in place: it stays for the next bake's measurement.
