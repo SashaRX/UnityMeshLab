@@ -377,6 +377,85 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreEqual(legacy[target.triangles[corner]], output.uv2[output.triangles[corner]]);
         }
 
+        // Keep both geometries: a face crossing the donor seam and a mesh with
+        // an authored edge at that seam exercise different projection decisions.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RecoveryDistinguishesCrossingFacesFromAnAuthoredDonorSeam(bool aligned)
+        {
+            MakeDonorSeamModel(aligned);
+            var before = TransferMeshSnapshot.Capture(target);
+            var report = new ReverseUvTransfer.ForwardRescueReport();
+            var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, new Vector2[target.vertexCount],
+                new int[target.vertexCount], 256, false, Matrix4x4.identity, report: report).GetAwaiter().GetResult();
+            output = result.mesh;
+            CollectionAssert.AreEqual(before, TransferMeshSnapshot.Capture(target));
+            if (!aligned) {
+                Assert.IsNull(output, "Neither whole target face fits inside one donor chart; do not cut it.");
+                Assert.AreEqual(0, report.rescued);
+                return;
+            }
+            Assert.NotNull(output, report.ToString());
+            Assert.AreEqual(4, report.rescued);
+            Assert.Greater(output.vertexCount, target.vertexCount, "Only the UV seam duplicates vertices.");
+            CollectionAssert.AreEqual(target.triangles.Select(i => target.vertices[i]),
+                output.triangles.Select(i => output.vertices[i]));
+            Assert.AreEqual(0, result.quality.overlapPairs + result.quality.degenerateFaces + result.quality.invalidFaces);
+        }
+
+        [Test]
+        public void RecoveryAtAnAuthoredSeamKeepsSkinningAndEveryBlendShapeFrame()
+        {
+            MakeDonorSeamModel(true);
+            target.bindposes = new[] {Matrix4x4.identity, Matrix4x4.Translate(Vector3.right)};
+            target.boneWeights = Enumerable.Range(0, target.vertexCount).Select(i => new BoneWeight {
+                boneIndex0 = i % 2, boneIndex1 = 1 - i % 2, weight0 = .75f, weight1 = .25f}).ToArray();
+            for (int frame = 1; frame <= 2; ++frame) {
+                var delta = Enumerable.Range(0, target.vertexCount).Select(i => new Vector3(i, i + 1, i + 2) * (frame * .01f)).ToArray();
+                target.AddBlendShapeFrame("Bend", frame * 50, delta, delta.Select(v => v * 2).ToArray(), delta.Select(v => v * 3).ToArray());
+            }
+            var before = TransferMeshSnapshot.Capture(target);
+            output = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, new Vector2[target.vertexCount],
+                new int[target.vertexCount], 256, false, Matrix4x4.identity).GetAwaiter().GetResult().mesh;
+            Assert.NotNull(output);
+            Assert.Greater(output.vertexCount, target.vertexCount, "Exercise duplicated seam vertices, not just a one-to-one copy.");
+            CollectionAssert.AreEqual(target.triangles.Select(i => target.vertices[i]), output.triangles.Select(i => output.vertices[i]));
+            CollectionAssert.AreEqual(target.bindposes, output.bindposes);
+            CollectionAssert.AreEqual(target.triangles.Select(i => target.boneWeights[i]), output.triangles.Select(i => output.boneWeights[i]));
+            Assert.AreEqual(1, output.blendShapeCount);
+            Assert.AreEqual("Bend", output.GetBlendShapeName(0));
+            Assert.AreEqual(2, output.GetBlendShapeFrameCount(0));
+            for (int frame = 0; frame < 2; ++frame) {
+                Assert.AreEqual(target.GetBlendShapeFrameWeight(0, frame), output.GetBlendShapeFrameWeight(0, frame));
+                var from = new[] {new Vector3[target.vertexCount], new Vector3[target.vertexCount], new Vector3[target.vertexCount]};
+                var to = new[] {new Vector3[output.vertexCount], new Vector3[output.vertexCount], new Vector3[output.vertexCount]};
+                target.GetBlendShapeFrameVertices(0, frame, from[0], from[1], from[2]);
+                output.GetBlendShapeFrameVertices(0, frame, to[0], to[1], to[2]);
+                for (int channel = 0; channel < 3; ++channel)
+                    CollectionAssert.AreEqual(target.triangles.Select(i => from[channel][i]), output.triangles.Select(i => to[channel][i]));
+            }
+            CollectionAssert.AreEqual(before, TransferMeshSnapshot.Capture(target));
+        }
+
+        void MakeDonorSeamModel(bool aligned)
+        {
+            Object.DestroyImmediate(source); Object.DestroyImmediate(target);
+            var quad = new[] {Vector3.zero, Vector3.right, Vector3.right + Vector3.up, Vector3.up};
+            var uv = new[] {Vector2.zero, Vector2.right, Vector2.one, Vector2.up};
+            source = new Mesh {
+                vertices = quad.Select(p => new Vector3(p.x * .5f, p.y, 0))
+                    .Concat(quad.Select(p => new Vector3(.5f + p.x * .5f, p.y, 0))).ToArray(),
+                triangles = new[] {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7}, uv = uv.Concat(uv).ToArray(),
+                uv2 = uv.Select(p => p * .4f + new Vector2(.05f, .05f))
+                    .Concat(uv.Select(p => p * .4f + new Vector2(.55f, .05f))).ToArray()
+            };
+            var positions = aligned ? new[] {Vector3.zero, new Vector3(.5f, 0, 0), Vector3.right,
+                Vector3.up, new Vector3(.5f, 1, 0), Vector3.right + Vector3.up} : quad;
+            target = new Mesh {vertices = positions, uv = positions.Select(p => new Vector2(p.x, p.y)).ToArray(),
+                triangles = aligned ? new[] {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4} : new[] {0, 1, 2, 0, 2, 3}};
+            target.RecalculateNormals();
+        }
+
         [Test]
         public void CancelledRecoveryDoesNotAllocateWorkingMeshes()
         {

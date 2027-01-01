@@ -536,6 +536,26 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0, current.BoundaryToleranceTexels);
         }
 
+        [Test]
+        public void LegacyCaptureReadsRemovedSeamDiagnosticsAndRetainsProjectionAncestry()
+        {
+            const string json = "{\"index\":3,\"preparedProjection\":true,\"projectionSources\":[0,1,1],"
+                + "\"hasBoundaryTolerance\":true,\"boundaryToleranceTexels\":0,\"trace\":{"
+                + "\"forwardFaces\":[{\"sourceFace\":0,\"piece\":1,\"rejection\":\"old cut\"}],"
+                + "\"forwardSeamRefusal\":\"legacy refusal\"}}";
+            var pair = JsonUtility.FromJson<TransferCaseCapture.Pair>(json);
+            Assert.AreEqual(3, pair.index);
+            Assert.IsTrue(pair.preparedProjection);
+            CollectionAssert.AreEqual(new[] {0, 1, 1}, pair.projectionSources);
+            Assert.AreEqual(0, pair.BoundaryToleranceTexels);
+            Assert.AreEqual("legacy refusal", pair.trace.forwardSeamRefusal);
+            var details = JsonUtility.FromJson<TransferCaseCapture.PairDetails>(
+                "{\"trace\":{\"forwardFaces\":[{\"sourceFace\":0}],\"forwardSeamRefusal\":\"legacy refusal\"},"
+                + "\"projectionSources\":[0,1,1]}");
+            Assert.AreEqual("legacy refusal", details.trace.forwardSeamRefusal);
+            CollectionAssert.AreEqual(pair.projectionSources, details.projectionSources);
+        }
+
         /// <summary>Both metrics reject repeated and collinear corners for every winding and starting vertex.</summary>
         [TestCase(0, true)] [TestCase(1, true)] [TestCase(2, true)]
         [TestCase(3, true)] [TestCase(4, true)] [TestCase(5, true)]
