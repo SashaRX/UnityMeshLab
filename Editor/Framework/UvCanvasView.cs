@@ -310,8 +310,8 @@ namespace SashaRX.MeshLab
         {
             if (!cachedTriangles.ContainsKey(mesh.SessionId()) || !cachedUvs.TryGetValue(ChannelKey(mesh, ctx.PreviewUvChannel), out var uv)) return false;
             if (uv == null) return true;   // nothing is painted of a mesh without the channel
-            if (MeshViewport3D.IsMaterialMode(InspectionShading) ? !cachedUvs.ContainsKey(ChannelKey(mesh, 0))
-                : AttributeFillVisible && !inspectionColors.ContainsKey(InspectionKey(mesh))) return false;
+            if (MeshViewport3D.IsMaterialMode(InspectionShading) && !LayersSkipped ? !cachedUvs.ContainsKey(ChannelKey(mesh, 0))
+                : AttributeFillVisible && !LayersSkipped && !inspectionColors.ContainsKey(InspectionKey(mesh))) return false;
             return !LightmapPlace(ctx, entry, out var place) || DisplayUvsStand(entry, uv, place, out _);
         }
 
@@ -325,6 +325,7 @@ namespace SashaRX.MeshLab
                 var uv = RdUvCached(mesh, ctx.PreviewUvChannel);
                 if (uv == null) continue;
                 DisplayUvs(ctx, entry, uv);
+                if (LayersSkipped) continue;
                 if (MeshViewport3D.IsMaterialMode(InspectionShading)) RdUvCached(mesh, 0);
                 else if (AttributeFillVisible) AttributeColors(mesh);
             }
@@ -441,6 +442,7 @@ namespace SashaRX.MeshLab
         // ════════════════════════════════════════════════════════════
 
         static readonly Color CanvasGround = new Color(.08f, .08f, .08f);
+        static readonly UiStyle skippedStyle = new UiStyle(() => new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleLeft });
         static readonly UiStyle emptyStyle = new UiStyle(() => new GUIStyle(EditorStyles.centeredGreyMiniLabel) { alignment = TextAnchor.MiddleCenter, wordWrap = true });
 
         public void OnGUI(UvToolContext ctx, Action<UvCanvasView, float, float, float> toolOverlay)
@@ -565,6 +567,10 @@ namespace SashaRX.MeshLab
 
             if (SpotMode)
                 DrawShellDebugOverlay(canvasRect);
+            if (LayersSkipped)
+                GUI.Label(new Rect(canvasRect.x + 6, canvasRect.yMax - EditorGUIUtility.singleLineHeight - 4, canvasRect.width - 12, EditorGUIUtility.singleLineHeight),
+                    new GUIContent(SkippedWords, "On so many meshes they cannot be told apart, and drawing them would hold the window on every repaint. Select fewer meshes to see them."),
+                    skippedStyle.Value);
         }
 
         /// <summary>The size of the canvas's target in the display's own pixels: a target of a pixel per point is stretched
@@ -572,8 +578,24 @@ namespace SashaRX.MeshLab
         internal static Vector2Int TargetPixels(Rect canvas, float pixelsPerPoint) => new Vector2Int(
             Mathf.Max(1, Mathf.CeilToInt(canvas.width * pixelsPerPoint)), Mathf.Max(1, Mathf.CeilToInt(canvas.height * pixelsPerPoint)));
 
-        void PaintMeshes(UvToolContext ctx, List<ValueTuple<Mesh, MeshEntry, int>> draws, float cx, float cy, float sz)
+        /// <summary>The most meshes the fill and the borders are drawn on: past it each repaint drew up to two more
+        /// batches for every one of thousands of meshes, too small to be read.</summary>
+        internal const int MaxLayeredMeshes = 500;
+
+        internal static readonly string SkippedWords = $"Fill and borders: not drawn past {MaxLayeredMeshes} meshes";
+
+        /// <summary>The last picture had more meshes than <see cref="MaxLayeredMeshes"/>: only their wire is drawn.</summary>
+        internal bool LayersSkipped { get; private set; }
+
+        bool FillVisible => MeshViewport3D.IsMaterialMode(InspectionShading) || AttributeFillVisible || CurrentPreviewMode == PreviewMode.Shells3D
+            || !FillHidden && ActiveFillModeIndex >= 0 && ActiveFillModeIndex < FillModes.Count;
+
+        /// <summary>Whether a picture of this many meshes leaves out a fill or borders that are switched on.</summary>
+        internal bool SkipsLayers(int meshes) => meshes > MaxLayeredMeshes && (FillVisible || ShowBorder);
+
+        internal void PaintMeshes(UvToolContext ctx, List<ValueTuple<Mesh, MeshEntry, int>> draws, float cx, float cy, float sz)
         {
+            LayersSkipped = SkipsLayers(draws.Count);
             BeginPaint(UiPreviewScheduler.StepSeconds);
             try {
                 foreach (var item in draws)
@@ -591,18 +613,19 @@ namespace SashaRX.MeshLab
             uvs = DisplayUvs(ctx, entry, uvs);
 
             int uN = uvs.Length, fN = tri.Length / 3;
-            bool hasFill = !FillHidden && ActiveFillModeIndex >= 0 && ActiveFillModeIndex < FillModes.Count;
+            if (!LayersSkipped && FillVisible)
+            {
+                if (MeshViewport3D.IsMaterialMode(InspectionShading))
+                    GlMaterialFill(cx, cy, sz, mesh, entry, uvs);
+                else if (AttributeFillVisible)
+                    GlAttributeFill(cx, cy, sz, mesh, uvs, tri);
+                else if (CurrentPreviewMode == PreviewMode.Shells3D)
+                    GlFillSh(ctx, cx, cy, sz, mesh, fN, uN, entry, -1, -1, uvs);
+                else
+                    FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
+            }
 
-            if (MeshViewport3D.IsMaterialMode(InspectionShading))
-                GlMaterialFill(cx, cy, sz, mesh, entry, uvs);
-            else if (AttributeFillVisible)
-                GlAttributeFill(cx, cy, sz, mesh, uvs, tri);
-            else if (CurrentPreviewMode == PreviewMode.Shells3D)
-                GlFillSh(ctx, cx, cy, sz, mesh, fN, uN, entry, -1, -1, uvs);
-            else if (hasFill)
-                FillModes[ActiveFillModeIndex].drawCallback?.Invoke(this, cx, cy, sz, mesh, entry);
-
-            if (ShowBorder) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
+            if (ShowBorder && !LayersSkipped) GlUvBoundary(ctx, cx, cy, sz, mesh, uvs, tri, uN);
             if (ShowWireframe) GlWr(cx,cy,sz, uvs,tri,fN,uN);
         }
 

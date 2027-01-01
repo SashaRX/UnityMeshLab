@@ -33,8 +33,9 @@ counts); a new state builds that batch again and no other. Opacity is a shader v
   read in the editor's updates, and batches not kept yet are built there (`UvPreviewGeometry.Turn`). `RenderUvLayer` and a
   `Gl*` call outside the canvas's own repaint are never put off.
 - What is finished asks for a repaint at once when nothing more is coming, otherwise five times a second at most: every
-  repaint draws every mesh again. A kept mesh still costs up to three draw calls a repaint, and there is no limit on the
-  number of meshes, as there is for the 3D view's layers.
+  repaint draws every mesh again. A kept mesh still costs up to three draw calls a repaint.
+- **Past 500 meshes (`UvCanvasView.MaxLayeredMeshes`) the fill and the borders are not drawn**, only the wire and the
+  island under the pointer, and the canvas says so.
 - The canvas draws into a target of its own with 4x MSAA, or what the device supports.
 - A fill or the wire of one mesh draws at most 500,000 triangles (`UvCanvasView.MAX_TRI`).
 - The fill of a material channel is a mesh too: the layout with the mesh's UV0 and vertex colours, a submesh per slot

@@ -158,6 +158,27 @@ namespace SashaRX.MeshLab.Tests
             canvas.EndPaint();
         }
 
+        [TestCase(0, true)]
+        [TestCase(1, false)]
+        public void FillAndBordersAreLeftOutPastTheMostMeshes(int over, bool drawn)
+        {
+            var entry = Square(out var ctx);
+            var draws = new List<System.ValueTuple<Mesh, MeshEntry, int>>();
+            for (int i = 0; i < UvCanvasView.MaxLayeredMeshes + over; ++i) draws.Add((entry.originalMesh, entry, i));
+            int filled = 0;
+            canvas.ShowWireframe = canvas.ShowBorder = false;
+            canvas.SetFillModes(new List<UvCanvasView.FillModeEntry> {
+                new UvCanvasView.FillModeEntry { name = "Counted", drawCallback = (view, x, y, size, mesh, of) => ++filled } });
+            canvas.PaintMeshes(ctx, draws, 0, 0, 400);
+            Assert.AreEqual(drawn ? draws.Count : 0, filled);
+            Assert.AreEqual(!drawn, canvas.LayersSkipped, "the canvas says what it leaves out");
+
+            canvas.FillHidden = true;
+            Assert.IsFalse(canvas.SkipsLayers(draws.Count), "nothing is missing where both are switched off");
+            canvas.ShowBorder = true;
+            Assert.AreEqual(!drawn, canvas.SkipsLayers(draws.Count));
+        }
+
         [UnityTest]
         public IEnumerator PreparingManyMeshesAsksForAFewRepaints()
         {
