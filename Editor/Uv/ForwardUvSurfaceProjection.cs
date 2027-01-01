@@ -59,29 +59,16 @@ namespace SashaRX.MeshLab
 
         // UV0 matching can be locally isotropic but land on another atlas part.
         // Reuse the donor ambiguity, footprint, winding and affine checks with
-        // stricter orientation. Healthy faces retain their metric bound. Only a
-        // completely clean result may replace the invalid legacy atlas.
-        // A target that keeps its faces (skinned or with blend shapes) rescues only
-        // its defective faces, each clear of every other face, and returns any
-        // rescue with its measure: the caller weighs it against the legacy layout,
+        // stricter orientation. The target keeps its triangles: only its defective
+        // faces are rescued, each clear of every other face, and any rescue is
+        // returned with its measure: the caller weighs it against the legacy layout,
         // whose measure in the same frame it may hand over.
         /// <returns>The recovered mesh with its measured quality, or default.</returns>
-        internal static Task<(Mesh mesh, int[] sources, ForwardUvReference reference, TransferUvQuality quality)> RecoverForwardSurfaceAsync(
+        internal static async Task<(Mesh mesh, int[] sources, ForwardUvReference reference, TransferUvQuality quality)> RecoverForwardSurfaceAsync(
             Mesh source, Mesh target, Vector2[] legacyUv, int[] legacySources, int resolution,
             bool useAsync, Matrix4x4 renderedFrame, CancellationToken token = default,
-            TransferPerformanceProfile performance = null, long comparisonBudget = 20000000, bool keepFaces = false,
+            TransferPerformanceProfile performance = null, long comparisonBudget = 20000000,
             TransferUvQuality legacyQuality = null, ForwardRescueReport report = null)
-            => RecoverForwardSurfaceCoreAsync(source, target, legacyUv, legacySources, resolution, useAsync, renderedFrame, token,
-                performance, comparisonBudget, null, legacyQuality, keepFaces, report);
-
-        // Seam preparation hands over the preparation its passes share (clean
-        // inputs, donor, donor charts, legacy contact audit) and its measure of
-        // the legacy layout. Recovery projects with its own options.
-        static async Task<(Mesh mesh, int[] sources, ForwardUvReference reference, TransferUvQuality quality)> RecoverForwardSurfaceCoreAsync(
-            Mesh source, Mesh target, Vector2[] legacyUv, int[] legacySources, int resolution,
-            bool useAsync, Matrix4x4 renderedFrame, CancellationToken token, TransferPerformanceProfile performance,
-            long comparisonBudget, ForwardSeamShared shared, TransferUvQuality legacyQuality, bool keepFaces = false,
-            ForwardRescueReport report = null)
         {
             (Mesh, int[], ForwardUvReference, TransferUvQuality) Refuse(string reason)
             {
@@ -99,34 +86,34 @@ namespace SashaRX.MeshLab
             var before = legacyQuality ?? TransferUvQuality.Measure(target, legacyUv, Vector2.one, renderedFrame);
             if (!before.overlapScanComplete) return Refuse("the overlap scan of the transferred layout did not finish");
             if (before.overlapPairs == 0 && before.degenerateFaces == 0
-                && !(keepFaces && before.worstAnisotropy > options.maxAnisotropy)) return Refuse("no defective face");
-            using var owned = shared == null ? new ForwardSeamShared() : null;
-            var pass = shared ?? owned;
-            if (!pass.prepared) await pass.Prepare(source, target, resolution, renderedFrame, useAsync, token);
+                && !(before.worstAnisotropy > options.maxAnisotropy)) return Refuse("no defective face");
+            using var pass = new ForwardDonor();
+            await pass.Prepare(source, target, resolution, renderedFrame, useAsync, token);
             if (pass.unusable) return Refuse("the donor has no UV2 face within 4:1");
             var donorShells = pass.sourceFaceShells;
             // A quad is replaced, reverted and sewn whole: with its halves apart it stays no quad.
             var halves = SubmeshTopology.OtherHalves(target);
             int Mate(int f) => halves == null ? -1 : halves[f];
             var projectedFaces = new HashSet<int>();
-            // Without kept faces a healthy face may be replaced too; the report counts defective ones.
+            // Overlapped, collapsed or stretched past the bound; the zero-area triangles
+            // cleanup drops have no projection and are not counted.
             var defectiveFaces = new HashSet<int>();
             int faceCount = indices.Length / 3;
             Vector2[] uv = null;
             int[] cornerSources = null;
             bool ready = await RunForwardCpuWork(cancellation => {
-                var contacts = pass.LegacyContacts(legacyUv, indices, cancellation, performance);
+                var contacts = ForwardDonor.LegacyContacts(legacyUv, indices, cancellation, performance);
                 if (contacts == null) {
                     if (report != null) report.refusal = "the contact audit of the transferred layout exceeded its budget";
                     return false;
                 }
                 var conflicts = new HashSet<int>(contacts.SelectMany(p => new[] {p.Item1, p.Item2}));
-                var projected = pass.ProjectInitialCopy(options, cancellation).projected;
+                var projected = pass.ProjectTarget(options, cancellation);
                 var origins = projected.sourceFaces.Select(f => pass.inputs.levels[1].inputs[0].sourceFaces[f]).ToArray();
-                // This recovery changes only UV seams, never the ordered triangles. A
-                // target keeping its faces may also lack the zero-area triangles that
-                // cleanup removed; they keep their legacy UVs.
-                if (keepFaces ? !Ascending(origins, faceCount) : !origins.SequenceEqual(Enumerable.Range(0, faceCount))) {
+                // This recovery changes only UV seams, never the ordered triangles. The
+                // projection may lack the zero-area triangles that cleanup removed; they
+                // keep their legacy UVs.
+                if (!Ascending(origins, faceCount)) {
                     if (report != null) report.refusal = "the projection does not keep the target's triangles in order";
                     return false;
                 }
@@ -134,27 +121,20 @@ namespace SashaRX.MeshLab
                 for (int p = 0; p < origins.Length; ++p) projectionOf[origins[p]] = p;
                 uv = new Vector2[indices.Length];
                 cornerSources = new int[indices.Length];
-                // Per face: whether its projection may stand, whether it has a defect to be rid of, and whether the
-                // projection is no worse than what a healthy face has.
-                bool[] fits = new bool[faceCount], needed = new bool[faceCount], better = new bool[faceCount];
+                // Per face: whether its projection may stand.
+                var fits = new bool[faceCount];
                 for (int f = 0; f < faceCount; ++f) {
                     cancellation.ThrowIfCancellationRequested();
                     int start = f * 3, p = projectionOf[f];
                     double oldMetric = ForwardAnisotropy(positions[indices[start]], positions[indices[start + 1]],
                         positions[indices[start + 2]], legacyUv[indices[start]], legacyUv[indices[start + 1]], legacyUv[indices[start + 2]], renderedFrame);
-                    // Overlapped, collapsed or stretched past the bound; cleanup's
-                    // zero-area triangles have no projection and are not counted.
                     bool defective = p >= 0 && (conflicts.Contains(f) || oldMetric > options.maxAnisotropy);
                     if (defective) defectiveFaces.Add(f);
                     if (p >= 0 && projected.faces[p].inherited) {
                         double newMetric = ForwardAnisotropy(positions[indices[start]], positions[indices[start + 1]],
                             positions[indices[start + 2]], projected.pixels[p * 3], projected.pixels[p * 3 + 1], projected.pixels[p * 3 + 2], renderedFrame);
-                        // A kept face is replaced only when defective: overlapped,
-                        // collapsed or stretched past the bound.
                         fits[f] = newMetric <= options.maxAnisotropy;
-                        needed[f] = conflicts.Contains(f) || keepFaces && oldMetric > options.maxAnisotropy;
-                        better[f] = !keepFaces && UvTransferTolerance.MetricFits(newMetric, oldMetric);
-                        if (report != null && defective && newMetric > options.maxAnisotropy) ++report.overStretched;
+                        if (report != null && defective && !fits[f]) ++report.overStretched;
                     }
                     else if (report != null && defective) report.Unprojected(projected.faces[p].rejection ?? "not inherited");
                 }
@@ -178,7 +158,7 @@ namespace SashaRX.MeshLab
                 var sewnCorners = new Dictionary<int, int>(); // corner -> rescue it was sewn to
                 var sewnFaces = new HashSet<int>();
                 var sewTried = new HashSet<(int, int)>();
-                while (keepFaces && projectedFaces.Count > 0) {
+                while (projectedFaces.Count > 0) {
                     UvAtlasDiagnostics.Report audit;
                     using (performance?.Accumulated("Forward seam contact audits"))
                         audit = UvAtlasDiagnostics.Measure(new RemeshNative.Geometry {uv = uv, indices = Enumerable.Range(0, uv.Length).ToArray(),
@@ -236,12 +216,13 @@ namespace SashaRX.MeshLab
                 }
                 if (report != null) report.sewn = sewnFaces.Count;
 
-                // A half goes without the other only where it has a defect and the quad cannot go whole.
+                // Only a defective face is replaced, and the other half of its quad with it; a half goes
+                // alone where the quad cannot go whole.
                 bool Replaced(int f) {
+                    if (!fits[f]) return false;
+                    if (defectiveFaces.Contains(f)) return true;
                     int mate = Mate(f);
-                    if (mate < 0 || projectionOf[mate] < 0) return fits[f] && (needed[f] || better[f]);
-                    if (!fits[f] || !fits[mate] || !Meet(System.Math.Min(f, mate))) return fits[f] && needed[f];
-                    return needed[f] || needed[mate] || better[f] && better[mate];
+                    return mate >= 0 && fits[mate] && defectiveFaces.Contains(mate) && Meet(System.Math.Min(f, mate));
                 }
 
                 // Whether the projections of a quad's halves a b c and a c d agree at a and at c.
@@ -255,7 +236,7 @@ namespace SashaRX.MeshLab
                 void Revert(int f, HashSet<int> revert, HashSet<int> settled) {
                     revert.Add(f);
                     int mate = Mate(f);
-                    if (mate >= 0 && !needed[mate] && projectedFaces.Contains(mate)) { revert.Add(mate); settled.Add(mate); }
+                    if (mate >= 0 && !defectiveFaces.Contains(mate) && projectedFaces.Contains(mate)) { revert.Add(mate); settled.Add(mate); }
                 }
 
                 bool Changed(int f) => projectedFaces.Contains(f) || sewnFaces.Contains(f);
@@ -331,9 +312,6 @@ namespace SashaRX.MeshLab
                 var after = await RunForwardCpuWork(cancellation => TransferUvQuality.Measure(rescuedPositions, rescuedTriangles, rescuedUv, Vector2.one,
                     renderedFrame, cancellation), useAsync, token);
                 if (!after.overlapScanComplete) return Refuse("the overlap scan of the rescued layout did not finish");
-                if (!keepFaces && (after.overlapPairs != 0 || after.invalidFaces != 0
-                    || after.degenerateFaces != 0 || after.outOfBoundsVertices != 0
-                    || after.worstAnisotropy > options.maxAnisotropy)) return Refuse("the recovered layout is not clean");
                 var reference = ForwardUvReference.Capture(candidate, indices, legacyUv, legacySources,
                     faces, barycentrics, projectedFaces);
                 var output = candidate;
