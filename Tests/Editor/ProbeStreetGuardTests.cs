@@ -41,6 +41,24 @@ namespace SashaRX.MeshLab.Tests
             return optimizer;
         }
 
+        // The structure's placement has its set judged by the whole's measure: it reads the same places in the same order, and
+        // neither their light nor the points by the rooms.
+        [Test]
+        public void ThePlacesReadAloneAreTheOnesReadWithTheirLight()
+        {
+            var optimizer = Read(3f);
+            var places = optimizer.Places.Select(place => (place.position, place.span, place.corner, place.user)).ToList();
+            Assert.That(places, Is.Not.Empty);
+            Assert.That(optimizer.Places.Any(place => place.sky > 0f), Is.True, "their light is read with them");
+            Assert.That(optimizer.StreetChecks, Is.Not.Empty);
+
+            optimizer.ReadPlaces(placesOnly: true);
+            Assert.That(optimizer.Places.Select(place => (place.position, place.span, place.corner, place.user)), Is.EqualTo(places));
+            Assert.That(optimizer.Places.Any(place => place.sky > 0f || place.sun > 0f), Is.False);
+            Assert.That(optimizer.StreetChecks, Is.Empty);
+            Assert.That(optimizer.RoomChecks, Is.Empty);
+        }
+
         // Within the reach of the wall across the ground, at each of the player's heights over the floor, judged on light from
         // behind a wall alone; the floor under a point is no wall, so the open ground further off has none; reach 0, or no
         // room's probes, none.

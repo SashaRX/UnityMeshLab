@@ -158,7 +158,7 @@ namespace SashaRX.MeshLab
         public int Removed { get; private set; }
         // Probes merged with a neighbour into one between them (the neighbour taken out).
         public int Merged { get; private set; }
-        // Objects lit by the probes (ProbeRun.ProbeUsers): outside the probes at the first measure and at the last, probes added near them.
+        // Objects lit by the probes (ProbeQuality.ObjectReceivers): outside the probes at the first measure and at the last, probes added near them.
         public int UsersOutsideFirst { get; private set; } = -1;
         public int UsersOutside { get; private set; }
         public int UsersAdded { get; private set; }
@@ -197,15 +197,9 @@ namespace SashaRX.MeshLab
                 .Select(point => new Place { position = point.position, zone = point.zone, span = -1, leakOnly = true }).ToList();
             _cancel = cancel;
             var layout = new ProbeLayoutSettings { GlassIsolates = settings.GlassIsolates };
-            _casts = sources == null ? null
-                : new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
-            _barrier = sources == null ? null
-                : new ProbeSourceFilter(source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout));
-            var leaves = new HashSet<string>(roomDoorLeaves ?? Enumerable.Empty<string>());
-            // The same fixed furniture leaves as ProbeLayout.MeasureAt. Opening leaves remain excluded.
-            _roomBarrier = sources == null ? null : new ProbeSourceFilter(source => source >= 0 && source < sources.Count
-                && (ProbeLayout.Separates(sources[source], layout) || (sources[source].kind == ProbeGeometryClass.Furniture
-                    && !sources[source].opens && leaves.Contains(sources[source].group))));
+            _casts = ProbeLayout.ShadowCasters(sources);
+            _barrier = sources == null ? null : ProbeQuality.Barrier(sources, layout);
+            _roomBarrier = sources == null ? null : ProbeQuality.Barrier(sources, layout, roomDoorLeaves);
             _sun = settings.SunDirection.sqrMagnitude > 1e-6f;
             _sunRays = _sun ? ProbeOutdoorSurface.SunRays(settings.SunDirection.normalized, settings.SunAngle) : Array.Empty<Vector3>();
             _skyRays = SkyRays(Mathf.Max(4, settings.SkyRays));
@@ -234,8 +228,11 @@ namespace SashaRX.MeshLab
         }
 
         // The places and their true light: the sun over a body's width (the middle and four points BodyRadius off).
-        public void ReadPlaces()
+        // placesOnly: where the player stands alone, for a set the whole's measure judges (the structure's placement): neither
+        // the light there nor the points by the rooms' openings and walls, which only this check's own measure reads.
+        public void ReadPlaces(bool placesOnly = false)
         {
+            Place Read(Vector3 point, int span) => placesOnly ? new Place { position = point, span = span } : PlaceAt(point, span);
             Places = new List<Place>();
             foreach (var (point, span) in _surface.MeasurePoints(_settings))
             {
@@ -243,13 +240,13 @@ namespace SashaRX.MeshLab
                     _cancel.ThrowIfCancellationRequested();
                 if (_surface.InExcluded(point) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance)))
                     continue;
-                Places.Add(PlaceAt(point, span));
+                Places.Add(Read(point, span));
             }
             foreach (var (point, span) in _surface.CornerPoints)
             {
                 if (_surface.InExcluded(point) || (_geometry != null && !_geometry.IsFree(point, _settings.MinClearance)))
                     continue;
-                var place = PlaceAt(point, span);
+                var place = Read(point, span);
                 place.corner = true;
                 Places.Add(place);
             }
@@ -272,8 +269,8 @@ namespace SashaRX.MeshLab
                 }
                 Places.Add(new Place { position = point, span = -1, user = receiver.name, own = receiver.own, sun = 1f, sunLow = 1f, sunHigh = 1f, sky = 1f });
             }
-            RoomChecks = ReadRoomChecks();
-            StreetChecks = ReadStreetChecks();
+            RoomChecks = placesOnly ? new List<Place>() : ReadRoomChecks();
+            StreetChecks = placesOnly ? new List<Place>() : ReadStreetChecks();
         }
 
         // Over every open floor of the ground within StreetGuardReach of a wall that keeps a room's light in (as the rooms'
@@ -437,7 +434,7 @@ namespace SashaRX.MeshLab
         private IEnumerable<string> MeasureSteps(IReadOnlyCollection<Vector3> probes, string stage, Action<Quality> done, Func<Place, bool> only = null)
         {
             int all = Tetrahedralize(probes, out var indices, out var positions);
-            var work = Task.Run(() => Evaluate(probes.Count, all, indices, positions, only), _cancel);
+            var work = ProbeRun.Worker(() => Evaluate(probes.Count, all, indices, positions, only), _cancel);
             Started?.Invoke(work);
             while (!work.IsCompleted)
                 yield return stage;
@@ -1091,15 +1088,17 @@ namespace SashaRX.MeshLab
             new Vector3(1f, 0f, 1f).normalized, new Vector3(-1f, 0f, 1f).normalized, new Vector3(1f, 0f, -1f).normalized, new Vector3(-1f, 0f, -1f).normalized,
         };
 
-        // ReadPlaces on a worker while the editor runs on: the steps a run yields until the places are read.
         // Told of each worker the optimizer starts, so its owner sees it until it has ended (ProbeRun's Waiting and Leave).
         public Action<Task> Started { get; set; }
 
-        public IEnumerable<string> ReadPlacesSteps()
+        internal const string PlacesStage = "the player's places";
+
+        // ReadPlaces on a worker while the editor runs on: the steps a run yields until the places are read.
+        public IEnumerable<string> ReadPlacesSteps(bool placesOnly = false)
         {
-            const string reading = "measuring the light at the player's places";
+            string reading = placesOnly ? PlacesStage : "measuring the light at the player's places";
             yield return reading;
-            var read = Task.Run(ReadPlaces, _cancel);
+            var read = ProbeRun.Worker(() => ReadPlaces(placesOnly), _cancel);
             Started?.Invoke(read);
             while (!read.IsCompleted)
                 yield return reading;
@@ -1120,7 +1119,7 @@ namespace SashaRX.MeshLab
             // The shell on the worker too (the editor stays alive, the run can be cancelled); the main thread waits.
             if (_settings.Envelope)
             {
-                var shell = Task.Run(() => BuildEnvelope(candidates), _cancel);
+                var shell = ProbeRun.Worker(() => BuildEnvelope(candidates), _cancel);
                 Started?.Invoke(shell);
                 do
                 {
@@ -2332,7 +2331,7 @@ namespace SashaRX.MeshLab
                 yield break;
             yield return ComposeStage;
             var open = Positions(candidates).ToList();
-            var read = Task.Run(() => ReadRoomPoints(open), _cancel);
+            var read = ProbeRun.Worker(() => ReadRoomPoints(open), _cancel);
             Started?.Invoke(read);
             while (!read.IsCompleted)
                 yield return ComposeStage;

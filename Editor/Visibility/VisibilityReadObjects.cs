@@ -15,7 +15,7 @@ namespace SashaRX.MeshLab
     internal sealed class VisibilityDoors
     {
         readonly VisibilitySettings settings;
-        readonly ProbeSceneRules rules = ProbeSceneRules.Project;
+        readonly ProbeCentreObjects centres = new ProbeCentreObjects(ProbeSceneRules.Project);
         readonly Dictionary<Transform, Transform> known = new Dictionary<Transform, Transform>();
 
         internal VisibilityDoors(VisibilitySettings settings) { this.settings = settings; }
@@ -25,7 +25,7 @@ namespace SashaRX.MeshLab
         {
             if (!settings.doorsOpen || transform == null) return null;
             if (known.TryGetValue(transform, out var door)) return door;
-            door = Named(transform.name) || rules.IsCentreObject(transform.gameObject) ? transform : Of(transform.parent);
+            door = Named(transform.name) || centres.IsOne(transform.gameObject) ? transform : Of(transform.parent);
             known[transform] = door;
             return door;
         }

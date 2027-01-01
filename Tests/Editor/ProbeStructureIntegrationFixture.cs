@@ -45,6 +45,8 @@ namespace SashaRX.MeshLab.Tests
         {
             Assert.IsNull(UiJob.Current, "The integration fixture needs an idle editor job scheduler.");
             Assert.IsNull(ProbeRun.Blocked(), "Calculate must be available in EditMode.");
+            // The runs are advanced in a loop here, with no editor frame between the steps for Unity to end a build of its own in.
+            ProbeRun.NavMeshInSteps = false;
             previousScene = SceneManager.GetActiveScene();
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
@@ -260,6 +262,7 @@ namespace SashaRX.MeshLab.Tests
 
         public void Dispose()
         {
+            ProbeRun.NavMeshInSteps = true;
             try
             {
                 if (Tool != null)

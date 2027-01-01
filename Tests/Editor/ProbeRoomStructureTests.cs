@@ -34,6 +34,9 @@ namespace SashaRX.MeshLab.Tests
 
             Assert.IsNotEmpty(own, list);
             Assert.IsTrue(own.Any(candidate => candidate.reason.StartsWith(ProbeRoomStructure.Prefix)), list);
+            // Where a probe was found is told in the world, as the probe is: in a turned room too the check moves one no further than this.
+            foreach (var candidate in own.Where(candidate => candidate.reason.StartsWith(ProbeRoomStructure.Prefix, System.StringComparison.Ordinal)))
+                Assert.Less((candidate.found - candidate.position).magnitude, 1f, $"{candidate.position} was found at {candidate.found}:\n{list}");
             // The openings as the generator puts them: the door's pair and the window's both faces.
             Assert.IsTrue(own.Any(candidate => candidate.purpose == ProbeCandidatePurpose.PortalLow || candidate.purpose == ProbeCandidatePurpose.PortalHigh), list);
             Assert.IsTrue(own.Any(candidate => candidate.purpose == ProbeCandidatePurpose.CornerLow), list);

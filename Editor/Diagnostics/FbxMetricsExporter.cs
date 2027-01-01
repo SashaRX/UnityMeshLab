@@ -246,15 +246,16 @@ namespace SashaRX.MeshLab
         internal static float AvgEdgeLength(Vector3[] vertices, int[] t, Matrix4x4 toWorld)
         {
             if (vertices == null || t == null || t.Length < 3) return 0f;
-            var v = Array.ConvertAll(vertices, toWorld.MultiplyPoint3x4);
+            // The edges are placed, not the points: far from the origin the points' floats run together.
+            double Edge(int from, int to) => toWorld.MultiplyVector(vertices[to] - vertices[from]).magnitude;
             double sum = 0; long n = 0;
             for (int f = 0; f < t.Length; f += 3)
             {
                 int a = t[f], b = t[f + 1], c = t[f + 2];
-                if (a >= v.Length || b >= v.Length || c >= v.Length) continue;
-                sum += Vector3.Distance(v[a], v[b]); n++;
-                sum += Vector3.Distance(v[b], v[c]); n++;
-                sum += Vector3.Distance(v[c], v[a]); n++;
+                if (a >= vertices.Length || b >= vertices.Length || c >= vertices.Length) continue;
+                sum += Edge(a, b); n++;
+                sum += Edge(b, c); n++;
+                sum += Edge(c, a); n++;
             }
             return n > 0 ? (float)(sum / n) : 0f;
         }

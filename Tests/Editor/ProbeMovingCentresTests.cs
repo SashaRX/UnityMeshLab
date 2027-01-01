@@ -24,6 +24,25 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AnOwnerDeletedAfterFilingItsPartIsNotDereferenced()
+        {
+            var first = Marked("Gone_Test", null);
+            Cube("Body", first, new Vector3(0f, 1f, 0f), Vector3.one);
+            var second = Marked("Kept_Test", null);
+            Cube("Body", second, new Vector3(4f, 1f, 0f), Vector3.one);
+            var rules = new ProbeSceneRules { centreComponents = new List<string> { nameof(AudioSource) } };
+            var centres = new List<ProbeMovingCentre>();
+            int filed = 0;
+            using (var steps = ProbeMovingCentres.FindSteps(SceneManager.GetActiveScene(), rules, .35f, null, () => true, centres))
+                while (steps.MoveNext())
+                    if (steps.Current == .8f && ++filed == 2)
+                        Object.DestroyImmediate(first.gameObject);
+            Assert.GreaterOrEqual(filed, 2, "the first owner was filed before the second owner's slice");
+            Assert.IsFalse(centres.Any(centre => centre.name == "Gone_Test"));
+            Assert.IsTrue(centres.Any(centre => centre.name == "Kept_Test"));
+        }
+
+        [Test]
         public void ACentreServesOnlyThePointsOfItsOwnObject()
         {
             var centre = new ProbeMovingCentre { position = Origin, name = "Door_Test", box = new Bounds(Origin, new Vector3(1f, 2f, .1f)) };
@@ -88,6 +107,29 @@ namespace SashaRX.MeshLab.Tests
             rules.centreComponents = new List<string> { typeof(AudioSource).FullName };
             Assert.AreEqual(3, ProbeMovingCentres.Find(SceneManager.GetActiveScene(), rules, .35f).Count(centre => (centre.position - Origin).magnitude < 100f));
             Assert.IsEmpty(ProbeMovingCentres.Find(SceneManager.GetActiveScene(), new ProbeSceneRules(), .35f));
+        }
+
+        // Which object moves, by the names as they are typed in the settings: a built-in component counts as one of the
+        // project's own does, and what lies under such an object is part of it.
+        [Test]
+        public void AnObjectIsPartOfTheMovingOneAboveIt()
+        {
+            var door = Marked("Door_Parts_Test", null);
+            var handle = Cube("Handle", new GameObject("Holder").transform, Vector3.zero, Vector3.one);
+            handle.parent.SetParent(door, false);
+            var loose = Cube("Loose_Parts_Test", null, Vector3.zero, Vector3.one);
+
+            var movers = new ProbeCentreObjects(new ProbeSceneRules { centreComponents = new List<string> { " ", null, " " + nameof(AudioSource) + " " } });
+            Assert.IsTrue(movers.Any);
+            Assert.IsTrue(movers.IsOne(door.gameObject));
+            Assert.IsFalse(movers.IsOne(handle.gameObject));
+            Assert.IsTrue(movers.IsPart(handle));
+            Assert.IsTrue(movers.IsPart(door));
+            Assert.IsFalse(movers.IsPart(loose));
+
+            var none = new ProbeCentreObjects(new ProbeSceneRules { centreComponents = new List<string> { "" } });
+            Assert.IsFalse(none.Any);
+            Assert.IsFalse(none.IsPart(handle));
         }
 
         // Level_Plan's cars: each window a breakable network object of its own (Taz2109_Glass_A..G under one holder, another

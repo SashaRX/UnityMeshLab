@@ -39,12 +39,12 @@ main thread only. Everything else is plain data in and out and runs on a worker.
 | What a scene is made of | `ProbeSceneRules` (the project's names), `ProbeAreaSet` (areas drawn by hand, a file of the project per scene; a copy under Library/ offered back when the project loses it, `ProbeAreasLost.cs`), `ProbeAreaUndo` (their edits as Undo steps), `ProbeSceneStructure` + `ProbeSceneStructureReader` (rooms from the Hierarchy) | readers main |
 | Reading geometry | `ProbeSceneCapture`, `ProbeGeometrySnapshot`, `ProbeColliderCapture`, `ProbeMeshReader`, `ProbeHierarchyWalk`, `ProbeBakeryLights`, `ProbeMovingCentres` | main |
 | Where the player walks | `ProbeNavMeshCapture`, `ProbeNavMeshBuild`, `ProbeAstarCache` | main; the A* cache's bytes on a worker |
-| A room's space | `ProbeVoxelGrid`, `ProbeSpaceAnalysis` (free and reachable air, openings, leaks), `ProbeAssembly` (rooms run one by one, put together) | |
+| A room's space | `ProbeVoxelGrid`, `ProbeSpaceAnalysis` (free and reachable air, openings, leaks), `ProbeAssembly` (rooms run one by one, put together), `ProbeSurround` (the probes round one room) | |
 | The open ground | `ProbeOutdoorScope` (its region; main), `ProbeOutdoorSurface` (columns with floors), `ProbeRoomFinder` (rooms from the geometry alone) | |
 | Placement | `ProbeAirField`, `ProbeOutline`, `ProbeStructurePlacement` (with `.Cover`, `.ShadowVolume`), `ProbeRoomStructure`, `ProbeCandidateGenerator` (openings, lamps), `ProbeDensity` | |
 | Placement, the old way (parts shared, see above) | `ProbeOutdoorPlacement`, `ProbeOutdoorOptimizer`, `ProbeShadowEdges`, `ProbeWallCorners`, `ProbeObjectCorners`, `ProbeSupportQueue` | the optimizer main |
 | What a probe is for and what it weighs | `ProbeRoles`, `ProbeWeights` | |
-| Checks | `ProbeLayout` (a room's), `ProbeQuality` (the whole set's), `ProbeFinalPass` | `ProbeLayout` main: the tetrahedra are an editor call |
+| Checks | `ProbeLayout` (a room's), `ProbeQuality` (the whole set's), `ProbeFinalPass` | `ProbeLayout` main: the tetrahedra are an editor call; what it reads of a room alone (`ReadRoom`: its use points, its walls for light), a large check past its tetrahedra (`Aside`) and the final check on a worker |
 | Between a result and a group | `ProbeDraft`, `ProbeDraftChecks`, `ProbeGroupsOverview` | main |
 | After a bake | `BakedProbeCheck`, `ProbeBakedPrediction`, `ProbeBakedRefine`, `ProbeRefinePath`, `ProbeLightDebug` | main to read |
 | Words, reports, pictures | `ProbeResultSummary`, `ProbeRunReport`, `ProbeDebugView`, `ProbeTimings`, `ProbePalette` | |
@@ -112,7 +112,9 @@ behind a shut door is a place to stand that nobody comes to.
 
 Several rooms that fit one grid (40 million cells) are read together. Else `RoomByRoom`: each room alone, a room
 that fails does not stop the others, `ProbeAssembly` puts them together, each room is laid out again against the
-assembled set and then measured on the final one. The next room is read ahead while one is calculated. A single room
+assembled set and then measured on the final one. The second layout does not take the whole set but the probes that the
+room's tetrahedra can have for corners whatever it changes (`ProbeSurround`), which gives the same tetrahedra there: it asks
+Unity for new ones at every probe it tries to leave out, and a level's take tens of milliseconds each time. The next room is read ahead while one is calculated. A single room
 too large for a grid takes a coarser cell, the finest that fits, up to 0.25 m, and the notes say so (Level_Plan: the
 Market's hall 0.06 m, the Univer's 0.13 m).
 
@@ -128,8 +130,8 @@ Market's hall 0.06 m, the Univer's 0.13 m).
    NavMesh in the region one is built for the player, read and dropped again (`ProbeNavMeshBuild`); pieces under a
    tenth of the largest, or more than 6 m over the ground, are left out. Without Unity's AI module: the large pieces
    of ground a player walks over without a break.
-4. What is overhead (`MarkCover`, 8 m up) and in the sun (`MarkSun`), the kind of each place (`Classify`: open,
-   covered, a room), thin walls (`MarkRoomWalls`).
+4. What is overhead (`MarkCover`, 8 m up) and, for the check's rounds, in the sun (`MarkSun`; the placement by structure
+   reads the sun in the air), the kind of each place (`Classify`: open, covered, a room), thin walls (`MarkRoomWalls`).
 5. The placement, then the checks below.
 
 The sun is `RenderSettings.sun`, else the brightest directional light, only when it is baked or mixed; with Bakery
@@ -283,6 +285,22 @@ rest. Speeding the rays up further will not make rooms fast.
 
 `ProbeTimings` writes the time of each phase into a result's notes. The A* graph is read from its cache's bytes on a
 worker because the package's own load held the editor for 718 ms on Level_Plan (155,000 nodes).
+
+The scene is read in steps of an update's slice (`ProbeOutdoorScope.ReadSteps`, `ProbeSceneCapture.CaptureSteps`,
+`ProbeColliderCapture.Steps`, `ProbeMovingCentres.FindSteps`; each has its one-call form, the same steps drained), the
+triangles made of what was read on a worker. What does not change with the region is read once: the rooms' keys and
+boxes, and the scene's renderers, colliders and lamps in the order of the Hierarchy (`ProbeSceneObjects`), out of which
+each room of each pass picks those its box meets. The final pass reads no colliders and no lamps: it measures links and
+coverage, not the space. An open space's NavMesh is built by Unity's asynchronous update, which ends only when the
+editor has frames: a test that advances a run in a loop sets `ProbeRun.NavMeshInSteps` to false.
+
+The object lists are a sliced index of live objects, not an immutable scene snapshot. `ProbeRun` listens for scene
+changes, scene closure and project changes (including asset reimports). A notification cancels its workers and stops
+resuming scene-reading steps; it publishes no result. Project changes are deliberately conservative and can cancel a
+run after an unrelated asset edit. Scripts that mutate data without notifying the editor must explicitly restart the
+calculation. `Dispose` hands unfinished workers and their cancellation source to `UiJob` before releasing its own reload
+lock. Iterator cleanup releases that lock even when cleanup throws. `ProbeNavMeshBuild.Run` is single-use; disposing
+its enumerator releases native data too, and an owner disposed between slices cannot resume allocation.
 
 ## After a bake
 

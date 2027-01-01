@@ -25,9 +25,17 @@ namespace SashaRX.MeshLab.Tests
         private readonly List<Object> _created = new List<Object>();
         private bool _sceneMade;
 
+        [SetUp]
+        public void SetUp()
+        {
+            // The runs are advanced in a loop here, with no editor frame between the steps for Unity to end a build of its own in.
+            ProbeRun.NavMeshInSteps = false;
+        }
+
         [TearDown]
         public void TearDown()
         {
+            ProbeRun.NavMeshInSteps = true;
             foreach (var created in _created.Where(created => created != null))
                 Object.DestroyImmediate(created);
             _created.Clear();
@@ -113,8 +121,7 @@ namespace SashaRX.MeshLab.Tests
             var sources = scene.Sources;
             var candidates = ProbeOutdoorPlacement.Place(surface, geometry, start, CancellationToken.None, out var placed,
                 source => source >= 0 && source < sources.Count && ProbeLayout.Separates(sources[source], layout),
-                new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves),
-                sources);
+                ProbeLayout.ShadowCasters(sources), sources);
             return (surface, geometry, candidates, placed);
         }
 
@@ -478,6 +485,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("The sun's shadow from Sun_Test", System.StringComparison.Ordinal)), notes);
                 Assert.Less(Vector3.Angle(East, result.Outdoor.Settings.SunDirection), .01f, notes);
                 Assert.IsNotNull(result.Outdoor.Air, "the air is read for the structure");
+                Assert.IsFalse(result.Outdoor.Surface.Spans.Any(place => place.shaded || place.shadedLow), "the places' own marks of the shadow are the rounds' to read");
                 var placed = result.Outdoor.Placed;
                 Assert.AreEqual(0, placed.SunEdges + placed.CoverEdges + placed.AtCorners + placed.Rims + placed.Fill, "no start by the rounds; " + Of(placed));
                 var vertices = accepted.Where(candidate => ProbeRoles.Outdoor(candidate) == ProbeRole.ShadowVertex).ToList();
@@ -512,6 +520,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsTrue(result.Layout.Notes.Any(note => note.StartsWith("The sun's shadow from Sun_Test", System.StringComparison.Ordinal)), notes);
                 Assert.Less(Vector3.Angle(East, result.Outdoor.Settings.SunDirection), .01f, notes);
                 Assert.Greater(result.Outdoor.Placed.SunEdges, 0, notes);
+                Assert.IsTrue(result.Outdoor.Surface.Spans.Any(place => place.shaded), "the tower's shadow is marked on the places");
                 var accepted = result.Accepted.ToList();
                 Assert.IsTrue(accepted.Any(AlongTheShadow), "probes along the shadow stand in the result; " + notes);
                 var inside = tower;

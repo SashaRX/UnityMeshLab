@@ -295,8 +295,9 @@ goes on when the tab is left; its progress and **Cancel** are at the bottom of t
 The comparison (`summary.csv`, `winner.json`, `index.html`) is rewritten after every cell.
 **Rebuild a Report…** makes it again from the CSVs of a run that Unity did not live to
 finish. One report
-is made from the runs of one folder, so of one model: the folder with the most, the newest
-of as many. The line under the button names it and says how many others below the chosen
+is made from one run of the sweep over one model: the CSVs of one folder with no more than
+5 minutes between one and the next. Of several such runs it takes the one with the most
+CSVs, the newest of as many. The line under the button names it and says how many others below the chosen
 folder have runs; choose a model's own folder (`<idx>_<label>/`) for its report.
 
 Concatenate the output for analysis:

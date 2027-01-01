@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -31,65 +32,101 @@ namespace SashaRX.MeshLab
         // areas: the objects of an excluded area are not read either.
         public static Result Capture(Scene scene, Bounds region, Transform excluded, int playerLayer, ProbeAreaScope areas = null)
         {
-            var triangles = new List<ProbeTriangle>();
-            var result = new Result();
-            var meshCache = new Dictionary<Mesh, (Vector3[] vertices, int[] indices)>();
-            foreach (var root in scene.GetRootGameObjects())
-            {
-                foreach (var collider in root.GetComponentsInChildren<Collider>(false))
-                {
-                    if (!StopsPlayer(collider, excluded, playerLayer) || !region.Intersects(collider.bounds) || areas != null && areas.IsExcluded(collider.transform))
-                        continue;
+            Func<CancellationToken, Result> build = null;
+            ProbeHierarchyWalk.Drain(Steps(scene, region, excluded, playerLayer, areas, null, half => build = half));
+            return build(default);
+        }
 
-                    var matrix = collider.transform.localToWorldMatrix;
+        // Capture's half that reads the scene, in steps: what each collider is, its mesh and its place; a step is yielded
+        // whenever due says so (null: never), a collider destroyed between two steps is passed over. take gets the other half,
+        // plain data safe on a worker: the colliders' triangles in the world, millions of them on a level.
+        internal static IEnumerator<float> Steps(Scene scene, Bounds region, Transform excluded, int playerLayer, ProbeAreaScope areas, Func<bool> due,
+            Action<Func<CancellationToken, Result>> take)
+        {
+            ProbeSceneObjects objects = null;
+            using (var walk = ProbeSceneObjects.ReadSteps(scene, due, read => objects = read))
+                while (walk.MoveNext())
+                    yield return .5f * walk.Current;
+            using (var steps = Steps(objects, region, excluded, playerLayer, areas, due, take))
+                while (steps.MoveNext())
+                    yield return .5f + .5f * steps.Current;
+        }
+
+        // The same from the scene's objects read before (ProbeSceneObjects), for many regions of one scene.
+        internal static IEnumerator<float> Steps(ProbeSceneObjects sceneObjects, Bounds region, Transform excluded, int playerLayer, ProbeAreaScope areas,
+            Func<bool> due, Action<Func<CancellationToken, Result>> take)
+        {
+            var result = new Result();
+            // Each collider's triangles by what was read of it, in the order of the names.
+            var shapes = new List<Action<List<ProbeTriangle>>>();
+            var meshCache = new Dictionary<Mesh, (Vector3[] vertices, int[] indices)>();
+            for (int i = 0; i < sceneObjects.Colliders.Count; i++)
+            {
+                if (due != null && due())
+                    yield return (float)i / sceneObjects.Colliders.Count;
+                var (collider, bounds) = sceneObjects.Colliders[i];
+                if (!region.Intersects(bounds) || collider == null || !StopsPlayer(collider, excluded, playerLayer)
+                    || areas != null && areas.IsExcluded(collider.transform))
+                    continue;
+                shapes.Add(Shape(collider, result, meshCache));
+                result.Names.Add(HierarchyPath.Of(collider.transform) + " (" + collider.GetType().Name + ")");
+            }
+            take(cancel =>
+            {
+                var triangles = new List<ProbeTriangle>();
+                for (int source = 0; source < shapes.Count; source++)
+                {
+                    cancel.ThrowIfCancellationRequested();
                     int first = triangles.Count;
-                    switch (collider)
-                    {
-                        case MeshCollider meshCollider when meshCollider.sharedMesh != null:
-                            // The raw mesh can be concave; a convex collider fills its hull. Use its conservative local box.
-                            if (meshCollider.convex)
-                            {
-                                var bounds = meshCollider.sharedMesh.bounds;
-                                AddBox(triangles, bounds.center, bounds.size, matrix);
-                                result.Boxes++;
-                                break;
-                            }
-                            if (!meshCache.TryGetValue(meshCollider.sharedMesh, out var mesh))
-                            {
-                                mesh = ProbeMeshReader.ReadFlat(meshCollider.sharedMesh);
-                                meshCache.Add(meshCollider.sharedMesh, mesh);
-                            }
-                            AddMesh(triangles, mesh.vertices, mesh.indices, matrix);
-                            result.Meshes++;
-                            break;
-                        case BoxCollider box:
-                            AddBox(triangles, box.center, box.size, matrix);
-                            result.Boxes++;
-                            break;
-                        case SphereCollider sphere:
-                            AddCapsule(triangles, matrix.MultiplyPoint3x4(sphere.center), Vector3.up, sphere.radius * MaxAbs(collider.transform.lossyScale), 0f);
-                            result.Spheres++;
-                            break;
-                        case CapsuleCollider capsule:
-                            AddCapsule(triangles, capsule, matrix);
-                            result.Capsules++;
-                            break;
-                        default:
-                            // Terrain and wheel colliders do not occur in interiors; they are counted so a report shows them.
-                            result.Skipped++;
-                            break;
-                    }
+                    shapes[source]?.Invoke(triangles);
                     for (int i = first; i < triangles.Count; i++)
                     {
                         var triangle = triangles[i];
-                        triangle.source = result.Names.Count;
+                        triangle.source = source;
                         triangles[i] = triangle;
                     }
-                    result.Names.Add(PathOf(collider.transform) + " (" + collider.GetType().Name + ")");
                 }
+                result.Triangles = triangles.ToArray();
+                return result;
+            });
+        }
+
+        // One collider read, as what adds its triangles (no Unity object in it), and counted; null for a kind that is not read.
+        private static Action<List<ProbeTriangle>> Shape(Collider collider, Result result, Dictionary<Mesh, (Vector3[] vertices, int[] indices)> meshCache)
+        {
+            var matrix = collider.transform.localToWorldMatrix;
+            switch (collider)
+            {
+                case MeshCollider meshCollider when meshCollider.sharedMesh != null:
+                    // The raw mesh can be concave; a convex collider fills its hull. Use its conservative local box.
+                    if (meshCollider.convex)
+                    {
+                        var bounds = meshCollider.sharedMesh.bounds;
+                        result.Boxes++;
+                        return triangles => AddBox(triangles, bounds.center, bounds.size, matrix);
+                    }
+                    if (!meshCache.TryGetValue(meshCollider.sharedMesh, out var mesh))
+                    {
+                        mesh = ProbeMeshReader.ReadFlat(meshCollider.sharedMesh);
+                        meshCache.Add(meshCollider.sharedMesh, mesh);
+                    }
+                    result.Meshes++;
+                    return triangles => AddMesh(triangles, mesh.vertices, mesh.indices, matrix);
+                case BoxCollider box:
+                    Vector3 middle = box.center, size = box.size;
+                    result.Boxes++;
+                    return triangles => AddBox(triangles, middle, size, matrix);
+                case SphereCollider sphere:
+                    result.Spheres++;
+                    return SphereShape(sphere, matrix);
+                case CapsuleCollider capsule:
+                    result.Capsules++;
+                    return CapsuleShape(capsule, matrix);
+                default:
+                    // Terrain and wheel colliders do not occur in interiors; they are counted so a report shows them.
+                    result.Skipped++;
+                    return null;
             }
-            result.Triangles = triangles.ToArray();
-            return result;
         }
 
         // Whether a collider of an active object is one the player runs into: enabled, solid, on a layer the player's layer
@@ -99,20 +136,21 @@ namespace SashaRX.MeshLab
             && !Physics.GetIgnoreLayerCollision(playerLayer, collider.gameObject.layer)
             && (excluded == null || !collider.transform.IsChildOf(excluded));
 
-        private static string PathOf(Transform transform) =>
-            transform.parent == null ? transform.name : PathOf(transform.parent) + "/" + transform.name;
-
+        // A mirrored object's triangles are wound the other way round in the world: turned back, so their normals look out of the
+        // solid, a floor's up (ProbeOutdoorSurface takes no other for a floor).
         public static void AddMesh(List<ProbeTriangle> result, Vector3[] vertices, int[] indices, Matrix4x4 matrix)
         {
+            bool mirrored = matrix.determinant < 0f;
             var world = new Vector3[vertices.Length];
             for (int i = 0; i < world.Length; i++)
                 world[i] = matrix.MultiplyPoint3x4(vertices[i]);
             for (int i = 0; i < indices.Length; i += 3)
-                Add(result, world[indices[i]], world[indices[i + 1]], world[indices[i + 2]]);
+                Add(result, world[indices[i]], world[indices[i + 1]], world[indices[i + 2]], mirrored);
         }
 
         public static void AddBox(List<ProbeTriangle> result, Vector3 center, Vector3 size, Matrix4x4 matrix)
         {
+            bool mirrored = matrix.determinant < 0f;
             var corners = new Vector3[8];
             for (int i = 0; i < 8; i++)
             {
@@ -122,13 +160,23 @@ namespace SashaRX.MeshLab
             int[][] faces = { new[] { 0, 4, 6, 2 }, new[] { 1, 3, 7, 5 }, new[] { 0, 1, 5, 4 }, new[] { 2, 6, 7, 3 }, new[] { 0, 2, 3, 1 }, new[] { 4, 5, 7, 6 } };
             foreach (var face in faces)
             {
-                Add(result, corners[face[0]], corners[face[1]], corners[face[2]]);
-                Add(result, corners[face[0]], corners[face[2]], corners[face[3]]);
+                Add(result, corners[face[0]], corners[face[1]], corners[face[2]], mirrored);
+                Add(result, corners[face[0]], corners[face[2]], corners[face[3]], mirrored);
             }
         }
 
+        // A sphere collider as PhysX has it, whatever the scale of its object: a sphere still, its radius by the largest of the
+        // three scales. What adds its triangles, no Unity object in it; the capsule's the same.
+        internal static Action<List<ProbeTriangle>> SphereShape(SphereCollider sphere, Matrix4x4 matrix)
+        {
+            var scale = sphere.transform.lossyScale;
+            var center = matrix.MultiplyPoint3x4(sphere.center);
+            float radius = sphere.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
+            return triangles => AddCapsule(triangles, center, Vector3.up, radius, 0f);
+        }
+
         // PhysX scales a capsule radius by the larger of the two cross-axis scales and its height by the axis scale.
-        private static void AddCapsule(List<ProbeTriangle> result, CapsuleCollider capsule, Matrix4x4 matrix)
+        internal static Action<List<ProbeTriangle>> CapsuleShape(CapsuleCollider capsule, Matrix4x4 matrix)
         {
             var scale = capsule.transform.lossyScale;
             int axis = capsule.direction;
@@ -136,8 +184,9 @@ namespace SashaRX.MeshLab
                 : axis == 1 ? Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z))
                 : Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y));
             var localAxis = axis == 0 ? Vector3.right : axis == 1 ? Vector3.up : Vector3.forward;
-            AddCapsule(result, matrix.MultiplyPoint3x4(capsule.center), matrix.MultiplyVector(localAxis).normalized,
-                capsule.radius * radiusScale, capsule.height * Mathf.Abs(scale[axis]));
+            Vector3 center = matrix.MultiplyPoint3x4(capsule.center), along = matrix.MultiplyVector(localAxis).normalized;
+            float radius = capsule.radius * radiusScale, height = capsule.height * Mathf.Abs(scale[axis]);
+            return triangles => AddCapsule(triangles, center, along, radius, height);
         }
 
         // A sphere is a capsule of zero height. Rings run from pole to pole; the cylinder part joins the two hemispheres.
@@ -176,14 +225,14 @@ namespace SashaRX.MeshLab
             }
         }
 
-        private static void Add(List<ProbeTriangle> result, Vector3 a, Vector3 b, Vector3 c)
+        private static void Add(List<ProbeTriangle> result, Vector3 a, Vector3 b, Vector3 c, bool mirrored = false)
         {
+            if (mirrored)
+                (b, c) = (c, b);
             var cross = Vector3.Cross(b - a, c - a);
             if (cross.sqrMagnitude < 1e-20f)
                 return;
             result.Add(new ProbeTriangle(a, b, c, cross.normalized, 0, false));
         }
-
-        private static float MaxAbs(Vector3 value) => Math.Max(Math.Abs(value.x), Math.Max(Math.Abs(value.y), Math.Abs(value.z)));
     }
 }

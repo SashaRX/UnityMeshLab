@@ -225,6 +225,8 @@ ground at two heights. The next scheme reads the level's free air once:
   and open space alike (`ProbeVoxelGrid` grown to the level in tiles), each
   cell with what it stands in: the room's label or none, how much of the sky
   it sees, whether the sun reaches it, how far the nearest surface is.
+  (As built, `ProbeAirField`, a cell keeps no share of the sky: its light is
+  read by the ray to the sun and the one straight up.)
 - **Slices.** The grid is read a layer at a time, at the heights the probes
   stand at and between them: a layer's free outline gives the corners of walls
   and objects, the openings and the passages as polygons, the same way for a

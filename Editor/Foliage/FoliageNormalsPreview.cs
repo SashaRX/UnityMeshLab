@@ -232,13 +232,17 @@ namespace SashaRX.MeshLab
                 if (target.renderer && !targets.ContainsKey(target.renderer)) targets.Add(target.renderer, target);
             var renderers = root.GetComponentsInChildren<MeshRenderer>().Concat(plan.Select(t => t.renderer)).Distinct().ToList();
             yield return true;
+            // One read of where each stands, for the state and for what is shown: the editor goes on between the two.
+            var matrices = new Dictionary<MeshRenderer, Matrix4x4>();
             var state = new Hash128();
             state.Append(build.error ?? "");
             foreach (var renderer in renderers)
             {
                 if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
                 targets.TryGetValue(renderer, out var target);
-                AppendState(ref state, renderer, MeshFor(renderer), target, root.transform);
+                var matrix = PreviewSpace.LocalToRelatedRoot(renderer.transform, root.transform);
+                matrices.Add(renderer, matrix);
+                AppendState(ref state, renderer, MeshFor(renderer), target, matrix);
                 yield return true;
             }
             build.state = state;
@@ -249,7 +253,7 @@ namespace SashaRX.MeshLab
             }
             foreach (var renderer in renderers)
             {
-                if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy) continue;
+                if (!renderer || !renderer.enabled || !renderer.gameObject.activeInHierarchy || !matrices.TryGetValue(renderer, out var matrix)) continue;
                 var mesh = MeshFor(renderer);
                 if (!mesh) continue;
                 build.read.Add(mesh);
@@ -268,7 +272,6 @@ namespace SashaRX.MeshLab
                     build.geometry.Add(mesh, geometry);
                 }
                 targets.TryGetValue(renderer, out var target);
-                var matrix = PreviewSpace.LocalToRelatedRoot(renderer.transform, root.transform);
                 build.sources.Add(new Source { renderer = renderer, mesh = geometry.mesh, materials = FoliageLodSelection.Materials(renderer),
                     matrix = matrix,
                     lod = FoliageLodSelection.Level(renderer, mesh) });
@@ -307,14 +310,13 @@ namespace SashaRX.MeshLab
         }
 
         // All that the sources are made of, but for the contents of the meshes.
-        static void AppendState(ref Hash128 state, MeshRenderer renderer, Mesh mesh, FoliageLodSelection.Target target, Transform root)
+        static void AppendState(ref Hash128 state, MeshRenderer renderer, Mesh mesh, FoliageLodSelection.Target target, Matrix4x4 matrix)
         {
             var shown = FoliageLodSelection.SharedMesh(renderer);
             state.Append(renderer.SessionId());
             state.Append(shown ? shown.SessionId() : 0);
             state.Append(mesh ? mesh.SessionId() : 0);
             state.Append(FoliageLodSelection.Level(renderer, mesh));
-            var matrix = PreviewSpace.LocalToRelatedRoot(renderer.transform, root);
             state.Append(ref matrix);
             foreach (var material in FoliageLodSelection.Materials(renderer)) state.Append(material ? material.SessionId() : 0);
             if (target == null) return;

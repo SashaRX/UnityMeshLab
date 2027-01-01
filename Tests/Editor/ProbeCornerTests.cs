@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using NUnit.Framework;
@@ -1101,6 +1102,15 @@ namespace SashaRX.MeshLab.Tests
             var lines = influence.Describe(source => source == wall ? "Wall" : null);
             Assert.AreEqual(1 + 4 + 6, lines.Count);
             StringAssert.Contains("behind Wall", string.Join("\n", lines));
+            // The numbers are the same under a system with a decimal comma.
+            var culture = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+                CollectionAssert.AreEqual(lines, influence.Describe(source => source == wall ? "Wall" : null));
+                StringAssert.Contains($"weight {UiNumber.Of(behind.weight, "0.000")}, behind Wall", string.Join("\n", lines));
+            }
+            finally { CultureInfo.CurrentCulture = culture; }
 
             // The barycentric weights are Unity's own: the blend at the point from them gives back the point.
             var blended = influence.Corners.Aggregate(Vector3.zero, (sum, corner) => sum + corner.weight * corner.position);

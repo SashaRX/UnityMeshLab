@@ -23,53 +23,75 @@ namespace SashaRX.MeshLab
         // (closed, so no free space between chair legs or inside small props). Only for space analysis; exact checks use real meshes.
         public static ProbeGeometrySnapshot Capture(Scene scene, Bounds region, ProbeSceneRules rules, float proxyMaxSize = 0f)
         {
-            var roots = scene.GetRootGameObjects();
-            var excluded = ReferenceRoot(scene, rules);
-            var secondaryLods = CollectSecondaryLods(roots);
+            ProbeGeometrySnapshot snapshot = null;
+            ProbeHierarchyWalk.Drain(CaptureSteps(scene, region, rules, proxyMaxSize, null, read => snapshot = read));
+            return snapshot;
+        }
+
+        // Capture in steps, for a region of a level's size: a step is yielded whenever due says so (null: never), the same
+        // snapshot, its sources in the same order, goes to take. An object destroyed between two steps is passed over.
+        internal static IEnumerator<float> CaptureSteps(Scene scene, Bounds region, ProbeSceneRules rules, float proxyMaxSize, Func<bool> due,
+            Action<ProbeGeometrySnapshot> take)
+        {
+            ProbeSceneObjects objects = null;
+            using (var walk = ProbeSceneObjects.ReadSteps(scene, due, read => objects = read))
+                while (walk.MoveNext())
+                    yield return .4f * walk.Current;
+            using (var steps = CaptureSteps(objects, region, rules, proxyMaxSize, due, take))
+                while (steps.MoveNext())
+                    yield return .4f + .6f * steps.Current;
+        }
+
+        // The same from the scene's objects read before (ProbeSceneObjects), for many regions of one scene. Inactive objects
+        // stay out: the geometry is taken as it was in the scene when they were read.
+        internal static IEnumerator<float> CaptureSteps(ProbeSceneObjects sceneObjects, Bounds region, ProbeSceneRules rules, float proxyMaxSize, Func<bool> due,
+            Action<ProbeGeometrySnapshot> take)
+        {
+            var excluded = ReferenceRoot(sceneObjects.Scene, rules);
+            var movers = new ProbeCentreObjects(rules);
             var snapshot = new ProbeGeometrySnapshot();
             var meshIndices = new Dictionary<Mesh, int>();
             var objects = new Dictionary<Transform, SceneObject>();
             var entries = new List<(int mesh, Matrix4x4 matrix, ProbeGeometrySource[] sources, SceneObject owner)>();
-            var extents = new Dictionary<Transform, float>();
-
-            foreach (var root in roots)
+            for (int i = 0; i < sceneObjects.Renderers.Count; i++)
             {
-                // Inactive objects stay out: the geometry is taken as it is in the scene right now.
-                foreach (var renderer in root.GetComponentsInChildren<MeshRenderer>(false))
+                if (due != null && due())
+                    yield return .8f * i / sceneObjects.Renderers.Count;
+                var (renderer, bounds) = sceneObjects.Renderers[i];
+                if (!region.Intersects(bounds) || renderer == null || !renderer.enabled)
+                    continue;
+                var transform = renderer.transform;
+                if ((excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
+                    continue;
+
+                var filter = renderer.GetComponent<MeshFilter>();
+                var mesh = filter != null ? filter.sharedMesh : null;
+                if (mesh == null)
+                    continue;
+
+                if (!meshIndices.TryGetValue(mesh, out int meshIndex))
                 {
-                    if (!renderer.enabled || secondaryLods.Contains(renderer) || !region.Intersects(renderer.bounds))
-                        continue;
-                    var transform = renderer.transform;
-                    if ((excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
-                        continue;
-
-                    var filter = renderer.GetComponent<MeshFilter>();
-                    var mesh = filter != null ? filter.sharedMesh : null;
-                    if (mesh == null)
-                        continue;
-
-                    if (!meshIndices.TryGetValue(mesh, out int meshIndex))
-                    {
-                        var (vertices, submeshes) = ProbeMeshReader.Read(mesh);
-                        meshIndex = snapshot.AddMesh(vertices, submeshes);
-                        meshIndices.Add(mesh, meshIndex);
-                    }
-
-                    var group = ObjectOf(transform, rules, extents);
-                    if (!objects.TryGetValue(group, out var owner))
-                    {
-                        owner = new SceneObject { Bounds = renderer.bounds };
-                        objects.Add(group, owner);
-                    }
-                    var sources = Sources(renderer, mesh, rules, group.name);
-                    owner.Add(renderer, mesh, sources);
-                    entries.Add((meshIndex, transform.localToWorldMatrix, sources, owner));
+                    var (vertices, submeshes) = ProbeMeshReader.Read(mesh);
+                    meshIndex = snapshot.AddMesh(vertices, submeshes);
+                    meshIndices.Add(mesh, meshIndex);
                 }
+
+                var group = ObjectOf(transform, rules, sceneObjects.Extents);
+                if (!objects.TryGetValue(group, out var owner))
+                {
+                    owner = new SceneObject(group, renderer.bounds);
+                    objects.Add(group, owner);
+                }
+                var sources = Sources(renderer, mesh, rules, movers, group.name);
+                owner.Add(renderer, mesh, sources);
+                entries.Add((meshIndex, transform.localToWorldMatrix, sources, owner));
             }
 
             var boxed = new HashSet<SceneObject>();
             foreach (var entry in entries)
             {
+                if (due != null && due())
+                    yield return .8f;
                 if (IsProxy(entry.sources, entry.owner.Bounds, proxyMaxSize))
                 {
                     if (boxed.Add(entry.owner))
@@ -81,40 +103,45 @@ namespace SashaRX.MeshLab
                     throw new ProbeSnapshotTooLargeException($"Geometry snapshot exceeds {MaxTriangles} triangles. Narrow the region.");
             }
 
-            foreach (var pair in objects)
-                pair.Value.Describe(pair.Key);
-            return snapshot;
+            foreach (var owner in objects.Values)
+            {
+                if (due != null && due())
+                    yield return .9f;
+                owner.Describe();
+            }
+            take(snapshot);
         }
 
         // The lamps that light the bake inside region: active point, spot and area lights that are not realtime (a realtime
         // light never reaches a probe; the sun lights everything and has no pool). Left out as the geometry is: under an ignored
-        // object, under the hand-placed probes' root, in an excluded box or outside the calculation's volume.
-        public static List<ProbeLamp> Lamps(Scene scene, Bounds region, ProbeSceneRules rules, bool unity = true, bool bakery = false)
+        // object, under the hand-placed probes' root, in an excluded box or outside the calculation's volume. sceneObjects: the
+        // scene's objects read before; null: the scene is walked for its lights.
+        public static List<ProbeLamp> Lamps(Scene scene, Bounds region, ProbeSceneRules rules, bool unity = true, bool bakery = false,
+            ProbeSceneObjects sceneObjects = null)
         {
-            var bakeryLamps = bakery ? ProbeBakeryLights.Local(scene, region, rules) : new List<(Transform owner, ProbeLamp lamp)>();
+            var bakeryLamps = bakery ? ProbeBakeryLights.Local(scene, region, rules, sceneObjects?.BakeryLights) : new List<(Transform owner, ProbeLamp lamp)>();
             var lamps = bakeryLamps.Select(entry => entry.lamp).ToList();
             if (!unity)
                 return lamps;
             // A Unity companion light on the same transform is not a second baked emitter.
             var bakeryOwners = new HashSet<Transform>(bakeryLamps.Select(entry => entry.owner));
             var excluded = ReferenceRoot(scene, rules);
-            foreach (var root in scene.GetRootGameObjects())
+            foreach (var light in sceneObjects?.Lights ?? scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Light>(false)))
             {
-                foreach (var light in root.GetComponentsInChildren<Light>(false))
-                {
-                    var transform = light.transform;
-                    if (!light.isActiveAndEnabled || light.type == LightType.Directional || light.lightmapBakeType == LightmapBakeType.Realtime || light.intensity <= 0f
-                        || bakeryOwners.Contains(transform))
-                        continue;
-                    var position = transform.position;
-                    if (!region.Contains(position) || (excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
-                        continue;
-                    if (rules.Areas != null && rules.Areas.InExcludedBox(position))
-                        continue;
-                    // An area light has no range of its own: the candidates take their default reach.
-                    bool ranged = light.type == LightType.Point || light.type == LightType.Spot;
-                    lamps.Add(new ProbeLamp(PathOf(transform), position, light.type == LightType.Point ? Vector3.down : transform.forward, ranged ? light.range : 0f, FixtureRenderers(transform, rules)));
-                }
+                if (light == null)
+                    continue;
+                var transform = light.transform;
+                if (!light.isActiveAndEnabled || light.type == LightType.Directional || light.lightmapBakeType == LightmapBakeType.Realtime || light.intensity <= 0f
+                    || bakeryOwners.Contains(transform))
+                    continue;
+                var position = transform.position;
+                if (!region.Contains(position) || (excluded != null && transform.IsChildOf(excluded)) || rules.IsIgnored(transform))
+                    continue;
+                if (rules.Areas != null && rules.Areas.InExcludedBox(position))
+                    continue;
+                // An area light has no range of its own: the candidates take their default reach.
+                bool ranged = light.type == LightType.Point || light.type == LightType.Spot;
+                lamps.Add(new ProbeLamp(PathOf(transform), position, light.type == LightType.Point ? Vector3.down : transform.forward, ranged ? light.range : 0f, FixtureRenderers(transform, rules)));
             }
             return lamps;
         }
@@ -188,11 +215,13 @@ namespace SashaRX.MeshLab
         // Zones of the scene by their keys (ProbeZoneKeys) with the bounds of their enabled architecture renderers: props filed
         // under a zone can sit far from the room. All renderers only for a zone without architecture; a zone without renderers
         // is left out.
-        public static Dictionary<string, Bounds> Zones(Scene scene, ProbeSceneRules rules)
+        public static Dictionary<string, Bounds> Zones(Scene scene, ProbeSceneRules rules) => Keyed(ZoneBoxes(scene, rules), rules.ForScene(scene));
+
+        // Boxes of rooms read before (ZoneBoxesSteps) by the keys the rules have of them (ProbeSceneRules.ForScene).
+        internal static Dictionary<string, Bounds> Keyed(List<(Transform zone, Bounds bounds)> boxes, ProbeSceneRules keyed)
         {
-            var keyed = rules.ForScene(scene);
             var zones = new Dictionary<string, Bounds>();
-            foreach (var (zone, bounds) in ZoneBoxes(scene, rules))
+            foreach (var (zone, bounds) in boxes)
                 zones[keyed.KeyOf(zone)] = bounds;
             return zones;
         }
@@ -314,9 +343,12 @@ namespace SashaRX.MeshLab
         }
 
         // Box around the points in the axes of the object (yaw only, so the box stays upright); a tilted object uses world axes.
-        public static (Vector3 center, Quaternion rotation, Vector3 extents) OrientedBox(Transform group, List<Vector3> points)
+        public static (Vector3 center, Quaternion rotation, Vector3 extents) OrientedBox(Transform group, List<Vector3> points) =>
+            OrientedBox(Upright(group.rotation), points);
+
+        // The same in axes read before.
+        private static (Vector3 center, Quaternion rotation, Vector3 extents) OrientedBox(Quaternion rotation, List<Vector3> points)
         {
-            var rotation = Upright(group.rotation);
             var inverse = Quaternion.Inverse(rotation);
             var min = Vector3.positiveInfinity;
             var max = Vector3.negativeInfinity;
@@ -329,10 +361,9 @@ namespace SashaRX.MeshLab
             return (rotation * ((min + max) * .5f), rotation, (max - min) * .5f);
         }
 
-        public static string PathOf(Transform transform) =>
-            transform.parent == null ? transform.name : PathOf(transform.parent) + "/" + transform.name;
+        public static string PathOf(Transform transform) => HierarchyPath.Of(transform);
 
-        private static ProbeGeometrySource[] Sources(MeshRenderer renderer, Mesh mesh, ProbeSceneRules rules, string group)
+        private static ProbeGeometrySource[] Sources(MeshRenderer renderer, Mesh mesh, ProbeSceneRules rules, ProbeCentreObjects movers, string group)
         {
             var transform = renderer.transform;
             string path = PathOf(transform);
@@ -341,8 +372,7 @@ namespace SashaRX.MeshLab
             bool moves = !GameObjectUtility.AreStaticEditorFlagsSet(renderer.gameObject, StaticEditorFlags.ContributeGI);
             // With no moving objects named in the rules, a piece not baked into the lighting is taken to open, unless it is the
             // shell: the level's walls are walls for the light whether they are baked or not.
-            bool opens = rules.centreComponents != null && rules.centreComponents.Any(name => !string.IsNullOrWhiteSpace(name))
-                ? InMovingObject(transform, rules) : moves && !architecture;
+            bool opens = movers.Any ? movers.IsPart(transform) : moves && !architecture;
             bool castsShadows = renderer.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off;
             var materials = renderer.sharedMaterials;
             var sources = new ProbeGeometrySource[mesh.subMeshCount];
@@ -367,15 +397,6 @@ namespace SashaRX.MeshLab
             return sources;
         }
 
-        // Whether a renderer is part of an object the rules say moves in play (a network door): itself or an object above it.
-        private static bool InMovingObject(Transform transform, ProbeSceneRules rules)
-        {
-            for (var current = transform; current != null; current = current.parent)
-                if (rules.IsCentreObject(current.gameObject))
-                    return true;
-            return false;
-        }
-
         private static ProbeGeometryClass Kind(bool transparent, bool architecture)
         {
             if (transparent)
@@ -387,9 +408,17 @@ namespace SashaRX.MeshLab
         private sealed class SceneObject
         {
             public Bounds Bounds;
+            private readonly Quaternion _rotation;
             private float _thickness;
             private readonly List<Vector3> _corners = new List<Vector3>();
             private readonly List<ProbeGeometrySource> _sources = new List<ProbeGeometrySource>();
+
+            // The object's axes are read with its first renderer: the object may be gone when it is described.
+            public SceneObject(Transform group, Bounds first)
+            {
+                Bounds = first;
+                _rotation = Upright(group.rotation);
+            }
 
             public void Add(MeshRenderer renderer, Mesh mesh, ProbeGeometrySource[] sources)
             {
@@ -407,10 +436,10 @@ namespace SashaRX.MeshLab
                 _sources.AddRange(sources);
             }
 
-            public void Describe(Transform group)
+            public void Describe()
             {
                 var size = Bounds.size;
-                var (center, rotation, extents) = OrientedBox(group, _corners);
+                var (center, rotation, extents) = OrientedBox(_rotation, _corners);
                 foreach (var source in _sources)
                 {
                     source.groupBounds = Bounds;
@@ -423,26 +452,6 @@ namespace SashaRX.MeshLab
             }
 
             private static Vector3 Abs(Vector3 value) => new Vector3(Mathf.Abs(value.x), Mathf.Abs(value.y), Mathf.Abs(value.z));
-        }
-
-        private static HashSet<Renderer> CollectSecondaryLods(GameObject[] roots)
-        {
-            var primary = new HashSet<Renderer>();
-            var secondary = new HashSet<Renderer>();
-            foreach (var root in roots)
-            {
-                foreach (var lodGroup in root.GetComponentsInChildren<LODGroup>(true))
-                {
-                    var lods = lodGroup.GetLODs();
-                    for (int lod = 0; lod < lods.Length; lod++)
-                    {
-                        foreach (var renderer in lods[lod].renderers.Where(renderer => renderer != null))
-                            (lod == 0 ? primary : secondary).Add(renderer);
-                    }
-                }
-            }
-            secondary.ExceptWith(primary);
-            return secondary;
         }
     }
 }

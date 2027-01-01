@@ -212,20 +212,19 @@ namespace SashaRX.MeshLab
             FoliageLodSelection.ModelMesh(renderer, contents) == source && contents.Of(source) == sourceContent;
 
         /// <summary>
-        /// The fingerprints of the meshes one check looks at: hundreds of renderers share one mesh, which is hashed once. Kept for
-        /// the length of the check and no longer, since a mesh edited in place keeps its ID.
+        /// The fingerprints of the meshes one check looks at: hundreds of renderers share one mesh, which is hashed once, and
+        /// again when it was edited since: a capture lets the editor go on between its renderers.
         /// </summary>
         internal sealed class MeshContents
         {
-            readonly Dictionary<Mesh, Hash128> known = new Dictionary<Mesh, Hash128>();
+            readonly Dictionary<Mesh, (Hash128 content, int changes)> known = new Dictionary<Mesh, (Hash128 content, int changes)>();
 
             internal Hash128 Of(Mesh mesh)
             {
-                if (!known.TryGetValue(mesh, out var content))
-                {
-                    content = ContentFingerprint(mesh);
-                    known.Add(mesh, content);
-                }
+                int changes = EditorUtility.GetDirtyCount(mesh);
+                if (known.TryGetValue(mesh, out var kept) && kept.changes == changes) return kept.content;
+                var content = ContentFingerprint(mesh);
+                known[mesh] = (content, changes);
                 return content;
             }
         }

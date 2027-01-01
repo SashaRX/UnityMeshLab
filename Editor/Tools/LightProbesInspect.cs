@@ -9,6 +9,7 @@ using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 
 namespace SashaRX.MeshLab
 {
@@ -125,7 +126,7 @@ namespace SashaRX.MeshLab
                     return false;
                 }
                 inspected = ProbeInfluence.Of(point, inspectedHull, Linecast, Linecast);
-                inspectedLines = inspected.Describe(source => source >= 0 && source < colliders.Count ? "the collider " + PathOf(colliders[source].transform) : null);
+                inspectedLines = inspected.Describe(source => source >= 0 && source < colliders.Count ? "the collider " + HierarchyPath.Of(colliders[source].transform) : null);
             }
             inspectedLines.Insert(0, $"Probes: {NameOf(set)}, {probes.Count}");
             RequestRepaint?.Invoke();
@@ -155,21 +156,15 @@ namespace SashaRX.MeshLab
             {
                 case ProbeSet.Draft: return draft.probes.Select(probe => probe.position).ToList();
                 case ProbeSet.Result: return result.Accepted.Select(candidate => candidate.position).ToList();
+                // The groups the Groups step lists and draws: the active scene's, not those of a scene open beside it.
                 // In one order from read to read: the same groups are the same probes.
                 default:
+                    var scene = SceneManager.GetActiveScene();
                     return Object.FindObjectsByType<LightProbeGroup>(FindObjectsSortMode.None)
-                        .Where(group => group.isActiveAndEnabled)
+                        .Where(group => group.isActiveAndEnabled && group.gameObject.scene == scene)
                         .OrderBy(group => group.SessionId())
                         .SelectMany(group => group.probePositions.Select(position => group.transform.TransformPoint(position))).ToList();
             }
-        }
-
-        static string PathOf(Transform transform)
-        {
-            var path = new System.Text.StringBuilder(transform.name);
-            for (var parent = transform.parent; parent != null; parent = parent.parent)
-                path.Insert(0, "/").Insert(0, parent.name);
-            return path.ToString();
         }
 
         void DrawInspectedMarks()

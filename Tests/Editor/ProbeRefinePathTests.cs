@@ -71,7 +71,8 @@ namespace SashaRX.MeshLab.Tests
             return geometry;
         }
 
-        private ProbeBakedRefine.DarkStep Plan(ProbeGeometryIndex geometry = null)
+        // A dark probe where the paths start, a lit one two metres along x.
+        private static ProbeBakedPrediction.Measurement Baked()
         {
             var measurement = new ProbeBakedPrediction.Measurement
             {
@@ -79,12 +80,72 @@ namespace SashaRX.MeshLab.Tests
             };
             measurement.probes.Add(new ProbeBakedPrediction.Probe { index = 0, position = From });
             measurement.probes.Add(new ProbeBakedPrediction.Probe { index = 1, position = From + Vector3.right * 2f });
-            var path = new ProbeRefinePath(scene, geometry);
+            return measurement;
+        }
+
+        private static Dictionary<int, BakedProbeCheck.Darkness> FirstIsBlack() =>
+            new Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black };
+
+        private System.Func<Vector3, bool> Solid(ProbeGeometryIndex geometry)
+        {
             var inCollider = ProbeRun.ColliderTest(scene);
-            return ProbeBakedRefine.PlanDark(measurement,
-                new Dictionary<int, BakedProbeCheck.Darkness> { [0] = BakedProbeCheck.Darkness.Black }, null,
-                point => inCollider(point) || geometry != null && !geometry.IsFree(point, ProbeRun.ClearanceRadius),
-                path.Blocked, exitBlocked: path.ExitBlocked).Single();
+            return point => inCollider(point) || geometry != null && !geometry.IsFree(point, ProbeRun.ClearanceRadius);
+        }
+
+        private ProbeBakedRefine.DarkStep Plan(ProbeGeometryIndex geometry = null)
+        {
+            var path = new ProbeRefinePath(scene, geometry);
+            return ProbeBakedRefine.PlanDark(Baked(), FirstIsBlack(), null, Solid(geometry), path.Blocked, exitBlocked: path.ExitBlocked).Single();
+        }
+
+        // The same as the tab's job plans it: what the way out asks of a mesh or a surface is read between two steps.
+        private ProbeBakedRefine.DarkStep PlanInSteps(ProbeGeometryIndex geometry, out int reads)
+        {
+            var measurement = Baked();
+            var draft = ProbeDraft.Create("Assets/ProbeRefinePathTests.unity");
+            try
+            {
+                foreach (var probe in measurement.probes)
+                    draft.probes.Add(new ProbeDraftEntry { position = probe.position, generatedAt = probe.position, origin = ProbeDraftOrigin.Generated });
+                var path = new ProbeRefinePath(scene, geometry);
+                ProbeBakedRefine.Plan plan = null;
+                reads = 0;
+                using (var planning = ProbeBakedRefine.MakeSteps(measurement, FirstIsBlack(), draft, new[] { 0, 1 }, null, null, Solid(geometry), path.Blocked,
+                           null, null, made => plan = made, path.ExitBlockedOnceRead, () => path.Waits))
+                    while (planning.MoveNext())
+                    {
+                        if (!path.Waits)
+                            continue;
+                        Assert.Less(reads++, 8, "what was read is asked for again");
+                        using (var reading = path.ReadWanted())
+                            while (reading.MoveNext())
+                                Assert.IsTrue(path.Waits, "until it is read");
+                        Assert.IsFalse(path.Waits);
+                    }
+                return plan.dark.Single();
+            }
+            finally { UnityEngine.Object.DestroyImmediate(draft); }
+        }
+
+        // Only what takes long is put off; the plan is the one made with every answer at once.
+        [TestCase(false, false, true)]
+        [TestCase(true, false, false)]
+        [TestCase(false, true, true)]
+        [TestCase(true, true, false)]
+        public void APlanMadeInStepsIsThePlanMadeAtOnce(bool secondSolid, bool rendered, bool leaves)
+        {
+            var geometry = GeometryBox(.04f);
+            if (secondSolid)
+                geometry.Box(new Vector3(.12f, -1f, -1f), new Vector3(.14f, 1f, 1f), 0);
+            MeshCollider(geometry);
+
+            var atOnce = Plan(rendered ? geometry.Build() : null);
+            // An index of its own: the first one knows by now that its surface is closed.
+            var inSteps = PlanInSteps(rendered ? geometry.Build() : null, out int reads);
+            Assert.AreEqual(leaves ? ProbeBakedRefine.DarkAct.Moved : ProbeBakedRefine.DarkAct.TakenOut, atOnce.act);
+            Assert.AreEqual(atOnce.act, inSteps.act);
+            Assert.AreEqual(atOnce.to, inSteps.to);
+            Assert.Greater(reads, 0, "the mesh was read between two steps");
         }
 
         [TestCase(.06f, .25f)]

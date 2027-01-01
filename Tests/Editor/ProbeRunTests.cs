@@ -1,5 +1,7 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using NUnit.Framework;
 using UnityEditor;
@@ -23,11 +25,14 @@ namespace SashaRX.MeshLab.Tests
         public void SetUp()
         {
             _material = Track(new Material(Shader.Find("Hidden/Internal-Colored")) { name = "M_Plaster", renderQueue = 2000 });
+            // The runs are advanced in a loop here, with no editor frame between the steps for Unity to end a build of its own in.
+            ProbeRun.NavMeshInSteps = false;
         }
 
         [TearDown]
         public void TearDown()
         {
+            ProbeRun.NavMeshInSteps = true;
             foreach (var created in _created.Where(created => created != null))
                 Object.DestroyImmediate(created);
             _created.Clear();
@@ -84,6 +89,10 @@ namespace SashaRX.MeshLab.Tests
                     Assert.IsNotNull(room.Refined, room.Zone);
                     Assert.IsNotNull(room.Final, room.Zone);
                 }
+                // The links of the one final set are held once, not a copy a room; the second pass reads none.
+                Assert.IsNotEmpty(result.Rooms[0].Final.Edges);
+                Assert.IsTrue(result.Rooms.All(room => ReferenceEquals(room.Final.Edges, result.Rooms[0].Final.Edges)));
+                Assert.IsTrue(result.Rooms.All(room => room.Refined.Edges.Count == 0));
                 Assert.IsNotEmpty(result.Candidates);
                 Assert.IsTrue(result.Candidates.All(candidate => candidate.status == ProbeCandidateStatus.Accepted));
                 Assert.IsTrue(result.Candidates.Any(candidate => candidate.zone == "Area_A"));
@@ -206,12 +215,14 @@ namespace SashaRX.MeshLab.Tests
             var settings = Settings();
             settings.Space.MaxCells = 1_500_000;
             var run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, Lightmapping.Tetrahedralize);
-            // Up to the second pass's first room, then one step: its worker has just started (a voxel space takes far longer
-            // than a step) and the next room is about to be read.
+            // Up to the second pass's first room, then on until its worker has just started (a voxel space takes far longer than
+            // a step) and the next room is about to be read.
             var watch = System.Diagnostics.Stopwatch.StartNew();
             while (run.Advance() && !(run.Room != null && run.Room.StartsWith("assembly", System.StringComparison.Ordinal)))
                 Assert.Less(watch.Elapsed.TotalSeconds, 300.0, "never reached the second pass: " + run.Stage);
-            Assert.IsTrue(run.Advance(), run.Error);
+            do
+                Assert.IsTrue(run.Advance(), run.Error);
+            while (!run.Waiting && watch.Elapsed.TotalSeconds < 300.0);
 
             Assert.IsTrue(run.Waiting, "the room's worker started a step ago is in flight");
             Assert.IsTrue(run.Leave(out var work, out var cancellation));
@@ -227,6 +238,133 @@ namespace SashaRX.MeshLab.Tests
                 cancellation.Dispose();
             }
             Assert.IsTrue(run.Cancelled);
+        }
+
+        // A large room's checks go on beside the editor, and script reloads are held off for as long as the run stands: cancelled
+        // in such a check, a run on one grid is over when its worker is, not before.
+        [Test]
+        public void CancellingWithAWorkerUnderWayWaitsForItOnOneGridToo()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                while (run.Advance() && !run.Stage.StartsWith("Coverage and isolation", System.StringComparison.Ordinal))
+                    Assert.Less(watch.Elapsed.TotalSeconds, 300.0, "never reached the room's checks: " + run.Stage);
+                Assert.IsFalse(run.Finished, run.Error);
+                // Stands for a check that takes as long as the test wants it to.
+                var worker = new System.Threading.Tasks.TaskCompletionSource<bool>();
+                var started = typeof(ProbeRun).GetField("_started", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                ((List<System.Threading.Tasks.Task>)started.GetValue(run)).Add(worker.Task);
+
+                try
+                {
+                    run.Cancel();
+                    for (int step = 0; step < 5; step++)
+                        Assert.IsTrue(run.Advance(), "the run ended before its worker");
+                    Assert.IsTrue(run.Waiting);
+                    worker.SetResult(true);
+                    Pump(run);
+
+                    Assert.IsTrue(run.Cancelled);
+                    Assert.IsNull(run.Error);
+                    Assert.IsNull(run.Result);
+                }
+                finally { worker.TrySetResult(true); }
+            }
+        }
+
+        [Test]
+        public void DirectDisposeKeepsEveryWorkerAndItsCancellationSourceUntilCompletion()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize);
+            var first = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            var second = new System.Threading.Tasks.TaskCompletionSource<bool>();
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var source = (CancellationTokenSource)typeof(ProbeRun).GetField("_cancel", flags).GetValue(run);
+            int before = UiJob.LeftBehind;
+            try
+            {
+                Assert.IsTrue(run.Advance());
+                ((List<System.Threading.Tasks.Task>)typeof(ProbeRun).GetField("_started", flags).GetValue(run)).Add(first.Task);
+                typeof(ProbeRun).GetField("_work", flags).SetValue(run, second.Task);
+                run.Dispose();
+                Assert.IsTrue(run.Cancelled);
+                Assert.IsTrue(run.Finished);
+                Assert.IsTrue(source.Token.IsCancellationRequested);
+                Assert.AreEqual(before + 1, UiJob.LeftBehind);
+                run.Dispose();
+                Assert.AreEqual(before + 1, UiJob.LeftBehind, "Dispose is idempotent");
+                first.SetResult(true);
+                UiJob.WatchLeftBehind();
+                Assert.AreEqual(before + 1, UiJob.LeftBehind, "the second worker still owns the token and reload lock");
+                second.SetException(new System.InvalidOperationException("late test failure"));
+            }
+            finally
+            {
+                first.TrySetResult(true);
+                second.TrySetResult(true);
+                run.Dispose();
+                UiJob.WatchLeftBehind();
+            }
+            Assert.AreEqual(before, UiJob.LeftBehind);
+            Assert.Throws<System.ObjectDisposedException>(() => { var token = source.Token; });
+        }
+
+        [Test]
+        public void ASceneEditStopsBeforeReadingAnotherSliceAndWaitsForWorkers()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            using (var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize))
+            {
+                Assert.IsTrue(run.Advance());
+                const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+                var work = new System.Threading.Tasks.TaskCompletionSource<bool>();
+                ((List<System.Threading.Tasks.Task>)typeof(ProbeRun).GetField("_started", flags).GetValue(run)).Add(work.Task);
+                var builder = new ObjectChangeEventStream.Builder(Unity.Collections.Allocator.Temp);
+                try
+                {
+                    var changed = new ChangeSceneEventArgs(scene);
+                    builder.PushChangeSceneEvent(ref changed);
+                    var stream = builder.ToStream(Unity.Collections.Allocator.Temp);
+                    try { typeof(ProbeRun).GetMethod("SceneChanged", flags).Invoke(run, new object[] { stream }); }
+                    finally { stream.Dispose(); }
+                    for (int i = 0; i < 3; i++) Assert.IsTrue(run.Advance(), "a worker still owns the captured data");
+                    Assert.IsNull(run.Result);
+                }
+                finally
+                {
+                    builder.Dispose();
+                    work.TrySetResult(true);
+                }
+                Assert.IsFalse(run.Advance());
+                StringAssert.Contains("changed during", run.Error);
+                Assert.IsNull(run.Result);
+            }
+        }
+
+        [Test]
+        public void DisposingAFailingIteratorStillReleasesTheReloadLock()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var run = new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize);
+            Assert.IsTrue(run.Advance());
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+            var steps = typeof(ProbeRun).GetField("_steps", flags);
+            ((System.IDisposable)steps.GetValue(run)).Dispose();
+            IEnumerator<string> FailsOnDispose()
+            {
+                try { yield return null; }
+                finally { throw new System.InvalidOperationException("test iterator cleanup"); }
+            }
+            var failing = FailsOnDispose();
+            Assert.IsTrue(failing.MoveNext());
+            steps.SetValue(run, failing);
+            Assert.Throws<System.InvalidOperationException>(() => run.Dispose());
+            Assert.IsFalse((bool)typeof(ProbeRun).GetField("_locked", flags).GetValue(run));
+            Assert.IsNull(steps.GetValue(run));
+            Assert.DoesNotThrow(() => run.Dispose());
         }
 
         [Test]
@@ -490,7 +628,8 @@ namespace SashaRX.MeshLab.Tests
             {
                 Pump(run, () =>
                 {
-                    if (run.Stage != "Use points")
+                    // The first pass of the checks is named after its work: the points it checks are there.
+                    if (run.Stage == null || !run.Stage.StartsWith("Coverage and isolation", System.StringComparison.Ordinal))
                         return;
                     sampled = true;
                     run.Cancel();
@@ -613,7 +752,7 @@ namespace SashaRX.MeshLab.Tests
         {
             OpenGround(out var hut);
             var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
-            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+            using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings { GlassIsolates = false }, null, Lightmapping.Tetrahedralize))
             {
                 Pump(run);
 
@@ -623,6 +762,7 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsNull(result.Analysis);
                 Assert.IsNull(result.Rooms);
                 Assert.IsNotNull(result.Outdoor);
+                Assert.IsFalse(result.GlassIsolates, "the result says of glass what the open space was calculated with");
                 CollectionAssert.AreEqual(new[] { "Area_Hut" }, result.Outdoor.Scope.InteriorNames);
                 StringAssert.Contains("under no room", result.Outdoor.Scope.From);
                 // No lattice: the rim of the ground, the hut's walls and the open ground between get a pair at most 12 m apart, a
@@ -681,6 +821,62 @@ namespace SashaRX.MeshLab.Tests
                 Assert.IsFalse(run.Result.Layout.Points.Any(use => use.name == "Door_Test"), "Served by its own probe: no use point of the layout");
                 Assert.IsFalse(run.Result.Layout.Points.Any(use => use.name == "Far_Test"));
             }
+        }
+
+        // What a run says of itself goes into its report: on a system with a decimal comma its notes, the probes' reasons and
+        // their checks are written with a point all the same, by its workers and by its steps.
+        [Test]
+        public void ARunWritesItsNumbersAsOnEveryOtherComputer()
+        {
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            AssertNumbersWithAPoint(() => new ProbeRun(scene, new ProbeSceneRules(), Settings(), new[] { "Area_A" }, Lightmapping.Tetrahedralize));
+        }
+
+        // The open space's half words its air, its shadow and its places on workers of its own.
+        [Test]
+        public void ARunOfTheOpenSpaceWritesItsNumbersAsOnEveryOtherComputer()
+        {
+            OpenGround(out _);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            AssertNumbersWithAPoint(() => ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings { StructurePlacement = true }, null,
+                Lightmapping.Tetrahedralize));
+        }
+
+        // The runs' texts are searched for a decimal comma, and three digits after one read as a thousand there: they are asked here.
+        [Test]
+        public void AFractionOfThreeDigitsHasAPointInALongTextToo()
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+                using (UiNumber.Invariant())
+                    Assert.AreEqual("1.234 of 1,234", $"{1.234:0.000} of {1234:N0}");
+                Assert.AreEqual("1,234", $"{1.234:0.000}");
+            }
+            finally { CultureInfo.CurrentCulture = before; }
+        }
+
+        private static void AssertNumbersWithAPoint(System.Func<ProbeRun> start)
+        {
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = new CultureInfo("ru-RU");
+                using (var run = start())
+                {
+                    Pump(run);
+
+                    Assert.IsNull(run.Error, run.Error);
+                    var said = run.Result.Candidates.SelectMany(candidate => new[] { candidate.reason, candidate.check }).Concat(run.Result.Layout.Notes)
+                        .Where(text => text != null).ToList();
+                    Assert.IsTrue(said.Any(text => Regex.IsMatch(text, @"\d\.\d")), "the fixture has to word a fraction");
+                    // A thousand is 1,000; a comma before one or two digits, or after a lone zero, is the system's decimal comma.
+                    var wrong = said.Where(text => Regex.IsMatch(text, @"\d,\d{1,2}(?!\d)|(?<!\d)0,\d|\d[\u00a0\u202f]\d")).ToList();
+                    Assert.IsEmpty(wrong, string.Join("\n", wrong));
+                }
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         // A moving door in a room's doorway, its collider and all: its probe stands at its centre, inside it, kept by every
@@ -826,6 +1022,48 @@ namespace SashaRX.MeshLab.Tests
             string longNote = ProbeRun.StageNote("the open space", many);
             StringAssert.Contains("the other 3 stages 249.0 s", longNote);
             StringAssert.DoesNotContain("stage " + (char)('a' + ProbeRun.StagesNamed) + " ", longNote);
+        }
+
+        // A stage named before its work is told the time of that work, not the stage named after it: the tetrahedra of the final
+        // set, held up here, are counted on its measure, and the last check of a room is made at its own stage. The measure
+        // itself is a worker's: the editor gets its frames back while a room is measured.
+        [Test]
+        public void TheTimeOfWorkIsTheStagesNamedBeforeIt()
+        {
+            const string final = "coverage and leaks on the final set";
+            const double held = .4;
+            var scene = Spawn(ProbeTestGeometry.Rooms(World));
+            var settings = Settings();
+            settings.Space.MaxCells = 1_500_000;
+            var stages = new HashSet<string>();
+            int mainThread = Thread.CurrentThread.ManagedThreadId;
+            var measurementThreads = new List<int>();
+            ProbeRun run = null;
+            ProbeLayout.Tetrahedralizer heldUp = (Vector3[] positions, out int[] indices, out Vector3[] corners) =>
+            {
+                if (run.Stage != null)
+                    stages.Add(run.Stage);
+                if (run.Stage == final)
+                {
+                    var clock = System.Diagnostics.Stopwatch.StartNew();
+                    SpinWait.SpinUntil(() => clock.Elapsed.TotalSeconds >= held);
+                }
+                Lightmapping.Tetrahedralize(positions, out indices, out corners);
+            };
+            using (run = new ProbeRun(scene, new ProbeSceneRules(), settings, new[] { "Area_A", "Area_B" }, heldUp))
+            {
+                run.FinalRoomMeasured = () => measurementThreads.Add(Thread.CurrentThread.ManagedThreadId);
+                Pump(run);
+
+                Assert.IsNull(run.Error, run.Error);
+                CollectionAssert.Contains(stages, "Final check");
+                Assert.AreEqual(2, measurementThreads.Count, "both rooms were measured on the final set");
+                Assert.IsTrue(measurementThreads.All(thread => thread != mainThread), "a room's final measure holds no step of the main thread");
+                string note = run.Result.Layout.Notes.Single(line => line.StartsWith("Time by stage, the rooms", System.StringComparison.Ordinal));
+                var said = System.Text.RegularExpressions.Regex.Match(note, final + @" (\d+)[.,](\d) s");
+                Assert.IsTrue(said.Success, note);
+                Assert.GreaterOrEqual(int.Parse(said.Groups[1].Value) * 10 + int.Parse(said.Groups[2].Value), held * 10 - 1e-6, note);
+            }
         }
 
         private Transform MovingCube(string name, Vector3 at, Vector3 size)
@@ -1115,6 +1353,15 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(Vector3.zero, settings.SunDirection, "the light's changes are off");
         }
 
+        // The objects lit by the probes over a box, as a run takes them: their points in the scene, with the scene's geometry.
+        private static List<ProbeReceiver> LitOver(UnityEngine.SceneManagement.Scene scene, ProbeBox box, ProbeSceneRules rules)
+        {
+            var region = new Bounds();
+            region.SetMinMax(box.min - Vector3.one * 5f, box.max + new Vector3(5f, 60f, 5f));
+            var lit = ProbeQuality.ReadLitObjects(scene, rules);
+            return ProbeQuality.ObjectReceivers(lit.Points, box, ProbeSceneCapture.Capture(scene, region, rules).Sources, lit.LodSiblings);
+        }
+
         // The objects lit by the probes over the region's footprint at any height; the hand-placed probes' root and an Exclude
         // area's objects are left out.
         [Test]
@@ -1130,6 +1377,7 @@ namespace SashaRX.MeshLab.Tests
                 return go;
             }
             Lit("Sign_UserTest", new Vector3(10f, 30f, 10f));
+            Lit("Far_UserTest", new Vector3(40f, 1f, 10f));
             Lit("Custom_UserTest", new Vector3(8f, 1f, 8f)).GetComponent<Renderer>().lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.CustomProvided;
             var excluded = Lit("Excluded_UserTest", new Vector3(12f, 1f, 12f));
             var probes = Track(new GameObject("Probs"));
@@ -1138,8 +1386,9 @@ namespace SashaRX.MeshLab.Tests
             areas.Excluded.Add(excluded.transform);
             var rules = new ProbeSceneRules().WithAreas(areas);
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
-            var users = ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList();
+            var users = LitOver(scene, box, rules).Select(user => user.name).ToList();
             CollectionAssert.Contains(users, "Sign_UserTest", "30 m up, over the footprint");
+            CollectionAssert.DoesNotContain(users, "Far_UserTest", "20 m past the footprint");
             CollectionAssert.DoesNotContain(users, "Excluded_UserTest");
             CollectionAssert.DoesNotContain(users, "Reference_UserTest");
             CollectionAssert.DoesNotContain(users, "Custom_UserTest", "its probe data is its own");
@@ -1150,7 +1399,7 @@ namespace SashaRX.MeshLab.Tests
             skin.sharedMesh = Track(new Mesh { name = "Skinned_UserTest", vertices = new[] { Vector3.zero, Vector3.right, Vector3.up }, triangles = new[] { 0, 1, 2 } });
             skin.localBounds = new Bounds(Vector3.zero, Vector3.one);
             UnityEditor.GameObjectUtility.SetStaticEditorFlags(skinned, UnityEditor.StaticEditorFlags.ContributeGI);
-            CollectionAssert.Contains(ProbeRun.ProbeUsers(scene, box, rules).Select(user => user.what).ToList(), "Skinned_UserTest");
+            CollectionAssert.Contains(LitOver(scene, box, rules).Select(user => user.name).ToList(), "Skinned_UserTest");
         }
 
         // A model's renderers are each checked where Unity samples their light, the middle of their own bounds, and share the model's
@@ -1162,20 +1411,23 @@ namespace SashaRX.MeshLab.Tests
             var origin = World.MultiplyPoint3x4(Vector3.zero);
             var car = Track(new GameObject("Car_UserTest"));
             car.transform.position = origin + new Vector3(5f, 1f, 5f);
+            var parts = new List<int>();
             foreach (var x in new[] { -1f, 0f, 1f })
             {
                 var part = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 part.name = "CarPart_UserTest";
                 part.transform.SetParent(car.transform, false);
                 part.transform.localPosition = new Vector3(x, 0f, 0f);
+                parts.Add(part.GetComponent<Renderer>().SessionId());
             }
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
-            var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
+            var users = LitOver(scene, box, new ProbeSceneRules()).Where(user => user.name.Contains("_UserTest")).ToList();
             // Each renderer where Unity samples its light, the middle of its own bounds; the whole model its own geometry.
             Assert.AreEqual(3, users.Count);
             foreach (float x in new[] { -1f, 0f, 1f })
-                Assert.IsTrue(users.Any(user => Vector3.Distance(car.transform.position + new Vector3(x, 0f, 0f), user.point) < 1e-4f));
-            Assert.IsTrue(users.All(user => user.own.Length == 3), "its three renderers are each one's own geometry");
+                Assert.IsTrue(users.Any(user => Vector3.Distance(car.transform.position + new Vector3(x, 0f, 0f), user.position) < 1e-4f));
+            foreach (var user in users)
+                CollectionAssert.AreEquivalent(parts, user.ownRenderers, "its three renderers are each one's own geometry");
         }
 
         // A wall piece and a prop beside it, each in its own object container of one building: two objects, neither the
@@ -1200,10 +1452,10 @@ namespace SashaRX.MeshLab.Tests
             var wall = Part("StaticModules", "Wall_UserTest", 0f);
             var prop = Part("DynamicProps", "Prop_UserTest", 1.1f);
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
-            var users = ProbeRun.ProbeUsers(scene, box, new ProbeSceneRules()).Where(user => user.what.Contains("_UserTest")).ToList();
-            var propUser = users.Single(user => user.what == prop.name);
-            CollectionAssert.DoesNotContain(propUser.own, wall.GetComponent<Renderer>().SessionId());
-            CollectionAssert.DoesNotContain(users.Single(user => user.what == wall.name).own, prop.GetComponent<Renderer>().SessionId());
+            var users = LitOver(scene, box, new ProbeSceneRules());
+            foreach (var piece in new[] { wall, prop })
+                CollectionAssert.AreEquivalent(new[] { piece.GetComponent<Renderer>().SessionId() },
+                    users.Single(user => user.name == piece.name).ownRenderers, piece.name);
         }
 
         [Test]
@@ -1230,8 +1482,8 @@ namespace SashaRX.MeshLab.Tests
             var proxy = RendererAt(LightProbeUsage.UseProxyVolume, 14);
             var box = new ProbeBox(origin, origin + new Vector3(20f, 4f, 20f));
             var rules = new ProbeSceneRules();
-            List<(Vector3 point, string what)> Points() => ProbeRun.ProbeUsers(scene, box, rules).Select(user => (user.point, user.what))
-                .Where(user => user.what.Contains("UsageTest_")).ToList();
+            List<(Vector3 point, string what)> Points() => LitOver(scene, box, rules).Select(user => (user.position, user.name))
+                .Where(user => user.name.Contains("UsageTest_")).ToList();
 
             // A renderer without a proxy component falls back to its anchor or bounds.
             CollectionAssert.AreEquivalent(new[] { (anchor.position, blend.name), (proxy.bounds.center, proxy.name) }, Points());
@@ -1247,11 +1499,11 @@ namespace SashaRX.MeshLab.Tests
                 foreach (float y in new[] { bounds.min.y, bounds.max.y })
                     foreach (float z in new[] { bounds.min.z, bounds.max.z })
                         expected.Add(new Vector3(x, y, z));
-            CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == "the proxy volume of " + proxy.name).Select(user => user.point));
+            CollectionAssert.AreEquivalent(expected, Points().Where(user => user.what == proxy.name).Select(user => user.point));
             // Its own geometry is no wall for its volume's points, nor for an anchored renderer's anchor.
-            var users = ProbeRun.ProbeUsers(scene, box, rules);
-            Assert.IsTrue(users.Where(user => user.what == "the proxy volume of " + proxy.name).All(user => user.own != null && user.own.Contains(proxy.SessionId())));
-            Assert.IsTrue(users.Where(user => user.what == blend.name).All(user => user.own != null && user.own.Contains(blend.SessionId())));
+            var users = LitOver(scene, box, rules);
+            Assert.IsTrue(users.Where(user => user.name == proxy.name).All(user => user.ownRenderers.Contains(proxy.SessionId())));
+            Assert.IsTrue(users.Where(user => user.name == blend.name).All(user => user.ownRenderers.Contains(blend.SessionId())));
         }
 
         // Automatic Local: the box of the renderer and of every renderer under it set to Use Proxy Volume, turned with the
@@ -1389,6 +1641,40 @@ namespace SashaRX.MeshLab.Tests
             }
             // Dropped again: the scene keeps no NavMesh of the run.
             Assert.AreEqual(0, ProbeNavMeshCapture.Capture(new Bounds(_ground.transform.position, Vector3.one * 40f)).Count);
+        }
+
+        // As the tab runs it: the editor has its frames between the steps, and Unity builds the NavMesh on its own threads.
+        [UnityTest]
+        public System.Collections.IEnumerator TheNavMeshBuiltBetweenTheEditorsFramesIsTheOneBuiltInOneCall()
+        {
+            if (!ProbeNavMeshCapture.Available)
+                Assert.Ignore("No AI module in this project.");
+            OpenGround(out _);
+            var scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene();
+            // Deliver the fixture's creation/property events before the run starts observing scene changes.
+            yield return null;
+            yield return null;
+            var triangles = new List<int>();
+            foreach (bool inSteps in new[] { false, true })
+            {
+                // No tile of the build before is taken over.
+                ProbeNavMeshBuild.ForgetKept();
+                ProbeRun.NavMeshInSteps = inSteps;
+                using (var run = ProbeRun.Outdoor(scene, new ProbeSceneRules(), new ProbeOutdoorSettings(), null, Lightmapping.Tetrahedralize))
+                {
+                    var watch = System.Diagnostics.Stopwatch.StartNew();
+                    while (run.Advance())
+                    {
+                        Assert.Less(watch.Elapsed.TotalSeconds, 120.0, "the run did not finish: " + run.Stage);
+                        yield return null;
+                    }
+                    Assert.IsNull(run.Error, run.Error);
+                    Assert.IsTrue(run.Result.Outdoor.NavMeshBuilt);
+                    triangles.Add(run.Result.Outdoor.NavMeshTriangles);
+                }
+                Assert.AreEqual(0, ProbeNavMeshBuild.Alive, "the build's data went with it");
+            }
+            Assert.AreEqual(triangles[0], triangles[1]);
         }
 
         [Test]

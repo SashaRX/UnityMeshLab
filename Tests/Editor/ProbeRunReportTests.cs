@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -279,18 +280,41 @@ namespace SashaRX.MeshLab.Tests
             var lines = ProbeRunReport.Lines(result, new ProbeRunSettings());
             StringAssert.EndsWith("Assets/Flat.unity", lines[0]);
             Assert.AreEqual(ProbeRunReport.QualityTitle, lines[1]);
-            Assert.AreEqual($"probes: 40; in colliders 2; pairs closer than {ProbeQualityReport.PairDistance:0.#} m: 5", lines[2]);
-            Assert.AreEqual($"places of the player: 200; outside the probes 1 ({.5f:0.0} %), light from behind a wall 3 ({1.5f:0.0} %)", lines[3]);
-            Assert.AreEqual($"objects lit by the probes: 4; outside the probes 1 ({25f:0.0} %), light from behind a wall 1 ({25f:0.0} %)", lines[4]);
+            Assert.AreEqual($"probes: 40; in colliders 2; pairs closer than {UiNumber.Of(ProbeQualityReport.PairDistance, "0.#")} m: 5", lines[2]);
+            Assert.AreEqual("places of the player: 200; outside the probes 1 (0.5 %), light from behind a wall 3 (1.5 %)", lines[3]);
+            Assert.AreEqual("objects lit by the probes: 4; outside the probes 1 (25.0 %), light from behind a wall 1 (25.0 %)", lines[4]);
             Assert.AreEqual("places of the player, Area_A: outside the probes 1, light from behind a wall 2", lines[5], "the room with most first");
             Assert.AreEqual("places of the player, Area_B: outside the probes 0, light from behind a wall 1", lines[6]);
             StringAssert.StartsWith("object Lamp at ", lines[7], "outside the probes before a leak");
             StringAssert.EndsWith(": outside the probes", lines[7]);
             StringAssert.StartsWith("object Crate at ", lines[8]);
-            StringAssert.EndsWith($": light from behind a wall {.4f:0.00}, most of it past {result.Sources[0].path}", lines[8]);
+            StringAssert.EndsWith($": light from behind a wall 0.40, most of it past {result.Sources[0].path}", lines[8]);
             Assert.AreEqual("", lines[9]);
             // The rest is the report as it was.
             CollectionAssert.AreEqual(bare.Skip(1).ToList(), lines.Skip(10).ToList());
+        }
+
+        // A report is sent and compared: the numbers of one written under a system with a decimal comma are those of any other,
+        // and the system's own way of writing them is back after it.
+        [Test]
+        public void TheReportIsTheSameWhateverTheSystemsLanguage()
+        {
+            var result = Result(out _);
+            result.Seconds = 12.3;
+            var before = CultureInfo.CurrentCulture;
+            try
+            {
+                CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+                var expected = ProbeRunReport.Lines(result, new ProbeRunSettings());
+                var stats = ProbeDebugView.Stats(result);
+                var russian = new CultureInfo("ru-RU");
+                CultureInfo.CurrentCulture = russian;
+                CollectionAssert.AreEqual(expected.Skip(1).ToList(), ProbeRunReport.Lines(result, new ProbeRunSettings()).Skip(1).ToList(), "all but the time");
+                CollectionAssert.AreEqual(stats, ProbeDebugView.Stats(result));
+                CollectionAssert.Contains(expected, "time: 12.3 s");
+                Assert.AreSame(russian, CultureInfo.CurrentCulture);
+            }
+            finally { CultureInfo.CurrentCulture = before; }
         }
 
         [Test]

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -490,15 +491,24 @@ namespace SashaRX.MeshLab
             }
         }
 
+        // The columns on every core, a row of them at a time. What `read` finds for a column hangs on no other column's answer and
+        // it writes that column's places alone, so the places come out the same in whatever order the rows are read.
+        private void EachColumn(CancellationToken cancel, Action<int> read) => EachRow(cancel, z =>
+        {
+            for (int column = z * SizeX; column < (z + 1) * SizeX; column++)
+                read(column);
+        });
+
+        private void EachRow(CancellationToken cancel, Action<int> read) =>
+            Parallel.For(0, SizeZ, new ParallelOptions { CancellationToken = cancel }, read);
+
         // A place in a room's box with nothing over it, no collider and nothing seen up to OpenSkyHeight, is under the open sky:
         // a roof or a courtyard filed as a room, which the room's calculation gives no probes. It is the open space's.
         private void OpenUnderTheSky(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
             int opened = 0;
-            for (int column = 0; column < ColumnCount; column++)
+            EachColumn(cancel, column =>
             {
-                if (column % SizeX == 0)
-                    cancel.ThrowIfCancellationRequested();
                 var center = ColumnCenter(column);
                 for (int i = Start[column]; i < Start[column + 1]; i++)
                 {
@@ -510,9 +520,9 @@ namespace SashaRX.MeshLab
                     if (geometry != null && geometry.Ray(center, Vector3.up, settings.OpenSkyHeight, out _))
                         continue;
                     Spans[i].interior = false;
-                    opened++;
+                    Interlocked.Increment(ref opened);
                 }
-            }
+            });
             if (opened > 0)
                 Notes.Add($"Places in rooms' boxes with nothing over them (roofs, courtyards filed as rooms) taken as open space: {opened * ColumnSize * ColumnSize:0} m².");
         }
@@ -578,20 +588,25 @@ namespace SashaRX.MeshLab
             var around = new Vector3[8];
             for (int k = 0; k < 8; k++)
                 around[k] = new Vector3(Mathf.Cos(k * Mathf.PI / 4f), 0f, Mathf.Sin(k * Mathf.PI / 4f));
+            _skyRays = ProbeOutdoorOptimizer.SkyRays(Mathf.Max(4, settings.SkyRays));
+            geometry?.Ready(wall);
+            EachColumn(cancel, column =>
+            {
+                for (int i = Start[column]; i < Start[column + 1]; i++)
+                    if (Open(Spans[i]))
+                        Spans[i].kind = KindOf(i, column, geometry, sources, wall, groundAt, around, settings);
+            });
             int[] cover = null;
+            // The objects are numbered as the places are gone through, one after another.
             var objects = new Dictionary<(string group, int x, int y, int z), int>();
-            for (int i = 0; i < Spans.Length; i++)
+            for (int i = 0; i < Spans.Length && geometry != null && sources != null; i++)
             {
                 if ((i & 0xFFF) == 0)
                     cancel.ThrowIfCancellationRequested();
-                if (!Open(Spans[i]))
+                if (!Open(Spans[i]) || Spans[i].kind != ProbePlaceKind.Room)
                     continue;
-                Spans[i].kind = KindOf(i, columnOf[i], geometry, sources, wall, groundAt, around, settings);
-                if (Spans[i].kind == ProbePlaceKind.Room && geometry != null && sources != null)
-                {
-                    cover ??= Enumerable.Repeat(-1, Spans.Length).ToArray();
-                    cover[i] = CoverObject(i, columnOf[i], geometry, sources, objects, settings);
-                }
+                cover ??= Enumerable.Repeat(-1, Spans.Length).ToArray();
+                cover[i] = CoverObject(i, columnOf[i], geometry, sources, objects, settings);
             }
             _roomCover = cover;
         }
@@ -646,8 +661,7 @@ namespace SashaRX.MeshLab
                 int walls = around.Count(direction => geometry.Ray(eye, direction, settings.RoomReach, out _, wall));
                 if (walls < settings.RoomWalls)
                     return ProbePlaceKind.CoveredStreet;
-                var sky = _skyRays ?? (_skyRays = ProbeOutdoorOptimizer.SkyRays(Mathf.Max(4, settings.SkyRays)));
-                float open = sky.Count(direction => !geometry.Ray(eye, direction, settings.SkyReach, out _)) / (float)sky.Length;
+                float open = _skyRays.Count(direction => !geometry.Ray(eye, direction, settings.SkyReach, out _)) / (float)_skyRays.Length;
                 return open < settings.RoomSky ? ProbePlaceKind.Room : ProbePlaceKind.CoveredStreet;
             }
             // A floor under it raises it only when that floor is the ground's (a passage under a deck), not a pit's or an
@@ -679,6 +693,7 @@ namespace SashaRX.MeshLab
             return new ProbeSourceFilter(source => source >= 0 && source < wall.Length && wall[source]);
         }
 
+        // The sky's directions a covered place is looked at with (Classify).
         private Vector3[] _skyRays;
 
         // Another walkable floor a storey or more under the place and not under `atLeast`.
@@ -1012,11 +1027,10 @@ namespace SashaRX.MeshLab
         // Cover in specks is then taken as sky, and sky in specks within cover as covered (MinCoverArea).
         public void MarkCover(ProbeGeometryIndex geometry, ProbeOutdoorSettings settings, CancellationToken cancel)
         {
+            geometry?.Ready();
             OpenUnderTheSky(geometry, settings, cancel);
-            for (int column = 0; column < ColumnCount; column++)
+            EachColumn(cancel, column =>
             {
-                if (column % SizeX == 0)
-                    cancel.ThrowIfCancellationRequested();
                 var center = ColumnCenter(column);
                 for (int i = Start[column]; i < Start[column + 1]; i++)
                 {
@@ -1027,7 +1041,7 @@ namespace SashaRX.MeshLab
                         ? geometry.Ray(center, Vector3.up, settings.CoverHeight, out _)
                         : Spans[i].ceiling - Spans[i].floor <= settings.CoverHeight;
                 }
-            }
+            });
             int least = Mathf.CeilToInt(settings.MinCoverArea / (ColumnSize * ColumnSize));
             if (least <= 1)
                 return;
@@ -1050,9 +1064,7 @@ namespace SashaRX.MeshLab
             if (geometry == null || settings.SunDirection.sqrMagnitude < 1e-6f)
                 return false;
             var rays = SunRays(settings.SunDirection.normalized, settings.SunAngle);
-            ProbeSourceFilter casts = null;
-            if (sources != null)
-                casts = new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
+            var casts = ProbeLayout.ShadowCasters(sources);
             // Lower down too where probes go along the shadow: a low thing's shadow does not reach a body's height.
             bool lowToo = settings.ShadowEdgeSpacing > 0f;
             for (int column = 0; column < ColumnCount; column++)
@@ -1222,28 +1234,36 @@ namespace SashaRX.MeshLab
         {
             float minUp = Mathf.Cos(settings.MaxSlope * Mathf.Deg2Rad) - 1e-4f;
             float top = Region.max.y + 1f, bottom = Region.min.y - 1f;
-            var spans = new List<ProbeOutdoorSpan>();
-            Start = new int[ColumnCount + 1];
-            for (int column = 0; column < ColumnCount; column++)
+            // Each row's floors in a list of its own, joined in the rows' order after; start holds each column's count until then.
+            var rows = new List<ProbeOutdoorSpan>[SizeZ];
+            var start = new int[ColumnCount + 1];
+            colliders.Ready();
+            EachRow(cancel, z =>
             {
-                if (column % SizeX == 0)
-                    cancel.ThrowIfCancellationRequested();
-                Start[column] = spans.Count;
-                var center = ColumnCenter(column);
-                float from = top, ceiling = float.PositiveInfinity;
-                for (int hits = 0; hits < MaxHitsPerColumn && from > bottom; hits++)
+                var spans = new List<ProbeOutdoorSpan>();
+                for (int column = z * SizeX; column < (z + 1) * SizeX; column++)
                 {
-                    if (!colliders.Ray(new Vector3(center.x, from, center.z), Vector3.down, from - bottom, out var hit))
-                        break;
-                    float y = hit.point.y;
-                    if (hit.normal.y >= minUp && ceiling - y >= settings.PoseHeight && !OnAFace(colliders, center, y, ceiling, settings))
-                        spans.Add(new ProbeOutdoorSpan { floor = y, ceiling = ceiling, normal = hit.normal, interior = Inside(interiors, new Vector3(center.x, y + .1f, center.z)) });
-                    ceiling = y;
-                    from = y - Skip;
+                    int before = spans.Count;
+                    var center = ColumnCenter(column);
+                    float from = top, ceiling = float.PositiveInfinity;
+                    for (int hits = 0; hits < MaxHitsPerColumn && from > bottom; hits++)
+                    {
+                        if (!colliders.Ray(new Vector3(center.x, from, center.z), Vector3.down, from - bottom, out var hit))
+                            break;
+                        float y = hit.point.y;
+                        if (hit.normal.y >= minUp && ceiling - y >= settings.PoseHeight && !OnAFace(colliders, center, y, ceiling, settings))
+                            spans.Add(new ProbeOutdoorSpan { floor = y, ceiling = ceiling, normal = hit.normal, interior = Inside(interiors, new Vector3(center.x, y + .1f, center.z)) });
+                        ceiling = y;
+                        from = y - Skip;
+                    }
+                    start[column + 1] = spans.Count - before;
                 }
-            }
-            Start[ColumnCount] = spans.Count;
-            Spans = spans.ToArray();
+                rows[z] = spans;
+            });
+            for (int column = 0; column < ColumnCount; column++)
+                start[column + 1] += start[column];
+            Start = start;
+            Spans = rows.SelectMany(row => row).ToArray();
         }
 
         // A column's ray in the plane of a face (a wall standing on the grid's line, two walls' faces meeting there) or down a
@@ -1286,10 +1306,7 @@ namespace SashaRX.MeshLab
             Seeded = _navMeshColumns > 0;
             if (Seeded && queue.Count == 0)
                 Notes.Add("The NavMesh of the region lies on no floor found by the colliders: nothing counts as reachable.");
-            var columnOf = new int[Spans.Length];
-            for (int column = 0; column < ColumnCount; column++)
-                for (int i = Start[column]; i < Start[column + 1]; i++)
-                    columnOf[i] = column;
+            var columnOf = ColumnOfSpans();
 
             if (!Seeded)
             {
@@ -1401,15 +1418,16 @@ namespace SashaRX.MeshLab
                 + $"{settings.GroundShare:P0} of it. Left out as roofs, tops of things and ledges: {leftPieces} pieces, {leftPlaces} places.");
         }
 
-        // Marks the floors under a NavMesh triangle, by the columns whose centre it covers.
-        private void Seed(ProbeTriangle triangle, float reach, Queue<int> queue)
+        // The points of a NavMesh triangle over the columns whose centre it covers, to `at`; false for a triangle without area.
+        // The one raster of a walkable and an unwalkable triangle, so that both lie on the same columns.
+        private bool OverColumns(ProbeTriangle triangle, Action<Vector3> at)
         {
             var box = triangle.Bounds;
             int x0 = Mathf.Max(0, Mathf.CeilToInt((box.min.x - _originX) / ColumnSize)), x1 = Mathf.Min(SizeX - 1, Mathf.FloorToInt((box.max.x - _originX) / ColumnSize));
             int z0 = Mathf.Max(0, Mathf.CeilToInt((box.min.z - _originZ) / ColumnSize)), z1 = Mathf.Min(SizeZ - 1, Mathf.FloorToInt((box.max.z - _originZ) / ColumnSize));
             float area = Cross(triangle.b - triangle.a, triangle.c - triangle.a);
             if (Mathf.Abs(area) < 1e-9f)
-                return;
+                return false;
             for (int z = z0; z <= z1; z++)
                 for (int x = x0; x <= x1; x++)
                 {
@@ -1417,10 +1435,22 @@ namespace SashaRX.MeshLab
                     float u = Cross(triangle.b - p, triangle.c - p) / area, v = Cross(triangle.c - p, triangle.a - p) / area, w = 1f - u - v;
                     if (u < 0f || v < 0f || w < 0f)
                         continue;
-                    _navMeshColumns++;
                     p.y = triangle.a.y * u + triangle.b.y * v + triangle.c.y * w;
-                    SeedAt(p, reach, queue);
+                    at(p);
                 }
+            return true;
+        }
+
+        // Marks the floors under a NavMesh triangle, by the columns whose centre it covers.
+        private void Seed(ProbeTriangle triangle, float reach, Queue<int> queue)
+        {
+            bool covers = OverColumns(triangle, point =>
+            {
+                _navMeshColumns++;
+                SeedAt(point, reach, queue);
+            });
+            if (!covers)
+                return;
             // A triangle narrower than a column may cover no centre: the columns under its corners and its middle are marked too.
             SeedAt(triangle.a, reach, queue);
             SeedAt(triangle.b, reach, queue);
@@ -1445,28 +1475,14 @@ namespace SashaRX.MeshLab
         // and under its middle, so a sliver narrower than a column that covers no centre is closed too.
         private void Block(ProbeTriangle triangle, float reach)
         {
-            var box = triangle.Bounds;
-            int x0 = Mathf.Max(0, Mathf.CeilToInt((box.min.x - _originX) / ColumnSize)), x1 = Mathf.Min(SizeX - 1, Mathf.FloorToInt((box.max.x - _originX) / ColumnSize));
-            int z0 = Mathf.Max(0, Mathf.CeilToInt((box.min.z - _originZ) / ColumnSize)), z1 = Mathf.Min(SizeZ - 1, Mathf.FloorToInt((box.max.z - _originZ) / ColumnSize));
-            float area = Cross(triangle.b - triangle.a, triangle.c - triangle.a);
-            if (Mathf.Abs(area) < 1e-9f)
-                return;
             void BlockAt(Vector3 point)
             {
                 int span = SpanAt(point, reach);
                 if (span >= 0)
                     _blocked[span] = true;
             }
-            for (int z = z0; z <= z1; z++)
-                for (int x = x0; x <= x1; x++)
-                {
-                    var p = new Vector3(_originX + x * ColumnSize, 0f, _originZ + z * ColumnSize);
-                    float u = Cross(triangle.b - p, triangle.c - p) / area, v = Cross(triangle.c - p, triangle.a - p) / area, w = 1f - u - v;
-                    if (u < 0f || v < 0f || w < 0f)
-                        continue;
-                    p.y = triangle.a.y * u + triangle.b.y * v + triangle.c.y * w;
-                    BlockAt(p);
-                }
+            if (!OverColumns(triangle, BlockAt))
+                return;
             foreach (var (from, to) in new[] { (triangle.a, triangle.b), (triangle.b, triangle.c), (triangle.c, triangle.a) })
             {
                 int steps = Mathf.Max(1, Mathf.CeilToInt(Vector3.Distance(from, to) / (ColumnSize * .5f)));

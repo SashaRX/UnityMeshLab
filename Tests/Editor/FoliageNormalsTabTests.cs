@@ -456,8 +456,9 @@ namespace SashaRX.MeshLab.Tests
             StringAssert.Contains("every file is as it was before", whole);
             Assert.AreEqual(whole, FoliageNormalsWords.Failure(whole), "said as it is");
             StringAssert.Contains("could not be taken back from Ash.fbx, Elm.fbx. They hold the new normals", FoliageNormalsWords.OverwriteStopped("Oak.fbx", new[] { "Ash.fbx", "Elm.fbx" }));
-            StringAssert.Contains("cancelled: every file is as it was before", FoliageNormalsWords.SaveCancelled(new string[0]));
-            StringAssert.Contains("cancelled, but the save could not be taken back from Ash.fbx. It holds", FoliageNormalsWords.SaveCancelled(new[] { "Ash.fbx" }));
+            StringAssert.Contains("cancelled: every file is as it was before", FoliageNormalsWords.SaveCancelled(new string[0], new string[0]));
+            StringAssert.Contains("cancelled, but the save could not be taken back from Ash.fbx. It holds", FoliageNormalsWords.SaveCancelled(new[] { "Ash.fbx" }, new string[0]));
+            StringAssert.Contains("cancelled, but Ash_FoliageNormals.fbx could not be deleted", FoliageNormalsWords.SaveCancelled(new string[0], new[] { "Ash_FoliageNormals.fbx" }));
             string dropped = FoliageNormalsWords.ResultDropped(whole);
             StringAssert.StartsWith(whole, dropped);
             StringAssert.Contains("press Make Leaf Normals again before the next save", dropped);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using UnityEngine;
 
 namespace SashaRX.MeshLab
@@ -45,6 +46,12 @@ namespace SashaRX.MeshLab
         public float PruneTolerance = .005f;
         // Side of the cells the tetrahedra are looked up by: about their size (the rooms' are small, the open space's metres).
         public float HullBucket = 1f;
+        // A check of this many probes or this many use points goes on beside the main thread once it has its tetrahedra
+        // (ProbeLayout.Aside); one below both is over sooner than an update of the editor's comes.
+        public int AsideProbes = 500;
+        public int AsidePoints = 1000;
+        // A room of a set at least this large is refined with the probes round it alone (ProbeSurround), not with the whole set.
+        public int SurroundFrom = 200;
         // Final optimisation (the user: probes must not stand in rows or crowd together): a probe with another of its zone in
         // sight closer than ClusterRadius, or lying within LineTolerance of the segment between two others of its zone at
         // about its height (LineHeightBand) no longer than LineLength, goes if the others predict it (OptimizeError, the same
@@ -94,24 +101,26 @@ namespace SashaRX.MeshLab
         public int Tetrahedra;
         public int Stretched;
         public int EdgesThroughWalls;
+        // Which of the links the report was measured on those are, by their place among them (Prepared.UniqueEdges, one list for
+        // all rooms of a final check); none in a report joined of others.
+        internal List<int> BlockedEdges = new List<int>();
         public int Outside;
         public int Leaking;
         public float MaxLeak;
         public float MeanLeak;
         public int Iterations;
         public List<ProbeUsePoint> Points = new List<ProbeUsePoint>();
-        // Unique edges of the final tetrahedralization (result and context probes), for the preview.
+        // Unique edges of the final tetrahedralization (result and context probes), for the preview; one list for every room of a
+        // final check, none after the second pass (RefineRoom), whose set changes with the next room.
         public List<(Vector3 a, Vector3 b)> Edges = new List<(Vector3 a, Vector3 b)>();
         public List<string> Notes = new List<string>();
-        // The last set this report's checks tetrahedralized and its lookup: the same set checked again reuses them. Not a result.
-        internal ProbeLayout.HullMemo Hulls;
 
         // This report of rooms with the open space's after it: the places, links and counts of both, the open space's notes
         // marked as its.
         internal ProbeLayoutReport Joined(ProbeLayoutReport openSpace)
         {
             var joined = (ProbeLayoutReport)MemberwiseClone();
-            joined.Hulls = null;
+            joined.BlockedEdges = new List<int>();
             joined.DoorLeaves = DoorLeaves.Concat(openSpace.DoorLeaves).Distinct().ToList();
             joined.Merged = Merged + openSpace.Merged;
             joined.Thinned = Thinned + openSpace.Thinned;
@@ -150,10 +159,14 @@ namespace SashaRX.MeshLab
 
     // Stage 5: thinning of compatible supports (§8), then coverage and isolation measured on Unity's own tetrahedralization
     // at the points where dynamic objects are lit (§9), adding a probe only for a concrete problem. Runs on the main thread:
-    // Lightmapping.Tetrahedralize is an editor call (passed in, so tests can use the same one).
+    // Lightmapping.Tetrahedralize is an editor call (passed in, so tests can use the same one). The rest of a large check goes on
+    // beside it (Aside).
     internal static class ProbeLayout
     {
         public delegate void Tetrahedralizer(Vector3[] positions, out int[] indices, out Vector3[] outPositions);
+
+        // Does work that touches no Unity object beside the main thread; its steps last until the work is over.
+        public delegate IEnumerable<string> Aside(Action work);
 
         // For tests: the lookup as it was before it was made lazy and reused (every cell of every tetrahedron's box filled on
         // each build, nothing kept between checks), to compare the results of the faster one with.
@@ -169,18 +182,28 @@ namespace SashaRX.MeshLab
             private Tetrahedralizer _tetrahedralize;
             private Hull _hull;
 
-            public Hull Get(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucket)
+            public Hull Get(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucket) => Getting(probes, tetrahedralize, bucket)();
+
+            // Get in its two halves, as Preparing: Unity's tetrahedra here, on the main thread, unless the set is the one kept;
+            // the answer maps them to the probes and is safe on a worker.
+            public Func<Hull> Getting(List<ProbeCandidate> probes, Tetrahedralizer tetrahedralize, float bucket)
             {
-                if (ReferenceLookup)
-                    return Hull.Build(probes, tetrahedralize, bucket, eager: true);
-                if (_hull != null && Mathf.Approximately(_bucket, bucket) && _tetrahedralize == tetrahedralize && Same(_probes, _positions, probes))
+                bool reference = ReferenceLookup;
+                if (!reference && _hull != null && Mathf.Approximately(_bucket, bucket) && _tetrahedralize == tetrahedralize && Same(_probes, _positions, probes))
+                {
+                    var known = _hull;
+                    return () => known;
+                }
+                Hull.Tetrahedralized(probes, tetrahedralize, out var indices, out var corners);
+                return () =>
+                {
+                    _hull = Hull.Build(probes, indices, corners, bucket, eager: reference);
+                    _probes = probes.ToArray();
+                    _positions = probes.Select(probe => probe.position).ToArray();
+                    _bucket = bucket;
+                    _tetrahedralize = tetrahedralize;
                     return _hull;
-                _hull = Hull.Build(probes, tetrahedralize, bucket);
-                _probes = probes.ToArray();
-                _positions = probes.Select(probe => probe.position).ToArray();
-                _bucket = bucket;
-                _tetrahedralize = tetrahedralize;
-                return _hull;
+                };
             }
         }
 
@@ -207,19 +230,31 @@ namespace SashaRX.MeshLab
             public int Stretched;
         }
 
-        public static Prepared Prepare(List<ProbeCandidate> probes, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        public static Prepared Prepare(List<ProbeCandidate> probes, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize) =>
+            Preparing(probes, settings, tetrahedralize)();
+
+        // Prepare in its two halves: Unity's tetrahedra here, on the main thread, in the one call they are; the answer maps them
+        // to the probes and collects their edges, tens of thousands of them for a level's set, and is safe on a worker.
+        internal static Func<Prepared> Preparing(List<ProbeCandidate> probes, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
         {
             var accepted = probes.Where(InHull).ToList();
-            var hull = accepted.Count < 4 ? null : Hull.Build(accepted, tetrahedralize, settings.HullBucket, eager: ReferenceLookup);
-            var tetrahedra = hull != null ? hull.Tetrahedra : new List<Vector3[]>();
-            return new Prepared { Probes = probes, Lookup = hull, UniqueEdges = Edges(tetrahedra, settings, out int stretched), Stretched = stretched };
+            int[] indices = null;
+            Vector3[] positions = null;
+            if (accepted.Count >= 4)
+                Hull.Tetrahedralized(accepted, tetrahedralize, out indices, out positions);
+            return () =>
+            {
+                var hull = indices == null ? null : Hull.Build(accepted, indices, positions, settings.HullBucket, eager: ReferenceLookup);
+                var tetrahedra = hull != null ? hull.Tetrahedra : new List<Vector3[]>();
+                return new Prepared { Probes = probes, Lookup = hull, UniqueEdges = Edges(tetrahedra, settings, out int stretched), Stretched = stretched };
+            };
         }
 
         public static ProbeLayoutReport Run(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
             ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
         {
             var report = new ProbeLayoutReport();
-            foreach (string _ in Steps(space, geometry, sources, candidates, candidateSettings, settings, tetrahedralize, report))
+            foreach (string _ in Steps(ReadRoom(space, geometry, sources, settings), candidates, candidateSettings, tetrahedralize, report))
             {
                 // The steps do the work as they are enumerated; their progress text has no reader here.
             }
@@ -231,36 +266,23 @@ namespace SashaRX.MeshLab
         public static ProbeLayoutReport Measure(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> probes,
             ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, IReadOnlyList<ProbeTurnedBox> volume = null)
         {
-            var report = new ProbeLayoutReport();
-            var barrier = Barrier(space, sources, report, settings);
-            report.Points = UsePoints(space, geometry, settings);
-            // The calculation's volume, as the calculation went by it: no probe is asked for outside it.
-            if (volume != null)
-                report.Points = report.Points.Where(point => volume.Any(box => box.Contains(point.position))).ToList();
-            Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
-            Diagnose(geometry, barrier, tetrahedra, report, settings);
-            return report;
-        }
-
-        // §9 at given use points with only the geometry: the final check of an assembled set, where the room's space was
-        // analysed in an earlier pass and only its use points and door leaves were kept. Probes are taken as they are.
-        public static ProbeLayoutReport MeasureAt(IEnumerable<ProbeUsePoint> points, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ICollection<string> doorLeaves,
-            List<ProbeCandidate> probes, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
-        {
+            var room = ReadRoom(space, geometry, sources, settings);
             var report = new ProbeLayoutReport
             {
-                Points = ForMeasure(points, sources),
-                DoorLeaves = doorLeaves.ToList(),
+                DoorLeaves = room.DoorLeaves,
+                // The calculation's volume, as the calculation went by it: no probe is asked for outside it.
+                Points = volume == null ? room.Points : room.Points.Where(point => volume.Any(box => box.Contains(point.position))).ToList(),
             };
-            // A leaf that opens stays out, as in the layout's own barrier: only the fixed part of a door group stands.
-            var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
-                && !sources[source].opens && doorLeaves.Contains(sources[source].group)));
-            Evaluate(geometry, barrier, probes, report, settings, tetrahedralize, out var tetrahedra);
-            Diagnose(geometry, barrier, tetrahedra, report, settings);
+            var accepted = probes.Where(InHull).ToList();
+            var hull = accepted.Count < 4 ? null : Hull.Build(accepted, tetrahedralize, settings.HullBucket, eager: ReferenceLookup);
+            Evaluate(geometry, room.Barrier, probes, hull, report, settings, out var tetrahedra);
+            Diagnose(geometry, room.Barrier, Edges(tetrahedra, settings, out int stretched), stretched, report);
             return report;
         }
 
-        // The same on a set prepared once for every room (see Prepared): the same report as with the probes themselves.
+        // §9 at given use points with only the geometry, on a set prepared once for every room (see Prepared): the final check of
+        // an assembled set, where the room's space was analysed in an earlier pass and only its use points and door leaves were
+        // kept. Probes are taken as they are.
         public static ProbeLayoutReport MeasureAt(IEnumerable<ProbeUsePoint> points, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ICollection<string> doorLeaves,
             Prepared set, ProbeLayoutSettings settings)
         {
@@ -269,10 +291,8 @@ namespace SashaRX.MeshLab
                 Points = ForMeasure(points, sources),
                 DoorLeaves = doorLeaves.ToList(),
             };
-            var barrier = new ProbeSourceFilter(source => Separates(sources[source], settings) || (sources[source].kind == ProbeGeometryClass.Furniture
-                && !sources[source].opens && doorLeaves.Contains(sources[source].group)));
-            using (ProbeTimings.Measure(ProbeTimings.Evaluate))
-                Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
+            var barrier = ProbeQuality.Barrier(sources, settings, doorLeaves);
+            Evaluate(geometry, barrier, set.Probes, set.Lookup, report, settings, out _);
             Diagnose(geometry, barrier, set.UniqueEdges, set.Stretched, report);
             return report;
         }
@@ -308,9 +328,37 @@ namespace SashaRX.MeshLab
             return result;
         }
 
+        // A room as its layout reads it: its space and geometry, and what follows from them alone, before any probe is looked at.
+        internal sealed class Room
+        {
+            public ProbeSpaceAnalysis Space { get; set; }
+            public ProbeGeometryIndex Geometry { get; set; }
+            public ProbeLayoutSettings Settings { get; set; }
+            // What separates light, and the names of the door leaves in it (the report's).
+            public ProbeSourceFilter Barrier { get; set; }
+            public List<string> DoorLeaves { get; set; }
+            // The player's places. One layout's: its checks write their findings into them.
+            public List<ProbeUsePoint> Points { get; set; }
+            // The objects lit by the probes, read from the scene before the layout: null for none.
+            public IReadOnlyList<ProbeReceiver> Objects { get; set; }
+        }
+
+        internal const string UsePointsStage = "Use points";
+
+        // Pure data: a worker's work, after the room's space and candidates. In a hall it takes the best part of a second.
+        internal static Room ReadRoom(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutSettings settings,
+            CancellationToken cancel = default)
+        {
+            var barrier = BarrierOf(space, sources, settings, out var doorLeaves);
+            return new Room
+            {
+                Space = space, Geometry = geometry, Settings = settings, Barrier = barrier, DoorLeaves = doorLeaves, Points = UsePoints(space, geometry, settings, cancel),
+            };
+        }
+
         // §9.1: the shell and glass, and whatever fills an opening closed for the player (a door leaf that is furniture is
         // furniture by class, but it separates the rooms like a wall).
-        private static ProbeSourceFilter Barrier(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutReport report, ProbeLayoutSettings settings)
+        internal static ProbeSourceFilter BarrierOf(ProbeSpaceAnalysis space, IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutSettings settings, out List<string> doorLeaves)
         {
             // The openings closed for the player and the walkable ones, a door that never opens and stops nobody (no collider on
             // it): a leaf is an object whose box stands round the opening's middle and fits the opening, as the candidates' Leaf
@@ -329,7 +377,7 @@ namespace SashaRX.MeshLab
             var leaves = new HashSet<int>(Enumerable.Range(0, sources.Count)
                 .Where(source => sources[source].kind == ProbeGeometryClass.Furniture && !sources[source].opens
                     && openings.Any(portal => Fills(sources[source].groupBounds, portal))));
-            report.DoorLeaves = leaves.Select(source => sources[source].group).Distinct().ToList();
+            doorLeaves = leaves.Select(source => sources[source].group).Distinct().ToList();
             return new ProbeSourceFilter(source => Separates(sources[source], settings) || leaves.Contains(source));
         }
 
@@ -339,14 +387,24 @@ namespace SashaRX.MeshLab
         internal static bool Separates(ProbeGeometrySource source, ProbeLayoutSettings settings) =>
             (source.kind == ProbeGeometryClass.Architecture || source.kind == ProbeGeometryClass.Glass && settings.GlassIsolates) && !source.opens;
 
-        // The same work as short steps on the main thread (each about one tetrahedralization and its checks), named for progress.
+        // The one rule of what throws the baked sun's shadow, for the ground's marks, the air's light and the rooms' alike: what
+        // casts shadows and does not move. Null for no sources: every triangle does.
+        internal static ProbeSourceFilter ShadowCasters(IReadOnlyList<ProbeGeometrySource> sources) => sources == null ? null
+            : new ProbeSourceFilter(source => source >= 0 && source < sources.Count && sources[source].castsShadows && !sources[source].moves);
+
+        // The same work as short steps on the main thread (each one tetrahedralization at most and its checks), named for progress;
+        // a step with no name goes on under the last one.
         // The window yields to the editor between them, so the editor stays responsive and the run can be cancelled; the
-        // number of steps is bounded (iterations, added probes, removable candidates).
-        public static IEnumerable<string> Steps(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, IReadOnlyList<ProbeGeometrySource> sources, List<ProbeCandidate> candidates,
-            ProbeCandidateSettings candidateSettings, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, ProbeLayoutReport report,
-            IReadOnlyList<ProbeReceiver> objects = null)
+        // number of steps is bounded (iterations, added probes, removable candidates). A stage is named before its work, which is
+        // how ProbeRun tells its time (Advance); a pass of the checks, whose name holds what it found, is named after it.
+        // aside: where the pure part of a large check goes; null: here, in the step. links: whether the links of the final set are
+        // read against the walls (the report's edges); off for a set still to change.
+        public static IEnumerable<string> Steps(Room room, List<ProbeCandidate> candidates, ProbeCandidateSettings candidateSettings, Tetrahedralizer tetrahedralize,
+            ProbeLayoutReport report, Aside aside = null, bool links = true)
         {
-            var barrier = Barrier(space, sources, report, settings);
+            yield return UsePointsStage;
+            var (space, geometry, settings, barrier) = (room.Space, room.Geometry, room.Settings, room.Barrier);
+            report.DoorLeaves = room.DoorLeaves;
             var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
             // The far side of an opening of a selected zone belongs to the result (§6.1); everything else outside them is context.
             bool Outside(ProbeCandidate candidate) => !selected.Contains(candidate.zone) && (candidate.pair < 0 || !selected.Contains(candidates[candidate.pair].zone));
@@ -357,10 +415,10 @@ namespace SashaRX.MeshLab
                 report.Context++;
             }
             report.Merged = Merge(geometry, candidates, settings);
-            report.Points = UsePoints(space, geometry, settings).Where(point => candidateSettings.InVolume(point.position)).ToList();
-            report.Points.AddRange(ObjectPoints(space, objects).Where(point => candidateSettings.InVolume(point.position)));
-            yield return "Use points";
+            report.Points = room.Points.Where(point => candidateSettings.InVolume(point.position)).ToList();
+            report.Points.AddRange(ObjectPoints(space, room.Objects).Where(point => candidateSettings.InVolume(point.position)));
 
+            var checks = new Checks(room, candidates, report, tetrahedralize, aside);
             int added = 0;
             var pending = new List<(ProbeUsePoint point, float before, List<ProbeCandidate> probes)>();
             var givenUp = new List<ProbeUsePoint>();
@@ -370,11 +428,18 @@ namespace SashaRX.MeshLab
             // left to the report, so they do not take the round's fixes from the points a probe can help.
             var noPlace = new HashSet<ProbeUsePoint>();
             var (maxAdded, fixesPerRound) = Budget(report.Points.Count, settings);
-            for (report.Iterations = 1; report.Iterations <= settings.Iterations; report.Iterations++)
+            for (int round = 1; round <= settings.Iterations; round++)
             {
-                var problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                report.Iterations = round;
+                foreach (string wait in checks.CheckAll())
+                    yield return wait;
                 if (TakeBackUseless(pending, givenUp, report, settings))
-                    problems = Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                {
+                    yield return null;
+                    foreach (string wait in checks.CheckAll())
+                        yield return wait;
+                }
+                var problems = checks.Problems;
                 // Next to a point given up the cause is the same wall: no new columns there either.
                 int light = 0;
                 foreach (var problem in problems)
@@ -385,7 +450,7 @@ namespace SashaRX.MeshLab
                     }
                 problems = problems.Where(problem => !noPlace.Contains(problem.point) && settings.Fixes(problem.isolation, problem.point.leak)
                     && givenUp.All(point => (point.position - problem.point.position).magnitude >= settings.FixSeparation)).ToList();
-                yield return $"Coverage and isolation, pass {report.Iterations}: problem points {problems.Count}" + (light > 0 ? $", {light} light ones left to the blend" : "");
+                yield return $"Coverage and isolation, pass {round}: problem points {problems.Count}" + (light > 0 ? $", {light} light ones left to the blend" : "");
                 if (problems.Count == 0 || added >= maxAdded)
                     break;
                 int fixedNow = 0, fixes = 0, tries = 0, noPlaceBefore = noPlace.Count;
@@ -455,7 +520,8 @@ namespace SashaRX.MeshLab
             }
             if (pending.Count > 0)
             {
-                Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                foreach (string wait in checks.CheckAll())
+                    yield return wait;
                 TakeBackUseless(pending, givenUp, report, settings);
             }
             if (lightPoints.Count > 0)
@@ -465,16 +531,23 @@ namespace SashaRX.MeshLab
             if (added >= maxAdded)
                 report.Notes.Add($"The limit of added probes is reached ({maxAdded} for {report.Points.Count} use points); the problems left are reported, not met with new probes.");
 
-            foreach (string step in Thin(space, geometry, barrier, candidates, report, settings, tetrahedralize))
+            foreach (string step in Thin(checks))
                 yield return step;
-            foreach (string step in PruneIsolation(geometry, barrier, candidates, report, settings, tetrahedralize))
+            foreach (string step in PruneIsolation(checks))
                 yield return step;
-            foreach (string step in Optimize(space, geometry, barrier, candidates, report, settings, tetrahedralize))
+            foreach (string step in Optimize(checks))
                 yield return step;
-            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out var tetrahedra);
-            Diagnose(geometry, barrier, tetrahedra, report, settings);
             yield return "Final check";
+            foreach (string wait in checks.CheckAll())
+                yield return wait;
+            if (links)
+                foreach (string wait in checks.Links())
+                    yield return wait;
+            if (candidates.Count(InHull) < 4)
+                report.Notes.Add(TooFewProbes);
         }
+
+        internal const string TooFewProbes = "Fewer than four probes: Unity blends no light between them.";
 
         // spec §8: only a removable probe goes (a mid-edge probe or one added by the checks), for an earlier accepted one that
         // sees it, in one zone and at a similar height. Supports of elements — corners, openings, protrusions — all stay.
@@ -541,20 +614,15 @@ namespace SashaRX.MeshLab
         // Centres of the player capsule over reachable standing cells of the selected zones, on a coarse plan grid, at a few heights.
         // Only where a capsule centre can be: at least the pose radius from any visible surface (a standing cell without a collider
         // can sit against a wall or a rack, where no probe at the offset could ever enclose it), and not in unenclosed space.
-        private static List<ProbeUsePoint> UsePoints(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeLayoutSettings settings)
+        private static List<ProbeUsePoint> UsePoints(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeLayoutSettings settings, CancellationToken cancel)
         {
             var grid = space.Grid;
-            int step = Mathf.Max(1, Mathf.RoundToInt(settings.UseSpacing / grid.CellSize));
-            var anchor = grid.AnchorCell;
             var points = new List<ProbeUsePoint>();
-            for (int index = 0; index < grid.Count; index++)
+            foreach (int index in LatticeCells(grid, Mathf.Max(1, Mathf.RoundToInt(settings.UseSpacing / grid.CellSize))))
             {
-                if (!space.Has(index, ProbeCellStates.ReachableStanding))
-                    continue;
-                grid.Coordinates(index, out int x, out _, out int z);
+                cancel.ThrowIfCancellationRequested();
                 int zone = space.ReachZone[index];
-                // The lattice counts from the rooms' corner (the grid's anchor), not from the region's.
-                if ((x - anchor.x) % step != 0 || (z - anchor.z) % step != 0 || zone < 0 || !space.Zones[zone].selected)
+                if (!space.Has(index, ProbeCellStates.ReachableStanding) || zone < 0 || !space.Zones[zone].selected)
                     continue;
                 float floor = grid.Center(index).y - grid.CellSize * .5f;
                 foreach (float height in settings.UseHeights)
@@ -567,6 +635,18 @@ namespace SashaRX.MeshLab
                 }
             }
             return points;
+        }
+
+        // The cells of every `step`-th column in plan, in the order of their index. The lattice counts from the rooms' corner (the
+        // grid's anchor), not from the region's.
+        internal static IEnumerable<int> LatticeCells(ProbeVoxelGrid grid, int step)
+        {
+            var anchor = grid.AnchorCell;
+            int firstX = (anchor.x % step + step) % step, firstZ = (anchor.z % step + step) % step;
+            for (int y = 0; y < grid.SizeY; y++)
+                for (int z = firstZ; z < grid.SizeZ; z += step)
+                    for (int x = firstX; x < grid.SizeX; x += step)
+                        yield return grid.Index(x, y, z);
         }
 
         // Within the reach of unenclosed space (an opening to the outside: a capsule there stands in the reveal, in front of
@@ -592,27 +672,67 @@ namespace SashaRX.MeshLab
             return false;
         }
 
-        // Tetrahedralizes the accepted probes and measures every use point; returns the problems (point, isolation?).
-        private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates,
-            ProbeLayoutReport report, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize, out List<Vector3[]> tetrahedra)
+        // The checks of one layout on Unity's tetrahedra of its candidates as they stand. The last set tetrahedralized and its lookup
+        // are kept as long as the checks are, for a check made again on an unchanged set: a level's are tens of megabytes, so
+        // no report holds them.
+        private sealed class Checks
         {
-            using var timing = ProbeTimings.Measure(ProbeTimings.Evaluate);
-            var accepted = candidates.Where(InHull).ToList();
-            var hull = accepted.Count < 4 ? null : (report.Hulls ??= new HullMemo()).Get(accepted, tetrahedralize, settings.HullBucket);
-            return Evaluate(geometry, barrier, candidates, hull, report, settings, out tetrahedra);
+            private readonly HullMemo _hulls = new HullMemo();
+            private readonly Aside _aside;
+            private List<Vector3[]> _tetrahedra = new List<Vector3[]>();
+
+            public Checks(Room room, List<ProbeCandidate> candidates, ProbeLayoutReport report, Tetrahedralizer tetrahedralize, Aside aside)
+            {
+                _aside = aside;
+                Room = room;
+                Candidates = candidates;
+                Report = report;
+                Tetrahedralize = tetrahedralize;
+            }
+
+            public Room Room { get; }
+            public List<ProbeCandidate> Candidates { get; }
+            public ProbeLayoutReport Report { get; }
+            public Tetrahedralizer Tetrahedralize { get; }
+
+            // What the last check found: the points and whether each is one of isolation, else of coverage.
+            public List<(ProbeUsePoint point, bool isolation)> Problems { get; private set; } = new List<(ProbeUsePoint point, bool isolation)>();
+
+            // Tetrahedralizes the accepted probes and measures every use point: over when the steps are.
+            public IEnumerable<string> CheckAll()
+            {
+                var accepted = Candidates.Where(InHull).ToList();
+                var hull = accepted.Count < 4 ? null : _hulls.Getting(accepted, Tetrahedralize, Room.Settings.HullBucket);
+                return Pure(accepted.Count, Report.Points.Count, () =>
+                    Problems = ProbeLayout.Evaluate(Room.Geometry, Room.Barrier, Candidates, hull?.Invoke(), Report, Room.Settings, out _tetrahedra));
+            }
+
+            // The links of the set last checked against the walls.
+            public IEnumerable<string> Links() => Pure(Candidates.Count(InHull), 0, () =>
+                Diagnose(Room.Geometry, Room.Barrier, Edges(_tetrahedra, Room.Settings, out int stretched), stretched, Report));
+
+            // Work on so many probes and use points that touches no Unity object: beside the main thread where it is long, the
+            // steps to wait for it as the answer, else done here at once and none.
+            public IEnumerable<string> Pure(int probes, int points, Action work)
+            {
+                if (_aside != null && (probes >= Room.Settings.AsideProbes || points >= Room.Settings.AsidePoints))
+                    return _aside(work);
+                work();
+                return Array.Empty<string>();
+            }
         }
 
         // The check on a given hull of the candidates' Accepted and Context probes (null: fewer than four of them).
         private static List<(ProbeUsePoint point, bool isolation)> Evaluate(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates,
             Hull hull, ProbeLayoutReport report, ProbeLayoutSettings settings, out List<Vector3[]> tetrahedra)
         {
+            using var timing = ProbeTimings.Measure(ProbeTimings.Evaluate);
             tetrahedra = new List<Vector3[]>();
             var problems = new List<(ProbeUsePoint, bool)>();
             report.Outside = report.Leaking = 0;
             report.MaxLeak = report.MeanLeak = 0f;
             if (hull == null)
             {
-                report.Notes.Add("Fewer than four probes: Unity blends no light between them.");
                 foreach (var point in report.Points)
                 {
                     point.inside = false;
@@ -672,22 +792,28 @@ namespace SashaRX.MeshLab
         // remaining probes must be close to its own, and without it no use point may fall outside the hull or above the
         // behind-the-wall threshold. Only removable probes are considered (§8: a needed support never goes). Least error
         // first, ties by candidate order: deterministic.
-        private static IEnumerable<string> Thin(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
-            ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        private static IEnumerable<string> Thin(Checks checks)
         {
-            var predictor = new Predictor(space, geometry, settings, tetrahedralize);
-            float Error(ProbeCandidate candidate) => predictor.Error(candidate, candidates);
-
-            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+            yield return "Thinning";
+            var (candidates, report, settings) = (checks.Candidates, checks.Report, checks.Room.Settings);
+            var predictor = new Predictor(checks);
+            foreach (string wait in checks.CheckAll())
+                yield return wait;
             int outside = report.Outside, leaking = report.Leaking;
             int thinned = 0, blocked = 0;
             bool removed = true, first = true;
             while (removed)
             {
                 removed = false;
-                var errors = candidates
-                    .Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && Removable(candidate))
-                    .Select(candidate => (candidate, error: Error(candidate))).ToList();
+                var removable = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && Removable(candidate)).ToList();
+                var errors = new List<(ProbeCandidate candidate, float error)>();
+                foreach (var candidate in removable)
+                {
+                    yield return $"Thinning: prediction {errors.Count + 1} of {removable.Count}";
+                    foreach (string wait in predictor.Predict(candidate))
+                        yield return wait;
+                    errors.Add((candidate, predictor.Error));
+                }
                 if (first)
                 {
                     var sorted = errors.Select(entry => entry.error).OrderBy(error => error).ToList();
@@ -702,11 +828,15 @@ namespace SashaRX.MeshLab
                 {
                     var candidate = order[attempt];
                     yield return $"Thinning: probe {attempt + 1} of {order.Count}";
-                    float error = Error(candidate);
+                    foreach (string wait in predictor.Predict(candidate))
+                        yield return wait;
+                    float error = predictor.Error;
                     if (error > settings.RedundancyError)
                         continue;
+                    yield return null;
                     candidate.status = ProbeCandidateStatus.Rejected;
-                    Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                    foreach (string wait in checks.CheckAll())
+                        yield return wait;
                     if (report.Outside > outside || report.Leaking > leaking)
                     {
                         candidate.status = ProbeCandidateStatus.Accepted;
@@ -728,9 +858,7 @@ namespace SashaRX.MeshLab
         // tetrahedralization of the others. Descriptors are cached per probe.
         private sealed class Predictor
         {
-            private readonly ProbeGeometryIndex _geometry;
-            private readonly ProbeLayoutSettings _settings;
-            private readonly Tetrahedralizer _tetrahedralize;
+            private readonly Checks _checks;
             private readonly Vector3[] _directions;
             private readonly Dictionary<ProbeCandidate, float[]> _descriptors = new Dictionary<ProbeCandidate, float[]>();
             // The errors on the set they were worked out on: asked again before the set changes (the list of errors, then the
@@ -739,45 +867,53 @@ namespace SashaRX.MeshLab
             private ProbeCandidate[] _setProbes;
             private Vector3[] _setPositions;
 
-            public Predictor(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+            public Predictor(Checks checks)
             {
-                _geometry = geometry;
-                _settings = settings;
-                _tetrahedralize = tetrahedralize;
+                _checks = checks;
                 // Turned with the grid: the same room turned in the world is sampled the same way.
-                _directions = Fibonacci(settings.DescriptorRays).Select(direction => space.Grid.Rotation * direction).ToArray();
+                _directions = MeshGeometry.SphereDirections(checks.Room.Settings.DescriptorRays).Select(direction => checks.Room.Space.Grid.Rotation * direction).ToArray();
             }
 
             private float[] Descriptor(ProbeCandidate candidate)
             {
                 if (!_descriptors.TryGetValue(candidate, out var descriptor))
-                    _descriptors[candidate] = descriptor = Describe(_geometry, candidate.position, _directions, _settings.DescriptorRange);
+                    _descriptors[candidate] = descriptor = Describe(_checks.Room.Geometry, candidate.position, _directions, _checks.Room.Settings.DescriptorRange);
                 return descriptor;
             }
 
-            public float Error(ProbeCandidate candidate, List<ProbeCandidate> candidates)
+            // The error of the probe last asked about: infinite outside the hull of the others.
+            public float Error { get; private set; }
+
+            // How far the others are from predicting the probe, into Error: over when the steps are. Unity's tetrahedra of the
+            // others are made here, on the main thread.
+            public IEnumerable<string> Predict(ProbeCandidate candidate)
             {
-                using var timing = ProbeTimings.Measure(ProbeTimings.Predictor);
-                var set = candidates.Where(InHull).ToList();
-                if (ReferenceLookup)
-                    return Compute(candidate, set);
+                var set = _checks.Candidates.Where(InHull).ToList();
                 if (!Same(_setProbes, _setPositions, set))
                 {
                     _setProbes = set.ToArray();
                     _setPositions = set.Select(probe => probe.position).ToArray();
                     _errors.Clear();
                 }
-                if (!_errors.TryGetValue(candidate, out float error))
-                    _errors[candidate] = error = Compute(candidate, set);
-                return error;
-            }
-
-            private float Compute(ProbeCandidate candidate, List<ProbeCandidate> set)
-            {
+                if (!ReferenceLookup && _errors.TryGetValue(candidate, out float known))
+                {
+                    Error = known;
+                    return Array.Empty<string>();
+                }
                 var others = set.Where(other => other != candidate).ToList();
                 if (others.Count < 4)
-                    return float.PositiveInfinity;
-                var hull = Hull.Build(others, _tetrahedralize, eager: ReferenceLookup);
+                {
+                    Error = float.PositiveInfinity;
+                    return Array.Empty<string>();
+                }
+                Hull.Tetrahedralized(others, _checks.Tetrahedralize, out var indices, out var corners);
+                return _checks.Pure(others.Count, 1, () => _errors[candidate] = Error = Compute(candidate, others, indices, corners));
+            }
+
+            private float Compute(ProbeCandidate candidate, List<ProbeCandidate> others, int[] indices, Vector3[] corners)
+            {
+                using var timing = ProbeTimings.Measure(ProbeTimings.Predictor);
+                var hull = Hull.Build(others, indices, corners, eager: ReferenceLookup);
                 int found = hull.Find(candidate.position, out var weights);
                 if (found < 0)
                     return float.PositiveInfinity;
@@ -818,29 +954,18 @@ namespace SashaRX.MeshLab
                     coefficients[i] *= scale;
                 return coefficients;
             }
-
-            private static Vector3[] Fibonacci(int count)
-            {
-                var directions = new Vector3[count];
-                float golden = Mathf.PI * (3f - Mathf.Sqrt(5f));
-                for (int i = 0; i < count; i++)
-                {
-                    float y = 1f - 2f * (i + .5f) / count;
-                    float radius = Mathf.Sqrt(1f - y * y);
-                    directions[i] = new Vector3(Mathf.Cos(golden * i) * radius, y, Mathf.Sin(golden * i) * radius);
-                }
-                return directions;
-            }
         }
 
         // Rows and crowds of the selected zones' probes (see ProbeLayoutSettings.ClusterRadius), least important first, each removed
         // only if the others predict it and no use point gets worse. Repeats while anything goes: a removal can end a row.
-        private static IEnumerable<string> Optimize(ProbeSpaceAnalysis space, ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates,
-            ProbeLayoutReport report, ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        private static IEnumerable<string> Optimize(Checks checks)
         {
-            var selected = new HashSet<string>(space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
-            var predictor = new Predictor(space, geometry, settings, tetrahedralize);
-            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+            yield return "Optimisation of rows and clusters";
+            var (candidates, report, settings, geometry) = (checks.Candidates, checks.Report, checks.Room.Settings, checks.Room.Geometry);
+            var selected = new HashSet<string>(checks.Room.Space.Zones.Where(zone => zone.selected).Select(zone => zone.name));
+            var predictor = new Predictor(checks);
+            foreach (string wait in checks.CheckAll())
+                yield return wait;
             int outside = report.Outside, leaking = report.Leaking;
             var tried = new HashSet<ProbeCandidate>();
             for (bool removed = true; removed;)
@@ -858,11 +983,15 @@ namespace SashaRX.MeshLab
                     var (candidate, why) = order[i];
                     yield return $"Optimisation of rows and clusters: {i + 1} of {order.Count}";
                     tried.Add(candidate);
-                    float error = predictor.Error(candidate, candidates);
+                    foreach (string wait in predictor.Predict(candidate))
+                        yield return wait;
+                    float error = predictor.Error;
                     if (error > settings.OptimizeError)
                         continue;
+                    yield return null;
                     candidate.status = ProbeCandidateStatus.Rejected;
-                    Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                    foreach (string wait in checks.CheckAll())
+                        yield return wait;
                     if (report.Outside > outside || report.Leaking > leaking)
                     {
                         candidate.status = ProbeCandidateStatus.Accepted;
@@ -1043,31 +1172,89 @@ namespace SashaRX.MeshLab
             {
                 using var timing = ProbeTimings.Measure(ProbeTimings.HullCells);
                 var list = new List<int>();
-                for (int t = 0; t < _boxes.Count; t++)
+                if (_blocks == null && ++_scans > ScansBeforeBlocks)
+                    FileBlocks();
+                if (_blocks == null)
                 {
-                    var (from, to) = _boxes[t];
-                    if (key.x >= from.x && key.x <= to.x && key.y >= from.y && key.y <= to.y && key.z >= from.z && key.z <= to.z)
+                    for (int t = 0; t < _boxes.Count; t++)
+                        if (Touches(t, key))
+                            list.Add(t);
+                    return list.ToArray();
+                }
+                // The block's own and the wide ones, both in increasing index, taken together in that order.
+                if (!_blocks.TryGetValue(Block(key), out var near))
+                    near = NoTetrahedra;
+                for (int i = 0, j = 0; i < near.Count || j < _wide.Count;)
+                {
+                    int t = j == _wide.Count || i < near.Count && near[i] < _wide[j] ? near[i++] : _wide[j++];
+                    if (Touches(t, key))
                         list.Add(t);
                 }
-                return list.Count == 0 ? Array.Empty<int>() : list.ToArray();
+                return list.ToArray();
+            }
+
+            private bool Touches(int tetrahedron, Vector3Int key)
+            {
+                var (from, to) = _boxes[tetrahedron];
+                return key.x >= from.x && key.x <= to.x && key.y >= from.y && key.y <= to.y && key.z >= from.z && key.z <= to.z;
+            }
+
+            // The tetrahedra by blocks of 8×8×8 cells, so that a cell is collected from its neighbourhood instead of from all of
+            // them: a whole level's measure asks about tens of thousands of cells, one or two places in each. Those whose boxes
+            // touch many blocks stand apart (the long ones on the hull, which would fill the index with themselves). Made once
+            // several cells were asked about: a predictor's hull is asked one place and thrown away.
+            private const int BlockShift = 3, WideBlocks = 64, ScansBeforeBlocks = 32;
+            private static readonly List<int> NoTetrahedra = new List<int>();
+            private Dictionary<Vector3Int, List<int>> _blocks;
+            private readonly List<int> _wide = new List<int>();
+            private int _scans;
+
+            private static Vector3Int Block(Vector3Int cell) => new Vector3Int(cell.x >> BlockShift, cell.y >> BlockShift, cell.z >> BlockShift);
+
+            private void FileBlocks()
+            {
+                _blocks = new Dictionary<Vector3Int, List<int>>(GridKeyComparer.Cell3);
+                for (int t = 0; t < _boxes.Count; t++)
+                {
+                    var from = Block(_boxes[t].from);
+                    var to = Block(_boxes[t].to);
+                    if ((to.x - from.x + 1L) * (to.y - from.y + 1L) * (to.z - from.z + 1L) > WideBlocks)
+                    {
+                        _wide.Add(t);
+                        continue;
+                    }
+                    for (int x = from.x; x <= to.x; x++)
+                        for (int y = from.y; y <= to.y; y++)
+                            for (int z = from.z; z <= to.z; z++)
+                            {
+                                var key = new Vector3Int(x, y, z);
+                                if (!_blocks.TryGetValue(key, out var list))
+                                    _blocks[key] = list = new List<int>();
+                                list.Add(t);
+                            }
+                }
             }
         }
 
         // Each isolation probe left after thinning, taken out alone and measured again on the final set: a fix of an early round
         // can be made pointless by later ones. One by one, so two that cover for each other do not both go.
-        private static IEnumerable<string> PruneIsolation(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<ProbeCandidate> candidates, ProbeLayoutReport report,
-            ProbeLayoutSettings settings, Tetrahedralizer tetrahedralize)
+        private static IEnumerable<string> PruneIsolation(Checks checks)
         {
+            var (candidates, report, settings) = (checks.Candidates, checks.Report, checks.Room.Settings);
             var isolation = candidates.Where(candidate => candidate.status == ProbeCandidateStatus.Accepted && candidate.purpose == ProbeCandidatePurpose.Isolation).ToList();
             if (isolation.Count == 0)
                 yield break;
-            Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+            yield return "Checking the isolation probes";
+            foreach (string wait in checks.CheckAll())
+                yield return wait;
             var before = report.Points.Select(point => (point.inside, point.leak)).ToArray();
             for (int i = 0; i < isolation.Count; i++)
             {
+                yield return $"Checking the isolation probes: {i + 1} of {isolation.Count}";
                 var probe = isolation[i];
                 probe.status = ProbeCandidateStatus.Rejected;
-                Evaluate(geometry, barrier, candidates, report, settings, tetrahedralize, out _);
+                foreach (string wait in checks.CheckAll())
+                    yield return wait;
                 bool useless = report.Points.Select((point, k) => (point, k))
                     .All(entry => (entry.point.inside || !before[entry.k].inside) && entry.point.leak <= before[entry.k].leak + settings.PruneTolerance);
                 if (useless)
@@ -1080,7 +1267,6 @@ namespace SashaRX.MeshLab
                 {
                     probe.status = ProbeCandidateStatus.Accepted;
                 }
-                yield return $"Checking the isolation probes: {i + 1} of {isolation.Count}";
             }
         }
 
@@ -1209,23 +1395,22 @@ namespace SashaRX.MeshLab
         private static bool Removable(ProbeCandidate candidate) => ProbeRoles.Removable(ProbeRoles.Room(candidate.purpose));
 
         // Probes the tetrahedralization is built from: the result plus the neighbours' context.
-        private static bool InHull(ProbeCandidate candidate) =>
+        internal static bool InHull(ProbeCandidate candidate) =>
             candidate.status == ProbeCandidateStatus.Accepted || candidate.status == ProbeCandidateStatus.Context;
 
-        private static void Diagnose(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<Vector3[]> tetrahedra, ProbeLayoutReport report, ProbeLayoutSettings settings) =>
-            Diagnose(geometry, barrier, Edges(tetrahedra, settings, out int stretched), stretched, report);
-
-        // The edges against this geometry's walls.
+        // The edges against this geometry's walls. The report takes the list itself: every room of a final check has the same.
         private static void Diagnose(ProbeGeometryIndex geometry, ProbeSourceFilter barrier, List<(Vector3 a, Vector3 b)> edges, int stretched, ProbeLayoutReport report)
         {
             using var timing = ProbeTimings.Measure(ProbeTimings.Diagnose);
-            foreach (var edge in edges)
+            report.Edges = edges;
+            for (int i = 0; i < edges.Count; i++)
             {
-                report.Edges.Add(edge);
+                var edge = edges[i];
                 var direction = edge.b - edge.a;
                 if (direction.sqrMagnitude > 1e-8f && geometry.Ray(edge.a, direction.normalized, direction.magnitude, out _, barrier))
-                    report.EdgesThroughWalls++;
+                    report.BlockedEdges.Add(i);
             }
+            report.EdgesThroughWalls = report.BlockedEdges.Count;
             report.Stretched += stretched;
         }
 

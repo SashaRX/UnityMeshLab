@@ -771,7 +771,8 @@ namespace SashaRX.MeshLab
                     yield return steps.Current;
                 }
             }
-            finally { if (sourceCommitted) ClearFrom(Stage.Capture); }
+            // A file that could not be put back holds the new normals, imported or not.
+            finally { if (sourceCommitted || outcome.left.Length > 0) ClearFrom(Stage.Capture); }
         }
 
         internal string[] SaveFbx(string folder)

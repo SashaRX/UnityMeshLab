@@ -377,27 +377,103 @@ namespace SashaRX.MeshLab.Tests
             var target = Quad(scene, "Existing owner", Origin + Vector3.up, .4f);
             var baked = Bake(Origin, owner: target);
             var region = new Bounds(Origin + Vector3.right * 120f, Vector3.one * 20f);
+            Floor(scene, region.center);
+            Physics.SyncTransforms();
+            // What the tests before this one left kept is no data of this build's.
+            ProbeNavMeshBuild.ForgetKept();
             var before = Triangles(NavMesh.CalculateTriangulation());
             var ids = DataIds();
-            var temporary = BuildData(region.center, 12f, region);
             int calls = 0;
             var injected = new InvalidOperationException("Injected triangulation failure");
 
-            var thrown = Assert.Throws<InvalidOperationException>(() => ProbeNavMeshCapture.CaptureBuiltData(temporary, region, bounds =>
+            using (var build = new ProbeNavMeshBuild(scene, region, Rules().ForScene(scene), Agent(), null, null, inSteps: false))
             {
-                if (++calls == failAtCapture)
+                build.Triangulate = () =>
                 {
-                    if (calls == 2)
-                        Assert.IsNotEmpty(ProbeNavMeshCapture.Capture(bounds), "The temporary data must really be registered before the injected failure.");
-                    throw injected;
-                }
-                return ProbeNavMeshCapture.Capture(bounds);
-            }));
+                    if (++calls == failAtCapture)
+                    {
+                        if (calls == 2)
+                            Assert.IsNotEmpty(ProbeNavMeshCapture.Capture(region), "The temporary data must really be registered before the injected failure.");
+                        throw injected;
+                    }
+                    return ProbeNavMeshCapture.Triangulate();
+                };
+                Assert.AreSame(injected, Assert.Throws<InvalidOperationException>(() => ProbeHierarchyWalk.Drain(build.Run(null))));
+                Assert.IsFalse(build.Built);
+            }
 
-            Assert.AreSame(injected, thrown);
             Assert.AreEqual(failAtCapture, calls);
-            Assert.IsTrue(temporary == null, "Ownership includes destruction if capture fails before or after registration.");
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive, "Ownership includes destruction if the read fails before or after registration.");
+            Assert.AreEqual(0, ProbeNavMeshBuild.Kept, "The data of a build that failed is not kept for the next one.");
             AssertUnchanged(before, ids, baked);
+        }
+
+        [Test]
+        public void DisposedBuildCannotBeStartedOrResumedAfterGathering()
+        {
+            ProbeNavMeshBuild.ForgetKept();
+            var scene = AddScene("DisposedBuild");
+            Floor(scene, Origin);
+            Physics.SyncTransforms();
+            var region = new Bounds(Origin, new Vector3(16f, 20f, 16f));
+            var before = DataIds();
+            using (var build = new ProbeNavMeshBuild(scene, region, Rules().ForScene(scene), Agent(), null, null, inSteps: false))
+            using (var steps = build.Run(() => true))
+            {
+                Assert.IsTrue(steps.MoveNext(), "pause while gathering sources");
+                build.Dispose();
+                Assert.IsFalse(steps.MoveNext(), "a disposed build must not allocate or register new data");
+                Assert.IsFalse(build.Built);
+                using (var again = build.Run(null))
+                    Assert.Throws<InvalidOperationException>(() => again.MoveNext());
+            }
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+            Assert.AreEqual(0, ProbeNavMeshBuild.Kept);
+            CollectionAssert.AreEquivalent(before, DataIds());
+        }
+
+        [Test]
+        public void DisposingOnlyTheBuildIteratorReleasesDataOnReadFailure()
+        {
+            ProbeNavMeshBuild.ForgetKept();
+            var scene = AddScene("IteratorFailure");
+            Floor(scene, Origin);
+            Physics.SyncTransforms();
+            var region = new Bounds(Origin, new Vector3(16f, 20f, 16f));
+            var before = DataIds();
+            using (var build = new ProbeNavMeshBuild(scene, region, Rules().ForScene(scene), Agent(), null, null, inSteps: false))
+            {
+                build.Triangulate = () => throw new InvalidOperationException("read before registration");
+                using (var steps = build.Run(null))
+                    Assert.Throws<InvalidOperationException>(() => steps.MoveNext());
+                // Assert before disposing the owner: the iterator must have already released its data.
+                Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+                Assert.AreEqual(0, ProbeNavMeshBuild.Kept);
+                CollectionAssert.AreEquivalent(before, DataIds());
+            }
+        }
+
+        [UnityEngine.TestTools.UnityTest]
+        public System.Collections.IEnumerator CancellingAnAsyncBuildKeepsNoData()
+        {
+            ProbeNavMeshBuild.ForgetKept();
+            var scene = AddScene("AsyncCancel");
+            Floor(scene, Origin);
+            Physics.SyncTransforms();
+            var before = DataIds();
+            var region = new Bounds(Origin, new Vector3(16f, 20f, 16f));
+            using (var build = new ProbeNavMeshBuild(scene, region, Rules().ForScene(scene), Agent(), null, null, inSteps: true))
+            using (var steps = build.Run(null))
+            {
+                Assert.IsTrue(steps.MoveNext(), "pause during the native build or before its registration");
+                build.Dispose();
+                Assert.IsFalse(steps.MoveNext());
+                Assert.IsFalse(build.Built);
+            }
+            yield return null;
+            Assert.AreEqual(0, ProbeNavMeshBuild.Alive);
+            Assert.AreEqual(0, ProbeNavMeshBuild.Kept);
+            CollectionAssert.AreEquivalent(before, DataIds());
         }
 
         [Test]

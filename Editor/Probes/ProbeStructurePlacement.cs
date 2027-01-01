@@ -385,8 +385,8 @@ namespace SashaRX.MeshLab
             public int covered, open;
         }
 
-        // The loops round a volume's floors in a slice, each a list of grid points in order with the floor on the left (as
-        // ProbeOutline.Loops gives them for cells in one plane) and the cell of the side that starts at each point.
+        // The loops round a volume's floors in a slice, each a list of grid points in order with the floor on the left, and
+        // the cell of the side that starts at each point.
         private static List<(List<Vector2Int> points, List<int> cells)> LoopsOf(Floors floors, List<int> cells)
         {
             var loops = new List<(List<Vector2Int> points, List<int> cells)>();

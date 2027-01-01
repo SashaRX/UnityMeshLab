@@ -80,70 +80,114 @@ namespace SashaRX.MeshLab
 
     internal static class ProbeQuality
     {
-        // An object's points closer than this are one (as ProbeRun.ProbeUsers): its renderers join the kept one's own.
+        // An object's points closer than this are one: its renderers join the kept one's own.
         public const float ObjectMerge = .5f;
 
-        // The points the renderers lit by the probes take their light at, each with its renderer: enabled, reading the probes, not
-        // baked, not ignored or excluded (as ProbeRun.ProbeUsers). A proxy volume's corners are its points. Read once a run.
-        public static List<(Vector3 point, int renderer, string name)> ObjectPoints(Scene scene, ProbeSceneRules rules)
+        // The objects of a scene the probes light, read once a run.
+        internal sealed class LitObjects
         {
-            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
-            var areas = rules.Areas;
-            var found = new List<(Vector3, int, string)>();
-            foreach (var renderer in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<Renderer>(false)))
-            {
-                if (!renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
-                    continue;
-                var transform = renderer.transform;
-                if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
-                    continue;
-                if (renderer.lightProbeUsage == LightProbeUsage.UseProxyVolume)
-                {
-                    var volume = renderer.lightProbeProxyVolumeOverride != null
-                        ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>() : renderer.GetComponent<LightProbeProxyVolume>();
-                    if (volume != null)
-                    {
-                        foreach (var corner in ProbeRun.ProxyCorners(volume, renderer))
-                            if (areas == null || !areas.InExcludedBox(corner))
-                                found.Add((corner, renderer.SessionId(), renderer.name));
-                        continue;
-                    }
-                }
-                var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
-                if (areas == null || !areas.InExcludedBox(anchor))
-                    found.Add((anchor, renderer.SessionId(), renderer.name));
-            }
-            return found;
+            // The points the renderers lit by the probes take their light at, each with its renderer: enabled, reading the probes
+            // and not baked into the lightmaps (no Contribute GI, or Receive GI from the probes), at any height (a sign high on
+            // a pole). Each is taken where Unity samples its light: the middle of its own bounds, its probe anchor, or its Light
+            // Probe Proxy Volume's corners and middle. Left out as the scene's capture leaves them: probe tooling, the
+            // hand-placed probes' root, an Exclude area's objects and points in its boxes.
+            public readonly List<(Vector3 point, int renderer, string name)> Points = new List<(Vector3 point, int renderer, string name)>();
+            // The renderers of each LODGroup of the scene, by each of them (instance ids): the levels of one model are one
+            // object. A level lit by the probes takes its light inside the model, and the level the geometry holds (most often
+            // LOD0, baked while the lower ones read the probes) is no wall between it and them; three levels are not three
+            // objects.
+            public readonly Dictionary<int, int[]> LodSiblings = new Dictionary<int, int[]>();
         }
 
-        // The renderers of each LODGroup of the scene, by each of them (instance ids): the levels of one model are one object.
-        // A level lit by the probes takes its light inside the model, and the level the geometry holds (most often LOD0, baked
-        // while the lower ones read the probes) is no wall between it and them; three levels are not three objects. Read
-        // once a run on the main thread.
-        public static Dictionary<int, int[]> LodSiblings(Scene scene)
+        // In one call, on the main thread: a scene of a level's size goes by LitObjectSteps instead.
+        public static LitObjects ReadLitObjects(Scene scene, ProbeSceneRules rules)
         {
-            var siblings = new Dictionary<int, int[]>();
-            foreach (var group in scene.GetRootGameObjects().SelectMany(root => root.GetComponentsInChildren<LODGroup>(false)))
+            LitObjects objects = null;
+            ProbeHierarchyWalk.Drain(LitObjectSteps(scene, rules, null, read => objects = read));
+            return objects;
+        }
+
+        // The same in steps: one is yielded whenever due says so (null: never). An object destroyed between two of them is
+        // passed over. Main thread.
+        internal static IEnumerator<float> LitObjectSteps(Scene scene, ProbeSceneRules rules, Func<bool> due, Action<LitObjects> take)
+        {
+            var renderers = new List<Renderer>();
+            var groups = new List<LODGroup>();
+            var ownRenderers = new List<Renderer>();
+            var ownGroups = new List<LODGroup>();
+            using (var walk = ProbeHierarchyWalk.Objects(scene.GetRootGameObjects(), false, go =>
+                   {
+                       go.GetComponents(ownRenderers);
+                       renderers.AddRange(ownRenderers);
+                       go.GetComponents(ownGroups);
+                       groups.AddRange(ownGroups);
+                       return false;
+                   }, due))
+                while (walk.MoveNext())
+                    yield return .4f * walk.Current;
+            var objects = new LitObjects();
+            var reference = ProbeSceneCapture.ReferenceRoot(scene, rules);
+            for (int i = 0; i < renderers.Count; i++)
             {
-                var ids = group.GetLODs().Where(level => level.renderers != null).SelectMany(level => level.renderers)
-                    .Where(renderer => renderer != null).Select(renderer => renderer.SessionId()).Distinct().ToArray();
-                if (ids.Length < 2)
-                    continue;
-                foreach (int id in ids)
-                    siblings[id] = ids;
+                if (due != null && due())
+                    yield return .4f + .4f * i / renderers.Count;
+                if (renderers[i] != null)
+                    AddLit(objects.Points, renderers[i], reference, rules);
             }
-            return siblings;
+            for (int i = 0; i < groups.Count; i++)
+            {
+                if (due != null && due())
+                    yield return .8f + .2f * i / groups.Count;
+                if (groups[i] != null)
+                    AddSiblings(objects.LodSiblings, groups[i]);
+            }
+            take(objects);
+        }
+
+        private static void AddLit(List<(Vector3 point, int renderer, string name)> found, Renderer renderer, Transform reference, ProbeSceneRules rules)
+        {
+            if (!renderer.enabled || !ProbeRun.UsesSpatialProbes(renderer.lightProbeUsage) || ProbeRun.Baked(renderer))
+                return;
+            var areas = rules.Areas;
+            var transform = renderer.transform;
+            if (reference != null && transform.IsChildOf(reference) || rules.IsIgnored(transform) || areas != null && areas.IsExcluded(transform))
+                return;
+            if (renderer.lightProbeUsage == LightProbeUsage.UseProxyVolume)
+            {
+                var volume = renderer.lightProbeProxyVolumeOverride != null
+                    ? renderer.lightProbeProxyVolumeOverride.GetComponent<LightProbeProxyVolume>() : renderer.GetComponent<LightProbeProxyVolume>();
+                if (volume != null)
+                {
+                    foreach (var corner in ProbeRun.ProxyCorners(volume, renderer))
+                        if (areas == null || !areas.InExcludedBox(corner))
+                            found.Add((corner, renderer.SessionId(), renderer.name));
+                    return;
+                }
+            }
+            var anchor = renderer.probeAnchor != null ? renderer.probeAnchor.position : renderer.bounds.center;
+            if (areas == null || !areas.InExcludedBox(anchor))
+                found.Add((anchor, renderer.SessionId(), renderer.name));
+        }
+
+        private static void AddSiblings(Dictionary<int, int[]> siblings, LODGroup group)
+        {
+            var ids = group.GetLODs().Where(level => level.renderers != null).SelectMany(level => level.renderers)
+                .Where(renderer => renderer != null).Select(renderer => renderer.SessionId()).Distinct().ToArray();
+            if (ids.Length < 2)
+                return;
+            foreach (int id in ids)
+                siblings[id] = ids;
         }
 
         // The largest group of the geometry taken as one object's own (as ProbeMovingCentres.MaxSize).
         public const float OwnGroupSize = ProbeMovingCentres.MaxSize;
 
-        public static List<ProbeReceiver> ObjectReceivers(Scene scene, ProbeBox box, ProbeSceneRules rules, IReadOnlyList<ProbeGeometrySource> sources) =>
-            ObjectReceivers(ObjectPoints(scene, rules), box, sources, LodSiblings(scene));
-
-        // The receivers of the points within the box (in plan, 2 m round it), the points closer than ObjectMerge one, each with
-        // the geometry sources of its renderers (indices into `sources`, the list the geometry checked against is built of).
-        // lodSiblings: LodSiblings of the scene; with it a renderer's own geometry is that of every level of its LODGroup, and
+        // The receivers of the points within the box (in plan, 2 m round it: a big model across its edge may have its middle far
+        // outside), the points closer than ObjectMerge one, each with the geometry sources of its renderers (indices into
+        // `sources`, the list the geometry checked against is built of) and of the rest of its object: no wall between it and the
+        // probes round it. A car window's middle stands in the cabin, and its light came "from behind a wall" through the car's
+        // own glass and doors.
+        // lodSiblings: the scene's (LitObjects.LodSiblings); with it a renderer's own geometry is that of every level of its LODGroup, and
         // the levels of one model are one receiver (null: each renderer by itself).
         public static List<ProbeReceiver> ObjectReceivers(IEnumerable<(Vector3 point, int renderer, string name)> points, ProbeBox box,
             IReadOnlyList<ProbeGeometrySource> sources, IReadOnlyDictionary<int, int[]> lodSiblings = null)
@@ -237,8 +281,9 @@ namespace SashaRX.MeshLab
             }
         }
 
-        // What separates light for the measure: ProbeLayout.Separates, and the fixed furniture leaves the rooms' layouts took as
-        // walls (as ProbeLayout.MeasureAt and the open space's check of the rooms' places; a leaf that opens stays out).
+        // What separates light for a measure of places away from the layout that found the leaves (this one, the rooms' final check,
+        // the open space's check of the rooms' places): ProbeLayout.Separates, and the fixed furniture leaves the rooms' layouts
+        // took as walls. A leaf that opens stays out.
         public static ProbeSourceFilter Barrier(IReadOnlyList<ProbeGeometrySource> sources, ProbeLayoutSettings settings, IEnumerable<string> doorLeaves = null)
         {
             var leaves = new HashSet<string>(doorLeaves ?? Enumerable.Empty<string>(), StringComparer.Ordinal);

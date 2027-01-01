@@ -42,6 +42,19 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsTrue(task.IsCompleted,"Task did not finish while Unity kept ticking."); Assert.IsFalse(task.IsFaulted,task.Exception?.ToString());
         }
 
+        [Test]
+        public void AMeshEditedBetweenTwoRenderersReadsIsHashedAgain()
+        {
+            using var fixture = new FoliageNormalTransferTests.Fixture();
+            var contents = new FoliageTargetSnapshot.MeshContents();
+            var original = contents.Of(fixture.mesh);
+            var positions = fixture.mesh.vertices;
+            fixture.mesh.vertices = System.Array.ConvertAll(positions, position => position + Vector3.up);
+            Assert.AreNotEqual(original, contents.Of(fixture.mesh));
+            fixture.mesh.vertices = positions;
+            Assert.AreEqual(original, contents.Of(fixture.mesh));
+        }
+
         [UnityTest]
         public IEnumerator DefaultScatterPreservesDenseLeafIslandsAndSourceMesh()
         {

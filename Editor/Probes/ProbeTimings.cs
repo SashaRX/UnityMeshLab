@@ -8,7 +8,7 @@ namespace SashaRX.MeshLab
 {
     // Where the time of a calculation goes, summed per phase over a run: Unity's tetrahedralization, the lookup of the
     // tetrahedra, the predictor of thinning and optimisation, the use points' check and the edges through walls. A phase that
-    // calls another includes it (the predictor tetrahedralizes). Reset when a run starts, read into its notes when it ends.
+    // calls another includes it (the check fills the lookup's cells). Reset when a run starts, read into its notes when it ends.
     internal static class ProbeTimings
     {
         public const string Tetrahedralize = "Lightmapping.Tetrahedralize";
@@ -57,7 +57,7 @@ namespace SashaRX.MeshLab
             if (phases.Count == 0)
                 return null;
             // The Mono heap grows to the most the run needed and is seldom given back: the peak of the managed memory.
-            return "Time by phase (a phase includes those it calls): " + string.Join(", ", phases.Select(entry => $"{entry.phase} {entry.seconds:0.0} s ({entry.calls})"))
+            return "Time by phase (a phase includes those it calls): " + string.Join(", ", phases.Select(entry => $"{entry.phase} {UiNumber.Of(entry.seconds, "0.0")} s ({entry.calls})"))
                 + $"; managed memory now {GC.GetTotalMemory(false) / (1 << 20)} MB, Mono heap {Profiler.GetMonoHeapSizeLong() / (1 << 20)} MB.";
         }
 

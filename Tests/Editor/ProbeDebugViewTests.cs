@@ -137,7 +137,7 @@ namespace SashaRX.MeshLab.Tests
 
             StringAssert.StartsWith("#3 PortalLow, Rejected, room Area_A", text);
             StringAssert.Contains("Check: too close", text);
-            StringAssert.Contains($"moved {.5f:0.000} m", text);
+            StringAssert.Contains("moved 0.500 m", text);
             StringAssert.Contains("Pair: #7", text);
         }
 

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -15,6 +16,10 @@ namespace SashaRX.MeshLab
         private readonly Dictionary<MeshCollider, ProbeGeometryIndex> meshes = new Dictionary<MeshCollider, ProbeGeometryIndex>();
         private readonly Dictionary<Collider, bool> exits = new Dictionary<Collider, bool>();
         private RaycastHit[] hits = new RaycastHit[16];
+        // What ExitBlockedOnceRead was asked of and does not know yet (ReadWanted reads it), and whether it is the one asking.
+        private readonly HashSet<MeshCollider> wantedMeshes = new HashSet<MeshCollider>();
+        private readonly HashSet<int> wantedSources = new HashSet<int>();
+        private bool later;
 
         public ProbeRefinePath(Scene scene, ProbeGeometryIndex geometry)
         {
@@ -47,7 +52,75 @@ namespace SashaRX.MeshLab
             var direction = delta / length;
             exits.Clear();
             return CrossesCollider(from, direction, length, from, to) || CrossesCollider(to, -direction, length, from, to)
-                || GeometryExitBlocked(geometry, from, to);
+                || geometry != null && ExitBlocked(geometry, from, to, IsClosed);
+        }
+
+        // ExitBlocked for a plan made in steps. A large mesh collider's triangles with their index, and whether a surface is
+        // closed, take up to a second to work out: what is not known yet is noted, not worked out, and the answer is none
+        // while Waits says so. After ReadWanted the same way is asked again.
+        public bool ExitBlockedOnceRead(Vector3 from, Vector3 to)
+        {
+            later = true;
+            try { return ExitBlocked(from, to); }
+            finally { later = false; }
+        }
+
+        public bool Waits => wantedMeshes.Count > 0 || wantedSources.Count > 0;
+
+        // Works out what ExitBlockedOnceRead noted, in the steps of a job's sliced stage: a mesh read a step, the rest on a worker.
+        public IEnumerator<float> ReadWanted()
+        {
+            foreach (var mesh in wantedMeshes.ToArray())
+            {
+                // Gone or emptied since it was asked about: nothing to leave through.
+                if (mesh == null || mesh.sharedMesh == null)
+                {
+                    meshes[mesh] = null;
+                    wantedMeshes.Remove(mesh);
+                    continue;
+                }
+                UiJob.Doing("a mesh collider read for the way out of it");
+                var (vertices, indices) = ProbeMeshReader.ReadFlat(mesh.sharedMesh);
+                var matrix = mesh.transform.localToWorldMatrix;
+                yield return 0f;
+                using (var made = UiJob.Wait("Looking through a mesh collider", cancel => ReadyShape(vertices, indices, matrix, cancel), shape => meshes[mesh] = shape, 0f))
+                    while (made.MoveNext())
+                        yield return made.Current;
+                wantedMeshes.Remove(mesh);
+            }
+            foreach (int source in wantedSources.ToArray())
+            {
+                using (var asked = UiJob.Wait("Looking for a surface's open edges", _ => geometry.IsClosedSource(source), _ => wantedSources.Remove(source), 0f))
+                    while (asked.MoveNext())
+                        yield return asked.Current;
+            }
+        }
+
+        private bool IsClosed(int source)
+        {
+            if (!later)
+                return geometry.IsClosedSource(source);
+            if (geometry.ClosedSourceKnown(source, out bool closed))
+                return closed;
+            wantedSources.Add(source);
+            return false;
+        }
+
+        // A mesh collider's triangles in the world, all of one source (0).
+        private static ProbeGeometryIndex Shape(Vector3[] vertices, int[] indices, Matrix4x4 matrix, CancellationToken cancel)
+        {
+            var triangles = new List<ProbeTriangle>();
+            ProbeColliderCapture.AddMesh(triangles, vertices, indices, matrix);
+            return new ProbeGeometryIndex(triangles.ToArray(), cancel);
+        }
+
+        // With all that the way out asks of it made: its tree, its verdict.
+        private static ProbeGeometryIndex ReadyShape(Vector3[] vertices, int[] indices, Matrix4x4 matrix, CancellationToken cancel)
+        {
+            var shape = Shape(vertices, indices, matrix, cancel);
+            shape.Ready();
+            shape.IsClosedSource(0);
+            return shape;
         }
 
         private bool CrossesCollider(Vector3 origin, Vector3 direction, float length, Vector3 from, Vector3 to)
@@ -80,25 +153,18 @@ namespace SashaRX.MeshLab
                     return false;
                 if (!meshes.TryGetValue(mesh, out var shape))
                 {
-                    var data = ProbeMeshReader.ReadFlat(mesh.sharedMesh);
-                    var triangles = new List<ProbeTriangle>();
-                    var matrix = mesh.transform.localToWorldMatrix;
-                    ProbeColliderCapture.AddMesh(triangles, data.vertices, data.indices, matrix);
-                    if (matrix.determinant < 0f)
-                        for (int i = 0; i < triangles.Count; i++)
-                        {
-                            // Mirrored: the second and third corners change places and the normal turns with them.
-                            var face = triangles[i];
-                            (face.b, face.c) = (face.c, face.b);
-                            face.normal = -face.normal;
-                            triangles[i] = face;
-                        }
-                    shape = new ProbeGeometryIndex(triangles.ToArray(), CancellationToken.None);
+                    if (later)
+                    {
+                        wantedMeshes.Add(mesh);
+                        return false;
+                    }
+                    var (vertices, indices) = ProbeMeshReader.ReadFlat(mesh.sharedMesh);
+                    shape = Shape(vertices, indices, mesh.transform.localToWorldMatrix, CancellationToken.None);
                     meshes.Add(mesh, shape);
                 }
                 // A mesh collider may contain several disconnected solids. Ignoring the whole collider would permit
                 // leaving the first solid and passing through the next one with the same collider ID.
-                return !shape.IsFree(from, 0f) && !GeometryExitBlocked(shape, from, to);
+                return shape != null && !shape.IsFree(from, 0f) && !GeometryExitBlocked(shape, from, to);
             }
             // A straight segment from within a convex shape has only one exit. ClosestPoint is supported for these shapes;
             // unsupported colliders fail conservatively instead of being ignored by their bounds alone.
@@ -115,10 +181,12 @@ namespace SashaRX.MeshLab
 
         // The rendered geometry (or a non-convex collider): permit one outward surface from inside, then require the rest
         // of the segment to be clear, including other faces of the same source. Ambiguous or nested surfaces stay blocked.
-        internal static bool GeometryExitBlocked(ProbeGeometryIndex geometry, Vector3 from, Vector3 to)
+        internal static bool GeometryExitBlocked(ProbeGeometryIndex geometry, Vector3 from, Vector3 to) =>
+            geometry != null && ExitBlocked(geometry, from, to, geometry.IsClosedSource);
+
+        // isClosed: whether a source's surface is closed (ProbeGeometryIndex.IsClosedSource).
+        private static bool ExitBlocked(ProbeGeometryIndex geometry, Vector3 from, Vector3 to, Func<int, bool> isClosed)
         {
-            if (geometry == null)
-                return false;
             var delta = to - from;
             float length = delta.magnitude;
             if (length <= ProbeGeometryIndex.MinRayDistance)
@@ -132,7 +200,7 @@ namespace SashaRX.MeshLab
                 return false;
             // IsFree also rejects a lone back-facing wall: that is not a containing solid. Require a closed, consistently
             // wound source before treating its outward face as the initial exit.
-            if (Vector3.Dot(first.normal, direction) <= 0f || !geometry.IsClosedSource(first.source))
+            if (Vector3.Dot(first.normal, direction) <= 0f || !isClosed(first.source))
                 return true;
             float passed = first.distance + 2f * ProbeGeometryIndex.MinRayDistance;
             return passed < length && geometry.Ray(from + direction * passed, direction, length - passed, out _);

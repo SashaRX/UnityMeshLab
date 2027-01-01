@@ -78,6 +78,78 @@ namespace SashaRX.MeshLab.Tests
             Assert.LessOrEqual(report.MaxLeak, settings.LeakThreshold, $"{report.Leaking} use points leak; " + string.Join("\n", report.Notes));
         }
 
+        // The use points' lattice walked by its own columns gives the cells a look at every cell of the grid does, in their order,
+        // which is the order the use points stand in.
+        [Test]
+        public void TheLatticeOfUsePointsIsWalkedInTheGridsOrder([Values(1, 3, 10)] int step, [Values(0, 1)] int world)
+        {
+            var grid = Generate(Worlds[world], "Area_A").space.Grid;
+            var anchor = grid.AnchorCell;
+            var expected = new List<int>();
+            for (int index = 0; index < grid.Count; index++)
+            {
+                grid.Coordinates(index, out int x, out _, out int z);
+                if ((x - anchor.x) % step == 0 && (z - anchor.z) % step == 0)
+                    expected.Add(index);
+            }
+
+            Assert.IsNotEmpty(expected);
+            CollectionAssert.AreEqual(expected, ProbeLayout.LatticeCells(grid, step).ToList());
+        }
+
+        // The editor stands still for as long as a step takes: Unity's tetrahedra of the set are made once in a step at most, also
+        // where the thinning asks how well the others predict each probe it may take out.
+        [Test]
+        public void AStepOfTheLayoutTetrahedralizesOnceAtMost()
+        {
+            var (scene, space, candidates, geometry) = Generate(Worlds[0], "Area_A");
+            // Three the checks could have added in the open middle: the thinning may take them out, so it predicts each.
+            candidates.AddRange(new[] { 1.1f, 1.9f, 2.7f }.Select(x => new ProbeCandidate
+            {
+                position = scene.At(new Vector3(x, 1.3f, 1.4f)), found = scene.At(new Vector3(x, 1.3f, 1.4f)), zone = "Area_A",
+                purpose = ProbeCandidatePurpose.Coverage, status = ProbeCandidateStatus.Accepted, reason = "test repair",
+            }));
+            int calls = 0, most = 0, thinning = 0;
+            ProbeLayout.Tetrahedralizer counting = (Vector3[] positions, out int[] indices, out Vector3[] output) =>
+            {
+                calls++;
+                Lightmapping.Tetrahedralize(positions, out indices, out output);
+            };
+            string stage = null;
+            var room = ProbeLayout.ReadRoom(space, geometry, scene.Sources, new ProbeLayoutSettings());
+            foreach (string step in ProbeLayout.Steps(room, candidates, new ProbeCandidateSettings(), counting, new ProbeLayoutReport()))
+            {
+                Assert.LessOrEqual(calls, 1, $"after \"{stage}\"");
+                most = Mathf.Max(most, calls);
+                calls = 0;
+                stage = step ?? stage;
+                if (step != null && step.StartsWith("Thinning: prediction", System.StringComparison.Ordinal))
+                    thinning++;
+            }
+            Assert.LessOrEqual(calls, 1, $"after \"{stage}\"");
+            Assert.AreEqual(1, most);
+            Assert.Greater(thinning, 1);
+        }
+
+        // Said of the set the layout ends with, once: not by each check on the way, nor of a room its repairs brought over four.
+        [TestCase(0, 1)]
+        [TestCase(40, 0)]
+        public void ARoomLeftWithFewerThanFourProbesIsSaidOnce(int maxAdded, int notes)
+        {
+            var (scene, space, candidates, geometry) = Generate(Worlds[0], "Area_A");
+            candidates.Clear();
+            foreach (var place in new[] { new Vector3(.6f, .5f, .6f), new Vector3(1.6f, .5f, .6f), new Vector3(.6f, .5f, 1.6f) })
+                candidates.Add(new ProbeCandidate
+                {
+                    position = scene.At(place), found = scene.At(place), zone = "Area_A", purpose = ProbeCandidatePurpose.Manual, status = ProbeCandidateStatus.Accepted,
+                });
+            var report = ProbeLayout.Run(space, geometry, scene.Sources, candidates, new ProbeCandidateSettings(), new ProbeLayoutSettings { MaxAdded = maxAdded },
+                Lightmapping.Tetrahedralize);
+
+            Assert.AreEqual(notes == 0, Accepted(candidates).Count() >= 4, "the case is what it is meant to be");
+            Assert.AreEqual(notes, report.Notes.Count(note => note == ProbeLayout.TooFewProbes), string.Join("\n", report.Notes));
+        }
+
         // Sasha, 2026-12-18: probes on a stairwell's steps, the check's isolation columns for leaks of 0.15 to 0.3 under the
         // flight above. Past the structure placement the room's check meets only a heavy leak: the rest is measured, reported
         // and left to the blend.

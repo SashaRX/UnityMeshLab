@@ -411,7 +411,7 @@ namespace SashaRX.MeshLab
                 var target = new VisibilityTarget
                 {
                     name = listed.group == null ? go.name : listed.group.name + " / " + MeshNaming.StripLod(go.name),
-                    path = PathOf(go.transform), gameObject = go, renderers = listed.all, group = listed.group, groupRest = listed.groupRest,
+                    path = HierarchyPath.Of(go.transform), gameObject = go, renderers = listed.all, group = listed.group, groupRest = listed.groupRest,
                     groupParts = listed.groupParts,
                 };
                 Note(listed.all);
@@ -1634,14 +1634,6 @@ namespace SashaRX.MeshLab
             return string.Join("|", surface, VisibilityCutout.Cutoff(material).ToString("R", invariant),
                 VisibilityCutout.ColourAlpha(material).ToString("R", invariant),
                 texture == null ? "" : texture.SessionId() + "|" + VisibilityCutout.Tiling(material, property).ToString("F4"));
-        }
-
-        internal static string PathOf(Transform t)
-        {
-            var parts = new List<string>();
-            for (; t != null; t = t.parent) parts.Add(t.name);
-            parts.Reverse();
-            return string.Join("/", parts);
         }
     }
 }

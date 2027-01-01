@@ -118,6 +118,7 @@ namespace SashaRX.MeshLab.Tests
                 EditorPrefs.DeleteKey(preferenceKey);
                 var fresh = new ProbeAreaSet { scenePath = scenePath, structureByDefault = mode == "before" };
                 fresh.Save();
+                BuildNavMeshInSteps(false);
                 tool = new LightProbesTool();
                 tool.OnActivate(null, null);
                 var state = Get<object>(tool, "state");
@@ -233,6 +234,7 @@ namespace SashaRX.MeshLab.Tests
             {
                 // Try every restoration even when an earlier shutdown step throws or cancellation exceeds its timeout.
                 Cleanup(
+                    () => BuildNavMeshInSteps(true),
                     () => tool?.OnDeactivate(),
                     () => tool?.OnWindowClosing(),
                     () =>
@@ -259,6 +261,11 @@ namespace SashaRX.MeshLab.Tests
                     () => Assert.AreEqual(sceneHash, HashFile(scenePath), "The capture changed the scene file."));
             }
         }
+
+        // The run is advanced in a loop here, with no editor frame between the steps for Unity to end a build of its own in. By
+        // name: a pinned baseline of the A/B runner has no such switch.
+        static void BuildNavMeshInSteps(bool inSteps) =>
+            typeof(ProbeRun).GetProperty("NavMeshInSteps", BindingFlags.Static | BindingFlags.NonPublic)?.SetValue(null, inSteps);
 
         static CaptureResult Capture(ProbeRunResult result, Transform[] found, RoomIdentity[] identities, Transform[] expectedStaticModules,
             ProbeSceneRules rules, ProbeAreaScope scope, string[] selected, string mode)

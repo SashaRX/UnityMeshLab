@@ -37,6 +37,58 @@ namespace SashaRX.MeshLab.Tests
             return span >= 0 && surface.Spans[span].reachable;
         }
 
+        // The columns, what is over them and the air are read on every core and joined in their own order: the ground read whole
+        // is its rows of columns read one by one, and the air's cells stand by their places, its volumes in the order the cells
+        // meet them, the same at every read.
+        [Test]
+        public void TheGroundReadOnEveryCoreIsItsRowsReadOneByOne()
+        {
+            var settings = new ProbeOutdoorSettings { GroundShare = 0f, MinCoverArea = 0f, SunDirection = new Vector3(1f, 1f, 0f).normalized };
+            var scene = Ground(out _);
+            int made = scene.Source("", true, "Made_Test", 20f, .3f);
+            scene.Box(new Vector3(4f, 3f, 6f), new Vector3(16f, 3.2f, 23.2f), made);
+            scene.Box(new Vector3(20f, 0f, 3f), new Vector3(20.3f, 4f, 31f), made);
+            scene.Box(new Vector3(26f, 0f, 18f), new Vector3(30f, 8f, 22f), made);
+            var geometry = scene.Build();
+            var rooms = new List<ProbeTurnedBox> { new ProbeBox(new Vector3(2f, -1f, 10f), new Vector3(9f, 4f, 30f)) };
+            ProbeOutdoorSurface Read(ProbeBox region)
+            {
+                var read = ProbeOutdoorSurface.Build(geometry, region, null, rooms, settings, CancellationToken.None);
+                read.MarkCover(geometry, settings, CancellationToken.None);
+                return read;
+            }
+            string Said(ProbeOutdoorSpan place) => $"{place.floor:R} {place.ceiling:R} {place.normal:F4} {place.reachable} {place.interior} {place.covered}";
+
+            var whole = Read(Region);
+            Assert.IsTrue(whole.Spans.Any(place => place.covered) && whole.Spans.Any(place => place.interior), "a deck over the ground, a room's box under it");
+            var rows = new List<string>();
+            for (int z = 0; z < whole.SizeZ; z++)
+            {
+                float at = whole.ColumnCenter(z * whole.SizeX).z;
+                var row = Read(new ProbeBox(new Vector3(Region.min.x, Region.min.y, at - .1f), new Vector3(Region.max.x, Region.max.y, at + .1f)));
+                Assert.AreEqual((whole.SizeX, 1), (row.SizeX, row.SizeZ));
+                rows.AddRange(row.Spans.Select(Said));
+            }
+            CollectionAssert.AreEqual(rows, whole.Spans.Select(Said));
+
+            var again = Read(Region);
+            foreach (var read in new[] { whole, again })
+                read.Classify(geometry, scene.Sources, settings, CancellationToken.None);
+            CollectionAssert.AreEqual(whole.Start, again.Start);
+            CollectionAssert.AreEqual(whole.Spans, again.Spans);
+
+            var air = ProbeAirField.Build(whole, geometry, null, settings, null, CancellationToken.None);
+            for (int span = 0; span < whole.Spans.Length; span++)
+                for (int cell = air.First[span]; cell < air.First[span + 1]; cell++)
+                    Assert.AreEqual((span, cell - air.First[span]), (air.Cells[cell].span, (int)air.Cells[cell].layer));
+            Assert.Greater(air.Volumes.Count, 2);
+            CollectionAssert.AreEqual(Enumerable.Range(0, air.Volumes.Count), air.Cells.Select(cell => cell.volume).Distinct());
+            var second = ProbeAirField.Build(again, geometry, null, settings, null, CancellationToken.None);
+            CollectionAssert.AreEqual(air.Cells, second.Cells);
+            CollectionAssert.AreEqual(air.Centers, second.Centers);
+            CollectionAssert.AreEqual(air.Volumes, second.Volumes);
+        }
+
         // One rule of a wall in rooms and outside: a door that opens is no wall whatever its class, one that never opens is.
         [Test]
         public void WhatOpensIsNoWallWhateverItsClass()
@@ -1125,8 +1177,7 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreNotEqual(air.Cells[deep].volume, air.Cells[open].volume);
             var shadow = air.Volumes[air.Cells[deep].volume];
             Assert.Greater(air.Cubic(shadow), 50f);
-            Assert.Less(shadow.min.x, 9.5f);
-            Assert.Greater(air.Cells[open].sky, 200, "the open ground sees the sky");
+            Assert.Less(Enumerable.Range(0, air.Cells.Length).Where(cell => air.Cells[cell].volume == air.Cells[deep].volume).Min(cell => air.Centers[cell].x), 9.5f);
             Assert.IsTrue(air.Notes.Any(note => note.StartsWith("The air in layers")));
             Assert.IsTrue(air.Notes.Any(note => note.Contains(ProbeAirField.Words(ProbeAirLight.Shadow))));
         }
@@ -1159,7 +1210,7 @@ namespace SashaRX.MeshLab.Tests
                 for (int z = 0; z < 10; z++)
                     if ((x < 4 || z < 4) && !(x >= 1 && x <= 2 && z >= 6 && z <= 7))
                         cells.Add(new Vector2Int(x, z));
-            var loops = ProbeOutline.Loops(cells.Contains, cells);
+            var loops = ProbeTestLoops.Of(cells.Contains, cells);
             Assert.AreEqual(2, loops.Count, "the L and the hole in it");
             var polygons = loops.Select(loop => ProbeOutline.Simplify(loop, .3f)).ToList();
             var outer = polygons.Single(polygon => ProbeOutline.Area(polygon) > 0f);
@@ -1180,7 +1231,7 @@ namespace SashaRX.MeshLab.Tests
             for (int x = 0; x < 12; x++)
                 for (int z = 0; z <= x; z++)
                     stairs.Add(new Vector2Int(x, z));
-            var triangle = ProbeOutline.Simplify(ProbeOutline.Loops(stairs.Contains, stairs).Single(), .8f);
+            var triangle = ProbeOutline.Simplify(ProbeTestLoops.Of(stairs.Contains, stairs).Single(), .8f);
             Assert.AreEqual(3, ProbeOutline.Vertices(triangle, 30f, 1f).Count, "the steps of a slanting edge are no corners");
             // Sasha, 2026-12-18: a diagonal stairwell. A flight at 45° to the grid is a band whose sides are steps of one cell;
             // at a room's tolerance (0.3 m over 0.5 m cells: 0.6 of a cell) the steps stayed and their faces were too short to
@@ -1189,7 +1240,7 @@ namespace SashaRX.MeshLab.Tests
             for (int x = 0; x < 20; x++)
                 for (int z = x; z < x + 4; z++)
                     flight.Add(new Vector2Int(x, z));
-            var flightLoop = ProbeOutline.Loops(flight.Contains, flight).Single();
+            var flightLoop = ProbeTestLoops.Of(flight.Contains, flight).Single();
             Assert.AreEqual(0, ProbeOutline.Vertices(ProbeOutline.Simplify(flightLoop, .6f), 30f, 1.2f).Count, "no corner under the old tolerance");
             var sides = ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(flightLoop), .6f), 30f, 1.2f);
             Assert.AreEqual(4, sides.Count, "the flight's corners: " + string.Join("; ", sides.Select(vertex => vertex.point.ToString())));
@@ -1200,7 +1251,7 @@ namespace SashaRX.MeshLab.Tests
                 for (int z = 0; z < 6; z++)
                     notched.Add(new Vector2Int(x, z));
             notched.Remove(new Vector2Int(4, 5));
-            var notchLoop = ProbeOutline.Loops(notched.Contains, notched).Single();
+            var notchLoop = ProbeTestLoops.Of(notched.Contains, notched).Single();
             Assert.AreEqual(8, ProbeOutline.Vertices(ProbeOutline.Simplify(ProbeOutline.Destair(notchLoop), .3f), 30f, 1f).Count, "the notch's corners");
             // A wall standing free inside one set (the air joined round both its ends): its two ends are vertices.
             var yard = new HashSet<Vector2Int>();
@@ -1208,7 +1259,7 @@ namespace SashaRX.MeshLab.Tests
                 for (int z = 0; z < 8; z++)
                     yard.Add(new Vector2Int(x, z));
             bool Wall(Vector2Int a, Vector2Int b) => Mathf.Min(a.x, b.x) == 2 && Mathf.Max(a.x, b.x) == 3 && a.y == b.y && a.y >= 2 && a.y <= 5;
-            var yardLoops = ProbeOutline.Loops(yard.Contains, Wall, yard);
+            var yardLoops = ProbeTestLoops.Of(yard.Contains, Wall, yard);
             Assert.AreEqual(2, yardLoops.Count, "the yard's outline and the wall's");
             var ends = yardLoops.SelectMany(loop => ProbeOutline.Vertices(ProbeOutline.Simplify(loop, .3f), 30f, 1f))
                 .Where(vertex => vertex.point.x > 1f && vertex.point.x < 5f && vertex.point.y > 1f && vertex.point.y < 7f).ToList();

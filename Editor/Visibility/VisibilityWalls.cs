@@ -228,25 +228,11 @@ namespace SashaRX.MeshLab
                         ProbeColliderCapture.AddBox(primitives, box.center, box.size, matrix);
                         break;
                     case SphereCollider sphere:
-                    {
-                        var scale = transform.lossyScale;
-                        float most = Mathf.Max(Mathf.Abs(scale.x), Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z)));
-                        ProbeColliderCapture.AddCapsule(primitives, matrix.MultiplyPoint3x4(sphere.center), Vector3.up, sphere.radius * most, 0f);
+                        ProbeColliderCapture.SphereShape(sphere, matrix)(primitives);
                         break;
-                    }
                     case CapsuleCollider capsule:
-                    {
-                        // PhysX scales a capsule's radius by the larger of the two cross-axis scales, its height by the axis scale.
-                        var scale = transform.lossyScale;
-                        int axis = capsule.direction;
-                        float radiusScale = axis == 0 ? Mathf.Max(Mathf.Abs(scale.y), Mathf.Abs(scale.z))
-                            : axis == 1 ? Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z))
-                            : Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y));
-                        var localAxis = axis == 0 ? Vector3.right : axis == 1 ? Vector3.up : Vector3.forward;
-                        ProbeColliderCapture.AddCapsule(primitives, matrix.MultiplyPoint3x4(capsule.center), matrix.MultiplyVector(localAxis).normalized,
-                            capsule.radius * radiusScale, capsule.height * Mathf.Abs(scale[axis]));
+                        ProbeColliderCapture.CapsuleShape(capsule, matrix)(primitives);
                         break;
-                    }
                     case TerrainCollider terrain when terrain.terrainData != null:
                         ProbeHierarchyWalk.Drain(AddTerrain(terrain.terrainData, transform.position, () => false));
                         return;

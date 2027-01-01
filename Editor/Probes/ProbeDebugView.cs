@@ -117,8 +117,6 @@ namespace SashaRX.MeshLab
             }
         }
 
-        // The run in numbers, a line each: the grid, the time of each stage, what is not enclosed, the rooms, the openings, the
-        // candidates by status and what the layout did.
         // An empty room's reason without the room's name in front, for its line in the list of rooms.
         private static string EmptyWords(ProbeRoomRun room)
         {
@@ -126,7 +124,15 @@ namespace SashaRX.MeshLab
             return (colon >= 0 ? room.Empty.Substring(colon + 2) : room.Empty).TrimEnd('.');
         }
 
+        // The run in numbers, a line each: the grid, the time of each stage, what is not enclosed, the rooms, the openings, the
+        // candidates by status and what the layout did.
         public static List<string> Stats(ProbeRunResult result)
+        {
+            using (UiNumber.Invariant())
+                return StatLines(result);
+        }
+
+        private static List<string> StatLines(ProbeRunResult result)
         {
             var lines = new List<string>();
             // Rooms calculated one at a time leave the last room's space behind: its grid is not the run's.
@@ -198,7 +204,7 @@ namespace SashaRX.MeshLab
         // One candidate, whatever its status: what the list of the result does not say about a rejected one.
         public static string Describe(ProbeCandidate candidate, int index) =>
             $"#{index} {candidate.purpose}, {candidate.status}, room {candidate.zone ?? ProbeResultSummary.NoZone}\n{candidate.reason}\nCheck: {candidate.check}\n"
-            + $"Clearance {candidate.clearance:0.000} m, moved {(candidate.position - candidate.found).magnitude:0.000} m from where it was found"
+            + $"Clearance {UiNumber.Of(candidate.clearance, "0.000")} m, moved {UiNumber.Of((candidate.position - candidate.found).magnitude, "0.000")} m from where it was found"
             + (candidate.pair >= 0 ? $"\nPair: #{candidate.pair}" : "");
 
         static int Count(List<ProbeCandidate> candidates, ProbeCandidateStatus status) => candidates.Count(candidate => candidate.status == status);
