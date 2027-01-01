@@ -1,5 +1,18 @@
 # Transfer Pipeline — Experiments & Lessons
 
+## Splitting a target's faces at donor seams is removed — 2027-01-01
+
+Since the donor-seam trial keeps every target's triangles, the older way (cut the target's
+triangles where a face crosses two donor charts, in up to three passes, then undo the cuts
+whose pieces were all refused) stood behind `splitFacesAtDonorSeams`, a field only tests set.
+It is gone with its passes (`PrepareForwardSeams`, `ForwardUvRejectedCuts`, the continuity
+step) and the half of `RecoverForwardSurfaceAsync` that only it used. The trial is that
+recovery alone: defective faces go onto the donor, none is cut.
+
+No layout changes: the removed code could not be reached from the window, from Prepare or from
+a command. Reverse UV keeps its own cuts at donor seams (`RefineAtDonorSeams`). To compare with
+the subdivision again, take the code from 1.2.664.
+
 ## Texture proportions: the base texture of a shader that declares no main one — 2026-12-24
 
 **Correct for texture shape** (on by default) took the texture from
@@ -2466,6 +2479,8 @@ The stages that run the scan include "Forward quality measure", "Forward seam
 quality measures", "Forward seam contact audits" and "Native envelope audit".
 
 ## Forward donor-seam trial: measure each layout once — 2026-10-21
+
+The seam passes this entry describes were removed on 2027-01-01 with the splitting of faces.
 
 A Forward target whose shell transfer leaves overlaps, collapsed faces or
 stretch above 4 runs the donor-seam trial (`PrepareForwardSeamsAsync`), and
@@ -6141,6 +6156,8 @@ baking is unchanged and unfinished. Zero defects do not establish complete
 matching or optimal packing.
 
 ## Rejected forward seam subdivisions (2026-10-16)
+
+The seam passes this entry describes were removed on 2027-01-01 with the splitting of faces.
 
 Forward projection could keep generated vertices and triangles after rejecting
 all projected pieces of an original face. Restore an original triangle only

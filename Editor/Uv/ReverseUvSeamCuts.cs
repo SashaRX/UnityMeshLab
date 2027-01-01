@@ -29,8 +29,7 @@ namespace SashaRX.MeshLab
         static readonly CutPoint[] WholeTriangle = { new CutPoint(0, 0), new CutPoint(1, 0), new CutPoint(0, 1) };
 
         /// <summary>Everything seam refinement derives from the donor alone: its
-        /// seam links, their edge BVH and its pixel density. Read-only once built,
-        /// so passes over one donor can share it.</summary>
+        /// seam links, their edge BVH and its pixel density.</summary>
         internal sealed class DonorSeamIndex
         {
             internal ReverseUvCorrespondenceGraph.Link[] seams;
@@ -54,18 +53,15 @@ namespace SashaRX.MeshLab
         /// <summary>Cut rejected target faces in their own plane, using local donor
         /// rims/seams. Edge subdivisions propagate to every incident target face.
         /// No source position is moved and no donor seam is welded away.</summary>
-        static void RefineAtDonorSeams(Surface[] donor, Surface[] targets, Options options, CancellationToken token,
-            DonorSeamIndex index = null)
+        static void RefineAtDonorSeams(Surface[] donor, Surface[] targets, Options options, CancellationToken token)
         {
-            index ??= DonorSeamIndex.Create(donor, token);
+            var index = DonorSeamIndex.Create(donor, token);
             var seams = index.seams;
             if (seams.Length == 0) return;
             List<CutFace> plans;
             float density = index.density;
-            // Reverse UV must also unwrap unsupported pieces into new charts.
-            // Forward recovery retains their old UVs and validates actual mapped
-            // Float32 triangles, so the future-new-chart altitude bound does not apply.
-            double minimumPixelAltitude=options.projectExistingAtlasOnly?0:options.seedResolution*1.1920928955078125e-7;
+            // Unsupported pieces are unwrapped into new charts.
+            double minimumPixelAltitude=options.seedResolution*1.1920928955078125e-7;
             // Closed on every exit: a refused or cancelled pass still records its time.
             var planning = options.performance?.Accumulated("Seam cut planning");
             try

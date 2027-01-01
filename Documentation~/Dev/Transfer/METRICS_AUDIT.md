@@ -98,7 +98,7 @@ not a union.
 | GST:2216-2221 | whole source atlas, 2M or 64 a face | recovery gate |
 | GST candidate AABB checks | UV2 bounding boxes, not triangles | merged and transform candidates rejected |
 | GST force3D report (after the safety net) | force3D shell AABB against other shells' AABBs | `shellsOverlapFixed`; auto-tune `Perfect` requires 0 |
-| PlanarTransferRecovery, FSP, ForwardUvRejectedCuts | whole mesh, 2M; any new contact or an incomplete scan reverts | recovery |
+| PlanarTransferRecovery, ForwardUvSurfaceProjection | whole mesh, 2M; any new contact or an incomplete scan reverts | recovery |
 
 ## Frames
 
@@ -107,7 +107,7 @@ not a union.
   "planar-world" trace label), the exact-family projection and
   `TransferValidator`.
 - **Rendered frame:** TUQ in the workflow, the auto-tune zero-area count, and
-  the seam preparation metrics.
+  the forward recovery metrics.
 
 ## Disagreements
 

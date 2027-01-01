@@ -172,7 +172,6 @@ namespace SashaRX.MeshLab
             Add(nameof(SymmetrySplitMode), SymmetrySplitMode);
             Add(nameof(splitTargetsInSymmetryStep), splitTargetsInSymmetryStep);
             Add(nameof(skipSymmetrySplitStep), skipSymmetrySplitStep);
-            Add(nameof(splitFacesAtDonorSeams), splitFacesAtDonorSeams);
             Add(nameof(stageRunAnalyzeUv0), stageRunAnalyzeUv0);
             Add(nameof(stageRunWeldUv0), stageRunWeldUv0);
             Add(nameof(stageRunRepack), stageRunRepack);
@@ -2316,14 +2315,6 @@ namespace SashaRX.MeshLab
 
         internal float TransferBoundaryToleranceTexels = UvTransferTolerance.BoundaryTexels;
 
-        /// <summary>
-        /// Whether the donor-seam trial may split a static target's faces at donor seams.
-        /// Off: every target keeps its triangles and the trial splits only UV seams, since
-        /// new faces are edges the asset never had. A skinned or blend-shape target keeps
-        /// its faces either way.
-        /// </summary>
-        internal bool splitFacesAtDonorSeams;
-
         // Opt-in benchmark wall times of ordinary Transfer stages; null outside the
         // paired performance test. Nested stages overlap and must not be summed.
         internal TransferPerformanceProfile ForwardPerformance;
@@ -2526,46 +2517,26 @@ namespace SashaRX.MeshLab
             // New faces at donor seams are edges the asset never had, and a skinned or
             // blend-shape target would lose its deformation with them (the FBX takes no
             // new faces on a deformed mesh): the trial keeps the target's triangles and
-            // splits only UV seams, unless splitFacesAtDonorSeams allows new faces on a
-            // static target.
-            if (seamTrial && splitFacesAtDonorSeams && useAsync) await ReadDeformersAsync(tgt.fbxMesh);
-            bool keepFaces=seamTrial && (!splitFacesAtDonorSeams || KeepsFaces(tgt));
-            if (keepFaces && splitFacesAtDonorSeams)
-                UvtLog.Info($"[Transfer] '{tgt.renderer.name}': skinned or has blend shapes; donor seam trial keeps its faces and splits only UV seams.");
+            // splits only UV seams.
             if (seamTrial)
             {
                 using var seamTiming = ForwardPerformance?.Accumulated("Forward donor seam trial");
                 Mesh prepared=null;
-                ForwardUvReference selectedReference=null;
-                TransferUvQuality preparedQuality=null;
-                // The kept-face rescue reports what it did with each defective face,
+                // The rescue reports what it did with each defective face,
                 // so a trial that keeps the transferred layout says why in the log.
-                var rescue=keepFaces?new ReverseUvTransfer.ForwardRescueReport():null;
+                var rescue=new ReverseUvTransfer.ForwardRescueReport();
                 try
                 {
                     int resolution=Mathf.Max(16,Math.Max(atlasWidth,atlasHeight));
-                    (Mesh mesh,int[] sources) projection;
-                    if (keepFaces)
-                    {
-                        var recovered=await ReverseUvTransfer.RecoverForwardSurfaceAsync(srcMesh,tgtMesh,tr.uv2,tr.vertexToSourceShell,
-                            resolution,useAsync,renderedFrame,performance:ForwardPerformance,keepFaces:true,legacyQuality:beforeQuality,report:rescue);
-                        projection=(recovered.mesh,recovered.sources);
-                        selectedReference=recovered.reference;preparedQuality=recovered.quality;
-                    }
-                    else
-                        // The preparation reuses this measure of the legacy layout and
-                        // returns its measure of the prepared mesh, in the same frame.
-                        projection=await ReverseUvTransfer.PrepareForwardSeamsAsync(srcMesh,tgtMesh,tr.uv2,tr.vertexToSourceShell,
-                            resolution,useAsync,trace:pair?.trace,
-                            boundaryToleranceTexels:TransferBoundaryToleranceTexels,targetLocalToWorld:renderedFrame,performance:ForwardPerformance,captureReference:value=>selectedReference=value,
-                            legacyQuality:beforeQuality,captureQuality:value=>preparedQuality=value);
-                    prepared=projection.mesh;var projectedSources=projection.sources;
+                    var recovered=await ReverseUvTransfer.RecoverForwardSurfaceAsync(srcMesh,tgtMesh,tr.uv2,tr.vertexToSourceShell,
+                        resolution,useAsync,renderedFrame,performance:ForwardPerformance,legacyQuality:beforeQuality,report:rescue);
+                    prepared=recovered.mesh;var projectedSources=recovered.sources;
                     ThrowIfDropped(new[] { tgt, srcEntry });
                     if (prepared)
                     {
-                        var quality=preparedQuality??TransferUvQuality.Measure(prepared,prepared.uv2,Vector2.one,renderedFrame);
+                        var quality=recovered.quality;
                         if(pair?.trace!=null) pair.trace.projectedSeamQuality=quality;
-                        if (TrialImproves(quality,beforeQuality,keepFaces))
+                        if (TrialImproves(quality,beforeQuality))
                         {
                             var supersededResult = tr;
                             // Awaited before the target changes: a Cancel here leaves it as it was.
@@ -2574,24 +2545,22 @@ namespace SashaRX.MeshLab
                             ThrowIfDropped(new[] { tgt, srcEntry });
                             if(tgt.originalMesh!=tgt.fbxMesh) DestroyWorkingMesh(ref tgt.originalMesh);
                             tgt.originalMesh=prepared;prepared=null;
-                            tgt.forwardUvReference=selectedReference;finalQuality=quality;
+                            tgt.forwardUvReference=recovered.reference;finalQuality=quality;
                             tgtMesh=tgt.originalMesh;tr=described;
                             hintState.overlapHints.Clear();hintState.matchHints.Clear();
                             pair=ctx.DiagnosticCapture?.ReplacePair(pair,srcEntry,tgt,srcMesh,tgtMesh,supersededResult,TransferBoundaryToleranceTexels,projectedSources);
-                            UvtLog.Info($"[Transfer] '{tgt.renderer.name}': surface projection{(keepFaces?" (faces kept)":"")}: overlaps {beforeQuality.overlapPairs} → {quality.overlapPairs}, collapsed faces {beforeQuality.degenerateFaces} → {quality.degenerateFaces}, average stretch {beforeQuality.areaWeightedAnisotropy:G5} → {quality.areaWeightedAnisotropy:G5}{(rescue!=null?"; "+rescue.Faces():string.Empty)}.");
+                            UvtLog.Info($"[Transfer] '{tgt.renderer.name}': surface projection (faces kept): overlaps {beforeQuality.overlapPairs} → {quality.overlapPairs}, collapsed faces {beforeQuality.degenerateFaces} → {quality.degenerateFaces}, average stretch {beforeQuality.areaWeightedAnisotropy:G5} → {quality.areaWeightedAnisotropy:G5}; {rescue.Faces()}.");
                         }
                         else
                         {
                             if(pair?.trace!=null) pair.trace.forwardSeamRefusal="Whole-mesh quality did not improve without regressions.";
-                            UvtLog.Info($"[Transfer] '{tgt.renderer.name}': donor seam trial kept the transferred layout; the trial does not improve the whole mesh: {TrialChange(beforeQuality,quality)}{(rescue!=null?"; "+rescue.Faces():string.Empty)}.");
+                            UvtLog.Info($"[Transfer] '{tgt.renderer.name}': donor seam trial kept the transferred layout; the trial does not improve the whole mesh: {TrialChange(beforeQuality,quality)}; {rescue.Faces()}.");
                         }
                     }
                     else
                     {
-                        if(pair?.trace!=null) pair.trace.forwardSeamRefusal=keepFaces
-                            ?"The target keeps its faces; no defective face could be rescued without new faces."
-                            :"No supported donor projection.";
-                        UvtLog.Info($"[Transfer] '{tgt.renderer.name}': donor seam trial kept the transferred layout; {(rescue!=null?rescue.ToString():"no supported donor projection")}.");
+                        if(pair?.trace!=null) pair.trace.forwardSeamRefusal="The target keeps its faces; no defective face could be rescued without new faces.";
+                        UvtLog.Info($"[Transfer] '{tgt.renderer.name}': donor seam trial kept the transferred layout; {rescue}.");
                     }
                 }
                 catch(InvalidOperationException error)
@@ -2721,27 +2690,23 @@ namespace SashaRX.MeshLab
         /// <summary>
         /// Whether a donor-seam trial result replaces the transfer: no new invalid,
         /// collapsed or out-of-bounds faces, no more overlap area, and either a clean
-        /// atlas or progress within the legacy stretch. A kept-face rescue gives each
+        /// atlas or progress within the legacy stretch. A rescue gives each
         /// face at most the trial's 4:1, so its stretch baseline is at least 4:1, and a
         /// removed overlap counts as progress: a target that keeps its zero-area
         /// triangles never reaches the clean atlas.
         /// </summary>
-        internal static bool TrialImproves(TransferUvQuality after, TransferUvQuality before, bool keepFaces)
+        internal static bool TrialImproves(TransferUvQuality after, TransferUvQuality before)
             => after.overlapScanComplete && after.invalidFaces<=before.invalidFaces
                 && after.degenerateFaces<=before.degenerateFaces && after.outOfBoundsVertices<=before.outOfBoundsVertices
-                // Preparation audits original face-pair identities.
-                // Subdivision can multiply the number of contacts
-                // inside an existing pair without adding an overlap.
                 && after.overlapPairArea<=before.overlapPairArea*1.001+1e-14
                 // An invalid atlas is not a meaningful stretch baseline
-                // for its bad faces. Preparation still bounds healthy
-                // faces individually and proves every changed donor.
+                // for its bad faces.
                 && (((before.overlapPairs>0 || before.degenerateFaces>0)
                         && after.overlapPairs==0 && after.degenerateFaces==0 && after.invalidFaces==0
                         && after.worstAnisotropy<=4)
-                    || (UvTransferTolerance.MetricFits(after.worstAnisotropy,keepFaces?Math.Max(before.worstAnisotropy,4):before.worstAnisotropy)
+                    || (UvTransferTolerance.MetricFits(after.worstAnisotropy,Math.Max(before.worstAnisotropy,4))
                         && (after.degenerateFaces<before.degenerateFaces || after.invalidFaces<before.invalidFaces
-                            || (keepFaces && after.overlapPairs<before.overlapPairs)
+                            || after.overlapPairs<before.overlapPairs
                             || after.areaWeightedAnisotropy<before.areaWeightedAnisotropy*.99)));
 
         /// <summary>The measures <see cref="TrialImproves"/> weighs, each as "before → after", for the log.</summary>
@@ -2754,9 +2719,8 @@ namespace SashaRX.MeshLab
                 + $", average stretch {before.areaWeightedAnisotropy:G5} → {after.areaWeightedAnisotropy:G5}";
 
         /// <summary>
-        /// Whether a target keeps its faces through the donor-seam trial: its subdivision
-        /// carries neither skinning nor blend shapes, and the FBX takes no new faces on a
-        /// deformed mesh. A scene edit of a skinned import is read without its skinning,
+        /// Whether a mesh has to keep its faces: the FBX takes no new faces on a mesh with
+        /// skinning or blend shapes. A scene edit of a skinned import is read without its skinning,
         /// so the import is asked too, and an import can leave blend shapes out, so the file
         /// is asked last.
         /// </summary>
@@ -2768,21 +2732,9 @@ namespace SashaRX.MeshLab
             ;
 
         /// <summary>
-        /// Reads, on a worker, what <see cref="KeepsFaces"/> asks the target's FBX, so the
-        /// call after it finds the answer kept and holds no frame. Nothing when it is known.
+        /// Reads, on a worker and in the steps of a job's sliced stage, what <see cref="KeepsFaces"/> asks
+        /// the target's FBX, so the call after it finds the answer kept and holds no frame. Nothing when it is known.
         /// </summary>
-        internal static async Task ReadDeformersAsync(Mesh mesh)
-        {
-#if LIGHTMAP_UV_TOOL_FBX_EXPORTER
-            if (!FbxStructureWrite.DeformsAsked(mesh, out string full, out var stamp, out _)) return;
-            var names = await Task.Run(() => FbxStructureWrite.DeformedNames(full));
-            FbxStructureWrite.Remember(full, stamp, names);
-#else
-            await Task.CompletedTask;
-#endif
-        }
-
-        /// <summary><see cref="ReadDeformersAsync"/> as steps of a job's sliced stage.</summary>
         internal static IEnumerator<float> ReadDeformersSteps(Mesh mesh, float progress)
         {
 #if LIGHTMAP_UV_TOOL_FBX_EXPORTER

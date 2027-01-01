@@ -285,16 +285,16 @@ namespace SashaRX.MeshLab.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void ARescuedQuadStaysAQuad(bool keepFaces)
+        public void ARescuedQuadStaysAQuad(bool collapsed)
         {
             var source = Charts((Box(0, 1), new Vector2(.05f, .05f)), (Box(3, 4), new Vector2(.35f, .05f)));
             var target = Quads(source.vertices, 0, 1, 2, 3, 4, 5, 6, 7);
             var given = source.uv2;
-            // Without kept faces the second quad lies on the first one's place, with them it lies on one point.
-            var legacy = given.Take(4).Concat(keepFaces ? Enumerable.Repeat(Vector2.zero, 4) : given.Take(4)).ToArray();
+            // The second quad lies on the first one's place, or on one point.
+            var legacy = given.Take(4).Concat(collapsed ? Enumerable.Repeat(Vector2.zero, 4) : given.Take(4)).ToArray();
             var report = new ReverseUvTransfer.ForwardRescueReport();
             var mesh = Keep(ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[8], 256, false,
-                Matrix4x4.identity, keepFaces: keepFaces, report: report).GetAwaiter().GetResult().mesh);
+                Matrix4x4.identity, report: report).GetAwaiter().GetResult().mesh);
             Assert.IsNotNull(mesh, report.ToString());
             Assert.AreEqual(MeshTopology.Quads, mesh.GetTopology(0));
             CollectionAssert.AreEqual(Corners(target), Corners(mesh));
@@ -318,7 +318,7 @@ namespace SashaRX.MeshLab.Tests
             var legacy = new[] { lightmap[0], lightmap[1] + shift, lightmap[1] + shift, lightmap[3], lightmap[4] + shift, lightmap[4] + shift };
             var report = new ReverseUvTransfer.ForwardRescueReport();
             var mesh = Keep(ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[6], 256, false,
-                Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult().mesh);
+                Matrix4x4.identity, report: report).GetAwaiter().GetResult().mesh);
             Assert.IsNotNull(mesh, report.ToString());
             Assert.AreEqual((2, 0), (report.rescued, report.touching), report.ToString());
             Assert.Greater(report.sewn, 0, report.ToString());

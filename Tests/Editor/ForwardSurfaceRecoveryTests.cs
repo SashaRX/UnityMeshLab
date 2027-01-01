@@ -38,7 +38,7 @@ namespace SashaRX.MeshLab.Tests
         Vector2[] OverlappingUv() => source.uv2.Take(4).Concat(source.uv2.Take(4)).ToArray();
 
         [Test]
-        public void SeamPreparationReplacesOverlappingIsotropicFacesWithValidOrientedDonors()
+        public void RecoveryReplacesOverlappingIsotropicFacesWithValidOrientedDonors()
         {
             var legacy = OverlappingUv();
             var sourceBytes = TransferMeshSnapshot.Capture(source);
@@ -46,15 +46,15 @@ namespace SashaRX.MeshLab.Tests
             var before = TransferUvQuality.Measure(target, legacy, Vector2.one, Matrix4x4.identity);
             Assert.Greater(before.overlapPairs, 0);
             Assert.That(before.worstAnisotropy, Is.EqualTo(1).Within(1e-5));
-            ForwardUvReference reference = null;
-            var result = ReverseUvTransfer.PrepareForwardSeamsAsync(source, target, legacy, new int[8], 256, false,
-                captureReference: value => reference = value).GetAwaiter().GetResult();
+            var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[8],
+                256, false, Matrix4x4.identity).GetAwaiter().GetResult();
             output = result.mesh;
             Assert.NotNull(output);
             var after = TransferUvQuality.Measure(output, output.uv2, Vector2.one, Matrix4x4.identity);
             Assert.AreEqual(0, after.overlapPairs + after.degenerateFaces + after.invalidFaces);
             Assert.That(after.worstAnisotropy, Is.EqualTo(2).Within(1e-5));
-            Assert.IsTrue(reference.Matches(output));
+            Assert.AreEqual(JsonUtility.ToJson(after), JsonUtility.ToJson(result.quality), "The returned measure is the measure of the returned mesh.");
+            Assert.IsTrue(result.reference.Matches(output));
             CollectionAssert.AreEqual(target.triangles.Select(i => target.vertices[i]), output.triangles.Select(i => output.vertices[i]));
             CollectionAssert.AreEqual(target.triangles.Select(i => target.colors[i]), output.triangles.Select(i => output.colors[i]));
             CollectionAssert.AreEqual(target.triangles.Select(i => target.normals[i]), output.triangles.Select(i => output.normals[i]));
@@ -65,64 +65,6 @@ namespace SashaRX.MeshLab.Tests
             {
                 Assert.That(Vector2.Distance(source.uv2[source.triangles[c]], output.uv2[output.triangles[c]]), Is.LessThan(1e-5));
             }
-        }
-
-        [Test]
-        public void SharedRecoveryAndReusedMeasuresMatchIndependentPreparation()
-        {
-            var legacy = OverlappingUv();
-            ForwardUvReference independentReference = null, sharedReference = null;
-            TransferUvQuality captured = null;
-            var profile = new TransferPerformanceProfile();
-            var independent = ReverseUvTransfer.PrepareForwardSeamsAsync(source, target, legacy, new int[8], 256, false,
-                shareSeamPasses: false, captureReference: value => independentReference = value).GetAwaiter().GetResult();
-            Mesh shared = null;
-            try
-            {
-                var legacyQuality = TransferUvQuality.Measure(target, legacy, Vector2.one, Matrix4x4.identity);
-                var result = ReverseUvTransfer.PrepareForwardSeamsAsync(source, target, legacy, new int[8], 256, false,
-                    performance: profile, captureReference: value => sharedReference = value,
-                    legacyQuality: legacyQuality, captureQuality: value => captured = value).GetAwaiter().GetResult();
-                shared = result.mesh;
-                Assert.NotNull(independent.mesh);
-                Assert.NotNull(shared);
-                CollectionAssert.AreEqual(TransferMeshSnapshot.Capture(independent.mesh), TransferMeshSnapshot.Capture(shared));
-                CollectionAssert.AreEqual(independent.sources, result.sources);
-                Assert.IsTrue(independentReference.Matches(shared) && sharedReference.Matches(independent.mesh));
-                Assert.AreEqual(JsonUtility.ToJson(TransferUvQuality.Measure(shared, shared.uv2, Vector2.one, Matrix4x4.identity)),
-                    JsonUtility.ToJson(captured), "The returned measure is the measure of the returned mesh.");
-                long Count(string stage) => profile.samples.Where(s => s.stage == stage).Sum(s => s.count);
-                Assert.LessOrEqual(Count("Forward seam quality measures"), Count("Forward seam passes"),
-                    "Each prepared mesh is measured once, and the supplied legacy measure is not repeated.");
-                Assert.AreEqual(1, Count("Projection donor charts"), "Recovery reuses the donor charts of the seam passes.");
-            }
-            finally
-            {
-                if (independent.mesh) Object.DestroyImmediate(independent.mesh);
-                if (shared) Object.DestroyImmediate(shared);
-            }
-        }
-
-        [TestCase(false)]
-        [TestCase(true)]
-        public void UnsupportedSurfaceCannotPublishAPartlyRepairedAtlas(bool opposed)
-        {
-            if (opposed) {
-                var indices = target.triangles;
-                for (int i = 6; i < indices.Length; i += 3) (indices[i], indices[i + 1]) = (indices[i + 1], indices[i]);
-                target.triangles = indices;
-            }
-            else {
-                var positions = target.vertices;
-                for (int i = 4; i < positions.Length; ++i) positions[i] += Vector3.forward;
-                target.vertices = positions;
-            }
-            int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Length;
-            var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, OverlappingUv(), new int[8],
-                256, false, Matrix4x4.identity).GetAwaiter().GetResult();
-            output = result.mesh;
-            Assert.IsNull(output);
-            Assert.AreEqual(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Length);
         }
 
         [UnityEngine.TestTools.UnityTest]
@@ -161,16 +103,18 @@ namespace SashaRX.MeshLab.Tests
                 target = new Mesh {vertices = quad.Select(p => p + Vector3.right * 3).ToArray(), triangles = new[] {0, 1, 2, 0, 2, 3}, uv = uv};
             else
             {
-                // Each face of the target lies on both quads of the source, which are apart in its lightmap.
+                // One island of the target lies on both quads of the source, which are apart in its lightmap.
+                var halves = new[] {Vector3.zero, new Vector3(.5f, 0), Vector3.right, Vector3.up, new Vector3(.5f, 1), new Vector3(1, 1)};
                 source.vertices = quad.Concat(quad.Select(p => p + Vector3.right)).Select(p => new Vector3(p.x * .5f, p.y)).ToArray();
                 source.uv = uv.Concat(uv).ToArray();
                 source.uv2 = uv.Select(p => new Vector2(.05f + p.x * .4f, .05f + p.y * .1f))
                     .Concat(uv.Select(p => new Vector2(.55f + p.x * .4f, .05f + p.y * .1f))).ToArray();
-                target = new Mesh {vertices = quad, triangles = new[] {0, 1, 2, 0, 2, 3}, uv = uv};
+                target = new Mesh {vertices = halves, triangles = new[] {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4},
+                    uv = halves.Select(p => new Vector2(p.x, p.y)).ToArray()};
             }
             var root = new GameObject("Model");
             var group = root.AddComponent<LODGroup>();
-            var workflow = new UvTransferWorkflow {splitFacesAtDonorSeams = !sharedLightmap};
+            var workflow = new UvTransferWorkflow();
             var canvas = new UvCanvasView();
             const System.Reflection.BindingFlags Private = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
             var transfer = typeof(UvTransferWorkflow).GetMethod("TransferTargetMesh", Private);
@@ -237,21 +181,15 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
-        public void RecoveryBudgetRefusalKeepsThePreparedMesh()
+        public void RecoveryOverItsBudgetStopsAndLeavesTheTarget()
         {
-            var legacy = OverlappingUv();
             var before = TransferMeshSnapshot.Capture(target);
-            var trace = new TransferMatchTrace();
-            ForwardUvReference reference = null;
-            var result = ReverseUvTransfer.PrepareForwardSeamsAsync(source, target, legacy, new int[8], 256, false,
-                trace: trace, captureReference: value => reference = value, recoveryComparisonBudget: 1).GetAwaiter().GetResult();
-            output = result.mesh;
-            Assert.NotNull(output, "A refused optional recovery must not destroy the prepared result.");
-            Assert.IsTrue(reference.Matches(output));
-            Assert.Greater(TransferUvQuality.Measure(output, output.uv2, Vector2.one, Matrix4x4.identity).overlapPairs, 0);
-            StringAssert.Contains("Oriented surface recovery:", trace.forwardSeamRefusal);
-            StringAssert.Contains("budget", trace.forwardSeamRefusal);
+            int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Length;
+            var error = Assert.Throws<System.InvalidOperationException>(() => ReverseUvTransfer.RecoverForwardSurfaceAsync(
+                source, target, OverlappingUv(), new int[8], 256, false, Matrix4x4.identity, comparisonBudget: 1).GetAwaiter().GetResult());
+            StringAssert.Contains("budget", error.Message);
             CollectionAssert.AreEqual(before, TransferMeshSnapshot.Capture(target));
+            Assert.AreEqual(meshes, Resources.FindObjectsOfTypeAll<Mesh>().Length);
         }
 
         [Test]
@@ -279,7 +217,7 @@ namespace SashaRX.MeshLab.Tests
             var legacy = CollapsedSecondQuad();
             var report = new ReverseUvTransfer.ForwardRescueReport();
             var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[8],
-                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+                256, false, Matrix4x4.identity, report: report).GetAwaiter().GetResult();
             output = result.mesh;
             Assert.NotNull(output);
             Assert.IsNull(report.refusal);
@@ -307,7 +245,7 @@ namespace SashaRX.MeshLab.Tests
             target.SetIndices(quads, MeshTopology.Quads, 0);
             var report = new ReverseUvTransfer.ForwardRescueReport();
             var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, CollapsedSecondQuad(), new int[8],
-                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+                256, false, Matrix4x4.identity, report: report).GetAwaiter().GetResult();
             output = result.mesh;
             Assert.NotNull(output, report.ToString());
             Assert.AreEqual((2, 2, 2), (report.defective, report.projected, report.rescued));
@@ -348,7 +286,7 @@ namespace SashaRX.MeshLab.Tests
             var legacy = face.Select(p => Lip(new Vector3(p.x, .95f + p.y * .05f, 0))).ToArray();
             var report = new ReverseUvTransfer.ForwardRescueReport();
             var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[4],
-                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+                256, false, Matrix4x4.identity, report: report).GetAwaiter().GetResult();
             output = result.mesh;
             Assert.NotNull(output, report.ToString());
             Assert.AreEqual((2, 2), (report.defective, report.rescued), report.ToString());
@@ -388,7 +326,7 @@ namespace SashaRX.MeshLab.Tests
                 lightmap[3], lightmap[4] + shift, lightmap[4] + shift};
             var report = new ReverseUvTransfer.ForwardRescueReport();
             var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[6],
-                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+                256, false, Matrix4x4.identity, report: report).GetAwaiter().GetResult();
             output = result.mesh;
             Assert.NotNull(output, report.ToString());
             Assert.AreEqual(2, report.rescued, report.ToString());
@@ -411,7 +349,7 @@ namespace SashaRX.MeshLab.Tests
             int meshes = Resources.FindObjectsOfTypeAll<Mesh>().Length;
             var report = new ReverseUvTransfer.ForwardRescueReport();
             var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, CollapsedSecondQuad(), new int[8],
-                256, false, Matrix4x4.identity, keepFaces: true, report: report).GetAwaiter().GetResult();
+                256, false, Matrix4x4.identity, report: report).GetAwaiter().GetResult();
             output = result.mesh;
             Assert.IsNull(output, "The collapsed copy projects onto the healthy quad it duplicates.");
             Assert.AreEqual((2, 2, 0, 2), (report.defective, report.projected, report.rescued, report.touching));
@@ -428,15 +366,94 @@ namespace SashaRX.MeshLab.Tests
             target.triangles = target.triangles.Concat(new[] {0, 1, 1}).ToArray();
             var legacy = CollapsedSecondQuad();
             var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[8],
-                256, false, Matrix4x4.identity, keepFaces: true).GetAwaiter().GetResult();
+                256, false, Matrix4x4.identity).GetAwaiter().GetResult();
             output = result.mesh;
             Assert.NotNull(output);
             Assert.IsTrue(UvTransferWorkflow.TrialImproves(result.quality,
-                TransferUvQuality.Measure(target, legacy, Vector2.one, Matrix4x4.identity), true),
+                TransferUvQuality.Measure(target, legacy, Vector2.one, Matrix4x4.identity)),
                 "The workflow publishes the rescue although the zero-area triangle stays degenerate.");
             CollectionAssert.AreEqual(target.triangles.Select(i => target.vertices[i]), output.triangles.Select(i => output.vertices[i]));
             for (int corner = 12; corner < 15; ++corner)
                 Assert.AreEqual(legacy[target.triangles[corner]], output.uv2[output.triangles[corner]]);
+        }
+
+        // Keep both geometries: a face crossing the donor seam and a mesh with
+        // an authored edge at that seam exercise different projection decisions.
+        [TestCase(false)]
+        [TestCase(true)]
+        public void RecoveryDistinguishesCrossingFacesFromAnAuthoredDonorSeam(bool aligned)
+        {
+            MakeDonorSeamModel(aligned);
+            var before = TransferMeshSnapshot.Capture(target);
+            var report = new ReverseUvTransfer.ForwardRescueReport();
+            var result = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, new Vector2[target.vertexCount],
+                new int[target.vertexCount], 256, false, Matrix4x4.identity, report: report).GetAwaiter().GetResult();
+            output = result.mesh;
+            CollectionAssert.AreEqual(before, TransferMeshSnapshot.Capture(target));
+            if (!aligned) {
+                Assert.IsNull(output, "Neither whole target face fits inside one donor chart; do not cut it.");
+                Assert.AreEqual(0, report.rescued);
+                return;
+            }
+            Assert.NotNull(output, report.ToString());
+            Assert.AreEqual(4, report.rescued);
+            Assert.Greater(output.vertexCount, target.vertexCount, "Only the UV seam duplicates vertices.");
+            CollectionAssert.AreEqual(target.triangles.Select(i => target.vertices[i]),
+                output.triangles.Select(i => output.vertices[i]));
+            Assert.AreEqual(0, result.quality.overlapPairs + result.quality.degenerateFaces + result.quality.invalidFaces);
+        }
+
+        [Test]
+        public void RecoveryAtAnAuthoredSeamKeepsSkinningAndEveryBlendShapeFrame()
+        {
+            MakeDonorSeamModel(true);
+            target.bindposes = new[] {Matrix4x4.identity, Matrix4x4.Translate(Vector3.right)};
+            target.boneWeights = Enumerable.Range(0, target.vertexCount).Select(i => new BoneWeight {
+                boneIndex0 = i % 2, boneIndex1 = 1 - i % 2, weight0 = .75f, weight1 = .25f}).ToArray();
+            for (int frame = 1; frame <= 2; ++frame) {
+                var delta = Enumerable.Range(0, target.vertexCount).Select(i => new Vector3(i, i + 1, i + 2) * (frame * .01f)).ToArray();
+                target.AddBlendShapeFrame("Bend", frame * 50, delta, delta.Select(v => v * 2).ToArray(), delta.Select(v => v * 3).ToArray());
+            }
+            var before = TransferMeshSnapshot.Capture(target);
+            output = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, new Vector2[target.vertexCount],
+                new int[target.vertexCount], 256, false, Matrix4x4.identity).GetAwaiter().GetResult().mesh;
+            Assert.NotNull(output);
+            Assert.Greater(output.vertexCount, target.vertexCount, "Exercise duplicated seam vertices, not just a one-to-one copy.");
+            CollectionAssert.AreEqual(target.triangles.Select(i => target.vertices[i]), output.triangles.Select(i => output.vertices[i]));
+            CollectionAssert.AreEqual(target.bindposes, output.bindposes);
+            CollectionAssert.AreEqual(target.triangles.Select(i => target.boneWeights[i]), output.triangles.Select(i => output.boneWeights[i]));
+            Assert.AreEqual(1, output.blendShapeCount);
+            Assert.AreEqual("Bend", output.GetBlendShapeName(0));
+            Assert.AreEqual(2, output.GetBlendShapeFrameCount(0));
+            for (int frame = 0; frame < 2; ++frame) {
+                Assert.AreEqual(target.GetBlendShapeFrameWeight(0, frame), output.GetBlendShapeFrameWeight(0, frame));
+                var from = new[] {new Vector3[target.vertexCount], new Vector3[target.vertexCount], new Vector3[target.vertexCount]};
+                var to = new[] {new Vector3[output.vertexCount], new Vector3[output.vertexCount], new Vector3[output.vertexCount]};
+                target.GetBlendShapeFrameVertices(0, frame, from[0], from[1], from[2]);
+                output.GetBlendShapeFrameVertices(0, frame, to[0], to[1], to[2]);
+                for (int channel = 0; channel < 3; ++channel)
+                    CollectionAssert.AreEqual(target.triangles.Select(i => from[channel][i]), output.triangles.Select(i => to[channel][i]));
+            }
+            CollectionAssert.AreEqual(before, TransferMeshSnapshot.Capture(target));
+        }
+
+        void MakeDonorSeamModel(bool aligned)
+        {
+            Object.DestroyImmediate(source); Object.DestroyImmediate(target);
+            var quad = new[] {Vector3.zero, Vector3.right, Vector3.right + Vector3.up, Vector3.up};
+            var uv = new[] {Vector2.zero, Vector2.right, Vector2.one, Vector2.up};
+            source = new Mesh {
+                vertices = quad.Select(p => new Vector3(p.x * .5f, p.y, 0))
+                    .Concat(quad.Select(p => new Vector3(.5f + p.x * .5f, p.y, 0))).ToArray(),
+                triangles = new[] {0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7}, uv = uv.Concat(uv).ToArray(),
+                uv2 = uv.Select(p => p * .4f + new Vector2(.05f, .05f))
+                    .Concat(uv.Select(p => p * .4f + new Vector2(.55f, .05f))).ToArray()
+            };
+            var positions = aligned ? new[] {Vector3.zero, new Vector3(.5f, 0, 0), Vector3.right,
+                Vector3.up, new Vector3(.5f, 1, 0), Vector3.right + Vector3.up} : quad;
+            target = new Mesh {vertices = positions, uv = positions.Select(p => new Vector2(p.x, p.y)).ToArray(),
+                triangles = aligned ? new[] {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4} : new[] {0, 1, 2, 0, 2, 3}};
+            target.RecalculateNormals();
         }
 
         [Test]

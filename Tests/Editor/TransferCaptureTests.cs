@@ -536,6 +536,26 @@ namespace SashaRX.MeshLab.Tests
             Assert.AreEqual(0, current.BoundaryToleranceTexels);
         }
 
+        [Test]
+        public void LegacyCaptureReadsRemovedSeamDiagnosticsAndRetainsProjectionAncestry()
+        {
+            const string json = "{\"index\":3,\"preparedProjection\":true,\"projectionSources\":[0,1,1],"
+                + "\"hasBoundaryTolerance\":true,\"boundaryToleranceTexels\":0,\"trace\":{"
+                + "\"forwardFaces\":[{\"sourceFace\":0,\"piece\":1,\"rejection\":\"old cut\"}],"
+                + "\"forwardSeamRefusal\":\"legacy refusal\"}}";
+            var pair = JsonUtility.FromJson<TransferCaseCapture.Pair>(json);
+            Assert.AreEqual(3, pair.index);
+            Assert.IsTrue(pair.preparedProjection);
+            CollectionAssert.AreEqual(new[] {0, 1, 1}, pair.projectionSources);
+            Assert.AreEqual(0, pair.BoundaryToleranceTexels);
+            Assert.AreEqual("legacy refusal", pair.trace.forwardSeamRefusal);
+            var details = JsonUtility.FromJson<TransferCaseCapture.PairDetails>(
+                "{\"trace\":{\"forwardFaces\":[{\"sourceFace\":0}],\"forwardSeamRefusal\":\"legacy refusal\"},"
+                + "\"projectionSources\":[0,1,1]}");
+            Assert.AreEqual("legacy refusal", details.trace.forwardSeamRefusal);
+            CollectionAssert.AreEqual(pair.projectionSources, details.projectionSources);
+        }
+
         /// <summary>Both metrics reject repeated and collinear corners for every winding and starting vertex.</summary>
         [TestCase(0, true)] [TestCase(1, true)] [TestCase(2, true)]
         [TestCase(3, true)] [TestCase(4, true)] [TestCase(5, true)]
@@ -758,8 +778,10 @@ namespace SashaRX.MeshLab.Tests
                 uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector2.zero, Vector2.right, Vector2.one, Vector2.up },
                 uv2 = new[] { new Vector2(.05f,.05f), new Vector2(.45f,.05f), new Vector2(.45f,.15f), new Vector2(.05f,.15f),
                     new Vector2(.55f,.05f), new Vector2(.95f,.05f), new Vector2(.95f,.15f), new Vector2(.55f,.15f) } };
-            var targetMesh = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1,1,0), Vector3.up },
-                triangles = new[] { 0,1,2, 0,2,3 }, uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up } };
+            // One island over both charts of the source, with an edge where they meet: the rescue parts its UV2 there.
+            var halves = new[] { Vector3.zero, new Vector3(.5f, 0, 0), Vector3.right, Vector3.up, new Vector3(.5f, 1, 0), new Vector3(1, 1, 0) };
+            var targetMesh = new Mesh { vertices = halves, triangles = new[] { 0,1,4, 0,4,3, 1,2,5, 1,5,4 },
+                uv = Array.ConvertAll(halves, p => new Vector2(p.x, p.y)) };
             var sourceObject = new GameObject("Source"); var targetObject = new GameObject("Target");
             var modelRoot = new GameObject("Captured model");
             sourceObject.transform.SetParent(modelRoot.transform, false); targetObject.transform.SetParent(modelRoot.transform, false);
@@ -772,7 +794,6 @@ namespace SashaRX.MeshLab.Tests
             TransferCaseCapture capture = null;
             try {
                 workflow.OnActivate(context, canvas); workflow.TransferBoundaryToleranceTexels = tolerance;
-                workflow.splitFacesAtDonorSeams = true;
                 context.LodGroup = modelRoot.AddComponent<LODGroup>();
                 context.MeshEntries.Add(source); context.MeshEntries.Add(target); context.CaptureNextTransfer = true;
                 context.DiagnosticCapture = capture = TransferCaseCapture.Begin(context, workflow, "Replacement boundary tolerance");
@@ -780,7 +801,7 @@ namespace SashaRX.MeshLab.Tests
                 ((Task)method.Invoke(workflow, new object[] { target, new List<MeshEntry> { source }, 1, false, null, null })).GetAwaiter().GetResult();
                 capture.Finish(true);
                 Assert.Greater(target.originalMesh.vertexCount, targetMesh.vertexCount, "Exercise the accepted donor seam replacement.");
-                Assert.Greater(target.originalMesh.triangles.Length, targetMesh.triangles.Length, "The opt-in replacement splits faces.");
+                Assert.AreEqual(targetMesh.triangles.Length, target.originalMesh.triangles.Length, "The replacement keeps the faces.");
                 Assert.AreEqual(2, capture.Data.pairs.Count, "Capture both the original and the replacement input.");
                 foreach (var pair in capture.Data.pairs) {
                     Assert.IsTrue(pair.hasBoundaryTolerance);
@@ -808,9 +829,9 @@ namespace SashaRX.MeshLab.Tests
             }
         }
 
-        /// <summary>A static target whose faces span two donor charts keeps its triangles: the trial adds no edges unless asked to.</summary>
+        /// <summary>A static target whose faces span two donor charts keeps its triangles: the trial adds no edges.</summary>
         [Test]
-        public void DonorSeamTrialKeepsAStaticTargetsFacesByDefault()
+        public void DonorSeamTrialKeepsAStaticTargetsFaces()
         {
             var sourceMesh = new Mesh { vertices = new[] { Vector3.zero, new Vector3(.5f, 0, 0), new Vector3(.5f, 1, 0), Vector3.up,
                 new Vector3(.5f, 0, 0), Vector3.right, new Vector3(1, 1, 0), new Vector3(.5f, 1, 0) },

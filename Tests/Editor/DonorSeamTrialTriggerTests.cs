@@ -29,19 +29,18 @@ namespace SashaRX.MeshLab.Tests
 
         /// <summary>
         /// A kept-face rescue at up to 4:1 replaces collapsed faces beside healthier ones,
-        /// even with zero-area triangles left; a subdivision must stay within the old stretch.
+        /// even with zero-area triangles left.
         /// </summary>
         [Test]
         public void KeptFaceRescueIsJudgedAgainstTheTrialBound()
         {
             var before = new TransferUvQuality { overlapScanComplete = true, degenerateFaces = 3, worstAnisotropy = 1, areaWeightedAnisotropy = 1 };
             var after = new TransferUvQuality { overlapScanComplete = true, degenerateFaces = 1, worstAnisotropy = 2, areaWeightedAnisotropy = 1.5 };
-            Assert.IsTrue(UvTransferWorkflow.TrialImproves(after, before, true));
-            Assert.IsFalse(UvTransferWorkflow.TrialImproves(after, before, false));
+            Assert.IsTrue(UvTransferWorkflow.TrialImproves(after, before));
             after.worstAnisotropy = 4.5;
-            Assert.IsFalse(UvTransferWorkflow.TrialImproves(after, before, true), "No rescue goes past 4:1.");
+            Assert.IsFalse(UvTransferWorkflow.TrialImproves(after, before), "No rescue goes past 4:1.");
             after.worstAnisotropy = 2; after.degenerateFaces = 4;
-            Assert.IsFalse(UvTransferWorkflow.TrialImproves(after, before, true), "A rescue adds no collapsed face.");
+            Assert.IsFalse(UvTransferWorkflow.TrialImproves(after, before), "A rescue adds no collapsed face.");
         }
 
         /// <summary>A refused trial logs every measure the acceptance weighs, before and after.</summary>
@@ -66,8 +65,7 @@ namespace SashaRX.MeshLab.Tests
         }
 
         /// <summary>
-        /// A skinned or blend-shape target keeps its faces: the subdivision drops the
-        /// deformation and the FBX cannot take new faces on a deformed mesh. A scene edit
+        /// A skinned or blend-shape target keeps its faces: the FBX cannot take new faces on a deformed mesh. A scene edit
         /// read without the import's skinning still counts as deformed.
         /// </summary>
         [Test]

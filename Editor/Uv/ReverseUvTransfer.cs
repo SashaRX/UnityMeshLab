@@ -18,9 +18,8 @@ namespace SashaRX.MeshLab
             public int seedResolution = 256, padding = 2, maxAtlasSize = 8192;
             public float projectionReach = .05f, normalDot = .5f, maxAnisotropy = 4;
             internal bool validateCutsIncrementally;
-            internal bool projectExistingAtlasOnly;
-            // Reverse captures already use world positions. Forward seam trials
-            // keep their shared local projection frame and supply its render scale.
+            // Reverse captures already use world positions. Forward recovery
+            // keeps its local projection frame and supplies its render scale.
             internal Matrix4x4 stretchFrame = Matrix4x4.identity;
             internal float boundaryToleranceTexels = UvTransferTolerance.BoundaryTexels;
             internal float relativeStretchTolerance = UvTransferTolerance.RelativeStretch;
@@ -759,8 +758,7 @@ namespace SashaRX.MeshLab
             ProjectAfterInitial(donor, targets, charts, options, queries, token);
         }
 
-        // Face projection and the first corner snap read neither the cut options
-        // nor protected faces, so passes over one target can share their result.
+        // Face projection and the first corner snap: all that forward recovery runs.
         static void ProjectInitial(Surface[] donor, Surface[] targets, List<Chart> charts, Options options,
             ref long queries, CancellationToken token)
         {
@@ -770,7 +768,7 @@ namespace SashaRX.MeshLab
         }
 
         static void ProjectAfterInitial(Surface[] donor, Surface[] targets, List<Chart> charts, Options options,
-            long queries, CancellationToken token, DonorSeamIndex seamIndex = null)
+            long queries, CancellationToken token)
         {
             var performance = options.performance;
             MarkProtectedSeamInheritance(targets, options);
@@ -778,7 +776,7 @@ namespace SashaRX.MeshLab
             if (options.splitDonorSeams)
             {
                 foreach (var s in targets) foreach (var face in s.faces) face.protectedInheritance |= face.inherited;
-                using (performance?.Accumulated("Projection donor seam refinement")) RefineAtDonorSeams(donor, targets, options, token, seamIndex);
+                using (performance?.Accumulated("Projection donor seam refinement")) RefineAtDonorSeams(donor, targets, options, token);
                 if (targets.Any(s => s.sourceBarycentrics != null))
                     using (performance?.Accumulated("Projection refined faces"))
                         ProjectFaces(donor, targets.Where(s => s.sourceBarycentrics != null).ToArray(), charts, options, ref queries, token);

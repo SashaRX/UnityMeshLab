@@ -279,103 +279,6 @@ namespace SashaRX.MeshLab.Tests
             finally {release.Set();cancellation.Cancel();UvProgress.End();}
         }
 
-        [TestCase(false,false)] [TestCase(true,false)] [TestCase(false,true)]
-        public void PartialForwardRecoveryKeepsSharedPointsButRespectsRealSeams(bool donorSeam,bool existingSeam)
-        {
-            var positions=new[] {Vector3.zero,Vector3.right,Vector3.up,Vector3.zero,Vector3.up,new Vector3(-1,0,0)};
-            var legacy=new[] {Vector2.zero,Vector2.right,Vector2.up,Vector2.zero,Vector2.up,Vector2.left};
-            if(existingSeam) {legacy[3]+=Vector2.one*10;legacy[4]+=Vector2.one*10;}
-            var uv=(Vector2[])legacy.Clone();for(int i=0;i<3;++i) uv[i]+=Vector2.one*(donorSeam?2:.005f);
-            var sources=new[] {0,0,0,donorSeam?1:0,donorSeam?1:0,donorSeam?1:0};
-            ReverseUvTransfer.KeepForwardContinuity(positions,legacy,
-                new[] {true,true},new HashSet<int> {0},uv,sources,.01f,Matrix4x4.identity);
-            if(donorSeam || existingSeam) Assert.Greater(Vector2.Distance(uv[0],uv[3]),1);
-            else {Assert.AreEqual(legacy[0],uv[0]);Assert.AreEqual(uv[0],uv[3]);Assert.AreEqual(uv[2],uv[4]);}
-            Assert.AreEqual(legacy[3],uv[3]);Assert.AreEqual(legacy[4],uv[4]);
-        }
-
-        [Test]
-        public void CompatibleProjectedCornersShareOneValueWithinTheTexelBand()
-        {
-            var positions=new[] {Vector3.zero,Vector3.right,Vector3.up,Vector3.zero,Vector3.up,new Vector3(-1,0,0)};
-            var legacy=new[] {Vector2.zero,Vector2.right,Vector2.up,Vector2.zero,Vector2.up,Vector2.left};
-            var uv=System.Array.ConvertAll(legacy,p=>p+Vector2.one);uv[3]+=Vector2.one*.001f;uv[4]+=Vector2.one*.001f;
-            var sources=new int[6];
-            ReverseUvTransfer.KeepForwardContinuity(positions,legacy,
-                new[] {true,true},new HashSet<int> {0,1},uv,sources,.01f,Matrix4x4.identity);
-            Assert.AreEqual(Vector2.one,uv[0]);Assert.AreEqual(uv[0],uv[3]);Assert.AreEqual(uv[2],uv[4]);
-        }
-
-        [Test]
-        public void ContinuityDoesNotForceIncompatibleSamplesBackToLegacyUvs()
-        {
-            var positions=new[] {Vector3.zero,Vector3.right,Vector3.up,Vector3.zero,Vector3.up,Vector3.left};
-            var legacy=new[] {Vector2.zero,Vector2.right,Vector2.up,Vector2.zero,Vector2.up,Vector2.left};
-            var uv=(Vector2[])legacy.Clone();for(int i=0;i<3;++i) uv[i]+=Vector2.one*2;
-            var before=(Vector2[])uv.Clone();
-            ReverseUvTransfer.KeepForwardContinuity(positions,legacy,new[] {true,true},
-                new HashSet<int> {0},uv,new int[6],.01f,Matrix4x4.identity);
-            CollectionAssert.AreEqual(before,uv,"A large mismatch needs a real recovery candidate, not a forced weld.");
-        }
-
-        [Test]
-        public void ContinuityCannotCollapseASmallHealthyTriangle()
-        {
-            var positions=new[] {Vector3.zero,Vector3.right,Vector3.up,Vector3.zero,Vector3.up,Vector3.left};
-            var legacy=new[] {Vector2.zero,Vector2.right*1e-6f,Vector2.up*1e-6f,
-                Vector2.zero,Vector2.up*1e-6f,Vector2.left*1e-6f};
-            var uv=(Vector2[])legacy.Clone();uv[3]=Vector2.one*5e-7f;
-            var before=(Vector2[])uv.Clone();
-            ReverseUvTransfer.KeepForwardContinuity(positions,legacy,new[] {true,true},new HashSet<int> {0},
-                uv,new int[6],1e-6f,Matrix4x4.identity);
-            CollectionAssert.AreEqual(before,uv);
-        }
-
-        [TestCase(false)] [TestCase(true)]
-        public void ForwardContinuityCannotReflectAHealthyTriangle(bool mirrored)
-        {
-            float h=1f/1024;
-            var shared=new Vector2(.5f,.5f-h);
-            var legacy=new[] {shared,new Vector2(.625f,.375f),new Vector2(.375f,.375f),
-                shared,new Vector2(.5f-h,.5f),new Vector2(.5f+h,.5f)};
-            var uv=(Vector2[])legacy.Clone();uv[3]=new Vector2(.5f,.5f+h);
-            if(mirrored)
-                for(int i=0;i<uv.Length;++i) {legacy[i].x=1-legacy[i].x;uv[i].x=1-uv[i].x;}
-            var positions=legacy.Select(p=>new Vector3(p.x,p.y,0)).ToArray();
-            var before=(Vector2[])uv.Clone();
-            ReverseUvTransfer.KeepForwardContinuity(positions,legacy,new[] {true,true},new HashSet<int> {1},
-                uv,new int[6],.01f,Matrix4x4.identity);
-            CollectionAssert.AreEqual(before,uv,"A reflected placement has unchanged stretch but must not be used to join the point.");
-        }
-
-        [TestCase(false)] [TestCase(true)]
-        public void ForwardContinuityFinalAuditRefusesAReflectedFace(bool mirrored)
-        {
-            Assert.IsFalse(ContinuityOrientationTrial(mirrored,true));
-        }
-
-        [TestCase(false)] [TestCase(true)]
-        public void ForwardContinuityFinalAuditKeepsExistingWinding(bool mirrored)
-        {
-            Assert.IsTrue(ContinuityOrientationTrial(mirrored,false));
-        }
-
-        static bool ContinuityOrientationTrial(bool mirrored,bool reflect)
-        {
-            float h=1f/1024;
-            var before=new[] {new Vector2(.5f,.5f-h),new Vector2(.5f-h,.5f),new Vector2(.5f+h,.5f)};
-            if(mirrored) for(int i=0;i<before.Length;++i) before[i].x=1-before[i].x;
-            var after=(Vector2[])before.Clone();
-            if(reflect) after[0].y=.5f+h;
-            else for(int i=0;i<after.Length;++i) after[i]+=Vector2.one/8192;
-            var surface=new ReverseUvTransfer.Surface {positions=before.Select(p=>new Vector3(p.x,p.y,0)).ToArray(),
-                indices=new[] {0,1,2},faces=new[] {new ReverseUvTransfer.Face()}};
-            var audit=typeof(ReverseUvTransfer).GetMethod("ForwardContinuityFits",BindingFlags.Static|BindingFlags.NonPublic);
-            Assert.IsNotNull(audit);
-            return (bool)audit.Invoke(null,new object[] {surface,new[] {1d},before,after,Matrix4x4.identity,
-                System.Threading.CancellationToken.None});
-        }
-
         [Test]
         public void OverlapAreaRetainsTheSameDefectWhenBothFacesAreSubdivided()
         {
@@ -402,130 +305,37 @@ namespace SashaRX.MeshLab.Tests
 
         [TestCase(false)]
         [TestCase(true)]
-        public void ForwardSeamRecoveryJudgesStretchInTheRenderedTargetFrame(bool projectedLayoutImproves)
+        public void ForwardRecoveryJudgesStretchInTheRenderedTargetFrame(bool projectedLayoutImproves)
         {
             var source = new Mesh { vertices = new[] { Vector3.zero, new Vector3(.5f, 0, 0), new Vector3(.5f, 1, 0), Vector3.up,
                 new Vector3(.5f, 0, 0), Vector3.right, new Vector3(1, 1, 0), new Vector3(.5f, 1, 0) },
                 triangles = new[] { 0,1,2, 0,2,3, 4,5,6, 4,6,7 },
                 uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up, Vector2.zero, Vector2.right, Vector2.one, Vector2.up } };
-            var target = new Mesh { vertices = new[] { Vector3.zero, Vector3.right, new Vector3(1, 1, 0), Vector3.up },
-                triangles = new[] { 0,1,2, 0,2,3 }, uv = new[] { Vector2.zero, Vector2.right, Vector2.one, Vector2.up } };
+            // One island over both quads of the source, with an edge where they meet.
+            var halves = new[] { Vector3.zero, new Vector3(.5f, 0, 0), Vector3.right, Vector3.up, new Vector3(.5f, 1, 0), new Vector3(1, 1, 0) };
+            var target = new Mesh { vertices = halves, triangles = new[] { 0,1,4, 0,4,3, 1,2,5, 1,5,4 }, uv = halves.Select(p => new Vector2(p.x, p.y)).ToArray() };
             var frame = Matrix4x4.TRS(new Vector3(500, -200, 100), Quaternion.Euler(15, 30, 20), new Vector3(8, 1, 2));
             float width = projectedLayoutImproves ? .4f : .1f, height = projectedLayoutImproves ? .1f : .2f;
             source.uv2 = new[] { new Vector2(.05f, .05f), new Vector2(.05f + width, .05f), new Vector2(.05f + width, .05f + height), new Vector2(.05f, .05f + height),
                 new Vector2(.55f, .05f), new Vector2(.55f + width, .05f), new Vector2(.55f + width, .05f + height), new Vector2(.55f, .05f + height) };
-            var legacy = projectedLayoutImproves ? new[] { new Vector2(.05f, .05f), new Vector2(.25f, .05f), new Vector2(.25f, .25f), new Vector2(.05f, .25f) }
-                : new[] { new Vector2(.05f, .05f), new Vector2(.85f, .05f), new Vector2(.85f, .15f), new Vector2(.05f, .15f) };
+            var size = projectedLayoutImproves ? new Vector2(.2f, .2f) : new Vector2(.8f, .1f);
+            var legacy = halves.Select(p => new Vector2(.05f, .05f) + Vector2.Scale(p, size)).ToArray();
             var sourceBefore = TransferMeshSnapshot.Capture(source); var targetBefore = TransferMeshSnapshot.Capture(target);
             Mesh recovered = null;
             try {
                 var before = TransferUvQuality.Measure(target, legacy, Vector2.one, frame);
                 Assert.That(before.worstAnisotropy, Is.EqualTo(projectedLayoutImproves ? 8 : 1).Within(.001));
-                recovered = ReverseUvTransfer.PrepareForwardSeams(source, target, legacy, new[] { 0,0,0,0 }, 128, out _, frame);
+                recovered = ReverseUvTransfer.RecoverForwardSurfaceAsync(source, target, legacy, new int[6], 128, false, frame).GetAwaiter().GetResult().mesh;
                 if (projectedLayoutImproves) {
                     Assert.IsNotNull(recovered, "A locally stretched donor becomes isotropic at the renderer's scale");
-                    Assert.Greater(recovered.triangles.Length, target.triangles.Length);
+                    Assert.AreEqual(target.triangles.Length, recovered.triangles.Length);
                     Assert.Less(TransferUvQuality.Measure(recovered, recovered.uv2, Vector2.one, frame).worstAnisotropy, 1.01);
                 }
-                else if (recovered) Assert.LessOrEqual(TransferUvQuality.Measure(recovered, recovered.uv2, Vector2.one, frame).worstAnisotropy, before.worstAnisotropy * 1.01);
+                else Assert.IsNull(recovered, "A layout within the bound at the renderer's scale has no face to rescue.");
                 CollectionAssert.AreEqual(sourceBefore, TransferMeshSnapshot.Capture(source));
                 CollectionAssert.AreEqual(targetBefore, TransferMeshSnapshot.Capture(target));
             }
             finally { if (recovered) Object.DestroyImmediate(recovered); Object.DestroyImmediate(source); Object.DestroyImmediate(target); }
-        }
-
-        [Test]
-        public void SharedForwardSeamPassesMatchIndependentPasses()
-        {
-            // Rendered-frame stretch and seam/corner cuts reach the incremental
-            // passes and protected-face retries that share one projection prefix.
-            long passes=0;int cases=0;
-            void Compare(Mesh source,Mesh target,Vector2[] legacy,Matrix4x4? frame)
-            {
-                (Mesh mesh,int[] sources) Run(bool share,TransferPerformanceProfile profile)=>ReverseUvTransfer.PrepareForwardSeamsAsync(
-                    source,target,legacy,new[] {0,0,0,0},128,false,targetLocalToWorld:frame,performance:profile,shareSeamPasses:share).GetAwaiter().GetResult();
-                var profile=new TransferPerformanceProfile();
-                var independent=Run(false,null);var shared=Run(true,profile);
-                try
-                {
-                    Assert.AreEqual(independent.mesh==null,shared.mesh==null);
-                    if(independent.mesh)
-                        CollectionAssert.AreEqual(TransferMeshSnapshot.Capture(independent.mesh),TransferMeshSnapshot.Capture(shared.mesh));
-                    CollectionAssert.AreEqual(independent.sources,shared.sources);
-                    long count=profile.samples.Where(s=>s.stage=="Forward seam passes").Sum(s=>s.count);
-                    Assert.AreEqual(count==0?0:1,profile.samples.Where(s=>s.stage=="Projection initial faces").Sum(s=>s.count),
-                        "All seam retries must reuse one completed initial projection.");
-                    passes+=count;++cases;
-                }
-                finally {if(independent.mesh) Object.DestroyImmediate(independent.mesh);if(shared.mesh) Object.DestroyImmediate(shared.mesh);}
-            }
-            foreach(bool improves in new[] {false,true})
-            {
-                var source=new Mesh {vertices=new[] {Vector3.zero,new Vector3(.5f,0,0),new Vector3(.5f,1,0),Vector3.up,
-                    new Vector3(.5f,0,0),Vector3.right,new Vector3(1,1,0),new Vector3(.5f,1,0)},triangles=new[] {0,1,2,0,2,3,4,5,6,4,6,7},
-                    uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up,Vector2.zero,Vector2.right,Vector2.one,Vector2.up}};
-                var target=new Mesh {vertices=new[] {Vector3.zero,Vector3.right,new Vector3(1,1,0),Vector3.up},
-                    triangles=new[] {0,1,2,0,2,3},uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up}};
-                float width=improves?.4f:.1f,height=improves?.1f:.2f;
-                source.uv2=new[] {new Vector2(.05f,.05f),new Vector2(.05f+width,.05f),new Vector2(.05f+width,.05f+height),new Vector2(.05f,.05f+height),
-                    new Vector2(.55f,.05f),new Vector2(.55f+width,.05f),new Vector2(.55f+width,.05f+height),new Vector2(.55f,.05f+height)};
-                var legacy=improves?new[] {new Vector2(.05f,.05f),new Vector2(.25f,.05f),new Vector2(.25f,.25f),new Vector2(.05f,.25f)}
-                    :new[] {new Vector2(.05f,.05f),new Vector2(.85f,.05f),new Vector2(.85f,.15f),new Vector2(.05f,.15f)};
-                try {Compare(source,target,legacy,Matrix4x4.TRS(new Vector3(500,-200,100),Quaternion.Euler(15,30,20),new Vector3(8,1,2)));}
-                finally {Object.DestroyImmediate(source);Object.DestroyImmediate(target);}
-            }
-            foreach(var (seamGap,nearCorner) in new[] {(0f,false),(.00000012f,false),(0f,true)})
-            {
-                var source=new Mesh {vertices=new[] {Vector3.zero,new Vector3(.5f,0,0),new Vector3(.5f,1,0),Vector3.up,
-                    new Vector3(.5f+seamGap,0,0),Vector3.right,new Vector3(1,1,0),new Vector3(.5f+seamGap,1,0)},
-                    triangles=new[] {0,1,2,0,2,3,4,5,6,4,6,7},
-                    uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up,Vector2.zero,Vector2.right,Vector2.one,Vector2.up},
-                    uv2=new[] {new Vector2(.1f,.1f),new Vector2(.25f,.1f),new Vector2(.25f,.4f),new Vector2(.1f,.4f),
-                        new Vector2(.6f,.1f),new Vector2(.75f,.1f),new Vector2(.75f,.4f),new Vector2(.6f,.4f)}};
-                var target=new Mesh {vertices=new[] {nearCorner?new Vector3(.49999988f,0,0):Vector3.zero,Vector3.right,new Vector3(1,1,0),Vector3.up},
-                    triangles=new[] {0,1,2,0,2,3},uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up}};
-                var legacy=new[] {new Vector2(.1f,.1f),new Vector2(.25f,.1f),new Vector2(.25f,.101f),new Vector2(.1f,.101f)};
-                try {Compare(source,target,legacy,null);}
-                finally {Object.DestroyImmediate(source);Object.DestroyImmediate(target);}
-            }
-            Assert.Greater(passes,cases,"At least one case must run more than one seam pass over a shared prefix.");
-        }
-
-        [UnityEngine.TestTools.UnityTest]
-        public System.Collections.IEnumerator AsyncForwardSeamAuditsPreserveTheSynchronousResultAndInputs()
-        {
-            var source=new Mesh {vertices=new[] {Vector3.zero,new Vector3(.5f,0,0),new Vector3(.5f,1,0),Vector3.up,
-                new Vector3(.5f,0,0),Vector3.right,new Vector3(1,1,0),new Vector3(.5f,1,0)},
-                triangles=new[] {0,1,2,0,2,3,4,5,6,4,6,7},
-                uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up,Vector2.zero,Vector2.right,Vector2.one,Vector2.up},
-                uv2=new[] {new Vector2(.1f,.1f),new Vector2(.25f,.1f),new Vector2(.25f,.4f),new Vector2(.1f,.4f),
-                    new Vector2(.6f,.1f),new Vector2(.75f,.1f),new Vector2(.75f,.4f),new Vector2(.6f,.4f)}};
-            var target=new Mesh {vertices=new[] {Vector3.zero,Vector3.right,new Vector3(1,1,0),Vector3.up},
-                triangles=new[] {0,1,2,0,2,3},uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up}};
-            var legacy=new[] {new Vector2(.1f,.1f),new Vector2(.25f,.1f),new Vector2(.25f,.101f),new Vector2(.1f,.101f)};
-            var sources=new int[4];
-            var beforeSource=TransferMeshSnapshot.Capture(source);var beforeTarget=TransferMeshSnapshot.Capture(target);
-            Mesh expected=null,actual=null;
-            UvProgress.Begin("Forward asynchronous contact audit regression",cancelable:true);
-            try
-            {
-                expected=ReverseUvTransfer.PrepareForwardSeams(source,target,legacy,sources,128,out var expectedSources);
-                Assert.IsNotNull(expected,"The fixture must exercise a completed seam recovery.");
-                var pending=ReverseUvTransfer.PrepareForwardSeamsAsync(source,target,legacy,sources,128,true);
-                while(!pending.IsCompleted) yield return null;
-                var result=pending.GetAwaiter().GetResult();actual=result.mesh;
-                Assert.IsNotNull(actual);
-                CollectionAssert.AreEqual(TransferMeshSnapshot.Capture(expected),TransferMeshSnapshot.Capture(actual));
-                CollectionAssert.AreEqual(expectedSources,result.sources);
-                CollectionAssert.AreEqual(beforeSource,TransferMeshSnapshot.Capture(source));
-                CollectionAssert.AreEqual(beforeTarget,TransferMeshSnapshot.Capture(target));
-            }
-            finally
-            {
-                UvProgress.End();
-                if(expected) Object.DestroyImmediate(expected);if(actual) Object.DestroyImmediate(actual);
-                Object.DestroyImmediate(source);Object.DestroyImmediate(target);
-            }
         }
 
         [Test]
@@ -569,49 +379,6 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsNull(PlanarTransferRecovery.Project(target,indices,outside,source,indices,positions,sourceUv));
             var missing=new UvShell {faceIndices=new List<int> {0},vertexIndices=new HashSet<int> {0,1,2}};
             Assert.IsNull(PlanarTransferRecovery.Project(target,indices,positions,missing,indices,positions,sourceUv));
-        }
-
-        [TestCase(0f,false)]
-        [TestCase(.00000012f,false)]
-        [TestCase(0f,true)]
-        public void ForwardRecoveryKeepsValidSeamCutsAndRefusesUnsafeCornerCuts(float seamGap,bool nearCorner)
-        {
-            var source=new Mesh {vertices=new[] {Vector3.zero,new Vector3(.5f,0,0),new Vector3(.5f,1,0),Vector3.up,
-                new Vector3(.5f+seamGap,0,0),Vector3.right,new Vector3(1,1,0),new Vector3(.5f+seamGap,1,0)},
-                triangles=new[] {0,1,2,0,2,3,4,5,6,4,6,7}};
-            var target=new Mesh {vertices=new[] {Vector3.zero,Vector3.right,new Vector3(1,1,0),Vector3.up},triangles=new[] {0,1,2,0,2,3},
-                uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up}};
-            Mesh recovered=null;
-            try
-            {
-                if (nearCorner)
-                {
-                    var positions=target.vertices;positions[0]=new Vector3(.49999988f,0,0);target.vertices=positions;
-                }
-                source.uv=new[] {Vector2.zero,Vector2.right,Vector2.one,Vector2.up,Vector2.zero,Vector2.right,Vector2.one,Vector2.up};
-                source.uv2=new[] {new Vector2(.1f,.1f),new Vector2(.25f,.1f),new Vector2(.25f,.4f),new Vector2(.1f,.4f),
-                    new Vector2(.6f,.1f),new Vector2(.75f,.1f),new Vector2(.75f,.4f),new Vector2(.6f,.4f)};
-                var sourceBefore=TransferMeshSnapshot.Capture(source);var targetBefore=TransferMeshSnapshot.Capture(target);
-                var legacy=new[] {new Vector2(.1f,.1f),new Vector2(.25f,.1f),new Vector2(.25f,.101f),new Vector2(.1f,.101f)};
-                recovered=ReverseUvTransfer.PrepareForwardSeams(source,target,legacy,new[] {0,0,0,0},128,out var sources);
-                Assert.IsNotNull(recovered);
-                if(nearCorner) Assert.AreEqual(target.triangles.Length,recovered.triangles.Length,"An inherited corner collapses under this cut; keep its complete triangles.");
-                else Assert.Greater(recovered.triangles.Length,target.triangles.Length);
-                Assert.AreEqual(recovered.vertexCount,sources.Length);
-                var quality=TransferUvQuality.Measure(recovered,recovered.uv2,Vector2.one,Matrix4x4.identity);
-                if(nearCorner)
-                {
-                    var previous=TransferUvQuality.Measure(target,legacy,Vector2.one,Matrix4x4.identity);
-                    Assert.LessOrEqual(quality.worstAnisotropy,previous.worstAnisotropy);
-                    for(int i=0;i<target.triangles.Length;++i)
-                        Assert.AreEqual(target.vertices[target.triangles[i]],recovered.vertices[recovered.triangles[i]],"Refusing the cut must preserve the complete surface.");
-                }
-                else Assert.Less(quality.worstAnisotropy,1.01);
-                Assert.AreEqual(0,quality.overlapPairs);Assert.AreEqual(0,quality.degenerateFaces);
-                CollectionAssert.AreEqual(sourceBefore,TransferMeshSnapshot.Capture(source));
-                CollectionAssert.AreEqual(targetBefore,TransferMeshSnapshot.Capture(target));
-            }
-            finally {if(recovered) Object.DestroyImmediate(recovered);Object.DestroyImmediate(source);Object.DestroyImmediate(target);}
         }
 
         [Test]
