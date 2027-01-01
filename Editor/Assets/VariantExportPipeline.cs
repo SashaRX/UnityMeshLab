@@ -100,7 +100,7 @@ namespace SashaRX.MeshLab
                 var entry = batch.entries[i];
                 if (entry == null || entry.renderer == null || !entry.include) continue;
                 if (MeshNaming.IsCollision(entry.renderer.name)) continue;
-                var seed = entry.repackedMesh ?? entry.transferredMesh ?? entry.originalMesh ?? entry.fbxMesh;
+                var seed = entry.repackedMesh ?? entry.transferredMesh ?? entry.InputMesh;
                 if (seed == null || seed.vertexCount == 0) continue;
                 var mesh = UnityEngine.Object.Instantiate(seed);
                 mesh.name = seed.name;

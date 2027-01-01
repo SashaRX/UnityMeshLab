@@ -521,7 +521,7 @@ namespace SashaRX.MeshLab
                 var row = new LevelRow { lod = li, source = li == ctx.SourceLodIndex };
                 foreach (var e in entries)
                 {
-                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                    Mesh m = e.repackedMesh ?? e.InputMesh;
                     if (m == null) continue;
                     row.made |= e.renderer != null && generated.Contains(e.renderer.gameObject);
                     row.triangles += LodMeshData.TriangleCount(m);
@@ -642,7 +642,7 @@ namespace SashaRX.MeshLab
                 foreach (var e in LevelEntries(li))
                 {
                     if (!countMade && e.renderer != null && generated.Contains(e.renderer.gameObject)) continue;
-                    Mesh m = e.repackedMesh ?? e.originalMesh ?? e.fbxMesh;
+                    Mesh m = e.repackedMesh ?? e.InputMesh;
                     // A source level reduced before: the ratios are shares of the full mesh behind it, as the run reads them.
                     if (li == ctx.SourceLodIndex && e.repackedMesh == null) m = LodSourceReductions.FullOf(e.originalMesh) ?? m;
                     if (m == null) continue;

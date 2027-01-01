@@ -1951,7 +1951,7 @@ namespace SashaRX.MeshLab
             }
         }
 
-        static Mesh WorkingMesh(MeshEntry e) => e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh;
+        static Mesh WorkingMesh(MeshEntry e) => e.repackedMesh ?? e.transferredMesh ?? e.InputMesh;
 
         /// <summary>
         /// The entries of one file's save, each a copy with its result as its mesh. The group has decided what is saved: a

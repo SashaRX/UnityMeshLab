@@ -431,7 +431,7 @@ namespace SashaRX.MeshLab
             var worldToFirst = first.renderer.transform.worldToLocalMatrix;
             foreach (var e in entries)
             {
-                var mesh = e?.originalMesh ?? e?.fbxMesh;
+                var mesh = e?.InputMesh;
                 if (mesh == null || e.renderer == null) continue;
                 var toFirst = worldToFirst * e.renderer.transform.localToWorldMatrix;
                 merge.Parts.Add((new Input(e, mesh), toFirst));

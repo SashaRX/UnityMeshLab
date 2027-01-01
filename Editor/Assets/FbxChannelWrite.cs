@@ -1414,7 +1414,7 @@ namespace SashaRX.MeshLab
         /// <summary>Whether a save with <paramref name="intent"/> takes anything of the entry's mesh.</summary>
         static void LogNothingToWrite(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
         {
-            int unreadable = entries.Count(e => (e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh) is Mesh m && !m.isReadable);
+            int unreadable = entries.Count(e => (e.repackedMesh ?? e.transferredMesh ?? e.InputMesh) is Mesh m && !m.isReadable);
             UvtLog.Warn($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': no meshes carry data for {intent}." +
                 (unreadable > 0 ? $" {unreadable} of its {entries.Count()} mesh(es) are imported with Read/Write off and count as unedited." : ""));
         }
