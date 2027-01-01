@@ -17,10 +17,10 @@ namespace SashaRX.MeshLab
         string aside;
         // The mostly hidden objects go with the never seen: asked for anew with each result, never kept.
         bool alsoMostly;
-        // The listed objects Turn Off takes that are still on, those of them that are mostly hidden, and the listed never seen
+        // The listed objects Turn Off takes that are still on, and the listed never seen
         // in all: counted when the list, a renderer or the choice changed.
         bool turnableDirty = true;
-        int turnable, turnableMostly, listedNever;
+        int turnable, listedNever;
         // The shadow mode of each renderer left on for its shadow alone, as it was (VisibilityRendererSwitch), by instance id.
         readonly Dictionary<int, ShadowCastingMode> formerShadows = new Dictionary<int, ShadowCastingMode>();
 
@@ -39,13 +39,12 @@ namespace SashaRX.MeshLab
         void CountTurnable()
         {
             turnableDirty = false;
-            turnable = turnableMostly = listedNever = 0;
+            turnable = listedNever = 0;
             foreach (var r in listed)
             {
                 if (r.NeverSeen) listedNever++;
                 if (!Goes(r) || !AnyRendererOn(r.target)) continue;
                 turnable++;
-                if (!r.NeverSeen) turnableMostly++;
             }
         }
 

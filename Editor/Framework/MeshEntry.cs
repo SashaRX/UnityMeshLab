@@ -74,6 +74,9 @@ namespace SashaRX.MeshLab
         /// <summary>The mesh the renderer shows when no tool result is applied: the scene edit, else the imported mesh.</summary>
         public Mesh Baseline => sceneEditMesh != null ? sceneEditMesh : fbxMesh;
 
+        /// <summary>The mesh the tools work from: the entry's own, or the file's when that one is gone (Unity's own null, which ?? does not see).</summary>
+        internal Mesh InputMesh => originalMesh != null ? originalMesh : fbxMesh;
+
         public bool include = true;
 
         /// <summary>

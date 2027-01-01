@@ -213,8 +213,7 @@ namespace SashaRX.MeshLab
                     mf.sharedMesh = clone;
 
                     // Persist as a prefab-instance override when relevant.
-                    if (PrefabUtility.IsPartOfPrefabInstance(mf))
-                        PrefabUtility.RecordPrefabInstancePropertyModifications(mf);
+                    MeshHygieneUtility.RecordOverride(mf);
 
                     applied++;
                 }

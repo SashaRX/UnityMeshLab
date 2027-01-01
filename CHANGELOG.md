@@ -313,6 +313,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - Vertex AO: a mesh that many objects show is baked once, so a level that repeats its props bakes many times faster and is no longer refused for vertices counted once per object. The result is the same.
 - Texture AO, Texture Lighting: a bake into many meshes prepares the source once instead of once per mesh, which saves seconds per mesh on a heavy model.
 - Vertex AO on the GPU: a model of many small meshes bakes without waiting for the editor between them.
+- Vertex AO on the GPU: a result the graphics card failed to give back is asked for once more, so one hiccup no longer throws the whole bake away.
 - Vertex Colors: a Lighting fill reads the lightmaps only when a layer uses them.
 - Export Variants: the shadows of a Lighting fill are worked out once for all variants, not again for each.
 - Vertex Colors: the shadows a model casts on itself in a Lighting fill are worked out with the fast ray queries (Embree); a vertex right at the edge of a shadow may come out different.

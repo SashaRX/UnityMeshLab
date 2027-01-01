@@ -1468,7 +1468,7 @@ namespace SashaRX.MeshLab
             {
                 var entry = entries[i];
                 if (i > 0) yield return (float)i / entries.Count;
-                var source = entry.originalMesh ?? entry.fbxMesh;
+                var source = entry.InputMesh;
                 var working = entry.repackedMesh ?? entry.transferredMesh ?? source;
                 hash.Append(entry.fbxMesh != null ? entry.fbxMesh.name : "-");
                 hash.Append((int)entry.writtenChannels);
@@ -1585,7 +1585,7 @@ namespace SashaRX.MeshLab
 
         static Donor CaptureDonor(MeshEntry entry, Capture capture)
         {
-            var source = entry.originalMesh ?? entry.fbxMesh;
+            var source = entry.InputMesh;
             var working = entry.repackedMesh ?? entry.transferredMesh ?? source;
             var identity = entry.fbxMesh ?? source;
             if (working == null || identity == null) return null;

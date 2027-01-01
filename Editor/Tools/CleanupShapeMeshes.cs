@@ -83,8 +83,8 @@ namespace SashaRX.MeshLab
         /// </summary>
         internal void DrawUv(Material material, FindingShape shape, Vector2[] uv, float x, float y, float size)
         {
-            // Below the least size in pixels the squares follow the zoom.
-            float half = Mathf.Max(UvPointShare, UvPointPixels / size);
+            // Below the least size in pixels the squares follow the zoom, in steps, so that most of a zoom draws the same batch.
+            float half = Mathf.Max(UvPointShare, Mathf.Pow(2, Mathf.Ceil(4 * Mathf.Log(UvPointPixels / size, 2)) / 4));
             var lines = Batch(uv, shape, "lines", null, MeshTopology.Lines, shape.triangles.Count * 2 + shape.edges.Count,
                 build => AddSegments(build, shape, uv));
             var points = Batch(uv, shape, "points", half, MeshTopology.Triangles, shape.points.Count * 6,

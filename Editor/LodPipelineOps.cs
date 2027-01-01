@@ -283,7 +283,7 @@ namespace SashaRX.MeshLab
                             Undo.RegisterCreatedObjectUndo(mesh, "Remake LOD Mesh");
                             Undo.RecordObject(filter, "Remake LOD");
                             filter.sharedMesh = mesh;
-                            LodHierarchy.RecordInstanceOverride(filter);
+                            MeshHygieneUtility.RecordOverride(filter);
                             TakeSourceMaterials(filter.GetComponent<Renderer>(), shownIn[filter], mesh);
                             written.Add((filter.gameObject, mesh));
                             UvtLog.Info($"[LOD] {mesh.name}: {UiNumber.Count(chain.levels[0].sourceTriangles)} → {UiNumber.Count(chain.levels[0].triangles)} tris. {LodReport.Note(chain.levels[0])}");
@@ -294,7 +294,7 @@ namespace SashaRX.MeshLab
                             // The bounds go back with the meshes on Undo.
                             Undo.RecordObject(group, "Remake LOD");
                             group.RecalculateBounds();
-                            LodHierarchy.RecordInstanceOverride(group);
+                            MeshHygieneUtility.RecordOverride(group);
                         }
                         LodGroupUtility.DestroyUnshown(displaced);
                         Undo.CollapseUndoOperations(undoGroup);
@@ -341,7 +341,7 @@ namespace SashaRX.MeshLab
             if (own.SequenceEqual(wanted) || own.Length == mesh.subMeshCount && !new HashSet<Material>(own).SetEquals(wanted)) return;
             Undo.RecordObject(level, "Remake LOD");
             level.sharedMaterials = wanted;
-            LodHierarchy.RecordInstanceOverride(level);
+            MeshHygieneUtility.RecordOverride(level);
         }
 
         static void RefuseChangedLevel(LODGroup group, int lodIndex, float entryHeight, List<(MeshFilter filter, CoreChain chain)> targets)
@@ -668,7 +668,7 @@ namespace SashaRX.MeshLab
                         displaced.Add(before);
                     Undo.RecordObject(filter, undoName);
                     filter.sharedMesh = shown;
-                    LodHierarchy.RecordInstanceOverride(filter);
+                    MeshHygieneUtility.RecordOverride(filter);
                     swaps.Add(new SourceSwap { entry = entry, shown = shown, full = full, reduced = opts.reduceSource });
                 }
                 LodGroupUtility.DestroyUnshown(displaced);
@@ -982,7 +982,7 @@ namespace SashaRX.MeshLab
                     UvtLog.Info($"[LodPipelineOps] Renamed source: {entry.renderer.gameObject.name} → {newName}");
                     result.renamed.Add((entry.renderer.gameObject.name, newName));
                     entry.renderer.gameObject.name = newName;
-                    LodHierarchy.RecordInstanceOverride(entry.renderer.gameObject);
+                    MeshHygieneUtility.RecordOverride(entry.renderer.gameObject);
                 }
             }
 

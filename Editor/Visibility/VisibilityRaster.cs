@@ -19,8 +19,8 @@ namespace SashaRX.MeshLab
     /// <summary>What the rendered views showed: per object, some of the eyes that saw a pixel of it.</summary>
     internal sealed class VisibilitySeen
     {
-        // Per target: up to EyesKept eyes (indices into the eyes) that showed it, spread over all of them, the nearest
-        // included; null when no view showed it.
+        // Per target: up to EyesKept eyes (indices into the eyes) that showed it, spread over all of them, and the nearest
+        // one beside them; null when no view showed it.
         public int[][] eyes;
         // The angle of one pixel of a view, radians: an object narrower than a few of them can fall between pixels.
         public float pixelAngle;

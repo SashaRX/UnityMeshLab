@@ -1528,7 +1528,7 @@ namespace SashaRX.MeshLab
                 }
                 else
                 {
-                    var outcome = FbxExport.WriteChannelsOutcome(
+                    var outcome = FbxExport.WriteChannels(
                         sourceFbxPath, list, intent, outputFbxPathOverride,
                         isVariantExport || !refreshContext ? null : ctx?.LodGroup);
                     exported = outcome == FbxWriteOutcome.Written;
@@ -2021,8 +2021,7 @@ namespace SashaRX.MeshLab
                         if (filter.sharedMesh != edit) continue;
                         Undo.RecordObject(filter, SaveFbxTitle);
                         filter.sharedMesh = fresh;
-                        if (PrefabUtility.IsPartOfPrefabInstance(filter))
-                            PrefabUtility.RecordPrefabInstancePropertyModifications(filter);
+                        MeshHygieneUtility.RecordOverride(filter);
                         SceneEditRegistry.Register(filter, fresh, edit);
                     }
                     SceneEditRegistry.Register(entry.meshFilter, fresh, edit);

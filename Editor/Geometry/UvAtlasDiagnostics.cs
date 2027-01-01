@@ -72,6 +72,8 @@ namespace SashaRX.MeshLab
             Vector2 coordinateOrigin=default,double coordinateScale=1, bool crossChartOnly = false, bool chargeSameChart = true)
         {
             token.ThrowIfCancellationRequested();
+            // Only a scan of pairs of two charts can leave the pairs of one chart unvisited.
+            if (!crossChartOnly) chargeSameChart = true;
             var report = new Report();
             foreach (var uv in g.uv)
                 if (Finite(uv) && (uv.x < -1e-4f || uv.x > 1.0001f || uv.y < -1e-4f || uv.y > 1.0001f))

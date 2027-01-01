@@ -117,6 +117,14 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void PairsOfOneChartAreLeftUnvisitedOnlyInAScanOfPairsOfTwoCharts()
+        {
+            var g = DuplicateTriangles(); System.Array.Clear(g.charts, 0, g.charts.Length);
+            Assert.AreEqual(1, UvAtlasDiagnostics.Measure(g, CancellationToken.None, chargeSameChart: false).sameChartPairs);
+            Assert.AreEqual(0, UvAtlasDiagnostics.Measure(g, CancellationToken.None, crossChartOnly: true, chargeSameChart: false).pairs);
+        }
+
+        [Test]
         public void ScanBudget_ReportsIncompleteRatherThanClean()
         {
             var report = UvAtlasDiagnostics.Measure(DuplicateTriangles(), CancellationToken.None, comparisonBudget: 0);

@@ -37,11 +37,12 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Whether the entry's MeshFilter shows <paramref name="shown"/> as when it was read, or only what a preview or the
-        /// window put there since. False once somebody else gave it another mesh, or none.
+        /// window put there since. False once somebody else gave it another mesh, or none,
+        /// or took the filter away.
         /// </summary>
         internal static bool StillShows(MeshEntry entry, Mesh shown)
         {
-            if (entry == null || !entry.meshFilter) return true;
+            if (entry == null || !entry.meshFilter) return !shown;
             var now = entry.meshFilter.sharedMesh;
             return now == shown || (now && (SavedNowhere(now) || IsOwn(entry, now)));
         }

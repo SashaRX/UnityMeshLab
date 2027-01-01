@@ -137,7 +137,7 @@ namespace SashaRX.MeshLab
             var removed = new List<string>();
             foreach (var e in group.entries)
             {
-                var mesh = e.originalMesh ?? e.fbxMesh;
+                var mesh = e.InputMesh;
                 int verts = mesh != null ? mesh.vertexCount : 0;
                 totalVerts += verts;
                 removed.Add($"{e.renderer.name} ({UiNumber.Count(verts)} v)");

@@ -174,7 +174,7 @@ namespace SashaRX.MeshLab
             // A busy session is not a packing refusal: wait on a worker, report it on the editor thread.
             if(chartSession!=null) chartSession.Acquire(token);
             else XatlasRepack.AcquireNativeSessionForRequiredWork("Reverse family packing",token);
-            bool created=false;
+            XatlasAtlas atlas=null;
             try
             {
                 token.ThrowIfCancellationRequested();
@@ -193,10 +193,11 @@ namespace SashaRX.MeshLab
                 }
                 else
                 {
-                    XatlasNative.xatlasCreate();created=true;
+                    atlas=new XatlasAtlas(token);
                     if(XatlasNative.xatlasAddUvMesh(flat,(uint)points.Length,indexArray,(uint)indexArray.Length,
                         materials,(uint)materials.Length)!=0) return Refused("native input");
                     XatlasNative.xatlasComputeCharts();
+                    token.ThrowIfCancellationRequested();
                 }
                 options.performance?.Record("Native chart discovery", System.Diagnostics.Stopwatch.GetTimestamp() - discoveryStarted);
                 // Resolution chooses one common density. PreserveShape disables
@@ -312,7 +313,7 @@ namespace SashaRX.MeshLab
             }
             catch(DllNotFoundException) {return null;}
             catch(EntryPointNotFoundException) {return null;}
-            finally {try {if(created) XatlasNative.xatlasDestroy();} finally {if(chartSession==null) XatlasRepack.ReleaseNativeSession();}}
+            finally {try {atlas?.Dispose();} finally {if(chartSession==null) XatlasRepack.ReleaseNativeSession();}}
         }
 
         static Vector2[][] Refused(string reason)

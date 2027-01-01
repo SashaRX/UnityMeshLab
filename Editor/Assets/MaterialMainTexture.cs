@@ -10,7 +10,8 @@ namespace SashaRX.MeshLab
     internal static class MaterialMainTexture
     {
         const string UnityName = "_MainTex";
-        static readonly string[] BaseColourNames = { "_BaseMap", UnityName, "_BaseColorMap", "_AlbedoMap", "_Albedo" };
+        /// <summary>The names shaders give their base colour's texture, the first of them a material has being the one meant.</summary>
+        internal static readonly string[] BaseColourNames = { "_BaseMap", UnityName, "_BaseColorMap", "_AlbedoMap", "_Albedo" };
 
         /// <summary>The property the shader declares as its main one ([MainTexture]), else the first of the common base-colour names it has as a texture, else null.</summary>
         internal static string Property(Material material)

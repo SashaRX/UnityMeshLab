@@ -677,12 +677,12 @@ namespace SashaRX.MeshLab
             result.RecalculateBounds();
 
             int removed = tVertCount - newVertCount;
-            int shellsBefore = UvShellExtractor.Extract(tUv0, tTris).Count;
-            int shellsAfter = UvShellExtractor.Extract(newUv0, newTris).Count;
-            UvtLog.Verbose($"[UV0Fix] SourceGuidedWeld '{target.name}': " +
+            // The islands are counted for this line alone.
+            if (UvtLog.Current >= UvtLog.Level.Verbose)
+                UvtLog.Verbose($"[UV0Fix] SourceGuidedWeld '{target.name}': " +
                       $"welded {weldMap.Count} pairs (foldover:{foldoverWelds} seam:{seamWelds}), " +
                       $"removed {removed} verts ({tVertCount} → {newVertCount}), " +
-                      $"shells {shellsBefore} → {shellsAfter}");
+                      $"shells {UvShellExtractor.Extract(tUv0, tTris).Count} → {UvShellExtractor.Extract(newUv0, newTris).Count}");
 
             TangentValidator.ValidateAfterWeld(target, result, "SourceGuidedWeld");
 

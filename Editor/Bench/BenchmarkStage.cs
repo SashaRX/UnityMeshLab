@@ -42,7 +42,6 @@ namespace SashaRX.MeshLab
             UvTransferPipelineSettings.Of(from).ApplyTo(to);
             // What a model's own settings do not hold.
             to.PipeSettings = from.PipeSettings;
-            to.XatlasBlockSize = from.XatlasBlockSize;
             to.LodsShareLod0Lightmap = from.LodsShareLod0Lightmap;
         }
     }

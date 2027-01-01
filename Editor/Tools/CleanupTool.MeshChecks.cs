@@ -468,7 +468,7 @@ namespace SashaRX.MeshLab
                 var lodInfo = new LodInfo { lodIndex = li, meshes = new MeshLinesList() };
                 foreach (var e in ctx.ForLod(li))
                 {
-                    var mesh = e.originalMesh ?? e.fbxMesh;
+                    var mesh = e.InputMesh;
                     if (mesh == null) continue;
 
                     int verts = mesh.vertexCount;
@@ -482,7 +482,6 @@ namespace SashaRX.MeshLab
                     {
                         entry = e,
                         meshName = mesh.name,
-                        vertexCount = verts,
                         hasNormals = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Normal),
                         hasTangents = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Tangent),
                         hasColors = mesh.HasVertexAttribute(UnityEngine.Rendering.VertexAttribute.Color),
@@ -593,7 +592,7 @@ namespace SashaRX.MeshLab
             };
             foreach (var e in entries.Distinct())
             {
-                var mesh = e.originalMesh ?? e.fbxMesh;
+                var mesh = e.InputMesh;
                 if (mesh == null) continue;
                 if (!shownMeshes.TryGetValue(mesh, out var objects))
                 {

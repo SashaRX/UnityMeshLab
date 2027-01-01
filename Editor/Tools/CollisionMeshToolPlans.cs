@@ -20,7 +20,7 @@ namespace SashaRX.MeshLab
             public CollisionPlan.Model plan = new CollisionPlan.Model();
         }
 
-        static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/CollisionPlans"));
+        static string Folder => ProjectFolders.Library("CollisionPlans");
 
         /// <summary>Where the plan of the model at <paramref name="model"/> is kept, by its GUID (a moved file keeps its plan); null for no asset.</summary>
         internal static string PathOf(string model)

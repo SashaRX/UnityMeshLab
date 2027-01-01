@@ -116,7 +116,7 @@ namespace SashaRX.MeshLab
 
         static void CheckUv2Readable(MeshEntry e, string label, GameObject target, List<Issue> issues)
         {
-            Mesh mesh = e.originalMesh ?? e.fbxMesh;
+            Mesh mesh = e.InputMesh;
             if (mesh == null) return;
             // Asked of the mesh's layout, which Unity gives with Read/Write off too.
             if (!mesh.HasVertexAttribute(VertexAttribute.TexCoord1))
@@ -125,7 +125,7 @@ namespace SashaRX.MeshLab
 
         static void CheckTopology(MeshEntry e, string label, GameObject target, List<Issue> issues)
         {
-            Mesh mesh = e.originalMesh ?? e.fbxMesh;
+            Mesh mesh = e.InputMesh;
             if (mesh == null) return;
             Mesh readable = null;
             bool isCopy = false;

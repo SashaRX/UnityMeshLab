@@ -376,7 +376,7 @@ namespace SashaRX.MeshLab
         static Mesh JoinSlots(MeshEntry entry, HashSet<int> slots, MeshUsers users)
         {
             var renderer = entry.renderer;
-            var mesh = entry.originalMesh ?? entry.fbxMesh;
+            var mesh = entry.InputMesh;
             if (mesh == null || mesh.subMeshCount <= 1) return null;
             // The slots were read off the mesh shown. It may be the one a working copy of UV2 Transfer was taken from, with the
             // same parts; one put there since the model was read is not this entry's to edit.

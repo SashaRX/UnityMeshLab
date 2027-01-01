@@ -214,7 +214,7 @@ namespace SashaRX.MeshLab
                 // The level the hub's LOD row shows (the source LOD by default), so the row switches this view too.
                 foreach (var entry in ctx.MeshEntries)
                     if (entry.include && entry.lodIndex == ctx.PreviewLod)
-                        items.Add(new MeshViewport3D.Item(entry.originalMesh ?? entry.fbxMesh,
+                        items.Add(new MeshViewport3D.Item(entry.InputMesh,
                             ctx.PreviewMatrix(entry.renderer ? entry.renderer.transform : null),
                             entry.renderer != null ? entry.renderer.sharedMaterials : null));
             }

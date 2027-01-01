@@ -4583,7 +4583,7 @@ namespace SashaRX.MeshLab
         internal static bool TopologyMovePreservesTriangle(Vector3 p0, Vector3 p1, Vector3 p2,
             Vector2 a0, Vector2 b0, Vector2 c0, Vector2 a1, Vector2 b1, Vector2 c1)
         {
-            double before = UvArea(a0, b0, c0), after = UvArea(a1, b1, c1);
+            double before = MeshGeometry.DoubledUvArea(a0, b0, c0), after = MeshGeometry.DoubledUvArea(a1, b1, c1);
             if (!(before * after > 0) || System.Math.Abs(after) < System.Math.Abs(before) * .1)
                 return false;
             double oldStretch = TriangleStretch(p0, p1, p2, a0, b0, c0);
@@ -4591,9 +4591,6 @@ namespace SashaRX.MeshLab
             return !double.IsNaN(newStretch) && !double.IsInfinity(newStretch)
                 && newStretch <= System.Math.Max(1.05, oldStretch * 1.05);
         }
-
-        static double UvArea(Vector2 a, Vector2 b, Vector2 c)
-            => ((double)b.x - a.x) * ((double)c.y - a.y) - ((double)b.y - a.y) * ((double)c.x - a.x);
 
         /// <summary>The UV area a similarity gives per unit of UV0 area.</summary>
         internal static float AreaScale(SimilarityTransform transform)
