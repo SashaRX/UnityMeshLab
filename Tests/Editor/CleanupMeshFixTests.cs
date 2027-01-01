@@ -269,12 +269,16 @@ namespace SashaRX.MeshLab.Tests
             var entry = new MeshEntry { meshFilter = ofAsset };
             var shown = ofAsset.sharedMesh;
             Assert.IsTrue(PreviewMeshSwaps.StillShows(entry, shown));
-            Object.DestroyImmediate(ofAsset);
-            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, shown));
             var gone = new Mesh();
             Object.DestroyImmediate(gone);
+            ofAsset.sharedMesh = null;
+            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, shown));
             Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, gone), "A shown mesh that is destroyed was shown all the same.");
-            Assert.IsTrue(PreviewMeshSwaps.StillShows(entry, null), "An entry with no filter, a skinned mesh, never showed one.");
+            Assert.IsTrue(PreviewMeshSwaps.StillShows(entry, null), "It showed none and shows none.");
+            Object.DestroyImmediate(ofAsset);
+            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, shown));
+            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, gone));
+            Assert.IsTrue(PreviewMeshSwaps.StillShows(new MeshEntry(), null), "An entry with no filter, a skinned mesh, never showed one.");
         }
 
         [Test]

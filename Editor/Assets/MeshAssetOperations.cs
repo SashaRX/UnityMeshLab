@@ -2043,7 +2043,8 @@ namespace SashaRX.MeshLab
         {
             var edit = e?.sceneEditMesh;
             intent &= FbxExportIntent.AnyUv | FbxExportIntent.VertexColors | FbxExportIntent.Normals | FbxExportIntent.Tangents;
-            if (edit == null || written == null || written == edit || intent == FbxExportIntent.None) return;
+            // The file's own mesh is no result: its channels would take the edit's unsaved ones away.
+            if (edit == null || written == null || written == edit || written == e.fbxMesh || intent == FbxExportIntent.None) return;
             if (!SameVertices(written, edit))
             {
                 UvtLog.Warn($"[{label}] '{edit.name}': the scene edit keeps its vertex channels; the ones written were made for other vertices (the file has them). Save the FBX document to write the edited faces with them.");

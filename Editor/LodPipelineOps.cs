@@ -570,7 +570,7 @@ namespace SashaRX.MeshLab
             /// a run reduced the source level before.
             /// </summary>
             internal static Mesh SourceMesh(MeshEntry entry) =>
-                entry.repackedMesh ?? LodSourceReductions.FullOf(entry.originalMesh) ?? entry.originalMesh;
+                entry.repackedMesh ?? LodSourceReductions.FullOf(entry.originalMesh) ?? entry.InputMesh;
 
             /// <summary>Main thread: each source read once, a mesh a step; yields the share read.</summary>
             internal IEnumerator<float> Read()

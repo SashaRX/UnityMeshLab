@@ -255,7 +255,7 @@ namespace SashaRX.MeshLab
                 {
                     key.Append("|s").Append(LodPipelineOps.CoreObjectSize(group, entry.renderer).ToString("R", CultureInfo.InvariantCulture))
                        // The mesh's contents: an edit by another tool makes another run, read afresh.
-                       .Append('#').Append(LodSourceCache.Stamp(entry.repackedMesh ?? entry.originalMesh));
+                       .Append('#').Append(LodSourceCache.Stamp(entry.repackedMesh ?? entry.InputMesh));
                     // Which submeshes are of one material: the border between two materials is kept, one within a material is not.
                     var mesh = LodPipelineOps.Run.SourceMesh(entry);
                     var materialOf = mesh && mesh.subMeshCount > 1 ? LodPipelineOps.CoreChain.MaterialOf(mesh, entry.renderer) : null;

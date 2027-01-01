@@ -632,6 +632,14 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void TheLevelsOfAnObjectWhoseOwnMeshIsGoneAreMadeFromTheFilesMesh()
+        {
+            var file=new Mesh(); owned.Add(file);
+            var gone=new Mesh(); Object.DestroyImmediate(gone);
+            Assert.AreSame(file,LodPipelineOps.Run.SourceMesh(new MeshEntry { fbxMesh=file, originalMesh=gone }));
+        }
+
+        [Test]
         public void AKeptSceneEditTakesTheChannelsASaveWroteForItsVertices()
         {
             // A channel save or Apply writes the result's channels into the file and keeps the edit
@@ -644,6 +652,11 @@ namespace SashaRX.MeshLab.Tests
             try {
                 var ctx=Open(group); var entry=ctx.MeshEntries.Find(e=>e.renderer==renderer);
                 Assert.IsTrue(MeshHygieneUtility.PrepareWritable(entry,"Scene edit",out var edited)); owned.Add(edited);
+                var unsaved=edited.uv2;
+                edited.uv2=unsaved.Select(uv=>uv*.5f).ToArray();
+                MeshAssetOperations.SyncSceneEditChannels(entry,entry.fbxMesh,FbxExportIntent.UV1,"Test");
+                CollectionAssert.AreNotEqual(imported.uv2,edited.uv2,"the file's own mesh is no result to take channels from");
+                edited.uv2=unsaved;
                 var before=edited.uv2;
                 var result=Object.Instantiate(edited); owned.Add(result);
                 result.uv2=edited.uv2.Select(uv=>uv*.5f+Vector2.one*.25f).ToArray();
