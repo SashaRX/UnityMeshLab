@@ -99,7 +99,7 @@ namespace SashaRX.MeshLab
                 Undo.RecordObject(go, "Rename");
                 UvtLog.Info($"Renamed: {go.name} -> {pair.Value}");
                 go.name = pair.Value;
-                LodHierarchy.RecordInstanceOverride(go);
+                MeshHygieneUtility.RecordOverride(go);
                 changed = true;
             }
             return changed;

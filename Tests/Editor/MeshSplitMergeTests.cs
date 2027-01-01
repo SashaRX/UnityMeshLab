@@ -173,6 +173,22 @@ namespace SashaRX.MeshLab.Tests
         }
 
         [Test]
+        public void AMergeTakesTheFilesMeshOfAnObjectWhoseOwnIsGone()
+        {
+            var ctx = CrateThatDrawsLod0(1, "Lid_LOD0", out var group);
+            var report = MeshSplitMerge.Scan(ctx);
+            var first = report.merge[0].entries[0];
+            first.fbxMesh = first.originalMesh;
+            first.originalMesh = new Mesh();
+            Object.DestroyImmediate(first.originalMesh);
+
+            Assert.AreEqual(1, MeshSplitMerge.MergeSameMaterial(ctx, report.merge, "test merge"), "both objects have a mesh to merge");
+
+            var merged = group.GetComponent<MeshFilter>().sharedMesh; created.Add(merged);
+            Assert.AreEqual(8, merged.vertexCount, "the first object's mesh is in the merge");
+        }
+
+        [Test]
         public void MergeIntoTheLodGroupsOwnObjectKeepsTheModelsName()
         {
             var ctx = CrateThatDrawsLod0(1, "Lid_LOD0", out var group);

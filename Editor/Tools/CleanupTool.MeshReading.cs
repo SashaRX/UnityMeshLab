@@ -70,7 +70,7 @@ namespace SashaRX.MeshLab
         // One entry's own findings, and its mesh copied for the count unless another entry of the run draws it too.
         void ReadMesh(MeshEntry e, MeshCheck? only, Dictionary<Mesh, MeshFacts> known, MeshBatch batch)
         {
-            var mesh = e.originalMesh ?? e.fbxMesh;
+            var mesh = e.InputMesh;
             if (mesh == null) return;
             CheckMeshShape(e, mesh, only);
             if (only != null && !ReadsVertices(only.Value)) return;

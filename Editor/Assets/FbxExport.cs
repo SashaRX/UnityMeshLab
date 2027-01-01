@@ -452,25 +452,11 @@ namespace SashaRX.MeshLab
         /// 'Generate Lightmap UVs' when UV1 is written. An intent with anything else in it
         /// (hierarchy, materials, collision, LOD group) is refused in the log and nothing is written.
         /// <paramref name="sceneRoot"/>'s references take the reimported meshes (source re-save only). The caller
-        /// restores its previews before and its working meshes after. Returns true when
-        /// the file was written with the import settings it needs;
-        /// <see cref="WriteChannelsOutcome"/> tells a file written without them from one not written.
-        /// </summary>
-        internal static bool WriteChannels(
-            string sourceFbxPath,
-            IEnumerable<MeshEntry> entries,
-            FbxExportIntent intent,
-            string outputFbxPath,
-            LODGroup sceneRoot,
-            ShadingSelection shadingSelection = null)
-            => WriteChannelsOutcome(sourceFbxPath, entries, intent, outputFbxPath, sceneRoot, shadingSelection) == FbxWriteOutcome.Written;
-
-        /// <summary>
-        /// <see cref="WriteChannels"/> with what the save came to. A caller that keeps records
+        /// restores its previews before and its working meshes after. A caller that keeps records
         /// of the file (the sidecar) follows it for <see cref="FbxWriteOutcome.WrittenUnconfigured"/>
         /// too: the file holds what was written.
         /// </summary>
-        internal static FbxWriteOutcome WriteChannelsOutcome(
+        internal static FbxWriteOutcome WriteChannels(
             string sourceFbxPath,
             IEnumerable<MeshEntry> entries,
             FbxExportIntent intent,
@@ -1736,7 +1722,7 @@ namespace SashaRX.MeshLab
                         if (child.name != kvp.Key) continue;
                         Undo.RecordObject(child.gameObject, "Rename to match FBX");
                         child.name = kvp.Value;
-                        if (PrefabUtility.IsPartOfPrefabInstance(child.gameObject)) PrefabUtility.RecordPrefabInstancePropertyModifications(child.gameObject);
+                        MeshHygieneUtility.RecordOverride(child.gameObject);
                         break;
                     }
                 }

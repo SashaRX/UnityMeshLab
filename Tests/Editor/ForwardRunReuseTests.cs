@@ -20,7 +20,7 @@ namespace SashaRX.MeshLab.Tests
             nameof(UvToolContext.CaptureNextTransfer), nameof(UvToolContext.SettingsLent), nameof(UvToolContext.IsolatedMeshGroup),
             nameof(UvToolContext.IsolatedMeshGroupKey), nameof(UvToolContext.PreviewUvChannel), nameof(UvToolContext.PreviewLod),
             nameof(UvToolContext.PreviewCacheVersion), "ShellColorKeyCacheDirty",
-            nameof(UvToolContext.PostResetColoring), nameof(UvToolContext.HasRepack), nameof(UvToolContext.HasTransfer),
+            "PostResetColoring", "XatlasBlockSize", nameof(UvToolContext.HasRepack), nameof(UvToolContext.HasTransfer),
             nameof(UvToolContext.SourceFbxPath), nameof(UvToolContext.StandaloneMesh),
             // What the selection is and what the Scene view shows (auto-properties' fields), like StandaloneMesh: no settings.
             "<" + nameof(UvToolContext.StandaloneTakesUv2) + ">k__BackingField", "<" + nameof(UvToolContext.SceneLodHeld) + ">k__BackingField" };

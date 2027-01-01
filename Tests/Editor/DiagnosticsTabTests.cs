@@ -122,7 +122,7 @@ namespace SashaRX.MeshLab.Tests
         {
             nameof(UvToolContext.LodGroup), nameof(UvToolContext.SourceLodIndex), nameof(UvToolContext.MeshEntries),
             nameof(UvToolContext.IsolatedMeshGroup), nameof(UvToolContext.IsolatedMeshGroupKey), nameof(UvToolContext.PreviewUvChannel),
-            nameof(UvToolContext.PreviewLod), "ShellColorKeyCacheDirty", nameof(UvToolContext.PostResetColoring),
+            nameof(UvToolContext.PreviewLod), "ShellColorKeyCacheDirty", "PostResetColoring", "XatlasBlockSize",
             nameof(UvToolContext.HasRepack), nameof(UvToolContext.HasTransfer), nameof(UvToolContext.SourceFbxPath),
         };
 

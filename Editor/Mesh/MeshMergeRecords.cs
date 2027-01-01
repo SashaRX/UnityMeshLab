@@ -139,7 +139,7 @@ namespace SashaRX.MeshLab
         internal static bool FileInputUntouched(MeshEntry entry)
         {
             var imported = entry?.fbxMesh;
-            var input = entry?.originalMesh ?? imported;
+            var input = entry?.InputMesh;
             if (input == null || imported == null) return false;
             if (input == imported) return true;
             var earlier = Find(input, AssetDatabase.GetAssetPath(imported));

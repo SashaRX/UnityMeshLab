@@ -206,7 +206,7 @@ namespace SashaRX.MeshLab
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
-            RecordInstanceOverride(lodGroup);
+            MeshHygieneUtility.RecordOverride(lodGroup);
             return lods.Length;
         }
 
@@ -310,7 +310,7 @@ namespace SashaRX.MeshLab
             lodGroup.animateCrossFading = false;
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
-            RecordInstanceOverride(lodGroup);
+            MeshHygieneUtility.RecordOverride(lodGroup);
             Undo.CollapseUndoOperations(undoGroup);
             levels = lods.Length;
             return lodGroup;
@@ -441,7 +441,7 @@ namespace SashaRX.MeshLab
             if (!renderer.enabled) return;
             Undo.RecordObject(renderer, undoLabel);
             renderer.enabled = false;
-            RecordInstanceOverride(renderer);
+            MeshHygieneUtility.RecordOverride(renderer);
         }
 
         static void Add(SortedDictionary<int, List<Renderer>> byIndex, int index, Renderer r)
@@ -466,14 +466,14 @@ namespace SashaRX.MeshLab
             {
                 Undo.RecordObject(renderer, undoLabel);
                 renderer.enabled = true;
-                RecordInstanceOverride(renderer);
+                MeshHygieneUtility.RecordOverride(renderer);
             }
             for (var t = renderer.transform; t != null && t != root; t = t.parent)
                 if (!t.gameObject.activeSelf)
                 {
                     Undo.RecordObject(t.gameObject, undoLabel);
                     t.gameObject.SetActive(true);
-                    RecordInstanceOverride(t.gameObject);
+                    MeshHygieneUtility.RecordOverride(t.gameObject);
                 }
         }
 
@@ -535,7 +535,7 @@ namespace SashaRX.MeshLab
             var lodGroup = GroupOn(lodRoot);
             lodGroup.SetLODs(lods);
             lodGroup.RecalculateBounds();
-            RecordInstanceOverride(lodGroup);
+            MeshHygieneUtility.RecordOverride(lodGroup);
             Undo.CollapseUndoOperations(undoGroup);
             return lodGroup;
         }
@@ -579,7 +579,7 @@ namespace SashaRX.MeshLab
             if (!changed) return false;
             Undo.RecordObject(lodGroup, "Compact LOD Array");
             lodGroup.SetLODs(compacted.ToArray());
-            RecordInstanceOverride(lodGroup);
+            MeshHygieneUtility.RecordOverride(lodGroup);
             UvtLog.Info($"[Context] Compacted LOD array: {lods.Length} → {compacted.Count} slots.");
             return true;
         }
@@ -611,7 +611,7 @@ namespace SashaRX.MeshLab
             foreach (var renderers in holding) renderers[Array.IndexOf(renderers, from)] = to;
             Undo.RecordObject(lodGroup, undoLabel);
             lodGroup.SetLODs(lods);
-            RecordInstanceOverride(lodGroup);
+            MeshHygieneUtility.RecordOverride(lodGroup);
         }
 
         /// <summary>
@@ -682,7 +682,7 @@ namespace SashaRX.MeshLab
             else lods[0].renderers = (lods[0].renderers ?? Array.Empty<Renderer>()).Append(moved).ToArray();
             Undo.RecordObject(lodGroup, "Move Root Mesh");
             lodGroup.SetLODs(lods);
-            RecordInstanceOverride(lodGroup);
+            MeshHygieneUtility.RecordOverride(lodGroup);
         }
 
         /// <summary>The group key of a node name, sanitized; "Unnamed" when nothing is left.</summary>
@@ -790,7 +790,7 @@ namespace SashaRX.MeshLab
             collider.enabled = true;
             collider.sharedMesh = mf.sharedMesh;
             if (hull) collider.convex = true;
-            if (!added) RecordInstanceOverride(collider);
+            if (!added) MeshHygieneUtility.RecordOverride(collider);
             string kind = hull ? "convex MeshCollider" : "MeshCollider";
             if (onRoot) UvtLog.Info($"Added {kind} to {root.name} from {colObj.name}");
             else if (offset != null) UvtLog.Info($"Added {kind} to {colObj.name}: it sits off {root.name}'s placement ({offset}), so on the root its mesh would land elsewhere");
@@ -800,7 +800,7 @@ namespace SashaRX.MeshLab
             {
                 Undo.RecordObject(mr, "Disable COL Renderer");
                 mr.enabled = false;
-                RecordInstanceOverride(mr);
+                MeshHygieneUtility.RecordOverride(mr);
             }
             return collider;
         }
@@ -821,15 +821,9 @@ namespace SashaRX.MeshLab
             }
             Undo.RecordObject(colObj, "Activate COL");
             colObj.SetActive(true);
-            RecordInstanceOverride(colObj);
+            MeshHygieneUtility.RecordOverride(colObj);
             return true;
         }
-
-        /// <summary>
-        /// Called right after a change to <paramref name="target"/>: on a prefab instance the change is kept as an override of
-        /// that instance (without this the scene, loaded again, has the prefab's value). Nothing on any other object.
-        /// </summary>
-        internal static void RecordInstanceOverride(UnityEngine.Object target) => MeshHygieneUtility.RecordOverride(target);
 
         /// <summary>
         /// The root's MeshCollider (added when missing, recorded when present) set to
@@ -860,7 +854,7 @@ namespace SashaRX.MeshLab
             }
             mc.sharedMesh = mesh;
             if (from != null && MeshNaming.ParseTags(from.name).Hull >= 0) mc.convex = true;
-            RecordInstanceOverride(mc);
+            MeshHygieneUtility.RecordOverride(mc);
             return mc;
         }
     }

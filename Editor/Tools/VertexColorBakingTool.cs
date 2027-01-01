@@ -1787,7 +1787,7 @@ namespace SashaRX.MeshLab
                 return;
             }
 
-            Mesh selectedMesh = selEntry.originalMesh ?? selEntry.fbxMesh;
+            Mesh selectedMesh = selEntry.InputMesh;
             if (selectedMesh == null) return;
 
             CancelGpuJob();
@@ -1856,7 +1856,7 @@ namespace SashaRX.MeshLab
                 if (entry?.renderer == null)
                     continue;
 
-                Mesh mesh = entry.originalMesh ?? entry.fbxMesh;
+                Mesh mesh = entry.InputMesh;
                 if (mesh == null)
                     continue;
 
@@ -2646,7 +2646,7 @@ namespace SashaRX.MeshLab
             for (int i = 0; i < entries.Count; i++)
             {
                 var e = entries[i];
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
+                Mesh mesh = e.InputMesh;
                 if (ctx != null && ctx.StandaloneMesh &&
                     e.renderer != null &&
                     VertexAOOccluders.TryGetRendererMesh(e.renderer, out var currentMesh) &&
@@ -2914,7 +2914,7 @@ namespace SashaRX.MeshLab
             foreach (var e in ActiveEntries())
             {
                 if (!e.include || e.meshFilter == null || !(e.renderer is MeshRenderer renderer)) continue;
-                Mesh mesh = e.originalMesh ?? e.fbxMesh;
+                Mesh mesh = e.InputMesh;
                 // A mesh changed since the bake is not painted with values of another vertex count.
                 if (mesh == null || !bakedFinalAO.TryGetValue(mesh, out var values) || values.Length != mesh.vertexCount) continue;
                 targets.Add(new VertexColorPreview.Target(e.meshFilter, renderer, mesh, mesh, copy => copy.colors32 = VertexChannels.Greyscale(values)));

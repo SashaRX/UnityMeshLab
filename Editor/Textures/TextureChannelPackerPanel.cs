@@ -292,8 +292,6 @@ namespace SashaRX.MeshLab
         }
 
         const string ColumnsKey = "TexturePacker.Columns";
-        static GUIStyle dropStyle;
-        static GUIStyle DropStyle => dropStyle ??= new GUIStyle(EditorStyles.centeredGreyMiniLabel);
         static readonly string[] RgbInputs = { "Whole RGB image", "Separate R / G / B" };
 
         /// <summary>A load or an export is in flight: the tab keeps the panel while it is, and the hub shows it in its strip.</summary>
@@ -573,7 +571,7 @@ namespace SashaRX.MeshLab
                 EditorGUI.DrawRect(rect, UiTheme.DropZone);
                 if (loaded.TryGetValue(slot.path, out var source))
                     EditorGUI.DrawTextureTransparent(rect, source.thumbnail, ScaleMode.ScaleToFit);
-                else if (!has) GUI.Label(rect, new GUIContent("Drop", "Drop a texture file on this row."), DropStyle);
+                else if (!has) GUI.Label(rect, new GUIContent("Drop", "Drop a texture file on this row."), EditorStyles.centeredGreyMiniLabel);
                 using (new EditorGUILayout.VerticalScope())
                 {
                     EditorGUILayout.LabelField(new GUIContent(has ? Path.GetFileName(slot.path) : "Drop a texture here", slot.path));

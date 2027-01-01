@@ -1019,7 +1019,7 @@ namespace SashaRX.MeshLab
             if (ModelObject == null) return sources;
             foreach (var source in CollisionHierarchyAnalyzer.Analyze(ModelObject.transform, ctx.MeshEntries, ctx.SourceLodIndex))
             {
-                var mesh = source.entry.originalMesh ?? source.entry.fbxMesh;
+                var mesh = source.entry.InputMesh;
                 if (mesh == null) continue;
                 // Working geometry may carry _wc; persistence keeps the imported source's name.
                 string meshName = source.entry.fbxMesh != null ? source.entry.fbxMesh.name : mesh.name;

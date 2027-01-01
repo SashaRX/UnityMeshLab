@@ -66,7 +66,7 @@ namespace SashaRX.MeshLab
         internal static int Drops { get; private set; }
 
         /// <summary>Under Library/: editor data, not assets.</summary>
-        internal static string Folder => folder ?? (folder = Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/VisibilityWalking")));
+        internal static string Folder => folder ?? (folder = ProjectFolders.Library("VisibilityWalking"));
 
         [InitializeOnLoadMethod]
         static void Watch()

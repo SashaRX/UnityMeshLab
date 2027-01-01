@@ -118,7 +118,7 @@ namespace SashaRX.MeshLab.Tests
                     break;
                 case TangentsButton:
                     Assert.AreEqual(mesh.vertexCount, mesh.tangents.Length, mesh.name);
-                    Assert.IsTrue(mesh.tangents.All(t => Mathf.Abs(t.x - 1f) < 1e-4f), mesh.name);
+                    Assert.IsTrue(mesh.tangents.All(t => (t - new Vector4(1f, 0f, 0f, 1f)).magnitude < 1e-4f), mesh.name);
                     break;
                 case BoundsButton:
                     Assert.Less((mesh.bounds.center - new Vector3(.5f, .5f, 0f)).magnitude, 1e-4f, mesh.name);
@@ -261,6 +261,24 @@ namespace SashaRX.MeshLab.Tests
             Assert.IsFalse(steps.MoveNext());
             Assert.AreSame(given, ofAsset.sharedMesh);
             AssertFixed(NormalsButton, scene);
+        }
+
+        [Test]
+        public void AFilterTakenAwayMeanwhileShowsNothingOfWhatItDid()
+        {
+            var entry = new MeshEntry { meshFilter = ofAsset };
+            var shown = ofAsset.sharedMesh;
+            Assert.IsTrue(PreviewMeshSwaps.StillShows(entry, shown));
+            var gone = new Mesh();
+            Object.DestroyImmediate(gone);
+            ofAsset.sharedMesh = null;
+            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, shown));
+            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, gone), "A shown mesh that is destroyed was shown all the same.");
+            Assert.IsTrue(PreviewMeshSwaps.StillShows(entry, null), "It showed none and shows none.");
+            Object.DestroyImmediate(ofAsset);
+            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, shown));
+            Assert.IsFalse(PreviewMeshSwaps.StillShows(entry, gone));
+            Assert.IsTrue(PreviewMeshSwaps.StillShows(new MeshEntry(), null), "An entry with no filter, a skinned mesh, never showed one.");
         }
 
         [Test]

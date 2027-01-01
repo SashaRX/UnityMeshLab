@@ -284,11 +284,13 @@ namespace SashaRX.MeshLab.Tests
         {
             var mesh = StripInOneSpot(100, 100);
             var level = UvtLog.Current;
+            var categories = UvtLog.EnabledCategories;
             try
             {
                 var shells = Shells(mesh);
                 // How many faces were asked, not how long it took: a computer at work on other things takes longer.
                 UvtLog.Current = UvtLog.Level.Verbose;
+                UvtLog.EnabledCategories |= UvtLog.Category.General;
                 LogAssert.Expect(LogType.Log, new Regex("20000 faces, one in [1-9][0-9]+ asked"));
                 Assert.AreEqual(1, SymmetrySplitShells.Split(mesh, shells, out var cuts));
                 Assert.AreEqual(2, cuts[0].foldCount);
@@ -300,6 +302,7 @@ namespace SashaRX.MeshLab.Tests
             finally
             {
                 UvtLog.Current = level;
+                UvtLog.EnabledCategories = categories;
                 Object.DestroyImmediate(mesh);
             }
         }

@@ -22,10 +22,9 @@ namespace SashaRX.MeshLab
             public string name;
             /// <summary>Its LOD level from its name; -1 for a mesh with no LOD suffix.</summary>
             public int lodIndex;
-            /// <summary>The mesh in the instance root's space, its name, and the map from its own space to the root's.</summary>
+            /// <summary>The mesh in the instance root's space, and its name.</summary>
             public VertexPaintMesh mesh;
             public string meshName;
-            public Matrix4x4 rootFromNode;
             /// <summary>The mesh's vertices in its own space, as read: what a pick hands the FBX write (a round trip through the
             /// root's space would lose the precision the match needs, far from the root).</summary>
             public Vector3[] localPositions;
@@ -91,7 +90,6 @@ namespace SashaRX.MeshLab
                     name = n.name,
                     lodIndex = lod,
                     meshName = mesh.name,
-                    rootFromNode = rootFromNode,
                     localPositions = LocalPositions(mesh),
                     mesh = VertexPaintMesh.Read(mesh, rootFromNode, Mathf.Max(0, lod), elements.lods.Count),
                 });

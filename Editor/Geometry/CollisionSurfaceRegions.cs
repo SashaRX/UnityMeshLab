@@ -22,7 +22,6 @@ namespace SashaRX.MeshLab
         /// <summary>Per split vertex: <see cref="MeshoptNative.VertexLock"/> or 0.</summary>
         internal byte[] locks;
         internal int regionCount;
-        internal int shapeEdgeCount;
 
         /// <param name="welded">Distinct positions.</param>
         /// <param name="faces">Triangles indexing <paramref name="welded"/>.</param>
@@ -32,7 +31,7 @@ namespace SashaRX.MeshLab
             var tris = FacesWithArea(welded, faces);
             var edges = EdgeFaces(tris);
             var labels = SmoothRegions(welded, tris, edges, featureAngle, out int regionCount, out var shapeEdges);
-            var result = new CollisionSurfaceRegions { regionCount = regionCount, shapeEdgeCount = shapeEdges.Count };
+            var result = new CollisionSurfaceRegions { regionCount = regionCount };
             var split = result.Split(welded, tris, labels);
             result.locks = new byte[result.positions.Length];
             foreach (var edge in shapeEdges)

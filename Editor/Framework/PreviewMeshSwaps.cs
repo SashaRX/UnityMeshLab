@@ -37,13 +37,15 @@ namespace SashaRX.MeshLab
 
         /// <summary>
         /// Whether the entry's MeshFilter shows <paramref name="shown"/> as when it was read, or only what a preview or the
-        /// window put there since. False once somebody else gave it another mesh, or none.
+        /// window put there since. False once somebody else gave it another mesh, or none,
+        /// or took the filter away.
         /// </summary>
         internal static bool StillShows(MeshEntry entry, Mesh shown)
         {
-            if (entry == null || !entry.meshFilter) return true;
-            var now = entry.meshFilter.sharedMesh;
-            return now == shown || (now && (SavedNowhere(now) || IsOwn(entry, now)));
+            // A mesh that was shown and is destroyed is no mesh that never was: only the reference tells them apart.
+            var now = entry != null && entry.meshFilter ? entry.meshFilter.sharedMesh : null;
+            if (!now) return ReferenceEquals(shown, null);
+            return now == shown || SavedNowhere(now) || IsOwn(entry, now);
         }
 
         /// <summary>An owner's swaps stand in the scene; <paramref name="restore"/> puts the model's own back,

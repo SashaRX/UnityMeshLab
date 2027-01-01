@@ -115,7 +115,7 @@ namespace SashaRX.MeshLab
 
         EditTargetChain(GameObject selected, List<EditTargetLink> links, GameObject shown = null)
         {
-            Selected = selected; Links = links; Shown = shown;
+            Links = links; Shown = shown;
         }
 
         /// <summary>A chain of the given levels (tests, and a caller that read them itself).</summary>

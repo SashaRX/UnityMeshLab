@@ -82,7 +82,6 @@ namespace SashaRX.MeshLab
         {
             public CellConfig config;
             public string csvPath;
-            public string jsonPath;
             public int    totalSlivers;      // sum(inverted+stretched+zeroArea+oob) across target LODs
             public int    overlapShellPairs; // sum across target LODs
             public float  meanAtlasUtilization;
@@ -157,7 +156,6 @@ namespace SashaRX.MeshLab
                 else
                 {
                     summary.csvPath  = csvPath;
-                    summary.jsonPath = Path.ChangeExtension(csvPath, ".json");
                     try
                     {
                         summary = AggregateRun(csvPath, configs[i]);
@@ -277,7 +275,6 @@ namespace SashaRX.MeshLab
             {
                 config   = cfg,
                 csvPath  = csvPath,
-                jsonPath = Path.ChangeExtension(csvPath, ".json"),
             };
 
             var lines = File.ReadAllLines(csvPath);

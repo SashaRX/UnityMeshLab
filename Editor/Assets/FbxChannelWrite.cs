@@ -1414,7 +1414,7 @@ namespace SashaRX.MeshLab
         /// <summary>Whether a save with <paramref name="intent"/> takes anything of the entry's mesh.</summary>
         static void LogNothingToWrite(string sourceFbxPath, IEnumerable<MeshEntry> entries, FbxExportIntent intent)
         {
-            int unreadable = entries.Count(e => (e.repackedMesh ?? e.transferredMesh ?? e.originalMesh ?? e.fbxMesh) is Mesh m && !m.isReadable);
+            int unreadable = entries.Count(e => (e.repackedMesh ?? e.transferredMesh ?? e.InputMesh) is Mesh m && !m.isReadable);
             UvtLog.Warn($"[FBX Export] '{Path.GetFileName(sourceFbxPath)}': no meshes carry data for {intent}." +
                 (unreadable > 0 ? $" {unreadable} of its {entries.Count()} mesh(es) are imported with Read/Write off and count as unedited." : ""));
         }
@@ -1468,7 +1468,7 @@ namespace SashaRX.MeshLab
             {
                 var entry = entries[i];
                 if (i > 0) yield return (float)i / entries.Count;
-                var source = entry.originalMesh ?? entry.fbxMesh;
+                var source = entry.InputMesh;
                 var working = entry.repackedMesh ?? entry.transferredMesh ?? source;
                 hash.Append(entry.fbxMesh != null ? entry.fbxMesh.name : "-");
                 hash.Append((int)entry.writtenChannels);
@@ -1585,7 +1585,7 @@ namespace SashaRX.MeshLab
 
         static Donor CaptureDonor(MeshEntry entry, Capture capture)
         {
-            var source = entry.originalMesh ?? entry.fbxMesh;
+            var source = entry.InputMesh;
             var working = entry.repackedMesh ?? entry.transferredMesh ?? source;
             var identity = entry.fbxMesh ?? source;
             if (working == null || identity == null) return null;

@@ -51,7 +51,7 @@ namespace SashaRX.MeshLab
                 ? time.ToLocalTime() : default;
         }
 
-        public static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/VisibilityResult"));
+        public static string Folder => ProjectFolders.Library("VisibilityResult");
 
         /// <summary>The open scenes as a result is kept for them: their paths in order, a line each; null when one was never saved.</summary>
         internal static string OpenScenes()

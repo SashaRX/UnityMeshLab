@@ -50,7 +50,7 @@ namespace SashaRX.MeshLab
             for (int li = 0; li < ctx.LodCount; li++)
                 foreach (var e in ctx.ForLod(li))
                 {
-                    var mesh = e.originalMesh ?? e.fbxMesh;
+                    var mesh = e.InputMesh;
                     if (mesh == null || e.renderer == null) continue;
                     // The object's own materials, also while a preview shows its own on it.
                     var mats = PreviewMaterials.Original(e.renderer, forAssetWrite: true);
@@ -123,7 +123,7 @@ namespace SashaRX.MeshLab
                 changes = EditorUtility.GetDirtyCount(mesh);
             }
 
-            public bool Stands => entry.renderer != null && mesh != null && (entry.originalMesh ?? entry.fbxMesh) == mesh
+            public bool Stands => entry.renderer != null && mesh != null && entry.InputMesh == mesh
                 && EditorUtility.GetDirtyCount(mesh) == changes && PreviewMeshSwaps.StillShows(entry, shown);
         }
 
@@ -194,7 +194,7 @@ namespace SashaRX.MeshLab
             {
                 yield return i / (taken.Count + 1f);
                 var e = taken[i];
-                var mesh = e.originalMesh ?? e.fbxMesh;
+                var mesh = e.InputMesh;
                 if (mesh == null || e.renderer == null || e.meshFilter == null) continue;
                 // A preview turned on since the last step holds the slots with its own materials.
                 var pieces = SubmeshTopology.MaterialParts(mesh, PreviewMaterials.Original(e.renderer, forAssetWrite: true));
@@ -379,7 +379,7 @@ namespace SashaRX.MeshLab
         // A preview turned on while a merge makes its meshes holds the slots with a material of its own.
         static bool HasOnly(MeshEntry entry, Material material)
         {
-            var mesh = entry.originalMesh ?? entry.fbxMesh;
+            var mesh = entry.InputMesh;
             var materials = PreviewMaterials.Original(entry.renderer, forAssetWrite: true);
             return mesh != null && materials.Length == mesh.subMeshCount && System.Array.TrueForAll(materials, own => own == material);
         }
@@ -424,14 +424,14 @@ namespace SashaRX.MeshLab
             var entries = merge.Group.entries;
             if (entries.Count < 2) return null;
             var first = merge.First;
-            if (first?.renderer == null || first.meshFilter == null || (first.originalMesh ?? first.fbxMesh) == null) return null;
+            if (first?.renderer == null || first.meshFilter == null || first.InputMesh == null) return null;
 
             var meshes = new List<(Mesh mesh, Matrix4x4 toFirst)>();
             using var copies = new ReadableCopies(null);
             var worldToFirst = first.renderer.transform.worldToLocalMatrix;
             foreach (var e in entries)
             {
-                var mesh = e?.originalMesh ?? e?.fbxMesh;
+                var mesh = e?.InputMesh;
                 if (mesh == null || e.renderer == null) continue;
                 var toFirst = worldToFirst * e.renderer.transform.localToWorldMatrix;
                 merge.Parts.Add((new Input(e, mesh), toFirst));
@@ -593,7 +593,7 @@ namespace SashaRX.MeshLab
             var record = new MeshMergeRecords.Record { fbxPath = fbxPath, kept = kept };
             var taken = new List<MeshMergeRecords.Part>();
             foreach (var e in group.entries)
-                if (e?.renderer != null && (e.originalMesh ?? e.fbxMesh) != null) AddPart(record, e, first, taken);
+                if (e?.renderer != null && e.InputMesh != null) AddPart(record, e, first, taken);
             return record;
         }
 

@@ -497,7 +497,7 @@ namespace SashaRX.MeshLab
                 string sanitized = MeshHygieneUtility.SanitizeNodeName(root.name);
                 Undo.RecordObject(root.gameObject, "Sanitize Root");
                 root.name = sanitized;
-                LodHierarchy.RecordInstanceOverride(root.gameObject);
+                MeshHygieneUtility.RecordOverride(root.gameObject);
                 baseName = UvToolContext.ExtractGroupKey(sanitized);
             }
 
@@ -506,7 +506,7 @@ namespace SashaRX.MeshLab
             {
                 Undo.RecordObject(root.gameObject, "Strip Root Suffix");
                 root.name = baseName;
-                LodHierarchy.RecordInstanceOverride(root.gameObject);
+                MeshHygieneUtility.RecordOverride(root.gameObject);
             }
 
             // Move root mesh to child if root has mesh
@@ -577,7 +577,7 @@ namespace SashaRX.MeshLab
                         int level = shownAt.DefaultIfEmpty(0).First();
                         Undo.RecordObject(t.gameObject, "Add LOD Suffix");
                         t.name = MeshNaming.LodName(t.name, level);
-                        LodHierarchy.RecordInstanceOverride(t.gameObject);
+                        MeshHygieneUtility.RecordOverride(t.gameObject);
                     }
                 }
                 else
@@ -597,7 +597,7 @@ namespace SashaRX.MeshLab
                         {
                             Undo.RecordObject(meshChildren[i].t.gameObject, "Rename LOD");
                             meshChildren[i].t.name = newName;
-                            LodHierarchy.RecordInstanceOverride(meshChildren[i].t.gameObject);
+                            MeshHygieneUtility.RecordOverride(meshChildren[i].t.gameObject);
                         }
                     }
                     if (meshChildren.Count > namedLods)
@@ -615,7 +615,7 @@ namespace SashaRX.MeshLab
                     string sanitized = MeshHygieneUtility.SanitizeNodeName(child.name);
                     Undo.RecordObject(child.gameObject, "Sanitize Name");
                     child.name = sanitized;
-                    LodHierarchy.RecordInstanceOverride(child.gameObject);
+                    MeshHygieneUtility.RecordOverride(child.gameObject);
                 }
             }
 
@@ -726,7 +726,7 @@ namespace SashaRX.MeshLab
                     child.localPosition = Vector3.zero;
                     child.localRotation = Quaternion.identity;
                     child.localScale = Vector3.one;
-                    LodHierarchy.RecordInstanceOverride(child);
+                    MeshHygieneUtility.RecordOverride(child);
                 }
             }
 
@@ -775,7 +775,7 @@ namespace SashaRX.MeshLab
                     child.localPosition = Vector3.zero;
                     child.localRotation = Quaternion.identity;
                     child.localScale = Vector3.one;
-                    LodHierarchy.RecordInstanceOverride(child);
+                    MeshHygieneUtility.RecordOverride(child);
                 }
 
                 UvtLog.Info($"Normalized transform on '{child.name}' → identity");
@@ -791,7 +791,7 @@ namespace SashaRX.MeshLab
 
                 Undo.RecordObject(root, "Normalize Root Scale");
                 root.localScale = Vector3.one;
-                LodHierarchy.RecordInstanceOverride(root);
+                MeshHygieneUtility.RecordOverride(root);
                 UvtLog.Info($"Normalized root scale → (1,1,1)");
             }
         }
@@ -826,7 +826,7 @@ namespace SashaRX.MeshLab
             var copy = baked.Of(mesh, matrix);
             Undo.RecordObject(mf, "Bake Transform");
             mf.sharedMesh = copy;
-            LodHierarchy.RecordInstanceOverride(mf);
+            MeshHygieneUtility.RecordOverride(mf);
             // A mesh change stands for its imported mesh, and so does its copy (one of an FBX waits for the save: KeepsPlacement).
             if (SceneEditRegistry.TryGetImported(mf, mesh, out var imported, out bool workingCopy, out var baseline))
                 SceneEditRegistry.Register(mf, imported, copy, workingCopy, baseline);
@@ -841,7 +841,7 @@ namespace SashaRX.MeshLab
                 var copy = baked.Of(collider.sharedMesh, matrix);
                 Undo.RecordObject(collider, "Bake Transform");
                 collider.sharedMesh = copy;
-                LodHierarchy.RecordInstanceOverride(collider);
+                MeshHygieneUtility.RecordOverride(collider);
             }
         }
 
@@ -1333,14 +1333,14 @@ namespace SashaRX.MeshLab
         {
             Undo.RecordObject(collider, "Toggle Convex");
             collider.convex = convex;
-            LodHierarchy.RecordInstanceOverride(collider);
+            MeshHygieneUtility.RecordOverride(collider);
         }
 
         internal static void ShowRenderer(Renderer renderer, bool shown, string undoLabel)
         {
             Undo.RecordObject(renderer, undoLabel);
             renderer.enabled = shown;
-            LodHierarchy.RecordInstanceOverride(renderer);
+            MeshHygieneUtility.RecordOverride(renderer);
         }
 
         const string ToggleCollisionUndo = "Toggle COL Visibility";
@@ -1543,7 +1543,7 @@ namespace SashaRX.MeshLab
                 int totalVerts = 0, totalTris = 0;
                 foreach (var e in entries)
                 {
-                    Mesh m = e.originalMesh ?? e.fbxMesh;
+                    Mesh m = e.InputMesh;
                     if (m == null) continue;
                     totalVerts += m.vertexCount;
                     totalTris += MeshHygieneUtility.GetTriangleCount(m);

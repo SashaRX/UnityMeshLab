@@ -552,8 +552,7 @@ namespace SashaRX.MeshLab
                 "Every room found is already in the list: tick it to calculate it.");
         }
 
-        static GUIStyle foundRoomLabel;
-        static GUIStyle FoundRoomLabel => foundRoomLabel ??= new GUIStyle(EditorStyles.helpBox) { fontSize = 11, richText = false };
+        static readonly UiStyle foundRoomLabel = new UiStyle(() => new GUIStyle(EditorStyles.helpBox) { fontSize = 11, richText = false });
 
         // Each room as the outline of its floor, thick, in a colour of its own (none red or blue, which the A* graph's gizmo
         // and the problem marks use), and its name and area over its largest piece's floor: not the box around it, which may
@@ -594,7 +593,7 @@ namespace SashaRX.MeshLab
                     continue;
                 var labelled = room.Boxes.Count > 0 ? room.Boxes.OrderByDescending(box => box.size.x * box.size.z).First() : room.Box;
                 var at = new Vector3(labelled.center.x, labelled.center.y - labelled.size.y * .5f + new ProbeRoomFinderSettings().WallMargin + 1f, labelled.center.z);
-                Handles.Label(at, $"{FoundRoomTitle(i)} · {UiNumber.Of(room.Area, "0")} m²", FoundRoomLabel);
+                Handles.Label(at, $"{FoundRoomTitle(i)} · {UiNumber.Of(room.Area, "0")} m²", foundRoomLabel.Value);
             }
         }
     }

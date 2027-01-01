@@ -38,7 +38,7 @@ namespace SashaRX.MeshLab
 
     internal static class VertexColorStackStore
     {
-        internal static string Folder => Path.GetFullPath(Path.Combine(Application.dataPath, "../Library/MeshLab/VertexColourStacks"));
+        internal static string Folder => ProjectFolders.Library("VertexColourStacks");
 
         /// <summary>
         /// The name a model is kept under: its FBX's GUID, else that of the prefab or model <paramref name="root"/> is an
