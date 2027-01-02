@@ -104,6 +104,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/), and this
 - LOD Gen uses the quads of a model imported with Keep Quads: whole edge loops go where the error allows it (20 to 35% fewer triangles on turned shapes within the same Pixel error, about as many as before on free forms), the diagonal of a quad is no hard edge, and Overwrite FBX writes the new levels as quads.
 
 ### Changed
+- UV canvas: past 500 meshes the fill and the borders are not drawn, only the wire, and a line under the canvas says so. On a level of thousands of meshes they could not be told apart and slowed every repaint.
 - **The namespace is `SashaRX.MeshLab`**, before `SashaRX.UnityMeshLab`: the Unity Asset Store takes no namespace with "Unity" in it. Models, sidecars, settings and saved window layouts are not touched. Your own scripts and build commands that name Mesh Lab need the new name, for example `-executeMethod SashaRX.MeshLab.PrepareBatch.Run`. If the instructions for AI agents are in the project, press **Add Agent Instructions** in Project Settings again. The assembly names have not changed.
 - The Console log: a batch run (CI, Prepare from the command line) logs at the default level with every category on, whatever the Log setting of the user's editor, and no longer writes that setting.
 - The Target line over a tab gives the names alone, so that the file at its end is not cut; the overrides are counted in its fold.

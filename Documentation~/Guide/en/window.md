@@ -84,7 +84,7 @@ A tab whose work goes on in the background shows its progress on its own button.
 | **Show fill** | Shows or hides that colour. |
 | **Fill strength** | How strongly the colour covers what is under it. Drag the bar. |
 | **Wire** | Draws the edges of the triangles. |
-| **Borders** | Outlines the UV islands and marks the seams. |
+| **Borders** | Outlines the UV islands and marks the seams. Past 500 meshes in UV, or 64 in 3D, neither the fill nor the borders are drawn, and a line under the picture says so: select fewer meshes to see them. |
 | **Scene preview** | Shows the UVs on the model in the Scene view: a checker for their stretch, a colour per UV island, or its baked lightmap. With No UV preview the model stays as it is. It is only a preview: nothing is saved. |
 | **Exposure** | With the preview Lightmap: how bright the lightmap is shown. Drag the bar. |
 | **Squares**, **Color** | With the preview Checker: squares, or the place in the UV square as a colour. |

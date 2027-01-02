@@ -371,6 +371,8 @@ namespace SashaRX.MeshLab.Tests
                 Assert.AreNotEqual("Running", outcome.GetValue(i).ToString(), "stage " + i);
         }
 
+        static bool CaptureIsWhole() => DiagnosticResults.TryGet(DiagnosticGroup.Capture, out var told) && told.path == TransferCaseCapture.LastManifest;
+
         [UnityTest]
         public IEnumerator ARunKeepsTheNewUv2OfALodThatIsNotTicked([Values(false, true)] bool captured)
         {
@@ -396,6 +398,10 @@ namespace SashaRX.MeshLab.Tests
                 if (captured)
                 {
                     Assert.AreNotEqual(before, TransferCaseCapture.LastManifest, "the run wrote a capture");
+                    // The run does not wait for the package's commit: the manifest is written once more when it is known.
+                    double deadline = EditorApplication.timeSinceStartup + 60;
+                    while (!CaptureIsWhole() && EditorApplication.timeSinceStartup < deadline) yield return null;
+                    Assert.IsTrue(CaptureIsWhole(), "the capture is said to be there");
                     var manifest = JsonUtility.FromJson<TransferCaseCapture.Manifest>(File.ReadAllText(TransferCaseCapture.LastManifest));
                     var stage = TransferCaseCapture.ReadDetails<TransferCaseCapture.Stage>(Path.GetDirectoryName(TransferCaseCapture.LastManifest), manifest.stages[0].details);
                     CollectionAssert.AreEqual(new[] { 0 }, stage.meshes.Select(m => m.lod), "of the ticked LOD alone");
